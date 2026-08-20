@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Достоверность и применимость. Считает код, не модель.
+
+    python score.py extraction.json
+
+Достоверность – сумма весов четырнадцати признаков.
+Применимость – производная от лага между съёмкой и обращением
+и от подвижности наблюдаемых объектов.
+"""
+import json
+import sys
+from pathlib import Path
+
+# ---------------------------------------------------------------- достоверность
+
+WEIGHTS = {
+    "photos_present":            (6,  "Приложены фото или видео"),
+    "angles_count":              (8,  "Три и более ракурса"),
+    "closeup_of_affected_organ": (10, "Крупный план поражённого органа"),
+    "overview_for_distribution": (8,  "Общий план для оценки распространения"),
+    "comment_present":           (10, "Голосовой или текстовый комментарий"),
+    "crop_identified":           (6,  "Культура определена"),
+    "phase_identified":          (6,  "Фаза развития определена"),
+    "geo_present":               (8,  "Геопривязка материалов"),
+    "farm_field_identified":     (6,  "Хозяйство и поле идентифицированы"),
+    "survey_date_known":         (4,  "Дата съёмки известна"),
+    "counts_provided":           (12, "Результаты учёта численности"),
+    "field_history_provided":    (8,  "История поля: предшественник, обработки"),
+    "underside_examined":        (4,  "Осмотр тыльной стороны органа"),
+    "lab_confirmation":          (4,  "Лабораторное подтверждение"),
+}
+
+# частичный зачёт разрешён ровно для двух признаков, ровно в половину веса
+PARTIAL_ALLOWED = {"overview_for_distribution", "comment_present"}
+
+BANDS = [(59, "Недостаточная. Только описание"),
+         (84, "С оговорками"),
+         (100, "Высокая")]
+
+
+def _got(flag: str, val, weight: int) -> tuple[int, str]:
+    if flag == "angles_count":
+        n = int(val or 0)
+        return (weight, f"{n} ракурса") if n >= 3 else (0, f"{n} ракурса, нужно 3")
+    if flag in PARTIAL_ALLOWED:
+        m = {"full": weight, True: weight, "partial": weight // 2,
+             "minimal": weight // 2, "none": 0, False: 0, None: 0}
+        got = m.get(val, 0)
+        return got, {weight: "полностью", weight // 2: "частично", 0: "нет"}[got]
+    return (weight, "да") if val else (0, "нет")
+
+
+def confidence(flags: dict) -> dict:
+    rows, total = [], 0
+    for flag, (weight, name) in WEIGHTS.items():
+        got, why = _got(flag, flags.get(flag), weight)
+        total += got
+        rows.append({"name": name, "weight": weight, "got": got, "basis": why})
+
+    if not flags.get("crop_identified"):
+        total = min(total, 40)
+    elif not flags.get("phase_identified"):
+        total = min(total, 55)
+
+    band = next(b for lim, b in BANDS if total <= lim)
+    return {"score": total, "band": band, "rows": rows,
+            "conditional_only": not flags.get("counts_provided")}
+
+
+# ---------------------------------------------------------------- применимость
+
+MOBILE = {"имаго_чешуекрылого", "гусеница", "яйцекладка_групповая", "яйцо_одиночное",
+          "жук", "личинка_жука", "клоп", "тля", "трипс", "клещ", "муха_комар",
+          "пятно_некроз", "пятно_хлороз", "налёт", "пустула", "минирование"}
+
+LIMITS = {True: (7, 14), False: (14, 30)}   # подвижный / статичный объект
+
+
+def applicability(extraction: dict) -> dict:
+    lag = extraction.get("timing", {}).get("lag_days")
+    morphs = {o["morphotype"] for o in extraction.get("observations", [])}
+    mobile = bool(morphs & MOBILE)
+    ok, ref = LIMITS[mobile]
+
+    if lag is None:
+        return {"level": "не определена", "lag_days": None, "mobile": mobile,
+                "note": "дата съёмки не установлена, срок материала не рассчитывается"}
+    if lag <= ok:
+        return {"level": "актуально", "lag_days": lag, "mobile": mobile,
+                "note": f"материалу {lag} сут., выводы применимы"}
+    if lag <= ref:
+        return {"level": "справочно", "lag_days": lag, "mobile": mobile,
+                "note": f"материалу {lag} сут. Фенологическое состояние могло измениться: "
+                        f"выводы о сроках требуют подтверждения выездом"}
+    return {"level": "недействительно", "lag_days": lag, "mobile": mobile,
+            "note": f"материалу {lag} сут. За этот срок наблюдавшиеся объекты прошли "
+                    f"развитие. Документ фиксирует факт на дату съёмки и задаёт протокол "
+                    f"повторного обследования, но основанием для обработки не является"}
+
+
+def score(extraction: dict) -> dict:
+    return {"confidence": confidence(extraction.get("evidence_flags", {})),
+            "applicability": applicability(extraction)}
+
+
+if __name__ == "__main__":
+    src = sys.argv[1] if len(sys.argv) > 1 else "../fixtures/extraction_nut_saratov.json"
+    res = score(json.loads(Path(src).read_text(encoding="utf-8")))
+    c, a = res["confidence"], res["applicability"]
+    print(" + ".join(str(r["got"]) for r in c["rows"]) + f" = {c['score']}")
+    print(f"достоверность  {c['score']}/100 · {c['band']}")
+    print(f"применимость   {a['level']} · {a['note']}")
+    if c["conditional_only"]:
+        print("флаг           учёта нет: рекомендации только условные")

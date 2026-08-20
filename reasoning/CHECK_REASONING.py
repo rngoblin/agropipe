@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Проверка выхода второго прохода.
+
+    python check_reasoning.py reasoning.json score.json
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+HEDGE = ["вероятно", "скорее всего", "предположительно", "по всей видимости"]
+FORBIDDEN = ["мл/га", "л/га", "г/га", "кг/га", "срок ожидания", "кратность обработок",
+             "регистрационный номер", "рег. номер", "№ регламент"]
+LIMITS = {"diagnosis": 240, "risk": 280, "action": 200, "window": 200}
+CHECKS = ["культур", "яйцеклад", "фаз", "температур", "доступност", "повреждени"]
+
+
+def check(reasoning: dict, score: dict | None = None) -> list[str]:
+    bad: list[str] = []
+    blob = json.dumps(reasoning, ensure_ascii=False).lower()
+
+    for w in HEDGE:
+        if w in blob:
+            bad.append(f"хедж вместо вероятности: «{w}»")
+    for w in FORBIDDEN:
+        if w in blob:
+            bad.append(f"запрещённая величина: «{w}»")
+    if "—" in blob or "--" in blob:
+        bad.append("длинное тире или двойной дефис")
+    for k, lim in LIMITS.items():
+        v = reasoning.get("verdict", {}).get(k, "")
+        if len(v) > lim:
+            bad.append(f"verdict.{k}: {len(v)} знаков, предел {lim}")
+
+    leading_weak = False
+    for o in reasoning.get("objects", []):
+        vs = o.get("versions", [])
+        if not vs:
+            bad.append(f"{o.get('label')}: пустой ряд версий")
+            continue
+        total = sum(v["p"] for v in vs)
+        if total != 100:
+            bad.append(f"{o.get('label')}: сумма вероятностей {total}, нужно 100")
+        if [v["p"] for v in vs] != sorted((v["p"] for v in vs), reverse=True):
+            bad.append(f"{o.get('label')}: ряд не отсортирован по убыванию")
+        if not any(v["name"].strip().lower().startswith("не определ") for v in vs):
+            bad.append(f"{o.get('label')}: нет строки «не определено»")
+        else:
+            und = next(v for v in vs if v["name"].strip().lower().startswith("не определ"))
+            if und["p"] <= 0:
+                bad.append(f"{o.get('label')}: «не определено» с нулевой вероятностью")
+        if len(vs) >= 2:
+            gap = vs[0]["p"] - vs[1]["p"]
+            if gap < 15 and "разрыв" not in (o.get("note") or "").lower():
+                bad.append(f"{o.get('label')}: разрыв {gap} п.п. < 15, note не заполнена")
+        if vs[0]["p"] < 50:
+            leading_weak = True
+        for v in vs:
+            if not v.get("distinguish") and not v["name"].lower().startswith("не определ"):
+                bad.append(f"{o.get('label')} / {v['name']}: нет признака различения")
+
+    diag = reasoning.get("verdict", {}).get("diagnosis", "").lower()
+    if leading_weak and "не установлен" not in diag:
+        bad.append("ведущая версия ниже 50 %, но диагноз не помечен как неустановленный")
+
+    got = " ".join(c.get("check", "").lower() for c in reasoning.get("consistency", []))
+    for c in CHECKS:
+        if c not in got:
+            bad.append(f"нет проверки согласованности: «{c}...»")
+
+    for p in reasoning.get("protection", []):
+        if not p.get("limit"):
+            bad.append(f"схема защиты: «{p.get('ai')}» без ограничения")
+
+    econ = reasoning.get("economics", {})
+    if not econ.get("rows") and not econ.get("note"):
+        bad.append("экономика: ни расчёта, ни причины его отсутствия")
+    if re.search(r"от\s+\d[\d\s]*до\s+\d", blob):
+        bad.append("вилка «от и до» – запрещена")
+
+    cn = " ".join(reasoning.get("client_note", []))
+    if re.search(r"\bbbch\b|[A-Za-z]{4,}\s+[a-z]{4,}", cn, re.I):
+        bad.append("client_note содержит латынь или BBCH")
+    if not 2 <= len(reasoning.get("client_note", [])) <= 5:
+        bad.append("client_note: нужно 3–5 предложений-абзацев")
+
+    if reasoning.get("confidence") or reasoning.get("confidence_table"):
+        bad.append("второй проход посчитал достоверность сам")
+
+    if score:
+        level = score.get("applicability", {}).get("level")
+        window = reasoning.get("verdict", {}).get("window", "")
+        if level in ("недействительно", "не определена") and re.search(r"\d{2}[.–-]\d{2}", window):
+            if "закрыт" not in window.lower() and "не назнач" not in window.lower():
+                bad.append(f"применимость «{level}», но в window назначены сроки")
+    return bad
+
+
+if __name__ == "__main__":
+    r = json.loads(Path(sys.argv[1] if len(sys.argv) > 1 else "../fixtures/reasoning_nut_saratov.json")
+                   .read_text(encoding="utf-8"))
+    s = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")) if len(sys.argv) > 2 else None
+    problems = check(r, s)
+    if problems:
+        print("\n".join("FAIL  " + p for p in problems))
+        sys.exit(1)
+    print("OK")

@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>{{ meta.title }}</title>
+<style>
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Regular.woff') format('woff'); font-weight:400; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Medium.woff') format('woff'); font-weight:500; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-SemiBold.woff') format('woff'); font-weight:600; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Italic.woff') format('woff'); font-weight:400; font-style:italic; }
+@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-Regular.woff') format('woff'); font-weight:400; }
+@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-Medium.woff') format('woff'); font-weight:500; }
+@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-SemiBold.woff') format('woff'); font-weight:600; }
+
+:root{
+  --ink:#15161A; --ink2:#41434A; --ink3:#6C6F78;
+  --rule:#C9C7C0; --rule2:#E3E1DA; --fill:#F4F3EF;
+  --flag:#A32D2D; --flagbg:#FBEDEC;
+  --ok:#3B6D11;
+}
+
+@page {
+  size:A4; margin:11mm 11mm 13mm 11mm;
+  @bottom-left { content:"{{ meta.executor }} · кейс {{ meta.case_id }} · версия {{ meta.version }} · {{ meta.status }}";
+                 font-family:'PlexM'; font-size:6.6pt; color:#6C6F78; letter-spacing:.02em; }
+  @bottom-right{ content:counter(page) " / " counter(pages);
+                 font-family:'PlexM'; font-size:6.6pt; color:#6C6F78; }
+}
+
+*{ box-sizing:border-box; margin:0; padding:0; }
+body{ font-family:'Plex'; font-size:9.6pt; line-height:1.32; color:var(--ink);
+      -weasy-hyphens:none; }
+.grp{ }
+.block{ break-inside:avoid; page-break-inside:avoid; }
+tr{ break-inside:avoid; page-break-inside:avoid; }
+li{ break-inside:avoid; }
+.sec-h{ break-after:avoid; page-break-after:avoid; }
+
+/* ---------- шапка ---------- */
+.masthead{ display:flex; justify-content:space-between; align-items:flex-end;
+           border-bottom:1.6pt solid var(--ink); padding-bottom:2.6mm; margin-bottom:3.4mm; }
+.mh-l h1{ font-size:16pt; white-space:nowrap; font-weight:600; letter-spacing:-.015em; line-height:1.08; }
+.mh-l .sub{ font-size:9.6pt; color:var(--ink2); margin-top:1.1mm; }
+.mh-r{ font-family:'PlexM'; font-size:7.6pt; text-align:right; color:var(--ink2); line-height:1.5; white-space:nowrap; }
+.mh-r b{ font-weight:600; color:var(--ink); }
+
+/* ---------- секции ---------- */
+.sec{ margin-top:2.4mm; }
+.sec-h{ display:flex; align-items:baseline; gap:2.2mm;
+        border-bottom:.9pt solid var(--ink); padding-bottom:1.1mm; margin-bottom:2.0mm; }
+.sec-n{ font-family:'PlexM'; font-size:8pt; font-weight:600; color:var(--flag); }
+.sec-t{ font-size:10.4pt; font-weight:600; letter-spacing:.005em; }
+.sec-note{ font-family:'PlexM'; font-size:7.4pt; color:var(--ink3); margin-left:auto; }
+
+/* ---------- итоговая полоса ---------- */
+.verdict{ display:grid; grid-template-columns:1.55fr .68fr 1fr 1fr 1fr; gap:0;
+          border:1pt solid var(--ink); }
+.vc{ padding:2.4mm 2.6mm; border-right:.5pt solid var(--rule); }
+.vc:last-child{ border-right:none; }
+.vc-l{ font-family:'PlexM'; font-size:6.8pt; font-weight:600; letter-spacing:.09em;
+       text-transform:uppercase; color:var(--ink3); margin-bottom:1.5mm; }
+.vc-b{ font-size:9.2pt; line-height:1.3; }
+.conf{ text-align:center; }
+.conf .num{ font-family:'PlexM'; font-size:26pt; font-weight:600; line-height:.95; color:var(--flag); }
+.conf .den{ font-family:'PlexM'; font-size:8pt; color:var(--ink3); }
+.conf .band{ font-size:8.2pt; color:var(--flag); margin-top:1mm; line-height:1.25; }
+
+/* ---------- таблицы ---------- */
+table{ width:100%; border-collapse:collapse; }
+th{ font-family:'PlexM'; font-size:6.9pt; font-weight:600; letter-spacing:.08em;
+    text-transform:uppercase; color:var(--ink3); text-align:left;
+    padding:1.1mm 2mm 1.1mm 0; border-bottom:.5pt solid var(--rule); }
+td{ font-size:9.2pt; padding:1.3mm 2mm 1.3mm 0; border-bottom:.5pt solid var(--rule2);
+    vertical-align:top; }
+td:last-child, th:last-child{ padding-right:0; }
+tr:last-child td{ border-bottom:none; }
+.k{ font-weight:500; white-space:nowrap; }
+.dim{ color:var(--ink2); }
+.flag{ font-family:'PlexM'; font-size:7pt; font-weight:600; letter-spacing:.05em;
+       color:var(--flag); white-space:nowrap; }
+
+/* ---------- буллеты ---------- */
+.cols2{ display:grid; grid-template-columns:1fr 1fr; gap:0 6mm; }
+ul{ list-style:none; }
+li{ position:relative; padding-left:3.4mm; margin-bottom:1.5mm; font-size:9.2pt; line-height:1.3; }
+li:before{ content:""; position:absolute; left:0; top:1.45mm;
+           width:1.5mm; height:1.5mm; background:var(--ink); }
+li:last-child{ margin-bottom:0; }
+
+/* ---------- версии диагноза ---------- */
+.obj{ margin-bottom:2.6mm; }
+.obj-h{ display:flex; align-items:baseline; gap:2.5mm; background:var(--ink); color:#fff;
+        padding:1.3mm 2.4mm; }
+.obj-h .n{ font-family:'PlexM'; font-size:8.2pt; font-weight:600; letter-spacing:.05em;
+           text-transform:uppercase; }
+.obj-h .hn{ font-family:'PlexM'; font-size:7.2pt; color:#C9C7C0; margin-left:auto; }
+.ver{ display:grid; grid-template-columns:52mm 13mm 1fr; gap:0 3mm;
+      padding:1.35mm 2.4mm; border-bottom:.5pt solid var(--rule2); align-items:baseline; }
+.ver:last-child{ border-bottom:none; }
+.ver .nm{ font-size:9.2pt; font-weight:500; line-height:1.25; }
+.ver .nm span{ display:block; font-weight:400; font-size:8.2pt; color:var(--ink3);
+               font-style:italic; }
+.ver .p{ font-family:'PlexM'; font-size:11.5pt; font-weight:600; text-align:right; }
+.ver .tx{ font-size:8.9pt; line-height:1.3; color:var(--ink2); }
+
+/* ---------- боксы противоречий ---------- */
+.conflicts{ display:grid; grid-template-columns:1fr 1fr; gap:4mm; }
+.cf{ border-left:2pt solid var(--flag); background:var(--flagbg); padding:2.0mm 2.4mm; }
+.cf h4{ font-family:'PlexM'; font-size:7.2pt; font-weight:600; letter-spacing:.07em;
+        text-transform:uppercase; color:var(--flag); margin-bottom:1.4mm; }
+.cf p{ font-size:8.9pt; line-height:1.32; }
+
+/* ---------- заливка ---------- */
+.note{ background:var(--fill); padding:1.7mm 2.4mm; font-size:8.4pt; line-height:1.3;
+       color:var(--ink2); margin-top:1.6mm; }
+.missing{ border:.9pt dashed var(--rule); padding:2.2mm 2.6mm; }
+.missing .t{ font-family:'PlexM'; font-size:7.2pt; font-weight:600; letter-spacing:.07em;
+             text-transform:uppercase; color:var(--flag); margin-bottom:1.3mm; }
+.missing .f{ font-family:'PlexM'; font-size:8pt; color:var(--ink2); line-height:1.45; }
+
+
+/* ---------- расчёт достоверности ---------- */
+.conf-tbl td{ padding:.85mm 2mm .85mm 0; font-size:8.8pt; }
+.conf-tbl .w, .conf-tbl .g{ font-family:'PlexM'; text-align:right; white-space:nowrap; }
+.conf-tbl .g{ font-weight:600; }
+.conf-tbl .zero{ color:var(--flag); }
+.conf-tbl tr.total td{ border-top:.9pt solid var(--ink); border-bottom:none;
+                       font-weight:600; padding-top:1.3mm; }
+.chk{ display:grid; grid-template-columns:1fr 1fr; gap:0 6mm; }
+.chk h5{ font-family:'PlexM'; font-size:7pt; font-weight:600; letter-spacing:.07em;
+         text-transform:uppercase; color:var(--ink3); margin-bottom:1.2mm; }
+.chk h5.bad{ color:var(--flag); }
+.chk .lst{ font-size:8.6pt; line-height:1.4; color:var(--ink2); }
+.client{ border:1pt solid var(--ink); padding:2.6mm 3mm; }
+.client p{ font-size:9.4pt; line-height:1.36; margin-bottom:1.6mm; }
+.client p:last-child{ margin-bottom:0; }
+
+/* ---------- фото ---------- */
+.photos{ display:grid; grid-template-columns:repeat(6,1fr); gap:2.6mm; }
+.ph .img{ width:100%; height:17mm; background:var(--fill); border:.5pt solid var(--rule);
+          display:flex; align-items:center; justify-content:center;
+          font-family:'PlexM'; font-size:8pt; color:var(--ink3); overflow:hidden; }
+.ph img{ width:100%; height:17mm; object-fit:cover; border:.5pt solid var(--rule); display:block; }
+.ph .cap{ font-size:7.4pt; line-height:1.25; color:var(--ink2); margin-top:1.2mm; }
+.ph .cap b{ font-family:'PlexM'; font-weight:600; color:var(--ink); }
+
+/* ---------- подвал документа ---------- */
+.endnote{ margin-top:2.2mm; border-top:.9pt solid var(--ink); padding-top:1.5mm;
+          font-family:'PlexM'; font-size:6.8pt; letter-spacing:.02em; color:var(--ink3);
+          line-height:1.4; }
+.endnote b{ color:var(--flag); font-weight:600; }
+</style>
+</head>
+<body>
+
+
+  <div class="masthead block">
+    <div class="mh-l">
+      <h1>Агрономическое заключение</h1>
+      <div class="sub">{{ meta.title }}</div>
+    </div>
+    <div class="mh-r">
+      Кейс <b>{{ meta.case_id }}</b><br>
+      Съёмка <b>{{ meta.date_survey }}</b> · обращение <b>{{ meta.date_intake }}</b><br>
+      Лаг материала <b>{{ meta.lag_days }} сут.</b> · версия <b>{{ meta.version }}</b><br>
+      {{ meta.urgency }}
+    </div>
+  </div>
+
+  <div class="verdict block">
+    <div class="vc">
+      <div class="vc-l">Диагноз</div>
+      <div class="vc-b">{{ verdict.diagnosis }}</div>
+    </div>
+    <div class="vc conf">
+      <div class="vc-l">Достоверность</div>
+      <div class="num">{{ verdict.confidence }}</div>
+      <div class="den">из 100</div>
+      <div class="band">{{ verdict.confidence_band }}</div>
+    </div>
+    <div class="vc">
+      <div class="vc-l">Риск бездействия</div>
+      <div class="vc-b">{{ verdict.risk }}</div>
+    </div>
+    <div class="vc">
+      <div class="vc-l">Что сделать</div>
+      <div class="vc-b">{{ verdict.action }}</div>
+    </div>
+    <div class="vc">
+      <div class="vc-l">До какого срока</div>
+      <div class="vc-b">{{ verdict.window }}</div>
+    </div>
+  </div>
+
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-n">01</span><span class="sec-t">Хозяйство и поле</span></div>
+    {% if farm.provided %}
+    <table>
+      {% for r in farm.rows %}
+      <tr><td class="k" style="width:42mm">{{ r.param }}</td><td>{{ r.value }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <div class="missing">
+      <div class="t">Данные не предоставлены</div>
+      <div class="f">{{ farm.missing }}</div>
+    </div>
+    <div class="note">{{ farm.note }}</div>
+    {% endif %}
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">02</span><span class="sec-t">Культура, фаза, состояние</span></div>
+    <table>
+      <tr><th style="width:32mm">Параметр</th><th style="width:56mm">Значение</th><th>Основание</th></tr>
+      {% for r in crop %}
+      <tr><td class="k">{{ r.param }}</td><td style="font-weight:500">{{ r.value }}</td><td class="dim">{{ r.basis }}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">03</span><span class="sec-t">Что зафиксировано</span>
+      <span class="sec-note">наблюдение, без интерпретации</span></div>
+    <div class="cols2">
+      <ul>{% for b in observed.left %}<li>{{ b }}</li>{% endfor %}</ul>
+      <ul>{% for b in observed.right %}<li>{{ b }}</li>{% endfor %}</ul>
+    </div>
+  </div>
+
+
+
+  <div class="sec">
+    <div class="sec-h block"><span class="sec-n">04</span><span class="sec-t">Диагноз: ряд версий</span>
+      <span class="sec-note">вердикт не выносится</span></div>
+
+    {% for o in objects %}
+    <div class="obj block">
+      <div class="obj-h">
+        <span class="n">{{ o.label }}</span>
+        {% if o.note %}<span class="hn">{{ o.note }}</span>{% endif %}
+      </div>
+      {% for v in o.versions %}
+      <div class="ver">
+        <div class="nm">{{ v.name }}{% if v.sub %}<span>{{ v.sub }}</span>{% endif %}</div>
+        <div class="p">{{ v.p }}%</div>
+        <div class="tx">{{ v.text }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">Противоречия, определяющие заключение</span></div>
+    <div class="conflicts">
+      {% for c in conflicts %}
+      <div class="cf"><h4>{{ c.title }}</h4><p>{{ c.text }}</p></div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">06</span><span class="sec-t">Учёт численности и пороги</span>
+      <span class="sec-note">пороги требуют сверки со справочником</span></div>
+    <table>
+      <tr><th style="width:48mm">Показатель</th><th style="width:72mm">Как считать</th><th>Порог</th></tr>
+      {% for r in survey %}
+      <tr>
+        <td class="k" style="white-space:normal">{{ r.what }}</td>
+        <td class="dim">{{ r.how }}</td>
+        <td>{{ r.threshold }}{% if r.check %} <span class="flag">СВЕРИТЬ</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+
+
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">07</span><span class="sec-t">Схема защиты</span>
+      <span class="sec-note">условная, только при превышении порога</span></div>
+    <table>
+      <tr><th style="width:44mm">Действующее вещество</th><th style="width:56mm">Основание</th>
+          <th style="width:56mm">Ограничение</th><th>Регламент</th></tr>
+      {% for r in protection %}
+      <tr>
+        <td class="k" style="white-space:normal">{{ r.ai }}<br>
+          <span style="font-weight:400;font-size:8pt;color:var(--ink3);font-style:italic">{{ r.cls }}</span></td>
+        <td class="dim">{{ r.why }}</td>
+        <td class="dim">{{ r.limit }}</td>
+        <td><span class="flag">ТРЕБУЕТ СВЕРКИ</span></td>
+      </tr>
+      {% endfor %}
+    </table>
+    <div class="note">{{ protection_note }}</div>
+  </div>
+
+  <div class="sec">
+    <div class="cols2" style="gap:0 6mm">
+      <div>
+        <div class="sec-h"><span class="sec-n">08</span><span class="sec-t">Чего делать не следует</span></div>
+        <ul>{% for d in donts %}<li>{{ d }}</li>{% endfor %}</ul>
+      </div>
+      <div>
+        <div class="sec-h"><span class="sec-n">09</span><span class="sec-t">Что закрывает неопределённость</span></div>
+        <div class="note" style="margin-top:0;margin-bottom:1.8mm">{{ gaps.lead }}</div>
+        <ul>{% for g in gaps["items"] %}<li>{{ g }}</li>{% endfor %}</ul>
+      </div>
+    </div>
+  </div>
+
+
+  {% if confidence_table %}
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">10</span><span class="sec-t">Расчёт достоверности</span>
+      <span class="sec-note">итог приводится после таблицы, не до неё</span></div>
+    <table class="conf-tbl">
+      <tr><th>Признак</th><th class="w" style="width:14mm">Вес</th>
+          <th class="g" style="width:18mm">Получено</th><th style="width:88mm">Основание</th></tr>
+      {% for r in confidence_table %}
+      <tr>
+        <td>{{ r.name }}</td>
+        <td class="w dim">{{ r.weight }}</td>
+        <td class="g {% if r.got == 0 %}zero{% endif %}">{{ r.got }}</td>
+        <td class="dim">{{ r.basis }}</td>
+      </tr>
+      {% endfor %}
+      <tr class="total">
+        <td>Итого</td><td class="w">100</td>
+        <td class="g">{{ verdict.confidence }}</td>
+        <td>{{ verdict.confidence_band }}</td>
+      </tr>
+    </table>
+  </div>
+  {% endif %}
+
+  {% if checks %}
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-n">11</span><span class="sec-t">Проверки по справочникам</span>
+      <span class="sec-note">выполняет код, не модель</span></div>
+    <div class="chk">
+      <div><h5>Выполнено</h5><div class="lst">{{ checks.done | join(' · ') }}</div></div>
+      <div><h5 class="bad">Не выполнено</h5><div class="lst">{{ checks.undone | join(' · ') }}</div></div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if economics %}
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-n">12</span><span class="sec-t">Экономика</span></div>
+    {% if economics.rows %}
+    <table>
+      <tr><th style="width:70mm">Показатель</th><th style="width:40mm">Значение</th><th>Основание</th></tr>
+      {% for r in economics.rows %}
+      <tr><td class="k" style="white-space:normal">{{ r.name }}</td>
+          <td style="font-weight:500">{{ r.value }}</td><td class="dim">{{ r.basis }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <div class="note" style="margin-top:0">{{ economics.note }}</div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if client_note %}
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-n">13</span><span class="sec-t">Формулировка для передачи клиенту</span>
+      <span class="sec-note">без терминов, читается вслух</span></div>
+    <div class="client">
+      {% for para in client_note %}<p>{{ para }}</p>{% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-t">Фотоматериалы</span></div>
+    <div class="photos">
+      {% for p in photos %}
+      <div class="ph">
+        {% if p.src %}<img src="{{ p.src }}" alt="{{ p.id }}">
+        {% else %}<div class="img">{{ p.id }}</div>{% endif %}
+        <div class="cap"><b>{{ p.id }}</b> {{ p.cap }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="endnote block">
+    <b>Версия {{ meta.version }} · {{ meta.status }} · не утверждено.</b>
+    {{ footer }}<br>
+    Исполнитель {{ meta.executor }} · представляет {{ meta.presenter }} ·
+    промпт {{ meta.prompt_version }} · справочник {{ meta.refbook_version }} ·
+    собрано {{ meta.generated_at }} · кейс {{ meta.case_id }}
+  </div>
+
+</body>
+</html>
