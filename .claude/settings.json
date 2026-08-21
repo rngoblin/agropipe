@@ -1,0 +1,39 @@
+{
+  "permissions": {
+    "allow": [
+      "Read",
+      "Edit(cases/**)",
+      "Write(cases/**)",
+      "Edit(fixtures/**)",
+      "Write(fixtures/**)",
+      "Edit(refbook/**)",
+      "Write(refbook/**)",
+      "Bash(python3 *)",
+      "Bash(git status)",
+      "Bash(git status *)",
+      "Bash(git diff)",
+      "Bash(git diff *)",
+      "Bash(git add *)",
+      "Bash(git log)",
+      "Bash(git log *)"
+    ],
+    "ask": [
+      "Edit(extraction/**)",
+      "Write(extraction/**)",
+      "Edit(reasoning/**)",
+      "Write(reasoning/**)",
+      "Edit(template/**)",
+      "Write(template/**)",
+      "Edit(CLAUDE.md)",
+      "Write(CLAUDE.md)",
+      "Edit(RUNBOOK.md)",
+      "Write(RUNBOOK.md)",
+      "Bash(git commit *)",
+      "Bash(rm *)",
+      "Bash(pip install*)",
+      "Bash(pip3 install*)",
+      "Bash(npm install*)",
+      "Bash(brew install*)"
+    ]
+  }
+}
