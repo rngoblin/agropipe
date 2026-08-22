@@ -13,6 +13,9 @@ FORBIDDEN = ["мл/га", "л/га", "г/га", "кг/га", "срок ожид�
              "регистрационный номер", "рег. номер", "№ регламент"]
 LIMITS = {"diagnosis": 240, "risk": 280, "action": 200, "window": 200}
 CHECKS = ["культур", "яйцеклад", "фаз", "температур", "доступност", "повреждени"]
+# абиотическое повреждение (ожог, дефицит, засуха, град, механическое) – это объект
+# с рядом версий, а не not_damage, ни при каких обстоятельствах (REASONING_2.0.md, п.6)
+NOT_DAMAGE_BANNED = ["ожог", "дефицит", "засух", "град", "механическ"]
 
 
 def check(reasoning: dict, score: dict | None = None, extraction: dict | None = None) -> list[str]:
@@ -27,6 +30,14 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
             bad.append(f"запрещённая величина: «{w}»")
     if "—" in blob or "--" in blob:
         bad.append("длинное тире или двойной дефис")
+
+    nd = reasoning.get("not_damage", {})
+    if nd.get("found"):
+        nd_text = (nd.get("text") or "").lower()
+        for w in NOT_DAMAGE_BANNED:
+            if w in nd_text:
+                bad.append(f"not_damage: «{w}» – это абиотическое повреждение, нужен "
+                           f"объект с рядом версий, а не not_damage")
     for k, lim in LIMITS.items():
         v = reasoning.get("verdict", {}).get(k, "")
         if len(v) > lim:
