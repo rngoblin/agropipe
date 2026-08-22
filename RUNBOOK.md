@@ -118,7 +118,7 @@ exif:        есть | вычищен
 > Результат в `cases/<id>/reasoning.json`, затем прогони:
 
 ```bash
-.venv/bin/python reasoning/CHECK_REASONING.py cases/<id>/reasoning.json cases/<id>/score.json
+.venv/bin/python reasoning/CHECK_REASONING.py cases/<id>/reasoning.json cases/<id>/score.json cases/<id>/extraction.json
 ```
 
 **Смотреть глазами.** Четыре пункта, которые скрипт не ловит:

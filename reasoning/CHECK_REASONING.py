@@ -15,7 +15,7 @@ LIMITS = {"diagnosis": 240, "risk": 280, "action": 200, "window": 200}
 CHECKS = ["культур", "яйцеклад", "фаз", "температур", "доступност", "повреждени"]
 
 
-def check(reasoning: dict, score: dict | None = None) -> list[str]:
+def check(reasoning: dict, score: dict | None = None, extraction: dict | None = None) -> list[str]:
     bad: list[str] = []
     blob = json.dumps(reasoning, ensure_ascii=False).lower()
 
@@ -93,6 +93,40 @@ def check(reasoning: dict, score: dict | None = None) -> list[str]:
         if level in ("недействительно", "не определена") and re.search(r"\d{2}[.–-]\d{2}", window):
             if "закрыт" not in window.lower() and "не назнач" not in window.lower():
                 bad.append(f"применимость «{level}», но в window назначены сроки")
+
+    if extraction:
+        obs = extraction.get("observations", [])
+        ids = {o["id"] for o in obs}
+
+        # "объектов не меньше морфотипов" (черновой критерий из патча) ложно валит эталон
+        # nut_saratov: там 5 морфотипов, но осознанно 2 объекта – "объедание" и "иное"
+        # учтены как довод внутри версий имаго/кладки, не как отдельные ряды, и это
+        # правильно. Проверять на упоминание obs_id во всём reasoning.json тоже не
+        # годится: он почти всегда живёт в "observed" (сырой список, туда попадает
+        # каждое наблюдение без исключения) – тест перестаёт видеть именно ту потерю,
+        # что случилась в кургане: наблюдение осталось в "что зафиксировано", но не
+        # получило разбора. Поэтому область поиска – три структурных поля-ссылки,
+        # которые схема и так предусматривает: refs каждой версии, crop[].src,
+        # conflicts[].refs. obs_id обязан быть аргументом хоть где-то из трёх,
+        # не обязательно иметь собственный объект.
+        covered = set()
+        for o in reasoning.get("objects", []):
+            for v in o.get("versions", []):
+                covered.update(v.get("refs", []))
+        for row in reasoning.get("crop", []):
+            if row.get("src") in ids:
+                covered.add(row["src"])
+        for c in reasoning.get("conflicts", []):
+            covered.update(c.get("refs", []))
+
+        lost = [f"{o['id']} ({o.get('morphotype')})" for o in obs if o["id"] not in covered]
+        if lost:
+            bad.append(f"наблюдения потеряны без разбора: {', '.join(lost)}")
+        for c in reasoning.get("conflicts", []):
+            for ref in c.get("refs", []):
+                if ref not in ids:
+                    bad.append(f"conflicts «{c.get('title')}» ссылается на несуществующее {ref}")
+
     return bad
 
 
@@ -100,7 +134,8 @@ if __name__ == "__main__":
     r = json.loads(Path(sys.argv[1] if len(sys.argv) > 1 else "../fixtures/reasoning_nut_saratov.json")
                    .read_text(encoding="utf-8"))
     s = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")) if len(sys.argv) > 2 else None
-    problems = check(r, s)
+    e = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")) if len(sys.argv) > 3 else None
+    problems = check(r, s, e)
     if problems:
         print("\n".join("FAIL  " + p for p in problems))
         sys.exit(1)
