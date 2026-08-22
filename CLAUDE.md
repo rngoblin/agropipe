@@ -111,16 +111,20 @@ AUTOMATIZATION/
   .venv/         изолированное окружение Python, в git не едет
   extraction/    EXTRACTION_2.0.md, CHECK_EXTRACTION.py
   reasoning/     REASONING_2.0.md, CHECK_REASONING.py, SCORE.py
-  template/      zakluchenie.html.j2, render.py, case_sample.json, fonts/,
-                 TEMPLATE_MAX.pdf и TEMPLATE_MIN.pdf – образцы вёрстки
+  template/      zakluchenie.html.j2 (полное заключение), list.html.j2 (лист
+                 решения, та же case.json, другая вёрстка), render.py,
+                 case_sample.json, fonts/, TEMPLATE_MAX.pdf и TEMPLATE_MIN.pdf –
+                 образцы вёрстки
   fixtures/      эталоны для проверок, версионируются
   cases/         по одной папке на кейс, в git не едет
   refbook/       справочники (пока пусто)
 ```
 
 Кейс – папка. Внутри `intake.md`, `photos/`, `extraction.json`, `score.json`,
-`reasoning.json`, `case.json`, PDF, `zakluchenie.html` (промежуточный HTML,
-пишется рендером рядом с PDF) и `NOTES.md`.
+`reasoning.json`, `case.json`, пара PDF – `<культура>_<регион>_<дата>_zakluchenie.pdf`
+и `<...>_list.pdf` – с промежуточными `.html` рядом (пишет рендер) и `NOTES.md`.
+Лист решения без полного заключения не выпускается, `render.py` всегда делает
+оба за один вызов.
 
 Это и есть база данных, пока разложенная по полочкам. Postgres прикрутим позже,
 скрипт перельёт за минуту. Терять данные нельзя уже сейчас.

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Лист решения · {{ meta.title }}</title>
+<style>
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Regular.woff') format('woff'); font-weight:400; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Medium.woff') format('woff'); font-weight:500; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-SemiBold.woff') format('woff'); font-weight:600; }
+@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-Regular.woff') format('woff'); font-weight:400; }
+@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-Medium.woff') format('woff'); font-weight:500; }
+@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-SemiBold.woff') format('woff'); font-weight:600; }
+
+:root{
+  --ink:#15161A; --ink2:#41434A; --ink3:#6C6F78;
+  --rule:#C9C7C0; --rule2:#E3E1DA; --fill:#F4F3EF;
+  --flag:#A32D2D; --flagbg:#FBEDEC;
+}
+
+@page { size:A4; margin:10mm 11mm 10mm 11mm; }
+
+*{ box-sizing:border-box; margin:0; padding:0; }
+/* та же логика, что и в zakluchenie.html.j2: один рычаг масштаба на весь текст,
+   render.py уменьшает его, если лист не влезает в одну страницу */
+html{ font-size:{{ base_font_pt | default(9.2) }}pt; }
+body{ font-family:'Plex'; font-size:1rem; line-height:1.26; color:var(--ink);
+      -weasy-hyphens:none; }
+
+.masthead{ display:flex; justify-content:space-between; align-items:baseline;
+           border-bottom:1.6pt solid var(--ink); padding-bottom:1.8mm; margin-bottom:2mm; }
+h1{ font-size:1.4rem; font-weight:600; letter-spacing:-.01em; }
+.tag{ font-family:'PlexM'; font-size:0.68rem; font-weight:600; letter-spacing:.06em;
+      text-transform:uppercase; color:var(--flag); }
+.oneline{ font-size:0.86rem; color:var(--ink2); margin-top:0.8mm; }
+.oneline b{ color:var(--ink); font-weight:500; }
+.mh-r{ font-family:'PlexM'; font-size:0.72rem; text-align:right; color:var(--ink2); line-height:1.45; }
+.mh-r b{ font-weight:600; color:var(--ink); }
+
+.verdict{ display:grid; grid-template-columns:1.25fr .6fr .62fr 1fr 1fr 1fr; gap:0;
+          border:1pt solid var(--ink); margin-bottom:2.2mm; }
+.vc{ padding:1.8mm 2.2mm; border-right:.5pt solid var(--rule); }
+.vc:last-child{ border-right:none; }
+.vc-l{ font-family:'PlexM'; font-size:0.62rem; font-weight:600; letter-spacing:.08em;
+       text-transform:uppercase; color:var(--ink3); margin-bottom:1mm; }
+.vc-b{ font-size:0.82rem; line-height:1.24; }
+.conf{ text-align:center; }
+.conf .num{ font-family:'PlexM'; font-size:1.9rem; font-weight:600; line-height:.95; color:var(--flag); }
+.conf .den{ font-family:'PlexM'; font-size:0.66rem; color:var(--ink3); }
+.appl-lvl{ font-family:'PlexM'; font-size:0.78rem; font-weight:600; letter-spacing:.02em;
+           text-transform:uppercase; }
+.appl-lvl.bad{ color:var(--flag); }
+.appl-note{ font-size:0.7rem; line-height:1.22; color:var(--ink2); }
+
+.sec{ margin-top:2mm; }
+.sec-h{ display:flex; align-items:baseline; gap:2mm; border-bottom:.8pt solid var(--ink);
+        padding-bottom:0.8mm; margin-bottom:1.4mm; }
+.sec-n{ font-family:'PlexM'; font-size:0.66rem; font-weight:600; color:var(--flag); }
+.sec-t{ font-size:0.86rem; font-weight:600; }
+
+.objs .row{ display:grid; grid-template-columns:1fr auto auto; gap:0 2.4mm;
+            padding:1mm 0; border-bottom:.5pt solid var(--rule2); align-items:baseline; }
+.objs .row:last-child{ border-bottom:none; }
+.objs .lbl{ font-size:0.82rem; }
+.objs .lbl .lead{ color:var(--ink2); }
+.objs .p{ font-family:'PlexM'; font-size:0.86rem; font-weight:600; text-align:right; white-space:nowrap; }
+.objs .un{ font-family:'PlexM'; font-size:0.62rem; font-weight:600; letter-spacing:.03em;
+           color:var(--flag); white-space:nowrap; }
+
+.cols2{ display:grid; grid-template-columns:1fr 1fr; gap:0 6mm; }
+ul{ list-style:none; }
+li{ position:relative; padding-left:3mm; margin-bottom:1mm; font-size:0.8rem; line-height:1.24; }
+li:before{ content:""; position:absolute; left:0; top:1.3mm; width:1.3mm; height:1.3mm; background:var(--ink); }
+li:last-child{ margin-bottom:0; }
+
+.note{ background:var(--fill); padding:1.4mm 2mm; font-size:0.76rem; line-height:1.24;
+       color:var(--ink2); margin-top:1mm; }
+
+/* таблица с фиксированной раскладкой вместо grid: WeasyPrint раздувает grid-колонку
+   под min-content однострочной подписи (white-space:nowrap) даже при min-width:0
+   на элементе – table-layout:fixed игнорирует содержимое и держит ровно 1/6 ширины */
+.photos{ width:100%; table-layout:fixed; border-collapse:separate; border-spacing:1.8mm 0; margin-top:1mm; }
+.photos td{ padding:0; border:none; vertical-align:top; }
+.ph .img{ width:100%; height:13mm; background:var(--fill); border:.5pt solid var(--rule);
+          display:flex; align-items:center; justify-content:center;
+          font-family:'PlexM'; font-size:0.66rem; color:var(--ink3); overflow:hidden; }
+.ph img{ width:100%; height:13mm; object-fit:cover; border:.5pt solid var(--rule); display:block; }
+.ph .cap{ font-size:0.6rem; line-height:1.15; color:var(--ink2); margin-top:0.6mm;
+          overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ph .cap b{ font-family:'PlexM'; font-weight:600; color:var(--ink); }
+
+.endnote{ margin-top:1.8mm; border-top:.8pt solid var(--ink); padding-top:1.2mm;
+          font-family:'PlexM'; font-size:0.62rem; letter-spacing:.02em; color:var(--ink3);
+          line-height:1.35; }
+.endnote b{ color:var(--flag); font-weight:600; }
+</style>
+</head>
+<body>
+
+  <div class="masthead">
+    <div>
+      <h1>Лист решения</h1>
+      <div class="oneline">
+        Кейс <b>{{ meta.case_id }}</b> ·
+        <b>{{ line.farm }}</b>{% if line.field %}, {{ line.field }}{% endif %} ·
+        <b>{{ line.crop }}</b>{% if line.phase %}, {{ line.phase }}{% endif %} ·
+        съёмка <b>{{ meta.date_survey }}</b> · лаг <b>{{ meta.lag_days }} сут.</b>
+      </div>
+    </div>
+    <div class="mh-r">
+      <span class="tag">{{ meta.status }}</span><br>
+      версия <b>{{ meta.version }}</b>
+    </div>
+  </div>
+
+  <div class="verdict">
+    <div class="vc"><div class="vc-l">Диагноз</div><div class="vc-b">{{ verdict.diagnosis }}</div></div>
+    <div class="vc conf">
+      <div class="vc-l">Достоверность</div>
+      <div class="num">{{ verdict.confidence }}</div>
+      <div class="den">из 100</div>
+    </div>
+    <div class="vc">
+      <div class="vc-l">Применимость</div>
+      <div class="appl-lvl{{ ' bad' if verdict.applicability.level == 'недействительно' else '' }}">{{ verdict.applicability.level }}</div>
+      <div class="appl-note">{{ verdict.applicability.note }}</div>
+    </div>
+    <div class="vc"><div class="vc-l">Риск бездействия</div><div class="vc-b">{{ verdict.risk }}</div></div>
+    <div class="vc"><div class="vc-l">Что сделать</div><div class="vc-b">{{ verdict.action }}</div></div>
+    <div class="vc"><div class="vc-l">До какого срока</div><div class="vc-b">{{ verdict.window }}</div></div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">01</span><span class="sec-t">Объекты и ведущие версии</span></div>
+    <div class="objs">
+      {% for o in objects_summary %}
+      <div class="row">
+        <div class="lbl">{{ o.label }} <span class="lead">– {{ o.name }}</span></div>
+        <div class="p">{{ o.p }}%</div>
+        <div class="un">{{ '' if o.established else 'НЕ УСТАНОВЛЕН' }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">02</span><span class="sec-t">Что сделать</span></div>
+    <ul>{% for a in action_items %}<li>{{ a }}</li>{% endfor %}</ul>
+    <div class="note">Схема защиты условна и приведена в полном заключении.</div>
+  </div>
+
+  <div class="cols2">
+    <div class="sec">
+      <div class="sec-h"><span class="sec-n">03</span><span class="sec-t">Чего не делать</span></div>
+      <ul>{% for d in donts_top %}<li>{{ d }}</li>{% endfor %}</ul>
+    </div>
+    <div class="sec">
+      <div class="sec-h"><span class="sec-n">04</span><span class="sec-t">Что закрывает неопределённость</span></div>
+      <ul>{% for g in gaps_top %}<li>{{ g }}</li>{% endfor %}</ul>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">Фотоматериалы</span></div>
+    <table class="photos"><tr>
+      {% for p in photos_top %}
+      <td class="ph" style="width:{{ (100 / photos_top|length) | round(2) }}%">
+        {% if p.src %}<img src="{{ p.src }}" alt="{{ p.id }}">
+        {% else %}<div class="img">{{ p.id }}</div>{% endif %}
+        <div class="cap"><b>{{ p.id }}</b> {{ p.cap }}</div>
+      </td>
+      {% endfor %}
+    </tr></table>
+  </div>
+
+  <div class="endnote">
+    <b>Версия {{ meta.version }} · {{ meta.status }} · не утверждено.</b>
+    Полное заключение на {{ full_pages }} стр. прилагается отдельным файлом,
+    лист без него не выпускается.<br>
+    Исполнитель {{ meta.executor }} ·
+    {% if meta.presenter %}представляет {{ meta.presenter }} · {% endif %}
+    промпт {{ meta.prompt_version }} · собрано {{ meta.generated_at }} · кейс {{ meta.case_id }}
+  </div>
+
+</body>
+</html>

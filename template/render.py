@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Сборка заключения: case.json + шаблон -> PDF.
+"""Сборка заключения: case.json + два шаблона -> два PDF.
 
-    python render.py case.json out.pdf
+    python render.py case.json [output_dir]
+
+Собирает пару файлов рядом (по умолчанию – в папке case.json):
+полное заключение `<культура>_<регион>_<дата>_zakluchenie.pdf` и лист решения
+`<...>_list.pdf` на одну страницу. Второго прохода модели для листа нет –
+тот же case.json, другая вёрстка (template/list.html.j2). Лист не выпускается
+без полного, поэтому render.py всегда делает оба за один вызов.
 
 Лимит страниц мягкий: цель 3, ориентир 5. Пять страниц – не потолок, а порог,
 после которого включается детерминированное усечение вёрстки (см. ниже).
@@ -122,8 +128,117 @@ def render(case_path: str, out_pdf: str) -> int:
     return pages
 
 
+# ---------------------------------------------------------------- лист решения
+
+LIST_BASE_FONT_PT = 9.2
+LIST_MIN_FONT_PT = 7.6   # ниже уже нечитаемо на телефоне – не занижать в обход правила
+
+
+def _lookup(rows: list, param: str, key: str = "value"):
+    for r in rows:
+        if r.get("param") == param:
+            return r.get(key)
+    return None
+
+
+def _object_summary(objects: list) -> list:
+    """Ведущая версия на объект + пометка «не установлен» – та же логика,
+    что и в CHECK_REASONING.py (ведущая < 50, либо разрыв V1/V2 < 15 п.п.)."""
+    out = []
+    for o in objects:
+        vs = o.get("versions", [])
+        if not vs:
+            out.append({"label": o.get("label", ""), "name": "-", "p": 0, "established": False})
+            continue
+        lead = vs[0]
+        gap = lead["p"] - vs[1]["p"] if len(vs) > 1 else 100
+        established = lead["p"] >= 50 and gap >= 15
+        out.append({"label": o.get("label", ""), "name": lead.get("name", ""),
+                    "p": lead.get("p", 0), "established": established})
+    return out
+
+
+def _slug(text) -> str:
+    if not text:
+        return "x"
+    text = re.split(r"[,(;]", str(text))[0].strip()
+    text = re.sub(r"\s+", "_", text)
+    text = re.sub(r"[^\w-]", "", text, flags=re.UNICODE)
+    return text.lower() or "x"
+
+
+def case_slug(data: dict) -> str:
+    """<культура>_<регион>_<дата> для имён файлов на выдачу."""
+    crop_rows = data.get("crop", [])
+    culture = _lookup(crop_rows, "Культура")
+    region = _lookup(crop_rows, "Регион")
+    date = (data.get("meta", {}).get("generated_at") or "").replace(".", "-") or "x"
+    return f"{_slug(culture)}_{_slug(region)}_{date}"
+
+
+def render_list(case_path: str, out_pdf: str, full_pages: int) -> int:
+    base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
+
+    env = Environment(loader=FileSystemLoader(HERE), autoescape=True,
+                       finalize=lambda v: "" if v is None else v)
+    template = env.get_template("list.html.j2")
+
+    crop_rows = base_data.get("crop", [])
+    farm_rows = base_data.get("farm", {}).get("rows", [])
+    context = {
+        **base_data,
+        "line": {
+            "farm": _lookup(farm_rows, "Хозяйство") or "хозяйство не заявлено",
+            "field": _lookup(farm_rows, "Поле"),
+            "crop": _lookup(crop_rows, "Культура") or "культура не определена",
+            "phase": _lookup(crop_rows, "Фаза"),
+        },
+        "objects_summary": _object_summary(base_data.get("objects", [])),
+        # «Учёт и протокол отсюда»: одно-два действия из verdict плюс показатели survey,
+        # дословно, без пересказа – ровно то же, что в полном заключении
+        "action_items": [a for a in
+                          [base_data.get("verdict", {}).get("action", "")] +
+                          [s.get("what", "") for s in base_data.get("survey", [])] if a][:5],
+        "donts_top": base_data.get("donts", [])[:3],
+        "gaps_top": base_data.get("gaps", {}).get("items", [])[:3],
+        "photos_top": base_data.get("photos", [])[:6],
+        "full_pages": full_pages,
+    }
+
+    def attempt(font_pt: float):
+        html = template.render(**{**context, "base_font_pt": font_pt})
+        doc = HTML(string=html, base_url=str(HERE)).render()
+        return html, doc
+
+    font = LIST_BASE_FONT_PT
+    html, doc = attempt(font)
+    pages = len(doc.pages)
+    while pages > 1 and font > LIST_MIN_FONT_PT:
+        font = round(font - FONT_STEP, 1)
+        html, doc = attempt(font)
+        pages = len(doc.pages)
+
+    Path(out_pdf).with_suffix(".html").write_text(html, encoding="utf-8")
+    doc.write_pdf(out_pdf)
+
+    if pages > 1:
+        print(f"! лист решения {pages} стр. даже при кегле {font}pt – сокращать формулировки "
+              f"в reasoning.json, растягивать лист на вторую страницу нельзя")
+    else:
+        note = f" (кегль {font}pt)" if font < LIST_BASE_FONT_PT else ""
+        print(f"OK: 1 стр.{note} -> {out_pdf}")
+    return pages
+
+
 if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "case_sample.json"
-    dst = sys.argv[2] if len(sys.argv) > 2 else "zakluchenie.pdf"
-    render(src, dst)
+    out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(src).parent
+
+    case_data = json.loads(Path(src).read_text(encoding="utf-8"))
+    slug = case_slug(case_data)
+    zakl_pdf = out_dir / f"{slug}_zakluchenie.pdf"
+    list_pdf = out_dir / f"{slug}_list.pdf"
+
+    full_pages = render(src, str(zakl_pdf))
+    render_list(src, str(list_pdf), full_pages)
     sys.exit(0)
