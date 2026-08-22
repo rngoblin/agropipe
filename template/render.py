@@ -20,7 +20,10 @@ MAX_PAGES = 5      # за что не выходим
 def render(case_path: str, out_pdf: str) -> int:
     data = json.loads(Path(case_path).read_text(encoding="utf-8"))
 
-    env = Environment(loader=FileSystemLoader(HERE), autoescape=True)
+    # None не должен утекать в вёрстку как строка "None" – пустая строка вместо него,
+    # единым местом для всего шаблона
+    env = Environment(loader=FileSystemLoader(HERE), autoescape=True,
+                       finalize=lambda v: "" if v is None else v)
     html = env.get_template("zakluchenie.html.j2").render(**data)
     Path(out_pdf).with_suffix(".html").write_text(html, encoding="utf-8")
 

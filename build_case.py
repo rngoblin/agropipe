@@ -15,6 +15,7 @@ reasoning.json и score.json по умолчанию берутся из это�
 без ручного ввода.
 """
 import json
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -40,11 +41,18 @@ URGENCY = {
 }
 
 
-def iso_to_ddmm(iso):
-    if not iso:
+def iso_to_ddmm(value):
+    """Источник правды – ISO YYYY-MM-DD (см. EXTRACTION_2.0.md, п.11.8).
+    ДД.ММ.ГГГГ принимается на всякий случай, если вводные просочились как есть."""
+    if not value:
         return None
-    y, m, d = iso.split("-")
-    return f"{d}.{m}"
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        y, m, d = value.split("-")
+        return f"{d}.{m}"
+    if re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", value):
+        d, m, y = value.split(".")
+        return f"{d}.{m}"
+    return None
 
 
 def merge_text(v):
@@ -54,6 +62,18 @@ def merge_text(v):
     if v.get("contra"):
         parts.append("Против: " + v["contra"].rstrip(".") + ".")
     return " ".join(parts)
+
+
+def format_treatment(t):
+    """Обработка сезона – человеческий текст, не Python-репр объекта."""
+    if not isinstance(t, dict):
+        return str(t)
+    what = (t.get("what") or "").strip()
+    val = (t.get("value") or "").strip()
+    text = f"{what}: {val}" if what and val else (what or val)
+    if t.get("note"):
+        text += f" ({t['note']})"
+    return text
 
 
 def build_farm(extraction):
@@ -68,7 +88,7 @@ def build_farm(extraction):
             rows.append({"param": label, "value": str(v)})
     treatments = fc.get("treatments") or []
     if treatments:
-        rows.append({"param": "Обработки сезона", "value": "; ".join(str(t) for t in treatments)})
+        rows.append({"param": "Обработки сезона", "value": "; ".join(format_treatment(t) for t in treatments)})
     return {"provided": True, "missing": "", "note": "", "rows": rows}
 
 

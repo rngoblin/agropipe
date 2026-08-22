@@ -77,6 +77,12 @@ def check(path: str) -> list[str]:
     if missing:
         bad.append(f"нет признаков достоверности: {sorted(missing)}")
 
+    timing = d.get("timing", {})
+    for key in ("date_survey", "date_intake"):
+        v = timing.get(key, {}).get("value")
+        if v and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+            bad.append(f"{key}: формат должен быть YYYY-MM-DD (ISO), получено «{v}»")
+
     ca = {x["what"].lower() for x in d.get("checked_absent", [])}
     nc = {x["what"].lower() for x in d.get("not_checked", [])}
     if ca & nc:

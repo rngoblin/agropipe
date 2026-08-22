@@ -107,10 +107,15 @@ if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "../fixtures/extraction_nut_saratov.json"
     res = score(json.loads(Path(src).read_text(encoding="utf-8")))
     c, a = res["confidence"], res["applicability"]
-    print(" + ".join(str(r["got"]) for r in c["rows"]) + f" = {c['score']}")
-    print(f"достоверность  {c['score']}/100 · {c['band']}")
-    print(f"применимость   {a['level']} · {a['note']}")
+    # человекочитаемая сводка – в stderr: видна в терминале при любом вызове,
+    # не мешает stdout, если оттуда ждут JSON (см. ниже)
+    print(" + ".join(str(r["got"]) for r in c["rows"]) + f" = {c['score']}", file=sys.stderr)
+    print(f"достоверность  {c['score']}/100 · {c['band']}", file=sys.stderr)
+    print(f"применимость   {a['level']} · {a['note']}", file=sys.stderr)
     if c["conditional_only"]:
-        print("флаг           учёта нет: рекомендации только условные")
+        print("флаг           учёта нет: рекомендации только условные", file=sys.stderr)
     if len(sys.argv) > 2:
         Path(sys.argv[2]).write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+    else:
+        # без явного пути вывода – JSON в stdout, чтобы `SCORE.py x.json > score.json` тоже работал
+        print(json.dumps(res, ensure_ascii=False, indent=2))
