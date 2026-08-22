@@ -2,8 +2,25 @@
 # Первичная настройка. Запускать из корня AUTOMATIZATION:  bash setup.sh
 set -e
 
-echo "==> Python-зависимости"
-python3 -m pip install --user weasyprint jinja2
+echo "==> Виртуальное окружение (.venv)"
+PYBIN=""
+for cand in python3.12 python3.13 python3.11 python3.10; do
+  if command -v "$cand" >/dev/null 2>&1; then
+    PYBIN="$cand"
+    break
+  fi
+done
+if [ -z "$PYBIN" ]; then
+  echo "Нужен Python 3.10 или новее в PATH (python3.10..python3.13)." >&2
+  echo "Системный /usr/bin/python3 (3.9) для рендера не годится: он не видит" >&2
+  echo "библиотеки Homebrew, WeasyPrint падает на импорте. Поставьте:" >&2
+  echo "    brew install python@3.12" >&2
+  exit 1
+fi
+echo "    интерпретатор: $PYBIN ($(command -v "$PYBIN"))"
+"$PYBIN" -m venv .venv
+.venv/bin/pip install --quiet --upgrade pip
+.venv/bin/pip install --quiet weasyprint jinja2
 
 echo "==> Шрифты IBM Plex"
 mkdir -p template/fonts
@@ -28,6 +45,6 @@ echo "==> Структура"
 mkdir -p cases refbook
 
 echo "==> Проверка рендера"
-cd template && python3 render.py case_sample.json ../cases/_smoke.pdf && cd ..
+.venv/bin/python template/render.py template/case_sample.json cases/_smoke.pdf
 
 echo "==> Готово"
