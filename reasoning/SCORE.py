@@ -112,3 +112,5 @@ if __name__ == "__main__":
     print(f"применимость   {a['level']} · {a['note']}")
     if c["conditional_only"]:
         print("флаг           учёта нет: рекомендации только условные")
+    if len(sys.argv) > 2:
+        Path(sys.argv[2]).write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")

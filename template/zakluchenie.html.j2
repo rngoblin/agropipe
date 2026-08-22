@@ -53,7 +53,7 @@ li{ break-inside:avoid; }
 .sec-note{ font-family:'PlexM'; font-size:7.4pt; color:var(--ink3); margin-left:auto; }
 
 /* ---------- итоговая полоса ---------- */
-.verdict{ display:grid; grid-template-columns:1.55fr .68fr 1fr 1fr 1fr; gap:0;
+.verdict{ display:grid; grid-template-columns:1.3fr .68fr .68fr 1fr 1fr 1fr; gap:0;
           border:1pt solid var(--ink); }
 .vc{ padding:2.4mm 2.6mm; border-right:.5pt solid var(--rule); }
 .vc:last-child{ border-right:none; }
@@ -64,6 +64,10 @@ li{ break-inside:avoid; }
 .conf .num{ font-family:'PlexM'; font-size:26pt; font-weight:600; line-height:.95; color:var(--flag); }
 .conf .den{ font-family:'PlexM'; font-size:8pt; color:var(--ink3); }
 .conf .band{ font-size:8.2pt; color:var(--flag); margin-top:1mm; line-height:1.25; }
+.appl-lvl{ font-family:'PlexM'; font-size:9pt; font-weight:600; letter-spacing:.02em;
+           text-transform:uppercase; color:var(--ink); margin-bottom:1mm; }
+.appl-lvl.bad{ color:var(--flag); }
+.appl-note{ font-size:8.2pt; line-height:1.28; color:var(--ink2); }
 
 /* ---------- таблицы ---------- */
 table{ width:100%; border-collapse:collapse; }
@@ -179,6 +183,11 @@ li:last-child{ margin-bottom:0; }
       <div class="band">{{ verdict.confidence_band }}</div>
     </div>
     <div class="vc">
+      <div class="vc-l">Применимость</div>
+      <div class="appl-lvl{{ ' bad' if verdict.applicability.level == 'недействительно' else '' }}">{{ verdict.applicability.level }}</div>
+      <div class="appl-note">{{ verdict.applicability.note }}</div>
+    </div>
+    <div class="vc">
       <div class="vc-l">Риск бездействия</div>
       <div class="vc-b">{{ verdict.risk }}</div>
     </div>
@@ -196,9 +205,11 @@ li:last-child{ margin-bottom:0; }
     <div class="sec-h"><span class="sec-n">01</span><span class="sec-t">Хозяйство и поле</span></div>
     {% if farm.provided %}
     <table>
+      <tbody>
       {% for r in farm.rows %}
       <tr><td class="k" style="width:42mm">{{ r.param }}</td><td>{{ r.value }}</td></tr>
       {% endfor %}
+      </tbody>
     </table>
     {% else %}
     <div class="missing">
@@ -212,10 +223,12 @@ li:last-child{ margin-bottom:0; }
   <div class="sec">
     <div class="sec-h"><span class="sec-n">02</span><span class="sec-t">Культура, фаза, состояние</span></div>
     <table>
-      <tr><th style="width:32mm">Параметр</th><th style="width:56mm">Значение</th><th>Основание</th></tr>
+      <thead><tr><th style="width:32mm">Параметр</th><th style="width:56mm">Значение</th><th>Основание</th></tr></thead>
+      <tbody>
       {% for r in crop %}
       <tr><td class="k">{{ r.param }}</td><td style="font-weight:500">{{ r.value }}</td><td class="dim">{{ r.basis }}</td></tr>
       {% endfor %}
+      </tbody>
     </table>
   </div>
 
@@ -251,6 +264,7 @@ li:last-child{ margin-bottom:0; }
     {% endfor %}
   </div>
 
+  {% if conflicts %}
   <div class="sec block">
     <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">Противоречия, определяющие заключение</span></div>
     <div class="conflicts">
@@ -259,12 +273,14 @@ li:last-child{ margin-bottom:0; }
       {% endfor %}
     </div>
   </div>
+  {% endif %}
 
   <div class="sec">
     <div class="sec-h"><span class="sec-n">06</span><span class="sec-t">Учёт численности и пороги</span>
       <span class="sec-note">пороги требуют сверки со справочником</span></div>
     <table>
-      <tr><th style="width:48mm">Показатель</th><th style="width:72mm">Как считать</th><th>Порог</th></tr>
+      <thead><tr><th style="width:48mm">Показатель</th><th style="width:72mm">Как считать</th><th>Порог</th></tr></thead>
+      <tbody>
       {% for r in survey %}
       <tr>
         <td class="k" style="white-space:normal">{{ r.what }}</td>
@@ -272,6 +288,7 @@ li:last-child{ margin-bottom:0; }
         <td>{{ r.threshold }}{% if r.check %} <span class="flag">СВЕРИТЬ</span>{% endif %}</td>
       </tr>
       {% endfor %}
+      </tbody>
     </table>
   </div>
 
@@ -281,8 +298,9 @@ li:last-child{ margin-bottom:0; }
     <div class="sec-h"><span class="sec-n">07</span><span class="sec-t">Схема защиты</span>
       <span class="sec-note">условная, только при превышении порога</span></div>
     <table>
-      <tr><th style="width:44mm">Действующее вещество</th><th style="width:56mm">Основание</th>
-          <th style="width:56mm">Ограничение</th><th>Регламент</th></tr>
+      <thead><tr><th style="width:44mm">Действующее вещество</th><th style="width:56mm">Основание</th>
+          <th style="width:56mm">Ограничение</th><th>Регламент</th></tr></thead>
+      <tbody>
       {% for r in protection %}
       <tr>
         <td class="k" style="white-space:normal">{{ r.ai }}<br>
@@ -292,6 +310,7 @@ li:last-child{ margin-bottom:0; }
         <td><span class="flag">ТРЕБУЕТ СВЕРКИ</span></td>
       </tr>
       {% endfor %}
+      </tbody>
     </table>
     <div class="note">{{ protection_note }}</div>
   </div>
@@ -316,8 +335,9 @@ li:last-child{ margin-bottom:0; }
     <div class="sec-h"><span class="sec-n">10</span><span class="sec-t">Расчёт достоверности</span>
       <span class="sec-note">итог приводится после таблицы, не до неё</span></div>
     <table class="conf-tbl">
-      <tr><th>Признак</th><th class="w" style="width:14mm">Вес</th>
-          <th class="g" style="width:18mm">Получено</th><th style="width:88mm">Основание</th></tr>
+      <thead><tr><th>Признак</th><th class="w" style="width:14mm">Вес</th>
+          <th class="g" style="width:18mm">Получено</th><th style="width:88mm">Основание</th></tr></thead>
+      <tbody>
       {% for r in confidence_table %}
       <tr>
         <td>{{ r.name }}</td>
@@ -331,6 +351,7 @@ li:last-child{ margin-bottom:0; }
         <td class="g">{{ verdict.confidence }}</td>
         <td>{{ verdict.confidence_band }}</td>
       </tr>
+      </tbody>
     </table>
   </div>
   {% endif %}
@@ -351,11 +372,13 @@ li:last-child{ margin-bottom:0; }
     <div class="sec-h"><span class="sec-n">12</span><span class="sec-t">Экономика</span></div>
     {% if economics.rows %}
     <table>
-      <tr><th style="width:70mm">Показатель</th><th style="width:40mm">Значение</th><th>Основание</th></tr>
+      <thead><tr><th style="width:70mm">Показатель</th><th style="width:40mm">Значение</th><th>Основание</th></tr></thead>
+      <tbody>
       {% for r in economics.rows %}
       <tr><td class="k" style="white-space:normal">{{ r.name }}</td>
           <td style="font-weight:500">{{ r.value }}</td><td class="dim">{{ r.basis }}</td></tr>
       {% endfor %}
+      </tbody>
     </table>
     {% else %}
     <div class="note" style="margin-top:0">{{ economics.note }}</div>
