@@ -137,6 +137,12 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
             for ref in c.get("refs", []):
                 if ref not in ids:
                     bad.append(f"conflicts «{c.get('title')}» ссылается на несуществующее {ref}")
+        for o in reasoning.get("objects", []):
+            for v in o.get("versions", []):
+                for ref in v.get("refs", []):
+                    if ref not in ids:
+                        bad.append(f"{o.get('label')} / {v.get('name')}: refs ссылается на "
+                                   f"несуществующее {ref}")
 
     return bad
 

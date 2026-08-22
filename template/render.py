@@ -240,5 +240,8 @@ if __name__ == "__main__":
     list_pdf = out_dir / f"{slug}_list.pdf"
 
     full_pages = render(src, str(zakl_pdf))
-    render_list(src, str(list_pdf), full_pages)
-    sys.exit(0)
+    list_pages = render_list(src, str(list_pdf), full_pages)
+    # у полного заключения потолок мягкий (см. render выше), у листа – жёсткий:
+    # перелив листа даже при минимальном кегле означает, что формулировки не
+    # сократили, и это должно останавливать пайплайн, а не проходить молча
+    sys.exit(0 if list_pages <= 1 else 1)
