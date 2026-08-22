@@ -9,9 +9,10 @@ reasoning.json и score.json по умолчанию берутся из это�
 Достоверность и таблица весов – из score.json. Подписи к фотографиям –
 из extraction.json внутри папки кейса (связка frames.contains <-> observations,
 см. EXTRACTION_2.0.md п.3), сами файлы кадров ищутся в подпапке photos/ по
-имени файла из frames[].file. Всё остальное – из reasoning.json. Ключи meta,
-farm, footer в схему reasoning не входят и reasoning их не пишет – код
-достраивает их сам, без ручного ввода.
+имени файла из frames[].file. Поле meta.presenter – из intake.md, ключ
+«представитель». Всё остальное – из reasoning.json. Ключи meta, farm, footer
+в схему reasoning не входят и reasoning их не пишет – код достраивает их сам,
+без ручного ввода.
 """
 import json
 import sys
@@ -117,6 +118,20 @@ def build_footer(objects, applicability_level):
     return " · ".join(clauses)
 
 
+def read_presenter(case_dir):
+    intake_path = case_dir / "intake.md"
+    if not intake_path.is_file():
+        return ""
+    for line in intake_path.read_text(encoding="utf-8").splitlines():
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        if key.strip() == "представитель":
+            value = value.strip()
+            return "" if value in ("", "не заявлено") else value
+    return ""
+
+
 def build_title(crop_rows):
     by_param = {r["param"]: r["value"] for r in crop_rows}
     crop = by_param.get("Культура", "").split(",")[0].strip()
@@ -164,7 +179,7 @@ def build(reasoning, score, case_dir):
             "lag_days": timing.get("lag_days"),
             "urgency": URGENCY.get(appl["level"], "требует выезда"),
             "executor": EXECUTOR,
-            "presenter": "",
+            "presenter": read_presenter(case_dir),
             "prompt_version": prompt_version,
             "refbook_version": refbook_version,
             "generated_at": date.today().strftime("%d.%m.%Y"),

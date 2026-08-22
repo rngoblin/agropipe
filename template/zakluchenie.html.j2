@@ -315,14 +315,21 @@ li:last-child{ margin-bottom:0; }
     <div class="note">{{ protection_note }}</div>
   </div>
 
+  {% if technology %}
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">08</span><span class="sec-t">Технология применения</span></div>
+    <ul>{% for t in technology %}<li>{{ t }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
   <div class="sec">
     <div class="cols2" style="gap:0 6mm">
       <div>
-        <div class="sec-h"><span class="sec-n">08</span><span class="sec-t">Чего делать не следует</span></div>
+        <div class="sec-h"><span class="sec-n">09</span><span class="sec-t">Чего делать не следует</span></div>
         <ul>{% for d in donts %}<li>{{ d }}</li>{% endfor %}</ul>
       </div>
       <div>
-        <div class="sec-h"><span class="sec-n">09</span><span class="sec-t">Что закрывает неопределённость</span></div>
+        <div class="sec-h"><span class="sec-n">10</span><span class="sec-t">Что закрывает неопределённость</span></div>
         <div class="note" style="margin-top:0;margin-bottom:1.8mm">{{ gaps.lead }}</div>
         <ul>{% for g in gaps["items"] %}<li>{{ g }}</li>{% endfor %}</ul>
       </div>
@@ -332,7 +339,7 @@ li:last-child{ margin-bottom:0; }
 
   {% if confidence_table %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">10</span><span class="sec-t">Расчёт достоверности</span>
+    <div class="sec-h"><span class="sec-n">11</span><span class="sec-t">Расчёт достоверности</span>
       <span class="sec-note">итог приводится после таблицы, не до неё</span></div>
     <table class="conf-tbl">
       <thead><tr><th>Признак</th><th class="w" style="width:14mm">Вес</th>
@@ -356,20 +363,27 @@ li:last-child{ margin-bottom:0; }
   </div>
   {% endif %}
 
-  {% if checks %}
+  {% if consistency %}
   <div class="sec block">
-    <div class="sec-h"><span class="sec-n">11</span><span class="sec-t">Проверки по справочникам</span>
+    <div class="sec-h"><span class="sec-n">12</span><span class="sec-t">Проверки по справочникам</span>
       <span class="sec-note">выполняет код, не модель</span></div>
     <div class="chk">
-      <div><h5>Выполнено</h5><div class="lst">{{ checks.done | join(' · ') }}</div></div>
-      <div><h5 class="bad">Не выполнено</h5><div class="lst">{{ checks.undone | join(' · ') }}</div></div>
+      <div><h5>Пройдена</h5><div class="lst">{% for c in consistency if 'противореч' not in c.result %}{{ c.check }}{% if not loop.last %} · {% endif %}{% endfor %}</div></div>
+      <div><h5 class="bad">Противоречие</h5><div class="lst">{% for c in consistency if 'противореч' in c.result %}{{ c.check }}: {{ c.text }}{% if not loop.last %} · {% endif %}{% endfor %}</div></div>
     </div>
+  </div>
+  {% endif %}
+
+  {% if not_damage and not_damage.found %}
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-n">13</span><span class="sec-t">Похоже на повреждение, но не является</span></div>
+    <div class="note" style="margin-top:0">{{ not_damage.text }}</div>
   </div>
   {% endif %}
 
   {% if economics %}
   <div class="sec block">
-    <div class="sec-h"><span class="sec-n">12</span><span class="sec-t">Экономика</span></div>
+    <div class="sec-h"><span class="sec-n">14</span><span class="sec-t">Экономика</span></div>
     {% if economics.rows %}
     <table>
       <thead><tr><th style="width:70mm">Показатель</th><th style="width:40mm">Значение</th><th>Основание</th></tr></thead>
@@ -388,7 +402,7 @@ li:last-child{ margin-bottom:0; }
 
   {% if client_note %}
   <div class="sec block">
-    <div class="sec-h"><span class="sec-n">13</span><span class="sec-t">Формулировка для передачи клиенту</span>
+    <div class="sec-h"><span class="sec-n">15</span><span class="sec-t">Формулировка для передачи клиенту</span>
       <span class="sec-note">без терминов, читается вслух</span></div>
     <div class="client">
       {% for para in client_note %}<p>{{ para }}</p>{% endfor %}
@@ -412,7 +426,8 @@ li:last-child{ margin-bottom:0; }
   <div class="endnote block">
     <b>Версия {{ meta.version }} · {{ meta.status }} · не утверждено.</b>
     {{ footer }}<br>
-    Исполнитель {{ meta.executor }} · представляет {{ meta.presenter }} ·
+    Исполнитель {{ meta.executor }} ·
+    {% if meta.presenter %}представляет {{ meta.presenter }} · {% endif %}
     промпт {{ meta.prompt_version }} · справочник {{ meta.refbook_version }} ·
     собрано {{ meta.generated_at }} · кейс {{ meta.case_id }}
   </div>

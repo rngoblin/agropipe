@@ -51,6 +51,7 @@ cd cases/<id>/photos && sips -Z 1120 *.jpg *.jpeg *.png 2>/dev/null; cd -
 exif:        есть | вычищен
 геометка:    есть | нет
 комментарий: нет | текстом ниже | голосовое voice.ogg
+представитель: не заявлено
 ```
 
 **Даты и тип события обязательны, это блокирующие поля.** Без дат обесценивается
@@ -69,7 +70,11 @@ exif:        есть | вычищен
 
 > Возьми промпт `extraction/EXTRACTION_2.0.md`, примени к кадрам в `cases/<id>/photos/`.
 > Вводные в `cases/<id>/intake.md`, других данных нет.
-> Результат в `cases/<id>/extraction.json`, затем прогони `CHECK_EXTRACTION.py`.
+> Результат в `cases/<id>/extraction.json`, затем прогони:
+
+```bash
+.venv/bin/python extraction/CHECK_EXTRACTION.py cases/<id>/extraction.json
+```
 
 **Смотреть глазами.** Пять пунктов, которые скрипт поймать не может:
 
@@ -98,7 +103,11 @@ exif:        есть | вычищен
 
 > Возьми промпт `reasoning/REASONING_2.0.md`, подай `cases/<id>/extraction.json`
 > и `cases/<id>/score.json`. Кадры не подавай.
-> Результат в `cases/<id>/reasoning.json`, затем прогони `CHECK_REASONING.py`.
+> Результат в `cases/<id>/reasoning.json`, затем прогони:
+
+```bash
+.venv/bin/python reasoning/CHECK_REASONING.py cases/<id>/reasoning.json cases/<id>/score.json
+```
 
 **Смотреть глазами.** Четыре пункта, которые скрипт не ловит:
 
