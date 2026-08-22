@@ -28,7 +28,10 @@
 }
 
 *{ box-sizing:border-box; margin:0; padding:0; }
-body{ font-family:'Plex'; font-size:9.6pt; line-height:1.32; color:var(--ink);
+/* единственный рычаг общего масштаба текста – все font-size в этом файле, кроме
+   колонтитула @page, заданы в rem от этого значения. Меняет render.py при усечении. */
+html{ font-size:{{ base_font_pt | default(9.6) }}pt; }
+body{ font-family:'Plex'; font-size:1rem; line-height:1.32; color:var(--ink);
       -weasy-hyphens:none; }
 .grp{ }
 .block{ break-inside:avoid; page-break-inside:avoid; }
@@ -39,54 +42,54 @@ li{ break-inside:avoid; }
 /* ---------- шапка ---------- */
 .masthead{ display:flex; justify-content:space-between; align-items:flex-end;
            border-bottom:1.6pt solid var(--ink); padding-bottom:2.6mm; margin-bottom:3.4mm; }
-.mh-l h1{ font-size:16pt; white-space:nowrap; font-weight:600; letter-spacing:-.015em; line-height:1.08; }
-.mh-l .sub{ font-size:9.6pt; color:var(--ink2); margin-top:1.1mm; }
-.mh-r{ font-family:'PlexM'; font-size:7.6pt; text-align:right; color:var(--ink2); line-height:1.5; white-space:nowrap; }
+.mh-l h1{ font-size:1.6667rem; white-space:nowrap; font-weight:600; letter-spacing:-.015em; line-height:1.08; }
+.mh-l .sub{ font-size:1rem; color:var(--ink2); margin-top:1.1mm; }
+.mh-r{ font-family:'PlexM'; font-size:0.7917rem; text-align:right; color:var(--ink2); line-height:1.5; white-space:nowrap; }
 .mh-r b{ font-weight:600; color:var(--ink); }
 
 /* ---------- секции ---------- */
 .sec{ margin-top:2.4mm; }
 .sec-h{ display:flex; align-items:baseline; gap:2.2mm;
         border-bottom:.9pt solid var(--ink); padding-bottom:1.1mm; margin-bottom:2.0mm; }
-.sec-n{ font-family:'PlexM'; font-size:8pt; font-weight:600; color:var(--flag); }
-.sec-t{ font-size:10.4pt; font-weight:600; letter-spacing:.005em; }
-.sec-note{ font-family:'PlexM'; font-size:7.4pt; color:var(--ink3); margin-left:auto; }
+.sec-n{ font-family:'PlexM'; font-size:0.8333rem; font-weight:600; color:var(--flag); }
+.sec-t{ font-size:1.0833rem; font-weight:600; letter-spacing:.005em; }
+.sec-note{ font-family:'PlexM'; font-size:0.7708rem; color:var(--ink3); margin-left:auto; }
 
 /* ---------- итоговая полоса ---------- */
 .verdict{ display:grid; grid-template-columns:1.3fr .68fr .68fr 1fr 1fr 1fr; gap:0;
           border:1pt solid var(--ink); }
 .vc{ padding:2.4mm 2.6mm; border-right:.5pt solid var(--rule); }
 .vc:last-child{ border-right:none; }
-.vc-l{ font-family:'PlexM'; font-size:6.8pt; font-weight:600; letter-spacing:.09em;
+.vc-l{ font-family:'PlexM'; font-size:0.7083rem; font-weight:600; letter-spacing:.09em;
        text-transform:uppercase; color:var(--ink3); margin-bottom:1.5mm; }
-.vc-b{ font-size:9.2pt; line-height:1.3; }
+.vc-b{ font-size:0.9583rem; line-height:1.3; }
 .conf{ text-align:center; }
-.conf .num{ font-family:'PlexM'; font-size:26pt; font-weight:600; line-height:.95; color:var(--flag); }
-.conf .den{ font-family:'PlexM'; font-size:8pt; color:var(--ink3); }
-.conf .band{ font-size:8.2pt; color:var(--flag); margin-top:1mm; line-height:1.25; }
-.appl-lvl{ font-family:'PlexM'; font-size:9pt; font-weight:600; letter-spacing:.02em;
+.conf .num{ font-family:'PlexM'; font-size:2.7083rem; font-weight:600; line-height:.95; color:var(--flag); }
+.conf .den{ font-family:'PlexM'; font-size:0.8333rem; color:var(--ink3); }
+.conf .band{ font-size:0.8542rem; color:var(--flag); margin-top:1mm; line-height:1.25; }
+.appl-lvl{ font-family:'PlexM'; font-size:0.9375rem; font-weight:600; letter-spacing:.02em;
            text-transform:uppercase; color:var(--ink); margin-bottom:1mm; }
 .appl-lvl.bad{ color:var(--flag); }
-.appl-note{ font-size:8.2pt; line-height:1.28; color:var(--ink2); }
+.appl-note{ font-size:0.8542rem; line-height:1.28; color:var(--ink2); }
 
 /* ---------- таблицы ---------- */
 table{ width:100%; border-collapse:collapse; }
-th{ font-family:'PlexM'; font-size:6.9pt; font-weight:600; letter-spacing:.08em;
+th{ font-family:'PlexM'; font-size:0.7188rem; font-weight:600; letter-spacing:.08em;
     text-transform:uppercase; color:var(--ink3); text-align:left;
     padding:1.1mm 2mm 1.1mm 0; border-bottom:.5pt solid var(--rule); }
-td{ font-size:9.2pt; padding:1.3mm 2mm 1.3mm 0; border-bottom:.5pt solid var(--rule2);
+td{ font-size:0.9583rem; padding:1.3mm 2mm 1.3mm 0; border-bottom:.5pt solid var(--rule2);
     vertical-align:top; }
 td:last-child, th:last-child{ padding-right:0; }
 tr:last-child td{ border-bottom:none; }
 .k{ font-weight:500; white-space:nowrap; }
 .dim{ color:var(--ink2); }
-.flag{ font-family:'PlexM'; font-size:7pt; font-weight:600; letter-spacing:.05em;
+.flag{ font-family:'PlexM'; font-size:0.7292rem; font-weight:600; letter-spacing:.05em;
        color:var(--flag); white-space:nowrap; }
 
 /* ---------- буллеты ---------- */
 .cols2{ display:grid; grid-template-columns:1fr 1fr; gap:0 6mm; }
 ul{ list-style:none; }
-li{ position:relative; padding-left:3.4mm; margin-bottom:1.5mm; font-size:9.2pt; line-height:1.3; }
+li{ position:relative; padding-left:3.4mm; margin-bottom:1.5mm; font-size:0.9583rem; line-height:1.3; }
 li:before{ content:""; position:absolute; left:0; top:1.45mm;
            width:1.5mm; height:1.5mm; background:var(--ink); }
 li:last-child{ margin-bottom:0; }
@@ -95,62 +98,62 @@ li:last-child{ margin-bottom:0; }
 .obj{ margin-bottom:2.6mm; }
 .obj-h{ display:flex; align-items:baseline; gap:2.5mm; background:var(--ink); color:#fff;
         padding:1.3mm 2.4mm; }
-.obj-h .n{ font-family:'PlexM'; font-size:8.2pt; font-weight:600; letter-spacing:.05em;
+.obj-h .n{ font-family:'PlexM'; font-size:0.8542rem; font-weight:600; letter-spacing:.05em;
            text-transform:uppercase; }
-.obj-h .hn{ font-family:'PlexM'; font-size:7.2pt; color:#C9C7C0; margin-left:auto; }
+.obj-h .hn{ font-family:'PlexM'; font-size:0.75rem; color:#C9C7C0; margin-left:auto; }
 .ver{ display:grid; grid-template-columns:52mm 13mm 1fr; gap:0 3mm;
       padding:1.35mm 2.4mm; border-bottom:.5pt solid var(--rule2); align-items:baseline; }
 .ver:last-child{ border-bottom:none; }
-.ver .nm{ font-size:9.2pt; font-weight:500; line-height:1.25; }
-.ver .nm span{ display:block; font-weight:400; font-size:8.2pt; color:var(--ink3);
+.ver .nm{ font-size:0.9583rem; font-weight:500; line-height:1.25; }
+.ver .nm span{ display:block; font-weight:400; font-size:0.8542rem; color:var(--ink3);
                font-style:italic; }
-.ver .p{ font-family:'PlexM'; font-size:11.5pt; font-weight:600; text-align:right; }
-.ver .tx{ font-size:8.9pt; line-height:1.3; color:var(--ink2); }
+.ver .p{ font-family:'PlexM'; font-size:1.1979rem; font-weight:600; text-align:right; }
+.ver .tx{ font-size:0.9271rem; line-height:1.3; color:var(--ink2); }
 
 /* ---------- боксы противоречий ---------- */
 .conflicts{ display:grid; grid-template-columns:1fr 1fr; gap:4mm; }
 .cf{ border-left:2pt solid var(--flag); background:var(--flagbg); padding:2.0mm 2.4mm; }
-.cf h4{ font-family:'PlexM'; font-size:7.2pt; font-weight:600; letter-spacing:.07em;
+.cf h4{ font-family:'PlexM'; font-size:0.75rem; font-weight:600; letter-spacing:.07em;
         text-transform:uppercase; color:var(--flag); margin-bottom:1.4mm; }
-.cf p{ font-size:8.9pt; line-height:1.32; }
+.cf p{ font-size:0.9271rem; line-height:1.32; }
 
 /* ---------- заливка ---------- */
-.note{ background:var(--fill); padding:1.7mm 2.4mm; font-size:8.4pt; line-height:1.3;
+.note{ background:var(--fill); padding:1.7mm 2.4mm; font-size:0.875rem; line-height:1.3;
        color:var(--ink2); margin-top:1.6mm; }
 .missing{ border:.9pt dashed var(--rule); padding:2.2mm 2.6mm; }
-.missing .t{ font-family:'PlexM'; font-size:7.2pt; font-weight:600; letter-spacing:.07em;
+.missing .t{ font-family:'PlexM'; font-size:0.75rem; font-weight:600; letter-spacing:.07em;
              text-transform:uppercase; color:var(--flag); margin-bottom:1.3mm; }
-.missing .f{ font-family:'PlexM'; font-size:8pt; color:var(--ink2); line-height:1.45; }
+.missing .f{ font-family:'PlexM'; font-size:0.8333rem; color:var(--ink2); line-height:1.45; }
 
 
 /* ---------- расчёт достоверности ---------- */
-.conf-tbl td{ padding:.85mm 2mm .85mm 0; font-size:8.8pt; }
+.conf-tbl td{ padding:.85mm 2mm .85mm 0; font-size:0.9167rem; }
 .conf-tbl .w, .conf-tbl .g{ font-family:'PlexM'; text-align:right; white-space:nowrap; }
 .conf-tbl .g{ font-weight:600; }
 .conf-tbl .zero{ color:var(--flag); }
 .conf-tbl tr.total td{ border-top:.9pt solid var(--ink); border-bottom:none;
                        font-weight:600; padding-top:1.3mm; }
 .chk{ display:grid; grid-template-columns:1fr 1fr; gap:0 6mm; }
-.chk h5{ font-family:'PlexM'; font-size:7pt; font-weight:600; letter-spacing:.07em;
+.chk h5{ font-family:'PlexM'; font-size:0.7292rem; font-weight:600; letter-spacing:.07em;
          text-transform:uppercase; color:var(--ink3); margin-bottom:1.2mm; }
 .chk h5.bad{ color:var(--flag); }
-.chk .lst{ font-size:8.6pt; line-height:1.4; color:var(--ink2); }
+.chk .lst{ font-size:0.8958rem; line-height:1.4; color:var(--ink2); }
 .client{ border:1pt solid var(--ink); padding:2.6mm 3mm; }
-.client p{ font-size:9.4pt; line-height:1.36; margin-bottom:1.6mm; }
+.client p{ font-size:0.9792rem; line-height:1.36; margin-bottom:1.6mm; }
 .client p:last-child{ margin-bottom:0; }
 
 /* ---------- фото ---------- */
 .photos{ display:grid; grid-template-columns:repeat(6,1fr); gap:2.6mm; }
-.ph .img{ width:100%; height:17mm; background:var(--fill); border:.5pt solid var(--rule);
+.ph .img{ width:100%; height:{{ photo_h_mm | default(17) }}mm; background:var(--fill); border:.5pt solid var(--rule);
           display:flex; align-items:center; justify-content:center;
-          font-family:'PlexM'; font-size:8pt; color:var(--ink3); overflow:hidden; }
-.ph img{ width:100%; height:17mm; object-fit:cover; border:.5pt solid var(--rule); display:block; }
-.ph .cap{ font-size:7.4pt; line-height:1.25; color:var(--ink2); margin-top:1.2mm; }
+          font-family:'PlexM'; font-size:0.8333rem; color:var(--ink3); overflow:hidden; }
+.ph img{ width:100%; height:{{ photo_h_mm | default(17) }}mm; object-fit:cover; border:.5pt solid var(--rule); display:block; }
+.ph .cap{ font-size:0.7708rem; line-height:1.25; color:var(--ink2); margin-top:1.2mm; }
 .ph .cap b{ font-family:'PlexM'; font-weight:600; color:var(--ink); }
 
 /* ---------- подвал документа ---------- */
 .endnote{ margin-top:2.2mm; border-top:.9pt solid var(--ink); padding-top:1.5mm;
-          font-family:'PlexM'; font-size:6.8pt; letter-spacing:.02em; color:var(--ink3);
+          font-family:'PlexM'; font-size:0.7083rem; letter-spacing:.02em; color:var(--ink3);
           line-height:1.4; }
 .endnote b{ color:var(--flag); font-weight:600; }
 </style>
@@ -304,7 +307,7 @@ li:last-child{ margin-bottom:0; }
       {% for r in protection %}
       <tr>
         <td class="k" style="white-space:normal">{{ r.ai }}<br>
-          <span style="font-weight:400;font-size:8pt;color:var(--ink3);font-style:italic">{{ r.cls }}</span></td>
+          <span style="font-weight:400;font-size:0.8333rem;color:var(--ink3);font-style:italic">{{ r.cls }}</span></td>
         <td class="dim">{{ r.why }}</td>
         <td class="dim">{{ r.limit }}</td>
         <td><span class="flag">ТРЕБУЕТ СВЕРКИ</span></td>
