@@ -246,6 +246,26 @@ li:last-child{ margin-bottom:0; }
 
 
 
+  {% if harvest_readiness and harvest_readiness.target %}
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">04</span><span class="sec-t">Готовность к уборке</span>
+      <span class="sec-note">цель: {{ harvest_readiness.target }}</span></div>
+    {% if harvest_readiness.ready %}
+    <table>
+      <tbody>
+        <tr><td class="k" style="width:42mm">Готовность</td><td style="font-weight:500">готово</td></tr>
+      </tbody>
+    </table>
+    <div class="note">{{ harvest_readiness.window }}</div>
+    {% else %}
+    <div class="missing">
+      <div class="t">Готовность не подтверждена</div>
+      <div class="f">{{ harvest_readiness.window }}</div>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
   {% if yield_potential and yield_potential.status %}
   <div class="sec">
     <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">Потенциал урожайности</span>
@@ -261,6 +281,32 @@ li:last-child{ margin-bottom:0; }
     <div class="missing">
       <div class="t">Ориентир не считается</div>
       <div class="f">{{ yield_potential.note }}</div>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if vegetation and vegetation.status %}
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">06</span><span class="sec-t">Вегетация и температурное окно</span>
+      <span class="sec-note">класс B, считает CROPCALC.py</span></div>
+    {% if vegetation.status == 'рассчитан' %}
+    <table>
+      <tbody>
+        <tr><td class="k" style="width:42mm">Сумма эффективных температур</td><td style="font-weight:500">{{ vegetation.gdd }} °C·сут</td></tr>
+        <tr><td class="k">Группа спелости</td><td style="font-weight:500">{{ vegetation.maturity_group }}</td></tr>
+        <tr><td class="k">Дней до спелости</td><td style="font-weight:500">{{ vegetation.days_to_maturity_range[0] }}–{{ vegetation.days_to_maturity_range[1] }}</td></tr>
+        <tr><td class="k">Температурное ограничение</td><td style="font-weight:500">{{ vegetation.temperature_limit_date }}<span class="dim"> (климатическая норма)</span></td></tr>
+      </tbody>
+    </table>
+    <div class="note{{ ' ' }}"{% if vegetation.limited %} style="border-left:2pt solid var(--flag)"{% endif %}>{{ vegetation.harvest_window }}</div>
+    {% if vegetation.assumptions %}
+    <div class="dim" style="font-size:0.8542rem;margin-top:1.2mm">{% for a in vegetation.assumptions %}{{ a }}{% if not loop.last %} · {% endif %}{% endfor %}</div>
+    {% endif %}
+    {% else %}
+    <div class="missing">
+      <div class="t">Вегетация не считается</div>
+      <div class="f">{{ vegetation.note }}</div>
     </div>
     {% endif %}
   </div>

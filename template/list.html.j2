@@ -129,8 +129,15 @@ li:last-child{ margin-bottom:0; }
     <div class="vc"><div class="vc-l">До какого срока</div><div class="vc-b">{{ verdict.window }}</div></div>
   </div>
 
+  {% if harvest_readiness and harvest_readiness.target %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">01</span><span class="sec-t">Объекты и ведущие версии</span></div>
+    <div class="sec-h"><span class="sec-n">01</span><span class="sec-t">Готовность</span></div>
+    <div class="oneline"><b>{{ harvest_readiness.target }}</b> – {{ 'готово' if harvest_readiness.ready else 'не подтверждена' }}: {{ harvest_readiness.window }}</div>
+  </div>
+  {% endif %}
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">02</span><span class="sec-t">Объекты и ведущие версии</span></div>
     <div class="objs">
       {% for o in objects_summary %}
       <div class="row">
@@ -144,7 +151,7 @@ li:last-child{ margin-bottom:0; }
 
   {% if yield_potential and yield_potential.status %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">02</span><span class="sec-t">Ориентир урожайности</span></div>
+    <div class="sec-h"><span class="sec-n">03</span><span class="sec-t">Ориентир урожайности</span></div>
     {% if yield_potential.status == 'рассчитан' %}
     <div class="oneline"><b>{{ yield_potential.range }}</b> – {{ yield_potential.note }}</div>
     {% else %}
@@ -153,25 +160,36 @@ li:last-child{ margin-bottom:0; }
   </div>
   {% endif %}
 
+  {% if vegetation and vegetation.status %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">03</span><span class="sec-t">Что сделать</span></div>
+    <div class="sec-h"><span class="sec-n">04</span><span class="sec-t">Вегетация</span></div>
+    {% if vegetation.status == 'рассчитан' %}
+    <div class="oneline"><b>{{ vegetation.days_to_maturity_range[0] }}–{{ vegetation.days_to_maturity_range[1] }} сут.</b> до спелости, ограничение {{ vegetation.temperature_limit_date }} – {{ vegetation.harvest_window }}</div>
+    {% else %}
+    <div class="oneline">не рассчитана: {{ vegetation.note }}</div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">Что сделать</span></div>
     <ul>{% for a in action_items %}<li>{{ a }}</li>{% endfor %}</ul>
     <div class="note">Схема защиты условна и приведена в полном заключении.</div>
   </div>
 
   <div class="cols2">
     <div class="sec">
-      <div class="sec-h"><span class="sec-n">04</span><span class="sec-t">Чего не делать</span></div>
+      <div class="sec-h"><span class="sec-n">06</span><span class="sec-t">Чего не делать</span></div>
       <ul>{% for d in donts_top %}<li>{{ d }}</li>{% endfor %}</ul>
     </div>
     <div class="sec">
-      <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">Что закрывает неопределённость</span></div>
+      <div class="sec-h"><span class="sec-n">07</span><span class="sec-t">Что закрывает неопределённость</span></div>
       <ul>{% for g in gaps_top %}<li>{{ g }}</li>{% endfor %}</ul>
     </div>
   </div>
 
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">06</span><span class="sec-t">Фотоматериалы</span></div>
+    <div class="sec-h"><span class="sec-n">08</span><span class="sec-t">Фотоматериалы</span></div>
     <table class="photos"><tr>
       {% for p in photos_top %}
       <td class="ph" style="width:{{ (100 / photos_top|length) | round(2) }}%">
