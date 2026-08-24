@@ -16,6 +16,27 @@ CHECKS = ["культур", "яйцеклад", "фаз", "температур"
 # абиотическое повреждение (ожог, дефицит, засуха, град, механическое) – это объект
 # с рядом версий, а не not_damage, ни при каких обстоятельствах (REASONING_2.0.md, п.6)
 NOT_DAMAGE_BANNED = ["ожог", "дефицит", "засух", "град", "механическ"]
+QUALITY_KEYS = {"param", "how", "samples", "term", "decides"}
+
+# класс C (SPEC_full_diagnostics.md, §1) – требует пробы или замера, модель числа
+# не называет никогда. Ловим не само слово – "масличность" законно упомянуть текстом
+# ("требуется проба на масличность") – а число с единицей измерения рядом с ним.
+# Число проб, дней, точек, растений нарушением не считается: у этих единиц нет
+# юнита класса C, только счётные слова, которые в CLASS_C_UNIT не входят.
+CLASS_C_KEYWORDS = [
+    "масличност", "кислотное число", "влажност", "лузжистост", "белок", "белка",
+    "клейковин", "число падения", "натура", "крахмал", "переваримост",
+    "сухое вещество", "мелассообразовател", "дигести", "сахаристост",
+    "засорённост парти", "повреждённост зерна", "глюкозинолат",
+]
+CLASS_C_UNIT = re.compile(r"\d[\d.,]*\s*(%|ц/га|т/га|кг/га|кг/т|г/л|мг/кг|сек\b|грамм\w*|\bг\b)")
+CLASS_C_WINDOW = 40
+
+# урожайность легальна только со ссылкой на CROPCALC.py (класс B, считает код).
+# Модуля пока не существует (очередь 2 SPEC_full_diagnostics.md) – поэтому сейчас
+# легального источника для числа нет вообще, и любое числовое значение – FAIL.
+# Когда CROPCALC.py появится, сюда добавится сверка со значением из cropcalc.json.
+YIELD_UNIT = re.compile(r"\d[\d.,]*\s*(ц/га|т/га|кг/га)")
 
 
 def check(reasoning: dict, score: dict | None = None, extraction: dict | None = None) -> list[str]:
@@ -30,6 +51,24 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
             bad.append(f"запрещённая величина: «{w}»")
     if "—" in blob or "--" in blob:
         bad.append("длинное тире или двойной дефис")
+
+    for kw in CLASS_C_KEYWORDS:
+        for m in re.finditer(re.escape(kw), blob):
+            lo, hi = max(0, m.start() - CLASS_C_WINDOW), m.end() + CLASS_C_WINDOW
+            if CLASS_C_UNIT.search(blob[lo:hi]):
+                bad.append(f"класс C числом: «{kw}» рядом с числом и единицей измерения")
+                break
+    for m in re.finditer("урожайност", blob):
+        lo, hi = max(0, m.start() - CLASS_C_WINDOW), m.end() + CLASS_C_WINDOW
+        if YIELD_UNIT.search(blob[lo:hi]):
+            bad.append("урожайность числом без источника cropcalc – CROPCALC.py ещё "
+                       "не построен, легального источника для этого числа нет")
+            break
+
+    for i, q in enumerate(reasoning.get("quality_protocol", [])):
+        missing_keys = QUALITY_KEYS - set(q.keys())
+        if missing_keys:
+            bad.append(f"quality_protocol[{i}]: не хватает ключей {sorted(missing_keys)}")
 
     nd = reasoning.get("not_damage", {})
     if nd.get("found"):
