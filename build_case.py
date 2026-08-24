@@ -192,6 +192,7 @@ def build(reasoning, score, case_dir):
         "meta": {
             "case_id": case_dir.name,
             "title": build_title(reasoning.get("crop", [])),
+            "event_type": extraction.get("event_type"),
             "version": "0.1",
             "status": "черновик",
             "date_survey": iso_to_ddmm(timing.get("date_survey", {}).get("value")),
@@ -228,6 +229,7 @@ def build(reasoning, score, case_dir):
         "economics": reasoning.get("economics", {}),
         "client_note": reasoning.get("client_note", []),
         "not_damage": reasoning.get("not_damage", {}),
+        "quality_protocol": reasoning.get("quality_protocol", []),
         "photos": build_photos(extraction, case_dir),
         "footer": build_footer(reasoning.get("objects", []), appl["level"]),
         "confidence_table": conf["rows"],
