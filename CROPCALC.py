@@ -41,11 +41,17 @@
 """
 import json
 import sys
+from datetime import date, timedelta
 from pathlib import Path
+
+import yaml
+
+import weather as weather_mod
 
 HERE = Path(__file__).resolve().parent
 
 CEREALS = {"пшеница", "ячмень", "рожь", "овёс", "тритикале", "полба"}
+REFBOOK_FILES = {"подсолнечник": "sunflower.yaml", "кукуруза": "corn.yaml"}
 
 # метрики, которые формула берёт напрямую из counts[]; масса_1000 обрабатывается
 # отдельно через mass_1000() из-за собственной трёхуровневой логики источников
@@ -231,17 +237,242 @@ def calc(extraction: dict) -> dict:
     }
 
 
+# ---------------------------------------------------------------- погодная часть
+# QUEUE3_refbook_weather.md, задача 4. Три расчёта класса B, все требуют дат сева
+# и координат; нет одного из входов – расчёт не выполняется, а не оценивается.
+
+CLIMATE_YEARS = 10
+CLIMATE_WINDOW = ((8, 1), (12, 15))  # окно поиска перехода: 1 августа – 15 декабря
+
+
+def load_refbook(fam: str) -> dict | None:
+    fname = REFBOOK_FILES.get(fam)
+    if not fname:
+        return None
+    path = HERE / "refbook" / fname
+    if not path.is_file():
+        return None
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def maturity_group_for(extraction: dict, refbook: dict) -> tuple:
+    """(имя_группы, диапазон {gdd_min, gdd_max}, допущение) или (None, None, None).
+    Источник 1 (анкета со слов) пока не заведён структурно – см. TAILS.md."""
+    cultivar = extraction.get("identification", {}).get("cultivar", {}).get("value")
+    cultivars = refbook.get("cultivars") or {}
+    if cultivar and cultivar in cultivars:
+        group_name = cultivars[cultivar].get("maturity_group")
+        group = (refbook.get("maturity_groups") or {}).get(group_name)
+        if group:
+            return (group_name, group,
+                    f"группа спелости «{group_name}» принята по справочнику для гибрида «{cultivar}»")
+    return None, None, None
+
+
+def _daily_mean(d: dict) -> float:
+    return (d["tmax_c"] + d["tmin_c"]) / 2
+
+
+def gdd_accumulated(weather: dict, base_temp_c: float) -> float | None:
+    if not weather.get("complete"):
+        return None
+    return round(sum(max(0.0, _daily_mean(d) - base_temp_c) for d in weather["days"]), 1)
+
+
+def last_decade_rate(weather: dict, base_temp_c: float) -> float | None:
+    days = sorted(weather.get("days", []), key=lambda d: d["date"])[-10:]
+    if len(days) < 10:
+        return None
+    return round(sum(max(0.0, _daily_mean(d) - base_temp_c) for d in days) / 10, 2)
+
+
+def days_to_maturity_range(gdd_now: float, group: dict, daily_rate: float) -> tuple | None:
+    if daily_rate <= 0:
+        return None
+    lo = max(0, round((group["gdd_min"] - gdd_now) / daily_rate))
+    hi = max(0, round((group["gdd_max"] - gdd_now) / daily_rate))
+    return (min(lo, hi), max(lo, hi))
+
+
+def _find_transition(days: list, base_temp_c: float) -> str | None:
+    """Первый день, после которого скользящее пятидневное среднее суточной
+    средней температуры остаётся ниже base_temp_c непрерывно следующие пять
+    дней. Собственное определение "устойчивого перехода" – документация
+    Open-Meteo его не даёт, это не заимствовано и не общепринятая формула."""
+    days = sorted(days, key=lambda d: d["date"])
+    means = [_daily_mean(d) for d in days]
+    for i in range(len(means) - 9):
+        if sum(means[i:i + 5]) / 5 < base_temp_c and sum(means[i + 5:i + 10]) / 5 < base_temp_c:
+            return days[i]["date"]
+    return None
+
+
+def temperature_limit(lat: float, lon: float, base_temp_c: float,
+                       years: int = CLIMATE_YEARS, current_year: int | None = None) -> dict:
+    """Климатическая норма, только архив – ни один год этого расчёта не
+    заходит в Historical Forecast API, даже если диапазон случайно пересечётся
+    с текущим годом (окно всегда полностью в прошлом)."""
+    cy = current_year or date.today().year
+    transitions: list[str] = []
+    incomplete_years: list[str] = []
+
+    for y in range(cy - years, cy):
+        start = date(y, *CLIMATE_WINDOW[0])
+        end = date(y, *CLIMATE_WINDOW[1])
+        w = weather_mod.fetch_range(lat, lon, start, end)
+        if not w.get("complete"):
+            incomplete_years.append(str(y))
+            continue
+        t = _find_transition(w["days"], base_temp_c)
+        if t:
+            transitions.append(t)
+        else:
+            incomplete_years.append(f"{y} (переход не найден в окне)")
+
+    if not transitions:
+        return {"date": None, "years_used": 0, "years_requested": years,
+                "incomplete_years": incomplete_years,
+                "note": "климатическая норма не посчитана: ни в одном году переход не найден"}
+
+    doys = [date.fromisoformat(t).timetuple().tm_yday for t in transitions]
+    avg_doy = round(sum(doys) / len(doys))
+    ref_date = date(cy, 1, 1) + timedelta(days=avg_doy - 1)
+
+    return {
+        "date": ref_date.strftime("%d.%m"),
+        "years_used": len(transitions),
+        "years_requested": years,
+        "incomplete_years": incomplete_years,
+        "note": f"климатическая норма по {len(transitions)} из {years} лет",
+    }
+
+
+def _days_until_limit(survey_date_iso: str, limit_md: str) -> int | None:
+    """Дней от даты съёмки до даты ограничения (ДД.ММ) в текущем сезоне.
+    Ограничение уже прошло относительно даты съёмки – вегетация уже
+    остановлена, возвращает 0."""
+    try:
+        survey = date.fromisoformat(survey_date_iso)
+        dd, mm = limit_md.split(".")
+        limit_this_year = date(survey.year, int(mm), int(dd))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return 0 if limit_this_year < survey else (limit_this_year - survey).days
+
+
+def harvest_window_note(harvest_target: str | None, days_range: tuple | None,
+                         limit: dict, survey_date_iso: str | None) -> tuple:
+    """Возвращает (текст, ограничена_ли_вегетация). Если нижняя граница
+    дней-до-спелости превышает остаток дней до температурного ограничения –
+    это главный вывод документа (QUEUE3, задача 4), а не число суток."""
+    if not harvest_target:
+        return "цель уборки не заявлена, окно не формулируется", False
+    if days_range is None:
+        return "не считается: нет данных для дней до спелости", False
+
+    lo, hi = days_range
+    if lo == 0:
+        limit_txt = f" (вегетация ограничена {limit['date']})" if limit.get("date") else ""
+        return f"порог по норме группы спелости уже достигнут{limit_txt}", False
+
+    if limit.get("date") and survey_date_iso:
+        days_left = _days_until_limit(survey_date_iso, limit["date"])
+        if days_left is not None and lo > days_left:
+            return (f"вегетация ограничена {limit['date']}, остаток суммы температур не "
+                     f"набирается за {days_left} сут. до этой даты – налив не завершится "
+                     f"(норма по {limit['years_used']} годам)"), True
+        limit_txt = f"; вегетация ограничена {limit['date']} (норма по {limit['years_used']} годам)"
+    else:
+        limit_txt = ""
+    return f"через {lo}-{hi} суток при сохранении темпа последней декады{limit_txt}", False
+
+
+def calc_vegetation(extraction: dict, weather: dict | None, geo: dict | None) -> dict:
+    """Класс B, погодная часть: сумма эффективных температур, дни до спелости,
+    температурное ограничение, окно уборки. Возвращает status: рассчитан |
+    протокол, никогда не заполняет числа при недостающем входе."""
+    crop_id = extraction.get("identification", {}).get("crop", {})
+    fam = crop_family(crop_id.get("value"))
+    sowing = extraction.get("field_context", {}).get("sowing_date", {}).get("value")
+    harvest_target = extraction.get("field_context", {}).get("harvest_target", {}).get("value")
+    survey_date = extraction.get("timing", {}).get("date_survey", {}).get("value")
+
+    base = {"schema": "agro.vegetation/v1.0", "status": "протокол", "gdd": None,
+            "maturity_group": None, "days_to_maturity_range": None,
+            "temperature_limit": None, "harvest_window": None, "limited": False,
+            "assumptions": [], "missing": [], "note": ""}
+
+    refbook = load_refbook(fam) if fam else None
+    if refbook is None:
+        base["note"] = (f"справочник для «{fam or crop_id.get('value')}» не построен – "
+                         f"вегетация не считается")
+        return base
+
+    missing = []
+    if not sowing:
+        missing.append("дата сева")
+    if not geo or geo.get("precision") == "нет":
+        missing.append("координаты поля")
+    if not weather or not weather.get("complete"):
+        missing.append("полные погодные данные от даты сева до даты съёмки")
+
+    group_name, group, group_assumption = maturity_group_for(extraction, refbook)
+    if not group:
+        missing.append("группа спелости гибрида (со слов либо по справочнику)")
+
+    if missing:
+        base["missing"] = missing
+        base["note"] = "не хватает для расчёта: " + ", ".join(missing)
+        return base
+
+    base_temp_c = refbook["base_temp_c"]
+    gdd = gdd_accumulated(weather, base_temp_c)
+    rate = last_decade_rate(weather, base_temp_c)
+    days_range = days_to_maturity_range(gdd, group, rate) if (gdd is not None and rate) else None
+    limit = temperature_limit(geo["lat"], geo["lon"], base_temp_c)
+    window_text, limited = harvest_window_note(harvest_target, days_range, limit, survey_date)
+
+    assumptions = [group_assumption]
+    if geo["precision"] == "район":
+        assumptions.append("координаты по центру района/населённого пункта, не по полю – "
+                            "расчёт может отличаться от фактического поля")
+    if limit.get("incomplete_years"):
+        assumptions.append(f"климатическая норма не учла годы: {', '.join(limit['incomplete_years'])}")
+
+    base.update({
+        "status": "рассчитан",
+        "gdd": gdd,
+        "maturity_group": group_name,
+        "days_to_maturity_range": list(days_range) if days_range else None,
+        "temperature_limit": limit,
+        "harvest_window": window_text,
+        "limited": limited,
+        "assumptions": assumptions,
+        "note": "",
+    })
+    return base
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        sys.exit("python CROPCALC.py extraction.json [cropcalc.json]")
+        sys.exit("python CROPCALC.py extraction.json [cropcalc.json] [weather.json] [geo.json]")
     extraction_ = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     result = calc(extraction_)
+    weather_ = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")) if len(sys.argv) > 3 else None
+    geo_ = json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")) if len(sys.argv) > 4 else None
+    result["vegetation"] = calc_vegetation(extraction_, weather_, geo_)
     y = result["yield"]
     if y["status"] == "рассчитан":
         print(f"урожайность  {y['range_kg_ha'][0]}-{y['range_kg_ha'][1]} кг/га · {result['crop_family']}",
               file=sys.stderr)
     else:
         print(f"урожайность  {y['status']} · {y.get('note', '')}", file=sys.stderr)
+    v = result["vegetation"]
+    if v["status"] == "рассчитан":
+        print(f"вегетация    GDD {v['gdd']}, до спелости {v['days_to_maturity_range']} сут., "
+              f"ограничение {v['temperature_limit']['date']}", file=sys.stderr)
+    else:
+        print(f"вегетация    {v['status']} · {v.get('note', '')}", file=sys.stderr)
     out = json.dumps(result, ensure_ascii=False, indent=2)
     if len(sys.argv) > 2:
         Path(sys.argv[2]).write_text(out, encoding="utf-8")
