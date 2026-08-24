@@ -19,7 +19,8 @@ MORPHOTYPES = {
     "имаго_чешуекрылого", "гусеница", "яйцекладка_групповая", "яйцо_одиночное", "жук",
     "личинка_жука", "клоп", "тля", "трипс", "клещ", "муха_комар", "пятно_некроз",
     "пятно_хлороз", "налёт", "пустула", "объедание", "скелетирование", "минирование",
-    "входное_отверстие", "увядание", "деформация", "полегание", "иное",
+    "входное_отверстие", "увядание", "деформация", "полегание", "признак_спелости",
+    "иное",
 }
 SOURCES = {"photo", "voice", "text", "geo", "exif", "inferred", None}
 FLAGS = {"photos_present", "angles_count", "closeup_of_affected_organ",
@@ -27,6 +28,11 @@ FLAGS = {"photos_present", "angles_count", "closeup_of_affected_organ",
          "phase_identified", "geo_present", "farm_field_identified",
          "survey_date_known", "counts_provided", "field_history_provided",
          "underside_examined", "lab_confirmation"}
+SLOTS = {"БУМАЖКА", "ПОЛЕ", "РЯДОК", "РАСТЕНИЕ", "ВПЛОТНУЮ", "ИЗНАНКА",
+         "РАЗЛОМ", "ЛИНЕЙКА", "РАМКА", "без_слота"}
+EVENT_TYPES = {"обращение", "плановый_осмотр", "демоучасток", "оценка_состояния"}
+HARVEST_TARGETS = {"зерно", "силос", "семена", None}
+COUNT_KEYS = {"what", "value", "unit", "source"}
 
 
 def check(path: str) -> list[str]:
@@ -56,12 +62,18 @@ def check(path: str) -> list[str]:
 
     walk(d)
 
+    et = d.get("event_type")
+    if et not in EVENT_TYPES:
+        bad.append(f"event_type вне словаря: {et}")
+
     ids = {o["id"] for o in d.get("observations", [])}
     for t in d.get("raw_tensions", []):
         for k in ("a", "b"):
             if t[k] not in ids:
                 bad.append(f"raw_tensions ссылается на несуществующее {t[k]}")
     for f in d.get("frames", []):
+        if f.get("slot") not in SLOTS:
+            bad.append(f"кадр {f.get('file')}: слот вне словаря: {f.get('slot')}")
         for c in f.get("contains", []):
             if c not in ids:
                 bad.append(f"кадр {f.get('file')} ссылается на несуществующее {c}")
@@ -72,6 +84,24 @@ def check(path: str) -> list[str]:
             if not any(fr["slot"] == sl and o["id"] in fr.get("contains", [])
                        for fr in d.get("frames", [])):
                 bad.append(f"{o['id']} -> слот {sl}, обратной связи нет")
+
+    # РАЗЛОМ – единственный кадр, который вообще видит спелость (молочная линия,
+    # чёрный слой и т.п.). Если он снят, а признак_спелости не заведён ни одним
+    # наблюдением, значит главный кадр не использован (RUNBOOK.md, шаг 3, п.6)
+    has_razlom = any(f.get("slot") == "РАЗЛОМ" for f in d.get("frames", []))
+    has_ripeness = any(o.get("morphotype") == "признак_спелости"
+                        for o in d.get("observations", []))
+    if has_razlom and not has_ripeness:
+        bad.append("есть кадр РАЗЛОМ, но нет наблюдения с морфотипом признак_спелости")
+
+    for i, c in enumerate(d.get("counts", [])):
+        missing_keys = COUNT_KEYS - set(c.keys())
+        if missing_keys:
+            bad.append(f"counts[{i}]: не хватает ключей {sorted(missing_keys)}")
+
+    ht = d.get("field_context", {}).get("harvest_target", {}).get("value")
+    if ht not in HARVEST_TARGETS:
+        bad.append(f"harvest_target вне словаря: {ht}")
 
     missing = FLAGS - set(d.get("evidence_flags", {}))
     if missing:
