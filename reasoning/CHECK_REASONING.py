@@ -131,6 +131,15 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
                 bad.append("cropcalc.vegetation не рассчитан (протокол/нет), но reasoning.vegetation "
                            "заполнено числами")
 
+    hr = reasoning.get("harvest_readiness")
+    if extraction and hr:
+        et = extraction.get("field_context", {}).get("harvest_target", {}).get("value")
+        if hr.get("target") != et:
+            bad.append(f"harvest_readiness.target ({hr.get('target')!r}) не совпадает с "
+                       f"field_context.harvest_target.value ({et!r})")
+        if et is not None and hr.get("ready") is not None and not hr.get("basis"):
+            bad.append("harvest_readiness.ready задан без basis (ссылки на obs_id/refbook)")
+
     for i, q in enumerate(reasoning.get("quality_protocol", [])):
         missing_keys = QUALITY_KEYS - set(q.keys())
         if missing_keys:
