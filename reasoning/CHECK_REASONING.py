@@ -38,6 +38,25 @@ CLASS_C_WINDOW = 40
 YIELD_UNIT = re.compile(r"\d[\d.,]*\s*(ц/га|т/га)")
 # диапазон – два числа через тире с юнитом после второго: "7,5–10,2 т/га"
 YIELD_RANGE = re.compile(r"\d[\d.,]*\s*[–\-—]\s*\d[\d.,]*\s*(ц/га|т/га)")
+YIELD_RANGE_TEXT = re.compile(r"(\d[\d.,]*)\s*[–\-—]\s*(\d[\d.,]*)\s*(ц/га|т/га)")
+UNIT_TO_KG = {"ц/га": 100, "т/га": 1000}
+
+
+def _parse_yield_range_kg(text: str) -> tuple | None:
+    m = YIELD_RANGE_TEXT.search(text or "")
+    if not m:
+        return None
+    lo = float(m.group(1).replace(",", ".")) * UNIT_TO_KG[m.group(3)]
+    hi = float(m.group(2).replace(",", ".")) * UNIT_TO_KG[m.group(3)]
+    return lo, hi
+
+
+def _close(a: float, b: float, rel: float = 0.02, abs_tol: float = 15) -> bool:
+    """Допуск на округление единицы отображения (7509 кг/га -> "7,5 т/га"),
+    не на пересчёт: QUEUE3 запрещает "пересчитывает и округляет", но
+    показать килограммы тонной с одним знаком после запятой – не пересчёт,
+    а обычная запись для документа."""
+    return abs(a - b) <= max(abs_tol, rel * abs(b))
 
 
 def check(reasoning: dict, score: dict | None = None, extraction: dict | None = None,
@@ -73,6 +92,44 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
         bad.append("урожайность числом без источника cropcalc – расчёт для этого кейса "
                    "не построен (протокол) либо cropcalc.json не передан проверке, "
                    "легального источника для этого числа нет")
+
+    # числа класса B в reasoning.json совпадают с cropcalc.json дословно (с точностью
+    # до округления единицы отображения) – второй проход не пересчитывает и не
+    # округляет по своей арифметике (QUEUE3_refbook_weather.md, задача 5)
+    if cropcalc:
+        y_calc = cropcalc.get("yield", {})
+        yp = reasoning.get("yield_potential", {})
+        if y_calc.get("status") == "рассчитан":
+            calc_range = y_calc.get("range_kg_ha")
+            reasoning_range = _parse_yield_range_kg(yp.get("range", ""))
+            if calc_range and not reasoning_range:
+                bad.append("cropcalc.yield рассчитан, но yield_potential.range не читается "
+                           "как диапазон с юнитом")
+            elif calc_range and reasoning_range:
+                if not (_close(reasoning_range[0], calc_range[0])
+                        and _close(reasoning_range[1], calc_range[1])):
+                    bad.append(f"yield_potential.range ({reasoning_range} кг/га) не совпадает "
+                               f"с cropcalc.yield.range_kg_ha ({calc_range})")
+
+        veg_calc = cropcalc.get("vegetation", {})
+        veg_r = reasoning.get("vegetation", {})
+        if veg_calc.get("status") == "рассчитан":
+            if veg_r.get("status") != "рассчитан":
+                bad.append("cropcalc.vegetation рассчитан, но reasoning.vegetation.status "
+                           "не воспроизводит это (не пересчитывать, а перенести)")
+            else:
+                if veg_r.get("gdd") != veg_calc.get("gdd"):
+                    bad.append(f"vegetation.gdd в reasoning ({veg_r.get('gdd')}) не совпадает "
+                               f"с cropcalc ({veg_calc.get('gdd')}) – переносится, не пересчитывается")
+                if veg_r.get("days_to_maturity_range") != veg_calc.get("days_to_maturity_range"):
+                    bad.append("vegetation.days_to_maturity_range в reasoning не совпадает с cropcalc")
+                calc_limit = (veg_calc.get("temperature_limit") or {}).get("date")
+                if calc_limit and veg_r.get("temperature_limit_date") != calc_limit:
+                    bad.append("vegetation.temperature_limit_date в reasoning не совпадает с cropcalc")
+        else:
+            if veg_r.get("gdd") is not None or veg_r.get("days_to_maturity_range") is not None:
+                bad.append("cropcalc.vegetation не рассчитан (протокол/нет), но reasoning.vegetation "
+                           "заполнено числами")
 
     for i, q in enumerate(reasoning.get("quality_protocol", [])):
         missing_keys = QUALITY_KEYS - set(q.keys())
