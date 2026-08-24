@@ -142,25 +142,36 @@ li:last-child{ margin-bottom:0; }
     </div>
   </div>
 
+  {% if yield_potential and yield_potential.status %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">02</span><span class="sec-t">Что сделать</span></div>
+    <div class="sec-h"><span class="sec-n">02</span><span class="sec-t">Ориентир урожайности</span></div>
+    {% if yield_potential.status == 'рассчитан' %}
+    <div class="oneline"><b>{{ yield_potential.range }}</b> – {{ yield_potential.note }}</div>
+    {% else %}
+    <div class="oneline">не рассчитан: {{ yield_potential.note }}</div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">03</span><span class="sec-t">Что сделать</span></div>
     <ul>{% for a in action_items %}<li>{{ a }}</li>{% endfor %}</ul>
     <div class="note">Схема защиты условна и приведена в полном заключении.</div>
   </div>
 
   <div class="cols2">
     <div class="sec">
-      <div class="sec-h"><span class="sec-n">03</span><span class="sec-t">Чего не делать</span></div>
+      <div class="sec-h"><span class="sec-n">04</span><span class="sec-t">Чего не делать</span></div>
       <ul>{% for d in donts_top %}<li>{{ d }}</li>{% endfor %}</ul>
     </div>
     <div class="sec">
-      <div class="sec-h"><span class="sec-n">04</span><span class="sec-t">Что закрывает неопределённость</span></div>
+      <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">Что закрывает неопределённость</span></div>
       <ul>{% for g in gaps_top %}<li>{{ g }}</li>{% endfor %}</ul>
     </div>
   </div>
 
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">Фотоматериалы</span></div>
+    <div class="sec-h"><span class="sec-n">06</span><span class="sec-t">Фотоматериалы</span></div>
     <table class="photos"><tr>
       {% for p in photos_top %}
       <td class="ph" style="width:{{ (100 / photos_top|length) | round(2) }}%">

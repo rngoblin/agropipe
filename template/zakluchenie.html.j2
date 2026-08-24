@@ -246,6 +246,26 @@ li:last-child{ margin-bottom:0; }
 
 
 
+  {% if yield_potential and yield_potential.status %}
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">Потенциал урожайности</span>
+      <span class="sec-note">класс B, считает CROPCALC.py</span></div>
+    {% if yield_potential.status == 'рассчитан' %}
+    <table>
+      <tbody>
+        <tr><td class="k" style="width:42mm">Ориентир</td><td style="font-weight:500">{{ yield_potential.range }}</td></tr>
+      </tbody>
+    </table>
+    <div class="note">{{ yield_potential.note }}</div>
+    {% else %}
+    <div class="missing">
+      <div class="t">Ориентир не считается</div>
+      <div class="f">{{ yield_potential.note }}</div>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
   {% if meta.event_type == 'оценка_состояния' and quality_protocol %}
   <div class="sec">
     <div class="sec-h"><span class="sec-n">07</span><span class="sec-t">Параметры качества</span>
