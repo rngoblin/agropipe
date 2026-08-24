@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Проверка выхода второго прохода.
 
-    python check_reasoning.py reasoning.json score.json
+    python check_reasoning.py reasoning.json score.json extraction.json cropcalc.json
 """
 import json
 import re
@@ -33,13 +33,15 @@ CLASS_C_UNIT = re.compile(r"\d[\d.,]*\s*(%|ц/га|т/га|кг/га|кг/т|г/
 CLASS_C_WINDOW = 40
 
 # урожайность легальна только со ссылкой на CROPCALC.py (класс B, считает код).
-# Модуля пока не существует (очередь 2 SPEC_full_diagnostics.md) – поэтому сейчас
-# легального источника для числа нет вообще, и любое числовое значение – FAIL.
-# Когда CROPCALC.py появится, сюда добавится сверка со значением из cropcalc.json.
-YIELD_UNIT = re.compile(r"\d[\d.,]*\s*(ц/га|т/га|кг/га)")
+# кг/га уже запрещена FORBIDDEN как норма расхода – здесь скан только по ц/га
+# и т/га, единицам, в которых реально пишут ориентир урожайности.
+YIELD_UNIT = re.compile(r"\d[\d.,]*\s*(ц/га|т/га)")
+# диапазон – два числа через тире с юнитом после второго: "7,5–10,2 т/га"
+YIELD_RANGE = re.compile(r"\d[\d.,]*\s*[–\-—]\s*\d[\d.,]*\s*(ц/га|т/га)")
 
 
-def check(reasoning: dict, score: dict | None = None, extraction: dict | None = None) -> list[str]:
+def check(reasoning: dict, score: dict | None = None, extraction: dict | None = None,
+          cropcalc: dict | None = None) -> list[str]:
     bad: list[str] = []
     blob = json.dumps(reasoning, ensure_ascii=False).lower()
 
@@ -58,12 +60,19 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
             if CLASS_C_UNIT.search(blob[lo:hi]):
                 bad.append(f"класс C числом: «{kw}» рядом с числом и единицей измерения")
                 break
-    for m in re.finditer("урожайност", blob):
-        lo, hi = max(0, m.start() - CLASS_C_WINDOW), m.end() + CLASS_C_WINDOW
-        if YIELD_UNIT.search(blob[lo:hi]):
-            bad.append("урожайность числом без источника cropcalc – CROPCALC.py ещё "
-                       "не построен, легального источника для этого числа нет")
-            break
+    yield_status = (cropcalc or {}).get("yield", {}).get("status")
+    yield_matches = list(YIELD_UNIT.finditer(blob))
+    if yield_status == "рассчитан":
+        range_spans = [m.span() for m in YIELD_RANGE.finditer(blob)]
+        for m in yield_matches:
+            if not any(sp[0] <= m.start() and m.end() <= sp[1] for sp in range_spans):
+                bad.append("урожайность точечным числом вместо диапазона (cropcalc: "
+                           "рассчитан) – даже внутри верного диапазона точка запрещена")
+                break
+    elif yield_matches:
+        bad.append("урожайность числом без источника cropcalc – расчёт для этого кейса "
+                   "не построен (протокол) либо cropcalc.json не передан проверке, "
+                   "легального источника для этого числа нет")
 
     for i, q in enumerate(reasoning.get("quality_protocol", [])):
         missing_keys = QUALITY_KEYS - set(q.keys())
@@ -191,7 +200,8 @@ if __name__ == "__main__":
                    .read_text(encoding="utf-8"))
     s = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")) if len(sys.argv) > 2 else None
     e = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")) if len(sys.argv) > 3 else None
-    problems = check(r, s, e)
+    c = json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")) if len(sys.argv) > 4 else None
+    problems = check(r, s, e, c)
     if problems:
         print("\n".join("FAIL  " + p for p in problems))
         sys.exit(1)
