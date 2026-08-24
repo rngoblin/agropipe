@@ -1,0 +1,148 @@
+{
+  "schema": "agro.extraction/v2.0",
+  "event_type": "оценка_состояния",
+
+  "timing": {
+    "date_survey": { "value": "2026-08-20", "confidence": 1.0, "source": "text" },
+    "date_intake": { "value": "2026-08-20", "confidence": 1.0, "source": "text" },
+    "lag_days": 0
+  },
+
+  "identification": {
+    "crop": {
+      "value": "кукуруза", "latin": "Zea mays", "confidence": 0.96, "source": "photo",
+      "basis": "початки с продольными рядами зерновок, крупный прямостоячий стебель с широкими линейными листьями"
+    },
+    "phase": {
+      "value": "налив зерна, молочная линия на середине зерновки",
+      "bbch": "75–79", "memory": true, "confidence": 0.85, "source": "photo",
+      "basis": "на продольном разломе зерна граница молочной линии проходит примерно по середине, зерновка ниже линии стекловидная, выше – молочно-белая"
+    },
+    "cultivar": { "value": null, "confidence": 0, "source": null },
+    "region": { "value": null, "confidence": 0, "source": null },
+    "stand_state": {
+      "value": "полог сомкнут, лист ниже початка зелёный, ломкости стебля нет",
+      "confidence": 0.8, "source": "photo",
+      "basis": "по кадру рядка: просветов до почвы нет, нижний ярус зелёный, стебель при сгибе не трескается"
+    }
+  },
+
+  "field_context": {
+    "farm": { "value": null, "confidence": 0, "source": null },
+    "field": { "value": null, "confidence": 0, "source": null },
+    "area_ha": { "value": null, "confidence": 0, "source": null },
+    "sowing_date": { "value": null, "confidence": 0, "source": null },
+    "predecessor": { "value": null, "confidence": 0, "source": null },
+    "harvest_target": { "value": "силос", "confidence": 0.85, "source": "voice" },
+    "treatments": []
+  },
+
+  "counts": [
+    { "what": "густота стояния", "value": 6.8, "unit": "растений/м²",
+      "how": "подсчёт в рамке 0,25 м², результат умножен на 4", "source": "voice" },
+    { "what": "початков на растение", "value": 1, "unit": "шт",
+      "how": "подсчёт по рядку 4 м, 12 растений", "source": "voice" },
+    { "what": "длина початка", "value": 19, "unit": "см",
+      "how": "измерено линейкой в кадре ЛИНЕЙКА", "source": "photo" },
+    { "what": "число рядов зерна", "value": 14, "unit": "шт",
+      "how": "подсчёт по срезу початка, кадр РАЗЛОМ", "source": "photo" }
+  ],
+
+  "frames": [
+    { "slot": "БУМАЖКА", "file": "paper.jpg", "usable": true,
+      "quality_note": "дата и номер поля читаются", "scale_reference": null,
+      "persons_in_frame": false, "contains": [] },
+    { "slot": "ПОЛЕ", "file": "field.jpg", "usable": true,
+      "quality_note": "общий план массива, горизонт в кадре", "scale_reference": null,
+      "persons_in_frame": false, "contains": ["obs_02"] },
+    { "slot": "РЯДОК", "file": "row.jpg", "usable": true,
+      "quality_note": "3-4 метра рядка, резкость достаточная", "scale_reference": null,
+      "persons_in_frame": false, "contains": ["obs_02"] },
+    { "slot": "РАЗЛОМ", "file": "split.jpg", "usable": true,
+      "quality_note": "продольный разлом початка, срез крупным планом", "scale_reference": null,
+      "persons_in_frame": false, "contains": ["obs_01"] },
+    { "slot": "ЛИНЕЙКА", "file": "ruler.jpg", "usable": true,
+      "quality_note": "початок рядом с линейкой, деления читаются", "scale_reference": "линейка в кадре",
+      "persons_in_frame": false, "contains": [] },
+    { "slot": "РАМКА", "file": "frame.jpg", "usable": true,
+      "quality_note": "рамка 0,25 м² на рядке, растения внутри пересчитываются по кадру",
+      "scale_reference": "рамка 0,25 м²", "persons_in_frame": false, "contains": [] }
+  ],
+
+  "observations": [
+    {
+      "id": "obs_01",
+      "morphotype": "признак_спелости",
+      "what": "молочная линия на продольном разломе зерна проходит примерно по середине зерновки",
+      "appearance": "ниже линии зерновка стекловидная, плотная; выше – молочно-белая, при надавливании выделяется жидкость молочного цвета",
+      "location": "срез початка в средней трети, кадр РАЗЛОМ",
+      "size": { "value": null, "scale_reference": null },
+      "count": { "value": null, "unit": null, "note": "" },
+      "freshness": null,
+      "frames": ["РАЗЛОМ"],
+      "confidence": 0.85, "source": "photo",
+      "note": "чёрный слой у основания зерновки не просматривается ни на одном зерне в срезе"
+    },
+    {
+      "id": "obs_02",
+      "morphotype": "иное",
+      "what": "лист ниже початка зелёный, обёртка початка плотная, без побурения",
+      "appearance": "тургор сохранён, признаков усыхания обёртки нет",
+      "location": "средний ярус растений в осмотренном рядке",
+      "size": { "value": null, "scale_reference": null },
+      "count": { "value": null, "unit": null, "note": "" },
+      "freshness": null,
+      "frames": ["ПОЛЕ", "РЯДОК"],
+      "confidence": 0.8, "source": "photo",
+      "note": "фиксируется как признак фазы: вегетация активная, налив не завершён"
+    }
+  ],
+
+  "checked_absent": [
+    { "what": "чёрный слой у основания зерновки", "where": "срез зерна, кадр РАЗЛОМ",
+      "note": "осмотрены зёрна в средней трети початка, чёрный слой не обнаружен" },
+    { "what": "полегание, очаговый выпад растений", "where": "кадры ПОЛЕ и РЯДОК", "note": "" }
+  ],
+
+  "not_checked": [
+    { "what": "нижняя сторона листьев", "why": "слот ИЗНАНКА не входит в обязательный набор для оценка_состояния" },
+    { "what": "растения за пределами осмотренного рядка", "why": "рамка и разлом взяты в одной точке участка" }
+  ],
+
+  "raw_tensions": [],
+
+  "evidence_flags": {
+    "photos_present": true,
+    "angles_count": 6,
+    "closeup_of_affected_organ": true,
+    "overview_for_distribution": "partial",
+    "comment_present": "minimal",
+    "crop_identified": true,
+    "phase_identified": true,
+    "geo_present": false,
+    "farm_field_identified": false,
+    "survey_date_known": true,
+    "counts_provided": true,
+    "field_history_provided": false,
+    "underside_examined": false,
+    "lab_confirmation": false
+  },
+
+  "media_meta": {
+    "photo_count": 6,
+    "video_count": 0,
+    "audio_present": true,
+    "exif_stripped": true,
+    "geo_in_exif": false,
+    "note": "голосовое приложено отдельным файлом, расшифровка учтена в полях с source: voice"
+  },
+
+  "gaps": [
+    "площадь участка не заявлена",
+    "дата сева не заявлена, сумма эффективных температур не считается",
+    "хозяйство и поле не идентифицированы",
+    "масса 1000 зёрен не измерена, ориентир урожайности не считается"
+  ],
+
+  "followup_question": "Подскажите дату сева и площадь участка одной строкой?"
+}
