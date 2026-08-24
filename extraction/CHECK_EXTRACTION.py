@@ -32,7 +32,15 @@ SLOTS = {"БУМАЖКА", "ПОЛЕ", "РЯДОК", "РАСТЕНИЕ", "ВПЛ
          "РАЗЛОМ", "ЛИНЕЙКА", "РАМКА", "без_слота"}
 EVENT_TYPES = {"обращение", "плановый_осмотр", "демоучасток", "оценка_состояния"}
 HARVEST_TARGETS = {"зерно", "силос", "семена", None}
-COUNT_KEYS = {"what", "value", "unit", "source"}
+COUNT_KEYS = {"what", "value", "unit", "source", "metric"}
+# закрытый список – CROPCALC.py сопоставляет counts[] с компонентами формулы
+# урожайности по metric, не по тексту what. what остаётся человеческой
+# формулировкой для документа, metric – машинным ключом. "иное" – для всего,
+# что не входит в формулу урожайности (например, число початков на растение);
+# для него CROPCALC.py использует резервный словарь подстрок по what.
+COUNT_METRICS = {"густота", "озернённость", "рядов_зерна", "зёрен_в_ряду",
+                  "продуктивных_стеблей", "зёрен_в_колосе", "масса_1000",
+                  "диаметр_корзинки", "длина_початка", "иное"}
 
 
 def check(path: str) -> list[str]:
@@ -98,6 +106,8 @@ def check(path: str) -> list[str]:
         missing_keys = COUNT_KEYS - set(c.keys())
         if missing_keys:
             bad.append(f"counts[{i}]: не хватает ключей {sorted(missing_keys)}")
+        elif c["metric"] not in COUNT_METRICS:
+            bad.append(f"counts[{i}]: metric вне словаря: {c['metric']}")
 
     ht = d.get("field_context", {}).get("harvest_target", {}).get("value")
     if ht not in HARVEST_TARGETS:
