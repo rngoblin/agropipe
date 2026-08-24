@@ -230,6 +230,7 @@ def build(reasoning, score, case_dir):
         "client_note": reasoning.get("client_note", []),
         "not_damage": reasoning.get("not_damage", {}),
         "quality_protocol": reasoning.get("quality_protocol", []),
+        "yield_potential": reasoning.get("yield_potential", {}),
         "photos": build_photos(extraction, case_dir),
         "footer": build_footer(reasoning.get("objects", []), appl["level"]),
         "confidence_table": conf["rows"],
