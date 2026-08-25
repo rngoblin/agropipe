@@ -187,7 +187,7 @@ li:last-child{ margin-bottom:0; }
     </div>
     <div class="vc">
       <div class="vc-l">{{ t.applicability }}</div>
-      <div class="appl-lvl{{ ' bad' if verdict.applicability.level == 'недействительно' else '' }}">{{ verdict.applicability.level }}</div>
+      <div class="appl-lvl{{ ' bad' if verdict.applicability.level == 'недействительно' else '' }}">{{ t.applicability_level[verdict.applicability.level] }}</div>
       <div class="appl-note">{{ verdict.applicability.note }}</div>
     </div>
     <div class="vc">
@@ -249,7 +249,7 @@ li:last-child{ margin-bottom:0; }
   {% if harvest_readiness and harvest_readiness.target %}
   <div class="sec">
     <div class="sec-h"><span class="sec-n">04</span><span class="sec-t">{{ t.sec_readiness }}</span>
-      <span class="sec-note">{{ t.sec_readiness_target_prefix }} {{ harvest_readiness.target }}</span></div>
+      <span class="sec-note">{{ t.sec_readiness_target_prefix }} {{ t.harvest_target_display[harvest_readiness.target] }}</span></div>
     {% if harvest_readiness.ready %}
     <table>
       <tbody>

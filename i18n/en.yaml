@@ -10,6 +10,16 @@ intake_word: intake
 lag_word: Material lag
 lag_word_short: lag
 days_short: d.
+
+applicability_level:
+  актуально: Current
+  справочно: Reference only
+  недействительно: Expired
+  не определена: Undetermined
+harvest_target_display:
+  зерно: Grain
+  силос: Silage
+  семена: Seed
 version_word_lc: version
 version_word_cap: Version
 not_approved: not approved.
