@@ -1,0 +1,112 @@
+# Английские шаблонные строки. Пишутся один раз вручную, версионируются,
+# моделью не генерируются (TASK_english_version.md, задача 2). Термины,
+# которые есть в i18n/glossary.yaml, переведены строго по нему.
+
+doc_title_full: Agronomic advisory report
+doc_title_list: Decision sheet
+case_word: Case
+survey_word: Survey
+intake_word: intake
+lag_word: Material lag
+lag_word_short: lag
+days_short: d.
+version_word_lc: version
+version_word_cap: Version
+not_approved: not approved.
+
+diagnosis: Diagnosis
+confidence: Evidence score
+out_of_100: out of 100
+applicability: Validity
+risk: Risk of inaction
+action: Action
+deadline: Deadline
+
+sec_farm: Farm and field
+sec_crop: "Crop, growth stage, condition"
+sec_observed: What was recorded
+sec_observed_note: observation, without interpretation
+sec_readiness: Harvest readiness
+sec_readiness_list: Readiness
+sec_readiness_target_prefix: "target:"
+sec_yield: Yield potential
+sec_yield_list: Yield estimate
+sec_class_b_note: class B, calculated by CROPCALC.py
+sec_vegetation: Vegetation and temperature window
+sec_vegetation_list: Vegetation
+sec_quality: Quality parameters
+sec_quality_note: what is missing, not a ready value
+sec_objects: "Pest and disease objects: ranked hypotheses"
+sec_objects_list: Objects and leading hypotheses
+sec_objects_note: no verdict is rendered
+sec_conflicts: Contradictions shaping the conclusion
+sec_survey: Population counts and thresholds
+sec_survey_note: thresholds require verification against reference sources
+sec_protection: Protection scheme
+sec_protection_note: "conditional, only if the threshold is exceeded"
+sec_technology: Application technology
+sec_economics: Economics
+sec_not_damage: Looks like damage but is not
+sec_donts: What not to do
+sec_donts_list: What not to do
+sec_gaps: What would close the uncertainty
+sec_confidence_table: Evidence score breakdown
+sec_confidence_table_note: "the total is shown after the table, not before it"
+sec_consistency: Reference-book consistency checks
+sec_consistency_note: "performed by code, not by the model"
+sec_client_note: Client-facing summary
+sec_client_note_note: "no jargon, reads aloud"
+sec_photos: Photo evidence
+
+th_param: Parameter
+th_value: Value
+th_basis: Basis
+th_how_determine: How to determine
+th_samples: Samples
+th_term: Turnaround
+th_decides: Decision it informs
+th_indicator: Metric
+th_how_count: How to count
+th_threshold: Threshold
+th_active_ingredient: Active ingredient
+th_limitation: Limitation
+th_regulation: Regulatory reference
+th_weight: Weight
+th_obtained: Score obtained
+th_criterion: Criterion
+th_total: Total
+
+readiness_row: Readiness
+ready_yes: ready
+ready_not_confirmed: not confirmed
+not_provided_title: Data not provided
+readiness_not_confirmed_title: Readiness not confirmed
+yield_row: Estimate
+yield_not_calc_title: Estimate not calculated
+yield_not_calc_prefix: "not calculated:"
+gdd_row: Growing degree days (GDD)
+gdd_unit: "°C-days"
+maturity_group_row: Maturity group
+days_to_maturity_row: Days to maturity
+temp_limit_row: Temperature-limited cutoff
+climatic_norm_suffix: (climatic norm)
+vegetation_not_calc_title: Vegetation not calculated
+vegetation_not_calc_prefix: "not calculated:"
+days_to_maturity_suffix: to maturity, cutoff
+
+verify_flag: VERIFY
+subject_to_verification_flag: SUBJECT TO VERIFICATION
+passed_label: Passed
+contradiction_label: Contradiction
+not_established: NOT ESTABLISHED
+protection_list_note: "The protection scheme is conditional; see the full report."
+
+executor_label: "Prepared by"
+presenter_prefix: represented by
+prompt_label: prompt
+refbook_label: reference book
+collected_label: compiled
+case_label: case
+full_report_note_1: "The full report,"
+full_report_note_2_line1: "page(s), is attached as a separate file;"
+full_report_note_2_line2: "the decision sheet is not issued without it."

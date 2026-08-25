@@ -21,7 +21,7 @@
 
 @page {
   size:A4; margin:11mm 11mm 13mm 11mm;
-  @bottom-left { content:"{{ meta.executor }} · кейс {{ meta.case_id }} · версия {{ meta.version }} · {{ meta.status }}";
+  @bottom-left { content:"{{ meta.executor }} · {{ t.case_label }} {{ meta.case_id }} · {{ t.version_word_lc }} {{ meta.version }} · {{ meta.status }}";
                  font-family:'PlexM'; font-size:6.6pt; color:#6C6F78; letter-spacing:.02em; }
   @bottom-right{ content:counter(page) " / " counter(pages);
                  font-family:'PlexM'; font-size:6.6pt; color:#6C6F78; }
@@ -163,49 +163,49 @@ li:last-child{ margin-bottom:0; }
 
   <div class="masthead block">
     <div class="mh-l">
-      <h1>Агрономическое заключение</h1>
+      <h1>{{ t.doc_title_full }}</h1>
       <div class="sub">{{ meta.title }}</div>
     </div>
     <div class="mh-r">
-      Кейс <b>{{ meta.case_id }}</b><br>
-      Съёмка <b>{{ meta.date_survey }}</b> · обращение <b>{{ meta.date_intake }}</b><br>
-      Лаг материала <b>{{ meta.lag_days }} сут.</b> · версия <b>{{ meta.version }}</b><br>
+      {{ t.case_word }} <b>{{ meta.case_id }}</b><br>
+      {{ t.survey_word }} <b>{{ meta.date_survey }}</b> · {{ t.intake_word }} <b>{{ meta.date_intake }}</b><br>
+      {{ t.lag_word }} <b>{{ meta.lag_days }} {{ t.days_short }}</b> · {{ t.version_word_lc }} <b>{{ meta.version }}</b><br>
       {{ meta.urgency }}
     </div>
   </div>
 
   <div class="verdict block">
     <div class="vc">
-      <div class="vc-l">Диагноз</div>
+      <div class="vc-l">{{ t.diagnosis }}</div>
       <div class="vc-b">{{ verdict.diagnosis }}</div>
     </div>
     <div class="vc conf">
-      <div class="vc-l">Достоверность</div>
+      <div class="vc-l">{{ t.confidence }}</div>
       <div class="num">{{ verdict.confidence }}</div>
-      <div class="den">из 100</div>
+      <div class="den">{{ t.out_of_100 }}</div>
       <div class="band">{{ verdict.confidence_band }}</div>
     </div>
     <div class="vc">
-      <div class="vc-l">Применимость</div>
+      <div class="vc-l">{{ t.applicability }}</div>
       <div class="appl-lvl{{ ' bad' if verdict.applicability.level == 'недействительно' else '' }}">{{ verdict.applicability.level }}</div>
       <div class="appl-note">{{ verdict.applicability.note }}</div>
     </div>
     <div class="vc">
-      <div class="vc-l">Риск бездействия</div>
+      <div class="vc-l">{{ t.risk }}</div>
       <div class="vc-b">{{ verdict.risk }}</div>
     </div>
     <div class="vc">
-      <div class="vc-l">Что сделать</div>
+      <div class="vc-l">{{ t.action }}</div>
       <div class="vc-b">{{ verdict.action }}</div>
     </div>
     <div class="vc">
-      <div class="vc-l">До какого срока</div>
+      <div class="vc-l">{{ t.deadline }}</div>
       <div class="vc-b">{{ verdict.window }}</div>
     </div>
   </div>
 
   <div class="sec block">
-    <div class="sec-h"><span class="sec-n">01</span><span class="sec-t">Хозяйство и поле</span></div>
+    <div class="sec-h"><span class="sec-n">01</span><span class="sec-t">{{ t.sec_farm }}</span></div>
     {% if farm.provided %}
     <table>
       <tbody>
@@ -216,7 +216,7 @@ li:last-child{ margin-bottom:0; }
     </table>
     {% else %}
     <div class="missing">
-      <div class="t">Данные не предоставлены</div>
+      <div class="t">{{ t.not_provided_title }}</div>
       <div class="f">{{ farm.missing }}</div>
     </div>
     <div class="note">{{ farm.note }}</div>
@@ -224,9 +224,9 @@ li:last-child{ margin-bottom:0; }
   </div>
 
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">02</span><span class="sec-t">Культура, фаза, состояние</span></div>
+    <div class="sec-h"><span class="sec-n">02</span><span class="sec-t">{{ t.sec_crop }}</span></div>
     <table>
-      <thead><tr><th style="width:32mm">Параметр</th><th style="width:56mm">Значение</th><th>Основание</th></tr></thead>
+      <thead><tr><th style="width:32mm">{{ t.th_param }}</th><th style="width:56mm">{{ t.th_value }}</th><th>{{ t.th_basis }}</th></tr></thead>
       <tbody>
       {% for r in crop %}
       <tr><td class="k">{{ r.param }}</td><td style="font-weight:500">{{ r.value }}</td><td class="dim">{{ r.basis }}</td></tr>
@@ -236,8 +236,8 @@ li:last-child{ margin-bottom:0; }
   </div>
 
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">03</span><span class="sec-t">Что зафиксировано</span>
-      <span class="sec-note">наблюдение, без интерпретации</span></div>
+    <div class="sec-h"><span class="sec-n">03</span><span class="sec-t">{{ t.sec_observed }}</span>
+      <span class="sec-note">{{ t.sec_observed_note }}</span></div>
     <div class="cols2">
       <ul>{% for b in observed.left %}<li>{{ b }}</li>{% endfor %}</ul>
       <ul>{% for b in observed.right %}<li>{{ b }}</li>{% endfor %}</ul>
@@ -248,18 +248,18 @@ li:last-child{ margin-bottom:0; }
 
   {% if harvest_readiness and harvest_readiness.target %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">04</span><span class="sec-t">Готовность к уборке</span>
-      <span class="sec-note">цель: {{ harvest_readiness.target }}</span></div>
+    <div class="sec-h"><span class="sec-n">04</span><span class="sec-t">{{ t.sec_readiness }}</span>
+      <span class="sec-note">{{ t.sec_readiness_target_prefix }} {{ harvest_readiness.target }}</span></div>
     {% if harvest_readiness.ready %}
     <table>
       <tbody>
-        <tr><td class="k" style="width:42mm">Готовность</td><td style="font-weight:500">готово</td></tr>
+        <tr><td class="k" style="width:42mm">{{ t.readiness_row }}</td><td style="font-weight:500">{{ t.ready_yes }}</td></tr>
       </tbody>
     </table>
     <div class="note">{{ harvest_readiness.window }}</div>
     {% else %}
     <div class="missing">
-      <div class="t">Готовность не подтверждена</div>
+      <div class="t">{{ t.readiness_not_confirmed_title }}</div>
       <div class="f">{{ harvest_readiness.window }}</div>
     </div>
     {% endif %}
@@ -268,18 +268,18 @@ li:last-child{ margin-bottom:0; }
 
   {% if yield_potential and yield_potential.status %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">Потенциал урожайности</span>
-      <span class="sec-note">класс B, считает CROPCALC.py</span></div>
+    <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">{{ t.sec_yield }}</span>
+      <span class="sec-note">{{ t.sec_class_b_note }}</span></div>
     {% if yield_potential.status == 'рассчитан' %}
     <table>
       <tbody>
-        <tr><td class="k" style="width:42mm">Ориентир</td><td style="font-weight:500">{{ yield_potential.range }}</td></tr>
+        <tr><td class="k" style="width:42mm">{{ t.yield_row }}</td><td style="font-weight:500">{{ yield_potential.range }}</td></tr>
       </tbody>
     </table>
     <div class="note">{{ yield_potential.note }}</div>
     {% else %}
     <div class="missing">
-      <div class="t">Ориентир не считается</div>
+      <div class="t">{{ t.yield_not_calc_title }}</div>
       <div class="f">{{ yield_potential.note }}</div>
     </div>
     {% endif %}
@@ -288,15 +288,15 @@ li:last-child{ margin-bottom:0; }
 
   {% if vegetation and vegetation.status %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">06</span><span class="sec-t">Вегетация и температурное окно</span>
-      <span class="sec-note">класс B, считает CROPCALC.py</span></div>
+    <div class="sec-h"><span class="sec-n">06</span><span class="sec-t">{{ t.sec_vegetation }}</span>
+      <span class="sec-note">{{ t.sec_class_b_note }}</span></div>
     {% if vegetation.status == 'рассчитан' %}
     <table>
       <tbody>
-        <tr><td class="k" style="width:42mm">Сумма эффективных температур</td><td style="font-weight:500">{{ vegetation.gdd }} °C·сут</td></tr>
-        <tr><td class="k">Группа спелости</td><td style="font-weight:500">{{ vegetation.maturity_group }}</td></tr>
-        <tr><td class="k">Дней до спелости</td><td style="font-weight:500">{{ vegetation.days_to_maturity_range[0] }}–{{ vegetation.days_to_maturity_range[1] }}</td></tr>
-        <tr><td class="k">Температурное ограничение</td><td style="font-weight:500">{{ vegetation.temperature_limit_date }}<span class="dim"> (климатическая норма)</span></td></tr>
+        <tr><td class="k" style="width:42mm">{{ t.gdd_row }}</td><td style="font-weight:500">{{ vegetation.gdd }} {{ t.gdd_unit }}</td></tr>
+        <tr><td class="k">{{ t.maturity_group_row }}</td><td style="font-weight:500">{{ vegetation.maturity_group }}</td></tr>
+        <tr><td class="k">{{ t.days_to_maturity_row }}</td><td style="font-weight:500">{{ vegetation.days_to_maturity_range[0] }}–{{ vegetation.days_to_maturity_range[1] }}</td></tr>
+        <tr><td class="k">{{ t.temp_limit_row }}</td><td style="font-weight:500">{{ vegetation.temperature_limit_date }}<span class="dim"> {{ t.climatic_norm_suffix }}</span></td></tr>
       </tbody>
     </table>
     <div class="note{{ ' ' }}"{% if vegetation.limited %} style="border-left:2pt solid var(--flag)"{% endif %}>{{ vegetation.harvest_window }}</div>
@@ -305,7 +305,7 @@ li:last-child{ margin-bottom:0; }
     {% endif %}
     {% else %}
     <div class="missing">
-      <div class="t">Вегетация не считается</div>
+      <div class="t">{{ t.vegetation_not_calc_title }}</div>
       <div class="f">{{ vegetation.note }}</div>
     </div>
     {% endif %}
@@ -314,11 +314,11 @@ li:last-child{ margin-bottom:0; }
 
   {% if meta.event_type == 'оценка_состояния' and quality_protocol %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">07</span><span class="sec-t">Параметры качества</span>
-      <span class="sec-note">чего не хватает, а не готовое значение</span></div>
+    <div class="sec-h"><span class="sec-n">07</span><span class="sec-t">{{ t.sec_quality }}</span>
+      <span class="sec-note">{{ t.sec_quality_note }}</span></div>
     <table>
-      <thead><tr><th style="width:48mm">Параметр</th><th style="width:56mm">Как определить</th>
-          <th style="width:26mm">Проб</th><th style="width:22mm">Срок</th><th>Что решает</th></tr></thead>
+      <thead><tr><th style="width:48mm">{{ t.th_param }}</th><th style="width:56mm">{{ t.th_how_determine }}</th>
+          <th style="width:26mm">{{ t.th_samples }}</th><th style="width:22mm">{{ t.th_term }}</th><th>{{ t.th_decides }}</th></tr></thead>
       <tbody>
       {% for r in quality_protocol %}
       <tr>
@@ -335,8 +335,8 @@ li:last-child{ margin-bottom:0; }
   {% endif %}
 
   <div class="sec">
-    <div class="sec-h block"><span class="sec-n">08</span><span class="sec-t">Вредные объекты: ряды версий</span>
-      <span class="sec-note">вердикт не выносится</span></div>
+    <div class="sec-h block"><span class="sec-n">08</span><span class="sec-t">{{ t.sec_objects }}</span>
+      <span class="sec-note">{{ t.sec_objects_note }}</span></div>
 
     {% for o in objects %}
     <div class="obj block">
@@ -357,7 +357,7 @@ li:last-child{ margin-bottom:0; }
 
   {% if conflicts %}
   <div class="sec block">
-    <div class="sec-h"><span class="sec-n">09</span><span class="sec-t">Противоречия, определяющие заключение</span></div>
+    <div class="sec-h"><span class="sec-n">09</span><span class="sec-t">{{ t.sec_conflicts }}</span></div>
     <div class="conflicts">
       {% for c in conflicts %}
       <div class="cf"><h4>{{ c.title }}</h4><p>{{ c.text }}</p></div>
@@ -367,16 +367,16 @@ li:last-child{ margin-bottom:0; }
   {% endif %}
 
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">10</span><span class="sec-t">Учёт численности и пороги</span>
-      <span class="sec-note">пороги требуют сверки со справочником</span></div>
+    <div class="sec-h"><span class="sec-n">10</span><span class="sec-t">{{ t.sec_survey }}</span>
+      <span class="sec-note">{{ t.sec_survey_note }}</span></div>
     <table>
-      <thead><tr><th style="width:48mm">Показатель</th><th style="width:72mm">Как считать</th><th>Порог</th></tr></thead>
+      <thead><tr><th style="width:48mm">{{ t.th_indicator }}</th><th style="width:72mm">{{ t.th_how_count }}</th><th>{{ t.th_threshold }}</th></tr></thead>
       <tbody>
       {% for r in survey %}
       <tr>
         <td class="k" style="white-space:normal">{{ r.what }}</td>
         <td class="dim">{{ r.how }}</td>
-        <td>{{ r.threshold }}{% if r.check %} <span class="flag">СВЕРИТЬ</span>{% endif %}</td>
+        <td>{{ r.threshold }}{% if r.check %} <span class="flag">{{ t.verify_flag }}</span>{% endif %}</td>
       </tr>
       {% endfor %}
       </tbody>
@@ -386,11 +386,11 @@ li:last-child{ margin-bottom:0; }
 
 
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">11</span><span class="sec-t">Схема защиты</span>
-      <span class="sec-note">условная, только при превышении порога</span></div>
+    <div class="sec-h"><span class="sec-n">11</span><span class="sec-t">{{ t.sec_protection }}</span>
+      <span class="sec-note">{{ t.sec_protection_note }}</span></div>
     <table>
-      <thead><tr><th style="width:44mm">Действующее вещество</th><th style="width:56mm">Основание</th>
-          <th style="width:56mm">Ограничение</th><th>Регламент</th></tr></thead>
+      <thead><tr><th style="width:44mm">{{ t.th_active_ingredient }}</th><th style="width:56mm">{{ t.th_basis }}</th>
+          <th style="width:56mm">{{ t.th_limitation }}</th><th>{{ t.th_regulation }}</th></tr></thead>
       <tbody>
       {% for r in protection %}
       <tr>
@@ -398,7 +398,7 @@ li:last-child{ margin-bottom:0; }
           <span style="font-weight:400;font-size:0.8333rem;color:var(--ink3);font-style:italic">{{ r.cls }}</span></td>
         <td class="dim">{{ r.why }}</td>
         <td class="dim">{{ r.limit }}</td>
-        <td><span class="flag">ТРЕБУЕТ СВЕРКИ</span></td>
+        <td><span class="flag">{{ t.subject_to_verification_flag }}</span></td>
       </tr>
       {% endfor %}
       </tbody>
@@ -408,17 +408,17 @@ li:last-child{ margin-bottom:0; }
 
   {% if technology %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">12</span><span class="sec-t">Технология применения</span></div>
-    <ul>{% for t in technology %}<li>{{ t }}</li>{% endfor %}</ul>
+    <div class="sec-h"><span class="sec-n">12</span><span class="sec-t">{{ t.sec_technology }}</span></div>
+    <ul>{% for tech in technology %}<li>{{ tech }}</li>{% endfor %}</ul>
   </div>
   {% endif %}
 
   {% if economics %}
   <div class="sec block">
-    <div class="sec-h"><span class="sec-n">13</span><span class="sec-t">Экономика</span></div>
+    <div class="sec-h"><span class="sec-n">13</span><span class="sec-t">{{ t.sec_economics }}</span></div>
     {% if economics.rows %}
     <table>
-      <thead><tr><th style="width:70mm">Показатель</th><th style="width:40mm">Значение</th><th>Основание</th></tr></thead>
+      <thead><tr><th style="width:70mm">{{ t.th_indicator }}</th><th style="width:40mm">{{ t.th_value }}</th><th>{{ t.th_basis }}</th></tr></thead>
       <tbody>
       {% for r in economics.rows %}
       <tr><td class="k" style="white-space:normal">{{ r.name }}</td>
@@ -434,7 +434,7 @@ li:last-child{ margin-bottom:0; }
 
   {% if not_damage and not_damage.found %}
   <div class="sec block">
-    <div class="sec-h"><span class="sec-n">14</span><span class="sec-t">Похоже на повреждение, но не является</span></div>
+    <div class="sec-h"><span class="sec-n">14</span><span class="sec-t">{{ t.sec_not_damage }}</span></div>
     <div class="note" style="margin-top:0">{{ not_damage.text }}</div>
   </div>
   {% endif %}
@@ -442,11 +442,11 @@ li:last-child{ margin-bottom:0; }
   <div class="sec">
     <div class="cols2" style="gap:0 6mm">
       <div>
-        <div class="sec-h"><span class="sec-n">15</span><span class="sec-t">Чего делать не следует</span></div>
+        <div class="sec-h"><span class="sec-n">15</span><span class="sec-t">{{ t.sec_donts }}</span></div>
         <ul>{% for d in donts %}<li>{{ d }}</li>{% endfor %}</ul>
       </div>
       <div>
-        <div class="sec-h"><span class="sec-n">16</span><span class="sec-t">Что закрывает неопределённость</span></div>
+        <div class="sec-h"><span class="sec-n">16</span><span class="sec-t">{{ t.sec_gaps }}</span></div>
         <div class="note" style="margin-top:0;margin-bottom:1.8mm">{{ gaps.lead }}</div>
         <ul>{% for g in gaps["items"] %}<li>{{ g }}</li>{% endfor %}</ul>
       </div>
@@ -456,11 +456,11 @@ li:last-child{ margin-bottom:0; }
 
   {% if confidence_table %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">17</span><span class="sec-t">Расчёт достоверности</span>
-      <span class="sec-note">итог приводится после таблицы, не до неё</span></div>
+    <div class="sec-h"><span class="sec-n">17</span><span class="sec-t">{{ t.sec_confidence_table }}</span>
+      <span class="sec-note">{{ t.sec_confidence_table_note }}</span></div>
     <table class="conf-tbl">
-      <thead><tr><th>Признак</th><th class="w" style="width:14mm">Вес</th>
-          <th class="g" style="width:18mm">Получено</th><th style="width:88mm">Основание</th></tr></thead>
+      <thead><tr><th>{{ t.th_criterion }}</th><th class="w" style="width:14mm">{{ t.th_weight }}</th>
+          <th class="g" style="width:18mm">{{ t.th_obtained }}</th><th style="width:88mm">{{ t.th_basis }}</th></tr></thead>
       <tbody>
       {% for r in confidence_table %}
       <tr>
@@ -471,7 +471,7 @@ li:last-child{ margin-bottom:0; }
       </tr>
       {% endfor %}
       <tr class="total">
-        <td>Итого</td><td class="w">100</td>
+        <td>{{ t.th_total }}</td><td class="w">100</td>
         <td class="g">{{ verdict.confidence }}</td>
         <td>{{ verdict.confidence_band }}</td>
       </tr>
@@ -482,19 +482,19 @@ li:last-child{ margin-bottom:0; }
 
   {% if consistency %}
   <div class="sec block">
-    <div class="sec-h"><span class="sec-n">18</span><span class="sec-t">Проверки по справочникам</span>
-      <span class="sec-note">выполняет код, не модель</span></div>
+    <div class="sec-h"><span class="sec-n">18</span><span class="sec-t">{{ t.sec_consistency }}</span>
+      <span class="sec-note">{{ t.sec_consistency_note }}</span></div>
     <div class="chk">
-      <div><h5>Пройдена</h5><div class="lst">{% for c in consistency if 'противореч' not in c.result %}{{ c.check }}{% if not loop.last %} · {% endif %}{% endfor %}</div></div>
-      <div><h5 class="bad">Противоречие</h5><div class="lst">{% for c in consistency if 'противореч' in c.result %}{{ c.check }}: {{ c.text }}{% if not loop.last %} · {% endif %}{% endfor %}</div></div>
+      <div><h5>{{ t.passed_label }}</h5><div class="lst">{% for c in consistency if 'противореч' not in c.result %}{{ c.check }}{% if not loop.last %} · {% endif %}{% endfor %}</div></div>
+      <div><h5 class="bad">{{ t.contradiction_label }}</h5><div class="lst">{% for c in consistency if 'противореч' in c.result %}{{ c.check }}: {{ c.text }}{% if not loop.last %} · {% endif %}{% endfor %}</div></div>
     </div>
   </div>
   {% endif %}
 
   {% if client_note %}
   <div class="sec block">
-    <div class="sec-h"><span class="sec-n">19</span><span class="sec-t">Формулировка для передачи клиенту</span>
-      <span class="sec-note">без терминов, читается вслух</span></div>
+    <div class="sec-h"><span class="sec-n">19</span><span class="sec-t">{{ t.sec_client_note }}</span>
+      <span class="sec-note">{{ t.sec_client_note_note }}</span></div>
     <div class="client">
       {% for para in client_note %}<p>{{ para }}</p>{% endfor %}
     </div>
@@ -502,7 +502,7 @@ li:last-child{ margin-bottom:0; }
   {% endif %}
 
   <div class="sec block">
-    <div class="sec-h"><span class="sec-t">Фотоматериалы</span></div>
+    <div class="sec-h"><span class="sec-t">{{ t.sec_photos }}</span></div>
     <div class="photos">
       {% for p in photos %}
       <div class="ph">
@@ -515,12 +515,12 @@ li:last-child{ margin-bottom:0; }
   </div>
 
   <div class="endnote block">
-    <b>Версия {{ meta.version }} · {{ meta.status }} · не утверждено.</b>
+    <b>{{ t.version_word_cap }} {{ meta.version }} · {{ meta.status }} · {{ t.not_approved }}</b>
     {{ footer }}<br>
-    Исполнитель {{ meta.executor }} ·
-    {% if meta.presenter %}представляет {{ meta.presenter }} · {% endif %}
-    промпт {{ meta.prompt_version }} · справочник {{ meta.refbook_version }} ·
-    собрано {{ meta.generated_at }} · кейс {{ meta.case_id }}
+    {{ t.executor_label }} {{ meta.executor }} ·
+    {% if meta.presenter %}{{ t.presenter_prefix }} {{ meta.presenter }} · {% endif %}
+    {{ t.prompt_label }} {{ meta.prompt_version }} · {{ t.refbook_label }} {{ meta.refbook_version }} ·
+    {{ t.collected_label }} {{ meta.generated_at }} · {{ t.case_label }} {{ meta.case_id }}
   </div>
 
 </body>

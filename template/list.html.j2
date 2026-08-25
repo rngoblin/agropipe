@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>Лист решения · {{ meta.title }}</title>
+<title>{{ t.doc_title_list }} · {{ meta.title }}</title>
 <style>
 @font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Regular.woff') format('woff'); font-weight:400; }
 @font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Medium.woff') format('woff'); font-weight:500; }
@@ -98,52 +98,52 @@ li:last-child{ margin-bottom:0; }
 
   <div class="masthead">
     <div>
-      <h1>Лист решения</h1>
+      <h1>{{ t.doc_title_list }}</h1>
       <div class="oneline">
-        Кейс <b>{{ meta.case_id }}</b> ·
+        {{ t.case_word }} <b>{{ meta.case_id }}</b> ·
         <b>{{ line.farm }}</b>{% if line.field %}, {{ line.field }}{% endif %} ·
         <b>{{ line.crop }}</b>{% if line.phase %}, {{ line.phase }}{% endif %} ·
-        съёмка <b>{{ meta.date_survey }}</b> · лаг <b>{{ meta.lag_days }} сут.</b>
+        {{ t.survey_word|lower }} <b>{{ meta.date_survey }}</b> · {{ t.lag_word_short }} <b>{{ meta.lag_days }} {{ t.days_short }}</b>
       </div>
     </div>
     <div class="mh-r">
       <span class="tag">{{ meta.status }}</span><br>
-      версия <b>{{ meta.version }}</b>
+      {{ t.version_word_lc }} <b>{{ meta.version }}</b>
     </div>
   </div>
 
   <div class="verdict">
-    <div class="vc"><div class="vc-l">Диагноз</div><div class="vc-b">{{ verdict.diagnosis }}</div></div>
+    <div class="vc"><div class="vc-l">{{ t.diagnosis }}</div><div class="vc-b">{{ verdict.diagnosis }}</div></div>
     <div class="vc conf">
-      <div class="vc-l">Достоверность</div>
+      <div class="vc-l">{{ t.confidence }}</div>
       <div class="num">{{ verdict.confidence }}</div>
-      <div class="den">из 100</div>
+      <div class="den">{{ t.out_of_100 }}</div>
     </div>
     <div class="vc">
-      <div class="vc-l">Применимость</div>
+      <div class="vc-l">{{ t.applicability }}</div>
       <div class="appl-lvl{{ ' bad' if verdict.applicability.level == 'недействительно' else '' }}">{{ verdict.applicability.level }}</div>
       <div class="appl-note">{{ verdict.applicability.note }}</div>
     </div>
-    <div class="vc"><div class="vc-l">Риск бездействия</div><div class="vc-b">{{ verdict.risk }}</div></div>
-    <div class="vc"><div class="vc-l">Что сделать</div><div class="vc-b">{{ verdict.action }}</div></div>
-    <div class="vc"><div class="vc-l">До какого срока</div><div class="vc-b">{{ verdict.window }}</div></div>
+    <div class="vc"><div class="vc-l">{{ t.risk }}</div><div class="vc-b">{{ verdict.risk }}</div></div>
+    <div class="vc"><div class="vc-l">{{ t.action }}</div><div class="vc-b">{{ verdict.action }}</div></div>
+    <div class="vc"><div class="vc-l">{{ t.deadline }}</div><div class="vc-b">{{ verdict.window }}</div></div>
   </div>
 
   {% if harvest_readiness and harvest_readiness.target %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">01</span><span class="sec-t">Готовность</span></div>
-    <div class="oneline"><b>{{ harvest_readiness.target }}</b> – {{ 'готово' if harvest_readiness.ready else 'не подтверждена' }}: {{ harvest_readiness.window }}</div>
+    <div class="sec-h"><span class="sec-n">01</span><span class="sec-t">{{ t.sec_readiness_list }}</span></div>
+    <div class="oneline"><b>{{ harvest_readiness.target }}</b> – {{ t.ready_yes if harvest_readiness.ready else t.ready_not_confirmed }}: {{ harvest_readiness.window }}</div>
   </div>
   {% endif %}
 
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">02</span><span class="sec-t">Объекты и ведущие версии</span></div>
+    <div class="sec-h"><span class="sec-n">02</span><span class="sec-t">{{ t.sec_objects_list }}</span></div>
     <div class="objs">
       {% for o in objects_summary %}
       <div class="row">
         <div class="lbl">{{ o.label }} <span class="lead">– {{ o.name }}</span></div>
         <div class="p">{{ o.p }}%</div>
-        <div class="un">{{ '' if o.established else 'НЕ УСТАНОВЛЕН' }}</div>
+        <div class="un">{{ '' if o.established else t.not_established }}</div>
       </div>
       {% endfor %}
     </div>
@@ -151,45 +151,45 @@ li:last-child{ margin-bottom:0; }
 
   {% if yield_potential and yield_potential.status %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">03</span><span class="sec-t">Ориентир урожайности</span></div>
+    <div class="sec-h"><span class="sec-n">03</span><span class="sec-t">{{ t.sec_yield_list }}</span></div>
     {% if yield_potential.status == 'рассчитан' %}
     <div class="oneline"><b>{{ yield_potential.range }}</b> – {{ yield_potential.note }}</div>
     {% else %}
-    <div class="oneline">не рассчитан: {{ yield_potential.note }}</div>
+    <div class="oneline">{{ t.yield_not_calc_prefix }} {{ yield_potential.note }}</div>
     {% endif %}
   </div>
   {% endif %}
 
   {% if vegetation and vegetation.status %}
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">04</span><span class="sec-t">Вегетация</span></div>
+    <div class="sec-h"><span class="sec-n">04</span><span class="sec-t">{{ t.sec_vegetation_list }}</span></div>
     {% if vegetation.status == 'рассчитан' %}
-    <div class="oneline"><b>{{ vegetation.days_to_maturity_range[0] }}–{{ vegetation.days_to_maturity_range[1] }} сут.</b> до спелости, ограничение {{ vegetation.temperature_limit_date }} – {{ vegetation.harvest_window }}</div>
+    <div class="oneline"><b>{{ vegetation.days_to_maturity_range[0] }}–{{ vegetation.days_to_maturity_range[1] }} {{ t.days_short }}</b> {{ t.days_to_maturity_suffix }} {{ vegetation.temperature_limit_date }} – {{ vegetation.harvest_window }}</div>
     {% else %}
-    <div class="oneline">не рассчитана: {{ vegetation.note }}</div>
+    <div class="oneline">{{ t.vegetation_not_calc_prefix }} {{ vegetation.note }}</div>
     {% endif %}
   </div>
   {% endif %}
 
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">Что сделать</span></div>
+    <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">{{ t.action }}</span></div>
     <ul>{% for a in action_items %}<li>{{ a }}</li>{% endfor %}</ul>
-    <div class="note">Схема защиты условна и приведена в полном заключении.</div>
+    <div class="note">{{ t.protection_list_note }}</div>
   </div>
 
   <div class="cols2">
     <div class="sec">
-      <div class="sec-h"><span class="sec-n">06</span><span class="sec-t">Чего не делать</span></div>
+      <div class="sec-h"><span class="sec-n">06</span><span class="sec-t">{{ t.sec_donts_list }}</span></div>
       <ul>{% for d in donts_top %}<li>{{ d }}</li>{% endfor %}</ul>
     </div>
     <div class="sec">
-      <div class="sec-h"><span class="sec-n">07</span><span class="sec-t">Что закрывает неопределённость</span></div>
+      <div class="sec-h"><span class="sec-n">07</span><span class="sec-t">{{ t.sec_gaps }}</span></div>
       <ul>{% for g in gaps_top %}<li>{{ g }}</li>{% endfor %}</ul>
     </div>
   </div>
 
   <div class="sec">
-    <div class="sec-h"><span class="sec-n">08</span><span class="sec-t">Фотоматериалы</span></div>
+    <div class="sec-h"><span class="sec-n">08</span><span class="sec-t">{{ t.sec_photos }}</span></div>
     <table class="photos"><tr>
       {% for p in photos_top %}
       <td class="ph" style="width:{{ (100 / photos_top|length) | round(2) }}%">
@@ -202,12 +202,12 @@ li:last-child{ margin-bottom:0; }
   </div>
 
   <div class="endnote">
-    <b>Версия {{ meta.version }} · {{ meta.status }} · не утверждено.</b>
-    Полное заключение на {{ full_pages }} стр. прилагается отдельным файлом,
-    лист без него не выпускается.<br>
-    Исполнитель {{ meta.executor }} ·
-    {% if meta.presenter %}представляет {{ meta.presenter }} · {% endif %}
-    промпт {{ meta.prompt_version }} · собрано {{ meta.generated_at }} · кейс {{ meta.case_id }}
+    <b>{{ t.version_word_cap }} {{ meta.version }} · {{ meta.status }} · {{ t.not_approved }}</b>
+    {{ t.full_report_note_1 }} {{ full_pages }} {{ t.full_report_note_2_line1 }}
+    {{ t.full_report_note_2_line2 }}<br>
+    {{ t.executor_label }} {{ meta.executor }} ·
+    {% if meta.presenter %}{{ t.presenter_prefix }} {{ meta.presenter }} · {% endif %}
+    {{ t.prompt_label }} {{ meta.prompt_version }} · {{ t.collected_label }} {{ meta.generated_at }} · {{ t.case_label }} {{ meta.case_id }}
   </div>
 
 </body>

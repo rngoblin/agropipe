@@ -1,0 +1,113 @@
+# Русские шаблонные строки. Значения — точные копии того, что раньше было
+# захардкожено в template/*.j2. Регресс-требование (TASK_english_version.md,
+# задача 2): рендер с этим файлом обязан быть побайтово идентичен рендеру
+# до выноса строк.
+
+doc_title_full: Агрономическое заключение
+doc_title_list: Лист решения
+case_word: Кейс
+survey_word: Съёмка
+intake_word: обращение
+lag_word: Лаг материала
+lag_word_short: лаг
+days_short: сут.
+version_word_lc: версия
+version_word_cap: Версия
+not_approved: не утверждено.
+
+diagnosis: Диагноз
+confidence: Достоверность
+out_of_100: из 100
+applicability: Применимость
+risk: Риск бездействия
+action: Что сделать
+deadline: До какого срока
+
+sec_farm: Хозяйство и поле
+sec_crop: "Культура, фаза, состояние"
+sec_observed: Что зафиксировано
+sec_observed_note: наблюдение, без интерпретации
+sec_readiness: Готовность к уборке
+sec_readiness_list: Готовность
+sec_readiness_target_prefix: "цель:"
+sec_yield: Потенциал урожайности
+sec_yield_list: Ориентир урожайности
+sec_class_b_note: класс B, считает CROPCALC.py
+sec_vegetation: Вегетация и температурное окно
+sec_vegetation_list: Вегетация
+sec_quality: Параметры качества
+sec_quality_note: чего не хватает, а не готовое значение
+sec_objects: "Вредные объекты: ряды версий"
+sec_objects_list: Объекты и ведущие версии
+sec_objects_note: вердикт не выносится
+sec_conflicts: "Противоречия, определяющие заключение"
+sec_survey: Учёт численности и пороги
+sec_survey_note: пороги требуют сверки со справочником
+sec_protection: Схема защиты
+sec_protection_note: "условная, только при превышении порога"
+sec_technology: Технология применения
+sec_economics: Экономика
+sec_not_damage: "Похоже на повреждение, но не является"
+sec_donts: Чего делать не следует
+sec_donts_list: Чего не делать
+sec_gaps: Что закрывает неопределённость
+sec_confidence_table: Расчёт достоверности
+sec_confidence_table_note: "итог приводится после таблицы, не до неё"
+sec_consistency: Проверки по справочникам
+sec_consistency_note: "выполняет код, не модель"
+sec_client_note: Формулировка для передачи клиенту
+sec_client_note_note: "без терминов, читается вслух"
+sec_photos: Фотоматериалы
+
+th_param: Параметр
+th_value: Значение
+th_basis: Основание
+th_how_determine: Как определить
+th_samples: Проб
+th_term: Срок
+th_decides: Что решает
+th_indicator: Показатель
+th_how_count: Как считать
+th_threshold: Порог
+th_active_ingredient: Действующее вещество
+th_limitation: Ограничение
+th_regulation: Регламент
+th_weight: Вес
+th_obtained: Получено
+th_criterion: Признак
+th_total: Итого
+
+readiness_row: Готовность
+ready_yes: готово
+ready_not_confirmed: не подтверждена
+not_provided_title: Данные не предоставлены
+readiness_not_confirmed_title: Готовность не подтверждена
+yield_row: Ориентир
+yield_not_calc_title: Ориентир не считается
+yield_not_calc_prefix: "не рассчитан:"
+gdd_row: Сумма эффективных температур
+gdd_unit: "°C·сут"
+maturity_group_row: Группа спелости
+days_to_maturity_row: Дней до спелости
+temp_limit_row: Температурное ограничение
+climatic_norm_suffix: (климатическая норма)
+vegetation_not_calc_title: Вегетация не считается
+vegetation_not_calc_prefix: "не рассчитана:"
+days_to_maturity_suffix: до спелости, ограничение
+
+verify_flag: СВЕРИТЬ
+subject_to_verification_flag: ТРЕБУЕТ СВЕРКИ
+passed_label: Пройдена
+contradiction_label: Противоречие
+not_established: НЕ УСТАНОВЛЕН
+protection_list_note: "Схема защиты условна и приведена в полном заключении."
+
+executor_label: Исполнитель
+presenter_prefix: представляет
+prompt_label: промпт
+refbook_label: справочник
+collected_label: собрано
+case_label: кейс
+full_report_note_1: "Полное заключение на"
+full_report_note_2_line1: "стр. прилагается отдельным файлом,"
+full_report_note_2_line2: "лист без него не выпускается."

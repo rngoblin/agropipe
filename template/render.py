@@ -35,16 +35,29 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
 from jinja2 import Environment, FileSystemLoader
 from weasyprint import HTML
 
 HERE = Path(__file__).parent
+I18N_DIR = HERE.parent / "i18n"
 TARGET_PAGES = 3    # к чему стремимся
 SOFT_CEIL = 5        # ориентир: после него включается усечение
 BASE_FONT_PT = 9.6
 MIN_FONT_PT = 9.0
 FONT_STEP = 0.2
 COMPACT_PHOTO_MM = 12
+
+
+def load_lang(lang: str) -> dict:
+    """Шаблонные строки языка (TASK_english_version.md, задача 2). Ключ `t`
+    в контексте Jinja – единственный источник фиксированных надписей,
+    литералов в *.j2 больше нет. ru.yaml – точные копии прежних строк,
+    en.yaml пишется вручную, версионируется, моделью не генерируется."""
+    path = I18N_DIR / f"{lang}.yaml"
+    if not path.is_file():
+        raise SystemExit(f"нет словаря языка: {path}")
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def _one_line(text: str) -> str:
@@ -61,8 +74,9 @@ def _collapsed_objects(objects: list) -> list:
     return objects
 
 
-def render(case_path: str, out_pdf: str) -> int:
+def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
+    t = load_lang(lang)
 
     # None не должен утекать в вёрстку как строка "None" – пустая строка вместо него,
     # единым местом для всего шаблона
@@ -71,7 +85,7 @@ def render(case_path: str, out_pdf: str) -> int:
     template = env.get_template("zakluchenie.html.j2")
 
     def attempt(overrides: dict):
-        data = {**base_data, **overrides}
+        data = {**base_data, "t": t, **overrides}
         html = template.render(**data)
         doc = HTML(string=html, base_url=str(HERE)).render()
         return html, doc
@@ -176,8 +190,9 @@ def case_slug(data: dict) -> str:
     return f"{_slug(culture)}_{_slug(region)}_{date}"
 
 
-def render_list(case_path: str, out_pdf: str, full_pages: int) -> int:
+def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
+    t = load_lang(lang)
 
     env = Environment(loader=FileSystemLoader(HERE), autoescape=True,
                        finalize=lambda v: "" if v is None else v)
@@ -187,6 +202,7 @@ def render_list(case_path: str, out_pdf: str, full_pages: int) -> int:
     farm_rows = base_data.get("farm", {}).get("rows", [])
     context = {
         **base_data,
+        "t": t,
         "line": {
             "farm": _lookup(farm_rows, "Хозяйство") or "хозяйство не заявлено",
             "field": _lookup(farm_rows, "Поле"),
