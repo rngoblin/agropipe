@@ -28,17 +28,22 @@ HERE = Path(__file__).resolve().parent
 FARM_KEYS = ("farm", "field", "area_ha", "sowing_date", "predecessor")
 
 
-def iso_to_ddmm(value):
+def iso_to_ddmm(value, lang="ru"):
     """Источник правды – ISO YYYY-MM-DD (см. EXTRACTION_2.0.md, п.11.8).
-    ДД.ММ.ГГГГ принимается на всякий случай, если вводные просочились как есть."""
+    ДД.ММ.ГГГГ принимается на всякий случай, если вводные просочились как есть.
+    Для lang != "ru" отдаём ISO как есть – ДД.ММ без года читается в английском
+    документе как MM.DD (обратный порядок), это не формат отображения, а искажение
+    даты (поймано на реальном кейсе nut_saratov, мастхед показывал "19.07" в EN)."""
     if not value:
         return None
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        if lang != "ru":
+            return value
         y, m, d = value.split("-")
         return f"{d}.{m}"
     if re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", value):
         d, m, y = value.split(".")
-        return f"{d}.{m}"
+        return f"{y}-{m}-{d}" if lang != "ru" else f"{d}.{m}"
     return None
 
 
@@ -224,8 +229,8 @@ def build(reasoning, score, case_dir, lang="ru"):
             "event_type": extraction.get("event_type"),
             "version": "0.1",
             "status": t["status_draft"],
-            "date_survey": iso_to_ddmm(timing.get("date_survey", {}).get("value")),
-            "date_intake": iso_to_ddmm(timing.get("date_intake", {}).get("value")),
+            "date_survey": iso_to_ddmm(timing.get("date_survey", {}).get("value"), lang),
+            "date_intake": iso_to_ddmm(timing.get("date_intake", {}).get("value"), lang),
             "lag_days": timing.get("lag_days"),
             "urgency": t.get("urgency_" + appl["level"].replace(" ", "_"),
                               t["urgency_не_определена"]),
@@ -233,7 +238,7 @@ def build(reasoning, score, case_dir, lang="ru"):
             "presenter": read_presenter(case_dir),
             "prompt_version": prompt_version,
             "refbook_version": refbook_version,
-            "generated_at": date.today().strftime("%d.%m.%Y"),
+            "generated_at": date.today().isoformat() if lang != "ru" else date.today().strftime("%d.%m.%Y"),
         },
         "verdict": {
             "diagnosis": reasoning["verdict"]["diagnosis"],
