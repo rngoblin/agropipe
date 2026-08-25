@@ -129,7 +129,13 @@ def check_class_c(text: str) -> list[str]:
 
 
 def check_jurisdiction(text: str) -> list[str]:
-    if VERIFY_FLAG in text and JURISDICTION_PHRASE not in text:
+    # регистронезависимо: глоссарий (i18n/glossary.yaml, «регистрацию на
+    # культуре проверить») даёт эту фразу обычным регистром предложения
+    # внутри связного текста protection[].limit, а не только как метку
+    # ВСЕМИ ЗАГЛАВНЫМИ (та форма – отдельная, «требует сверки».full,
+    # для флага-ярлыка). Обе формы закрывают требование, проверка не должна
+    # предпочитать одну из них.
+    if VERIFY_FLAG in text and JURISDICTION_PHRASE.lower() not in text.lower():
         return ["SUBJECT TO VERIFICATION встречается, но полная оговорка "
                f"«{JURISDICTION_PHRASE}» ни разу не привязана к ней"]
     return []
