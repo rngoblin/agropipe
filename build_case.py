@@ -20,25 +20,12 @@ import sys
 from datetime import date
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from i18n.loader import load_lang
+
 HERE = Path(__file__).resolve().parent
 
-EXECUTOR = "ООО «Пестициды РУ»"
-
-FARM_MISSING = ("Хозяйство · ИНН · контактное лицо · поле и его номер · площадь, га · "
-                 "сорт · дата и норма сева · предшественник · обработки сезона")
-FARM_NOTE = ("Заполняется до выпуска финальной версии. "
-             "До заполнения экономический расчёт невозможен.")
-FARM_LABELS = {
-    "farm": "Хозяйство", "field": "Поле", "area_ha": "Площадь, га",
-    "sowing_date": "Дата сева", "predecessor": "Предшественник",
-}
-
-URGENCY = {
-    "актуально": "в пределах срока применения",
-    "справочно": "требует подтверждения выездом",
-    "недействительно": "требует выезда",
-    "не определена": "требует выезда",
-}
+FARM_KEYS = ("farm", "field", "area_ha", "sowing_date", "predecessor")
 
 
 def iso_to_ddmm(value):
@@ -55,12 +42,12 @@ def iso_to_ddmm(value):
     return None
 
 
-def merge_text(v):
+def merge_text(v, t):
     parts = []
     if v.get("pro"):
         parts.append(v["pro"].rstrip(".") + ".")
     if v.get("contra"):
-        parts.append("Против: " + v["contra"].rstrip(".") + ".")
+        parts.append(t["pro_contra_against"] + " " + v["contra"].rstrip(".") + ".")
     return " ".join(parts)
 
 
@@ -76,19 +63,20 @@ def format_treatment(t):
     return text
 
 
-def build_farm(extraction):
+def build_farm(extraction, t):
     fc = extraction.get("field_context", {})
     flags = extraction.get("evidence_flags", {})
     if not flags.get("farm_field_identified"):
-        return {"provided": False, "missing": FARM_MISSING, "note": FARM_NOTE, "rows": []}
+        return {"provided": False, "missing": t["farm_missing"], "note": t["farm_note"], "rows": []}
     rows = []
-    for key, label in FARM_LABELS.items():
+    for key in FARM_KEYS:
         v = fc.get(key, {}).get("value")
         if v:
-            rows.append({"param": label, "value": str(v)})
+            rows.append({"param": t[f"farm_label_{key}"], "value": str(v)})
     treatments = fc.get("treatments") or []
     if treatments:
-        rows.append({"param": "Обработки сезона", "value": "; ".join(format_treatment(t) for t in treatments)})
+        rows.append({"param": t["farm_label_treatments"],
+                     "value": "; ".join(format_treatment(x) for x in treatments)})
     return {"provided": True, "missing": "", "note": "", "rows": rows}
 
 
@@ -123,18 +111,18 @@ def build_photos(extraction, case_dir):
     return photos
 
 
-def build_footer(objects, applicability_level):
-    clauses = ["Составлено по фотоматериалу без выезда"]
+def build_footer(objects, applicability_level, t):
+    clauses = [t["footer_no_visit"]]
     established = [o for o in objects if o.get("versions") and o["versions"][0]["p"] >= 50]
     if not established:
-        clauses.append("вид ни по одному объекту не определён")
+        clauses.append(t["footer_species_none"])
     elif len(established) == len(objects):
-        clauses.append("вид определён по всем объектам")
+        clauses.append(t["footer_species_all"])
     else:
-        clauses.append("вид определён не по всем объектам")
+        clauses.append(t["footer_species_partial"])
     if applicability_level != "актуально":
-        clauses.append("рекомендации условны")
-        clauses.append("документ не является основанием для назначения обработки")
+        clauses.append(t["footer_conditional"])
+        clauses.append(t["footer_not_a_basis"])
     return " · ".join(clauses)
 
 
@@ -160,21 +148,24 @@ def build_title(crop_rows):
     return " · ".join(parts) if parts else "Без названия"
 
 
-def build(reasoning, score, case_dir):
+def build(reasoning, score, case_dir, lang="ru"):
     extraction_path = case_dir / "extraction.json"
     if not extraction_path.is_file():
         raise SystemExit(f"нет extraction.json в {case_dir}")
     extraction = json.loads(extraction_path.read_text(encoding="utf-8"))
+    t = load_lang(lang)
 
     conf = score["confidence"]
-    appl = score["applicability"]
+    appl = dict(score["applicability"])
+    appl_note_key = "appl_note_" + appl["level"].replace(" ", "_")
+    appl["note"] = t[appl_note_key].format(lag=appl.get("lag_days"))
 
     objects = []
     for o in reasoning.get("objects", []):
         versions = []
         for v in o.get("versions", []):
             v2 = dict(v)
-            v2["text"] = merge_text(v)
+            v2["text"] = merge_text(v, t)
             versions.append(v2)
         o2 = dict(o)
         o2["versions"] = versions
@@ -186,7 +177,7 @@ def build(reasoning, score, case_dir):
 
     refbook_version_file = HERE / "refbook" / "VERSION"
     refbook_version = (refbook_version_file.read_text(encoding="utf-8").strip()
-                        if refbook_version_file.is_file() else "не указан")
+                        if refbook_version_file.is_file() else t["refbook_not_specified"])
 
     return {
         "meta": {
@@ -194,12 +185,13 @@ def build(reasoning, score, case_dir):
             "title": build_title(reasoning.get("crop", [])),
             "event_type": extraction.get("event_type"),
             "version": "0.1",
-            "status": "черновик",
+            "status": t["status_draft"],
             "date_survey": iso_to_ddmm(timing.get("date_survey", {}).get("value")),
             "date_intake": iso_to_ddmm(timing.get("date_intake", {}).get("value")),
             "lag_days": timing.get("lag_days"),
-            "urgency": URGENCY.get(appl["level"], "требует выезда"),
-            "executor": EXECUTOR,
+            "urgency": t.get("urgency_" + appl["level"].replace(" ", "_"),
+                              t["urgency_не_определена"]),
+            "executor": t["executor_name"],
             "presenter": read_presenter(case_dir),
             "prompt_version": prompt_version,
             "refbook_version": refbook_version,
@@ -214,7 +206,7 @@ def build(reasoning, score, case_dir):
             "window": reasoning["verdict"]["window"],
             "applicability": appl,
         },
-        "farm": build_farm(extraction),
+        "farm": build_farm(extraction, t),
         "crop": reasoning.get("crop", []),
         "observed": reasoning.get("observed", {}),
         "objects": objects,
@@ -234,20 +226,21 @@ def build(reasoning, score, case_dir):
         "vegetation": reasoning.get("vegetation", {}),
         "harvest_readiness": reasoning.get("harvest_readiness", {}),
         "photos": build_photos(extraction, case_dir),
-        "footer": build_footer(reasoning.get("objects", []), appl["level"]),
+        "footer": build_footer(reasoning.get("objects", []), appl["level"], t),
         "confidence_table": conf["rows"],
     }
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        sys.exit("python build_case.py <папка кейса>")
+        sys.exit("python build_case.py <папка кейса> [reasoning.json] [score.json] [lang]")
     case_dir_ = Path(sys.argv[1])
     reasoning_path_ = Path(sys.argv[2]) if len(sys.argv) > 2 else case_dir_ / "reasoning.json"
     score_path_ = Path(sys.argv[3]) if len(sys.argv) > 3 else case_dir_ / "score.json"
+    lang_ = sys.argv[4] if len(sys.argv) > 4 else "ru"
     reasoning_ = json.loads(reasoning_path_.read_text(encoding="utf-8"))
     score_ = json.loads(score_path_.read_text(encoding="utf-8"))
-    case = build(reasoning_, score_, case_dir_)
-    out = case_dir_ / "case.json"
+    case = build(reasoning_, score_, case_dir_, lang_)
+    out = case_dir_ / ("case.json" if lang_ == "ru" else f"case_{lang_}.json")
     out.write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"OK -> {out}")

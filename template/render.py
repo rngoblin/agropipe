@@ -35,29 +35,19 @@ import re
 import sys
 from pathlib import Path
 
-import yaml
 from jinja2 import Environment, FileSystemLoader
 from weasyprint import HTML
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from i18n.loader import load_lang  # noqa: E402
+
 HERE = Path(__file__).parent
-I18N_DIR = HERE.parent / "i18n"
 TARGET_PAGES = 3    # к чему стремимся
 SOFT_CEIL = 5        # ориентир: после него включается усечение
 BASE_FONT_PT = 9.6
 MIN_FONT_PT = 9.0
 FONT_STEP = 0.2
 COMPACT_PHOTO_MM = 12
-
-
-def load_lang(lang: str) -> dict:
-    """Шаблонные строки языка (TASK_english_version.md, задача 2). Ключ `t`
-    в контексте Jinja – единственный источник фиксированных надписей,
-    литералов в *.j2 больше нет. ru.yaml – точные копии прежних строк,
-    en.yaml пишется вручную, версионируется, моделью не генерируется."""
-    path = I18N_DIR / f"{lang}.yaml"
-    if not path.is_file():
-        raise SystemExit(f"нет словаря языка: {path}")
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def _one_line(text: str) -> str:

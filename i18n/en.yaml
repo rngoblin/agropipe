@@ -107,6 +107,38 @@ prompt_label: prompt
 refbook_label: reference book
 collected_label: compiled
 case_label: case
+executor_name: "OOO Pestitsidy RU (ООО «Пестициды РУ»), Russian Federation"
+pro_contra_against: "Against:"
+title_untitled: Untitled
+refbook_not_specified: not specified
+status_draft: draft
+
+farm_missing: "Farm · Tax ID · contact person · field and its number · area, ha · variety · sowing date and rate · predecessor · season treatments"
+farm_note: "To be filled in before the final version is issued. The economic calculation is not possible until it is filled in."
+farm_label_farm: Farm
+farm_label_field: Field
+farm_label_area_ha: "Area, ha"
+farm_label_sowing_date: Sowing date
+farm_label_predecessor: Predecessor
+farm_label_treatments: Season treatments
+
+urgency_актуально: within the application window
+urgency_справочно: requires confirmation by a site visit
+urgency_недействительно: requires a site visit
+urgency_не_определена: requires a site visit
+
+appl_note_не_определена: "survey date not established, material lag is not calculated"
+appl_note_актуально: "material lag {lag} d., findings are valid"
+appl_note_справочно: "material lag {lag} d. The phenological state may have changed: timing conclusions require confirmation by a site visit"
+appl_note_недействительно: "material lag {lag} d. Over this period the observed objects developed further. The document records the facts as of the survey date and sets a re-inspection protocol, but is not a basis for treatment"
+
+footer_no_visit: Compiled from photo material without a site visit
+footer_species_none: species not identified for any object
+footer_species_all: species identified for all objects
+footer_species_partial: species not identified for all objects
+footer_conditional: recommendations are conditional
+footer_not_a_basis: document is not a basis for prescribing treatment
+
 full_report_note_1: "The full report,"
 full_report_note_2_line1: "page(s), is attached as a separate file;"
 full_report_note_2_line2: "the decision sheet is not issued without it."
