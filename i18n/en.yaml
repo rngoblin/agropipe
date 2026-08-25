@@ -20,6 +20,33 @@ harvest_target_display:
   зерно: Grain
   силос: Silage
   семена: Seed
+score_criterion:
+  photos_present: Photos or video attached
+  angles_count: Three or more angles
+  closeup_of_affected_organ: Close-up of the affected organ
+  overview_for_distribution: Overview shot for distribution assessment
+  comment_present: Voice or text comment
+  crop_identified: Crop identified
+  phase_identified: Growth stage identified
+  geo_present: Geolocation of the material
+  farm_field_identified: Farm and field identified
+  survey_date_known: Survey date known
+  counts_provided: Population count results
+  field_history_provided: "Field history: predecessor, treatments"
+  underside_examined: Leaf underside examined
+  lab_confirmation: Laboratory confirmation
+score_basis:
+  "да": "yes"
+  "нет": "no"
+  "полностью": "fully"
+  "частично": "partially"
+score_basis_angles_ok: "{n} angles"
+score_basis_angles_low: "{n} angles, 3 required"
+
+confidence_band:
+  "Недостаточная. Только описание": "Insufficient. Description only"
+  "С оговорками": "With reservations"
+  "Высокая": "High"
 version_word_lc: version
 version_word_cap: Version
 not_approved: not approved.
@@ -120,6 +147,8 @@ case_label: case
 executor_name: "OOO Pestitsidy RU (ООО «Пестициды РУ»), Russian Federation"
 pro_contra_against: "Against:"
 title_untitled: Untitled
+farm_not_stated: farm not stated
+crop_not_identified: crop not identified
 refbook_not_specified: not specified
 status_draft: draft
 

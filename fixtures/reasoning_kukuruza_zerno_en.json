@@ -1,0 +1,156 @@
+{
+  "schema": "agro.reasoning/v2.0",
+  "verdict": {
+    "diagnosis": "No pest or pathogen objects were found. Corn, full maturity, black layer at the kernel base. The assessment is limited to one point of the plot, with no area data.",
+    "risk": "By visible signs the plants are healthy, vegetation is complete. The grain yield estimate is 7.5–10.2 t/ha from the counted components, the range is conditional. The economic calculation is not performed: area and sale price are not stated.",
+    "action": "No treatment is required. Grain harvest can be scheduled based on the farm's overall operational readiness.",
+    "window": "Not assigned: no pest object or pathogen was identified for treatment."
+  },
+  "crop": [
+    {
+      "param": "Crop",
+      "value": "Corn, Zea mays",
+      "basis": "cobs with straight rows of kernels",
+      "src": "extraction"
+    },
+    {
+      "param": "Growth stage",
+      "value": "Full maturity, black layer at the kernel base",
+      "basis": "on the kernel cross-section the dark layer spans the full width, no milk line remains",
+      "src": "obs_01"
+    },
+    {
+      "param": "Cultivar",
+      "value": "Kubanskiy 190 SV",
+      "basis": "name on the information sign in the frame",
+      "src": "extraction"
+    },
+    {
+      "param": "Harvest target",
+      "value": "Grain",
+      "basis": "stated verbally, voice message",
+      "src": "extraction"
+    },
+    {
+      "param": "Stand condition",
+      "value": "Canopy is closed, husk is dried, stalk is brittle",
+      "basis": "the leaf below the ear is yellow-brown, drying typical of the end of the growing season",
+      "src": "obs_02"
+    }
+  ],
+  "observed": {
+    "left": [
+      "Corn, full maturity, black layer at the kernel base",
+      "No milk line remains on the kernel cross-section",
+      "The leaf below the ear is yellow-brown, the husk is dry"
+    ],
+    "right": [
+      "The stalk cracks when bent, no signs of lodging",
+      "Plant density about seven plants per square meter",
+      "Fourteen rows of kernels, thirty-two kernels per row, thousand kernel weight was weighed"
+    ]
+  },
+  "objects": [],
+  "conflicts": [],
+  "consistency": [
+    {
+      "check": "pest object against host crop",
+      "result": "пройдена",
+      "text": "No observed pest object; the check is not applicable"
+    },
+    {
+      "check": "pest object against egg-laying type",
+      "result": "пройдена",
+      "text": "No egg clusters recorded in the material; the check is not applicable"
+    },
+    {
+      "check": "pest object against crop growth stage",
+      "result": "пройдена",
+      "text": "No observed pest object; the check is not applicable"
+    },
+    {
+      "check": "active ingredient against application temperature",
+      "result": "пройдена",
+      "text": "No protection scheme is formed; no active ingredient is assigned"
+    },
+    {
+      "check": "active ingredient against target accessibility",
+      "result": "пройдена",
+      "text": "No protection scheme is formed; no active ingredient is assigned"
+    },
+    {
+      "check": "a sign that looks like damage but is not",
+      "result": "пройдена",
+      "text": "Leaf yellowing and husk dryness correspond to the end of the growing season and are not damage"
+    }
+  ],
+  "survey": [
+    {
+      "what": "plot area and configuration",
+      "how": "measurement along field boundaries or farm-provided data",
+      "threshold": "VERIFY",
+      "check": false
+    }
+  ],
+  "protection": [],
+  "protection_note": "No protection scheme is formed: no pest objects or pathogens were identified in the examined material.",
+  "technology": [],
+  "donts": [
+    "Do not set the harvest date from the general field appearance without splitting a cob.",
+    "Do not treat a single inspection point as representative of the whole field without repeat measurements.",
+    "Do not carry the thousand kernel weight over to other plots of the same cultivar without verification."
+  ],
+  "gaps": {
+    "lead": "Plot area will refine the gross yield estimate; repeat density and kernel-count measurements at several points will narrow the yield range.",
+    "items": [
+      "plot area is not stated",
+      "farm and field are not identified",
+      "components were measured at one point, not on a sampling grid"
+    ]
+  },
+  "economics": {
+    "rows": [],
+    "note": "The gross output calculation is not performed: plot area and sale price are not stated."
+  },
+  "client_note": [
+    "The kernel cross-section shows a dark layer at the base – the corn has reached full maturity, grain fill is complete.",
+    "The plants look healthy; no pests or diseases were found on the examined plot.",
+    "From the counted density, kernels per ear and the weighed thousand kernel weight, the grain yield estimate is 7.5–10.2 t/ha, the range is conditional.",
+    "The measurement was taken at one point of the plot; for a more precise figure the count should be repeated at several places in the field."
+  ],
+  "not_damage": {
+    "found": false,
+    "text": ""
+  },
+  "quality_protocol": [
+    {
+      "param": "Grain moisture",
+      "how": "on-site moisture meter or laboratory sample",
+      "samples": "several points across the plot",
+      "term": "minutes or one day",
+      "decides": "whether drying is needed before storage"
+    }
+  ],
+  "yield_potential": {
+    "status": "рассчитан",
+    "range": "7.5–10.2 t/ha",
+    "note": "The range is calculated from plant density, rows per ear, kernels per row and the weighed thousand kernel weight. The width of the range is conditional, not derived from field statistics. The measurement was taken at one point of the plot, not on a sampling grid – to narrow the estimate, repeat the count in five frames along the field diagonal."
+  },
+  "vegetation": {
+    "status": "протокол",
+    "gdd": null,
+    "maturity_group": null,
+    "days_to_maturity_range": null,
+    "temperature_limit_date": null,
+    "limited": false,
+    "harvest_window": null,
+    "assumptions": [],
+    "note": "Missing for the calculation: sowing date, field coordinates, complete weather data from the sowing date to the survey date, cultivar maturity group."
+  },
+  "harvest_readiness": {
+    "target": "зерно",
+    "ready": true,
+    "window": "Harvest maturity has been reached, grain fill is complete. Next comes desiccant treatment or field drying of the grain.",
+    "basis": "obs_01: black layer at the kernel base fully formed; refbook.thresholds[зерно]"
+  }
+}

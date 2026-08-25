@@ -25,6 +25,36 @@ harvest_target_display:
   зерно: зерно
   силос: силос
   семена: семена
+# WEIGHTS в reasoning/SCORE.py – 14 критериев, name дословно, basis по
+# _got(): "да"/"нет" для простого bool, "полностью"/"частично"/"нет" для
+# PARTIAL_ALLOWED, angles_count – отдельный шаблон с числом ракурсов.
+score_criterion:
+  photos_present: Приложены фото или видео
+  angles_count: Три и более ракурса
+  closeup_of_affected_organ: Крупный план поражённого органа
+  overview_for_distribution: Общий план для оценки распространения
+  comment_present: Голосовой или текстовый комментарий
+  crop_identified: Культура определена
+  phase_identified: Фаза развития определена
+  geo_present: Геопривязка материалов
+  farm_field_identified: Хозяйство и поле идентифицированы
+  survey_date_known: Дата съёмки известна
+  counts_provided: Результаты учёта численности
+  field_history_provided: "История поля: предшественник, обработки"
+  underside_examined: Осмотр тыльной стороны органа
+  lab_confirmation: Лабораторное подтверждение
+score_basis:
+  "да": "да"
+  "нет": "нет"
+  "полностью": "полностью"
+  "частично": "частично"
+score_basis_angles_ok: "{n} ракурса"
+score_basis_angles_low: "{n} ракурса, нужно 3"
+
+confidence_band:
+  "Недостаточная. Только описание": "Недостаточная. Только описание"
+  "С оговорками": "С оговорками"
+  "Высокая": "Высокая"
 version_word_lc: версия
 version_word_cap: Версия
 not_approved: не утверждено.
@@ -125,6 +155,8 @@ case_label: кейс
 executor_name: "ООО «Пестициды РУ»"
 pro_contra_against: "Против:"
 title_untitled: Без названия
+farm_not_stated: хозяйство не заявлено
+crop_not_identified: культура не определена
 refbook_not_specified: не указан
 status_draft: черновик
 

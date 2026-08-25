@@ -183,7 +183,7 @@ li:last-child{ margin-bottom:0; }
       <div class="vc-l">{{ t.confidence }}</div>
       <div class="num">{{ verdict.confidence }}</div>
       <div class="den">{{ t.out_of_100 }}</div>
-      <div class="band">{{ verdict.confidence_band }}</div>
+      <div class="band">{{ t.confidence_band[verdict.confidence_band] }}</div>
     </div>
     <div class="vc">
       <div class="vc-l">{{ t.applicability }}</div>
@@ -473,7 +473,7 @@ li:last-child{ margin-bottom:0; }
       <tr class="total">
         <td>{{ t.th_total }}</td><td class="w">100</td>
         <td class="g">{{ verdict.confidence }}</td>
-        <td>{{ verdict.confidence_band }}</td>
+        <td>{{ t.confidence_band[verdict.confidence_band] }}</td>
       </tr>
       </tbody>
     </table>

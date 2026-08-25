@@ -55,7 +55,11 @@ def confidence(flags: dict) -> dict:
     for flag, (weight, name) in WEIGHTS.items():
         got, why = _got(flag, flags.get(flag), weight)
         total += got
-        rows.append({"name": name, "weight": weight, "got": got, "basis": why})
+        # "flag" – чисто добавочное поле, ничего не меняет для существующих
+        # потребителей rows (name/weight/got/basis как были). Нужно
+        # build_case.py, чтобы перегенерировать name/basis на нужном языке
+        # без парсинга уже готовой русской строки (i18n, английская версия).
+        rows.append({"flag": flag, "name": name, "weight": weight, "got": got, "basis": why})
 
     if not flags.get("crop_identified"):
         total = min(total, 40)

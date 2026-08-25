@@ -83,11 +83,29 @@ def build_farm(extraction, t):
 MAX_CAPTION = 140
 
 
-def build_photos(extraction, case_dir):
+def _photo_src(frame, case_dir):
+    file = frame.get("file")
+    if file:
+        p = case_dir / "photos" / Path(file).name
+        if p.is_file():
+            return p.resolve().as_uri()
+    return None
+
+
+def build_photos(extraction, case_dir, lang="ru"):
+    # Подписи собираются из extraction.observations[].what – это первый
+    # проход, TRANSLATE_2.0.md его не переводит (только reasoning.json,
+    # см. i18n/TRANSLATE_2.0.md §2). Расширять перевод на extraction.json –
+    # отдельное решение, не принятое; для lang != "ru" подписи осознанно
+    # опускаются (кадр остаётся под номером F1/F2), а не остаются кириллицей.
     obs_by_id = {o["id"]: o for o in extraction.get("observations", [])}
     photos = []
     for i, frame in enumerate(extraction.get("frames", []), start=1):
         if not frame.get("usable", True):
+            continue
+        if lang != "ru":
+            photos.append({"id": f"F{i}", "cap": "",
+                           "src": _photo_src(frame, case_dir)})
             continue
         cap_parts = [obs_by_id[oid]["what"] for oid in frame.get("contains", []) if oid in obs_by_id]
         kept, total = [], 0
@@ -101,13 +119,7 @@ def build_photos(extraction, case_dir):
             cap += "…"
         if cap:
             cap = cap[0].upper() + cap[1:]
-        src = None
-        file = frame.get("file")
-        if file:
-            p = case_dir / "photos" / Path(file).name
-            if p.is_file():
-                src = p.resolve().as_uri()
-        photos.append({"id": f"F{i}", "cap": cap, "src": src})
+        photos.append({"id": f"F{i}", "cap": cap, "src": _photo_src(frame, case_dir)})
     return photos
 
 
@@ -138,6 +150,29 @@ def read_presenter(case_dir):
             value = value.strip()
             return "" if value in ("", "не заявлено") else value
     return ""
+
+
+_ANGLES_RE = re.compile(r"^(\d+) ракурса(, нужно 3)?$")
+
+
+def build_confidence_table(rows, t):
+    """rows – score.json.confidence.rows, "name"/"basis" всегда по-русски
+    (SCORE.py их не переводит, задача не его). flag – ключ WEIGHTS, добавлен
+    в SCORE.py именно для этого лукапа. angles_count – особый случай,
+    basis не входит в закрытый список score_basis, разбирается регуляркой."""
+    out = []
+    for r in rows:
+        flag = r.get("flag")
+        name = t["score_criterion"].get(flag, r["name"]) if flag else r["name"]
+        basis = r["basis"]
+        m = _ANGLES_RE.match(basis)
+        if m:
+            key = "score_basis_angles_low" if m.group(2) else "score_basis_angles_ok"
+            basis = t[key].format(n=m.group(1))
+        else:
+            basis = t["score_basis"].get(basis, basis)
+        out.append({**r, "name": name, "basis": basis})
+    return out
 
 
 def build_title(crop_rows, t):
@@ -228,9 +263,9 @@ def build(reasoning, score, case_dir, lang="ru"):
         "yield_potential": reasoning.get("yield_potential", {}),
         "vegetation": reasoning.get("vegetation", {}),
         "harvest_readiness": reasoning.get("harvest_readiness", {}),
-        "photos": build_photos(extraction, case_dir),
+        "photos": build_photos(extraction, case_dir, lang),
         "footer": build_footer(reasoning.get("objects", []), appl["level"], t),
-        "confidence_table": conf["rows"],
+        "confidence_table": build_confidence_table(conf["rows"], t),
     }
 
 
