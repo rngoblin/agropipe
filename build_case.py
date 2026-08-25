@@ -140,12 +140,15 @@ def read_presenter(case_dir):
     return ""
 
 
-def build_title(crop_rows):
+def build_title(crop_rows, t):
+    # crop[].param переводится задачей 3 (TRANSLATE_2.0.md): "Культура" ->
+    # "Crop" в EN. Ищем оба варианта, а не жёстко русский – иначе заголовок
+    # английского документа теряет культуру и фазу молча.
     by_param = {r["param"]: r["value"] for r in crop_rows}
-    crop = by_param.get("Культура", "").split(",")[0].strip()
-    phase = by_param.get("Фаза", "").split(",")[0].strip()
+    crop = (by_param.get("Культура") or by_param.get("Crop") or "").split(",")[0].strip()
+    phase = (by_param.get("Фаза") or by_param.get("Growth stage") or "").split(",")[0].strip()
     parts = [p for p in (crop, phase) if p]
-    return " · ".join(parts) if parts else "Без названия"
+    return " · ".join(parts) if parts else t["title_untitled"]
 
 
 def build(reasoning, score, case_dir, lang="ru"):
@@ -182,7 +185,7 @@ def build(reasoning, score, case_dir, lang="ru"):
     return {
         "meta": {
             "case_id": case_dir.name,
-            "title": build_title(reasoning.get("crop", [])),
+            "title": build_title(reasoning.get("crop", []), t),
             "event_type": extraction.get("event_type"),
             "version": "0.1",
             "status": t["status_draft"],

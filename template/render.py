@@ -172,10 +172,13 @@ def _slug(text) -> str:
 
 
 def case_slug(data: dict) -> str:
-    """<культура>_<регион>_<дата> для имён файлов на выдачу."""
+    """<культура>_<регион>_<дата> для имён файлов на выдачу. crop[].param
+    переводится задачей 3 (i18n/TRANSLATE_2.0.md) – в английском кейсе
+    строка называется "Crop"/"Region", а не "Культура"/"Регион", пробуем
+    оба варианта, лишь бы не потерять слаг молча."""
     crop_rows = data.get("crop", [])
-    culture = _lookup(crop_rows, "Культура")
-    region = _lookup(crop_rows, "Регион")
+    culture = _lookup(crop_rows, "Культура") or _lookup(crop_rows, "Crop")
+    region = _lookup(crop_rows, "Регион") or _lookup(crop_rows, "Region")
     date = (data.get("meta", {}).get("generated_at") or "").replace(".", "-") or "x"
     return f"{_slug(culture)}_{_slug(region)}_{date}"
 
