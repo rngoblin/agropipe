@@ -68,10 +68,15 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
     t = load_lang(lang)
 
-    # None не должен утекать в вёрстку как строка "None" – пустая строка вместо него,
-    # единым местом для всего шаблона
+    # Общее правило (AUDIT3_adversarial.md, п.8.2): ни одно значение не выводится
+    # сырым. None не должен утекать в вёрстку ни строкой "None" (test_02, реальный
+    # случай – дата съёмки неизвестна, в шапке печаталось буквально "None"), ни
+    # немой пустотой – короткое тире, явно видимое отсутствие, единым местом для
+    # всего шаблона. Там, где отсутствие уже объяснено текстом (appl_note_*,
+    # farm.missing и т.п.), до finalize дело не доходит вовсе – эта заглушка
+    # только для мест, которые сами по себе не формулируют отсутствие.
     env = Environment(loader=FileSystemLoader(HERE), autoescape=True,
-                       finalize=lambda v: "" if v is None else v)
+                       finalize=lambda v: "–" if v is None else v)
     template = env.get_template("zakluchenie.html.j2")
 
     def attempt(overrides: dict):
@@ -188,7 +193,7 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
     t = load_lang(lang)
 
     env = Environment(loader=FileSystemLoader(HERE), autoescape=True,
-                       finalize=lambda v: "" if v is None else v)
+                       finalize=lambda v: "–" if v is None else v)
     template = env.get_template("list.html.j2")
 
     crop_rows = base_data.get("crop", [])
