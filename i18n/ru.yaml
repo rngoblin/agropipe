@@ -145,6 +145,7 @@ passed_label: Пройдена
 contradiction_label: Противоречие
 not_established: НЕ УСТАНОВЛЕН
 protection_list_note: "Схема защиты условна и приведена в полном заключении."
+survey_items_intro: "При выезде проверить:"
 
 executor_label: Исполнитель
 presenter_prefix: представляет

@@ -137,6 +137,7 @@ passed_label: Passed
 contradiction_label: Contradiction
 not_established: NOT ESTABLISHED
 protection_list_note: "The protection scheme is conditional; see the full report."
+survey_items_intro: "During the site visit, check:"
 
 executor_label: "Prepared by"
 presenter_prefix: represented by

@@ -173,7 +173,11 @@ li:last-child{ margin-bottom:0; }
 
   <div class="sec">
     <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">{{ t.action }}</span></div>
-    <ul>{% for a in action_items %}<li>{{ a }}</li>{% endfor %}</ul>
+    <div class="oneline" style="margin-top:0"><b>{{ action_main }}</b></div>
+    {% if survey_items %}
+    <div class="oneline" style="margin-top:1.4mm">{{ t.survey_items_intro }}</div>
+    <ul>{% for a in survey_items %}<li>{{ a }}</li>{% endfor %}</ul>
+    {% endif %}
     <div class="note">{{ t.protection_list_note }}</div>
   </div>
 

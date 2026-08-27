@@ -208,11 +208,13 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
             "phase": _lookup(crop_rows, "Фаза") or _lookup(crop_rows, "Growth stage"),
         },
         "objects_summary": _object_summary(base_data.get("objects", [])),
-        # «Учёт и протокол отсюда»: одно-два действия из verdict плюс показатели survey,
-        # дословно, без пересказа – ровно то же, что в полном заключении
-        "action_items": [a for a in
-                          [base_data.get("verdict", {}).get("action", "")] +
-                          [s.get("what", "") for s in base_data.get("survey", [])] if a][:5],
+        # action_main – полное предложение verdict.action; survey_items – голые
+        # именные группы из survey[].what (дословно, без пересказа – то же, что
+        # в полном заключении). Раньше шли одним <ul>, и предложение обрывалось
+        # на именные группы без глагола (AUDIT3, п.8.5) – разделены, у списка
+        # survey_items своя связывающая фраза t.survey_items_intro в шаблоне.
+        "action_main": base_data.get("verdict", {}).get("action", ""),
+        "survey_items": [s.get("what", "") for s in base_data.get("survey", []) if s.get("what")][:4],
         "donts_top": base_data.get("donts", [])[:3],
         "gaps_top": base_data.get("gaps", {}).get("items", [])[:3],
         "photos_top": base_data.get("photos", [])[:6],
