@@ -84,3 +84,12 @@ if __name__ == "__main__":
     out = case_dir_ / ("screening_case.json" if lang_ == "ru" else f"screening_case_{lang_}.json")
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"OK -> {out}")
+
+    # Скрининг – "ответ за минуту" (TASK_screening.md): одна команда даёт и
+    # промежуточный JSON, и готовый PDF, в отличие от build_case.py/render.py
+    # основного конвейера, которые нарочно разнесены на два вызова
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "template"))
+    from render import render_screening  # noqa: E402
+    suffix = "" if lang_ == "ru" else f"_{lang_}"
+    pdf_out = case_dir_ / f"screening{suffix}.pdf"
+    render_screening(data, str(pdf_out), lang=lang_)
