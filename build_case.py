@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from i18n.loader import load_lang
+from gaps import ladder
 
 HERE = Path(__file__).resolve().parent
 
@@ -180,6 +181,26 @@ def build_confidence_table(rows, t):
     return out
 
 
+def build_confidence_ladder(evidence_flags, t):
+    """gaps.py.ladder() – флаг/трудозатраты/прирост/итог, языконезависимо.
+    Здесь только перевод в отображаемые строки: имя признака – та же
+    таблица score_criterion, что уже используют заголовки confidence_table
+    (задача 6 english_version), трудозатраты – новый словарь effort_label.
+    TASK_screening.md, задача 1: подключение лестницы к разделу «что
+    закрывает неопределённость» – аддитивно, само поле gaps (лид и items
+    второго прохода) не заменяет, пока это отдельное решение не принято."""
+    out = []
+    for s in ladder(evidence_flags):
+        out.append({
+            "flag": s["flag"],
+            "name": t["score_criterion"].get(s["flag"], s["flag"]),
+            "effort": t["effort_label"].get(s["effort"], s["effort"]),
+            "gain": s["gain"],
+            "total_after": s["total_after"],
+        })
+    return out
+
+
 def filter_consistency(consistency, objects, protection):
     """REASONING_2.0.md §6 перечисляет ровно шесть проверок в фиксированном
     порядке: 1-3 про вредный объект (культура/яйцекладка/фаза), 4-5 про
@@ -295,6 +316,7 @@ def build(reasoning, score, case_dir, lang="ru"):
         "photos": build_photos(extraction, case_dir, lang),
         "footer": build_footer(reasoning.get("objects", []), appl["level"], t),
         "confidence_table": build_confidence_table(conf["rows"], t),
+        "confidence_ladder": build_confidence_ladder(extraction.get("evidence_flags", {}), t),
     }
 
 

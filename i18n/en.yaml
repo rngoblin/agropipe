@@ -43,6 +43,12 @@ score_basis:
 score_basis_angles_ok: "{n} angles"
 score_basis_angles_low: "{n} angles, 3 required"
 
+effort_label:
+  звонок: a phone call
+  кадр: an extra photo
+  замер в поле: a field count
+  лаборатория: lab confirmation
+
 confidence_band:
   "Недостаточная. Только описание": "Insufficient. Description only"
   "С оговорками": "With reservations"
