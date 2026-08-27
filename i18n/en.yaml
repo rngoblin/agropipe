@@ -76,6 +76,7 @@ sec_quality_note: what is missing, not a ready value
 sec_objects: "Pest and disease objects: ranked hypotheses"
 sec_objects_list: Objects and leading hypotheses
 sec_objects_note: no verdict is rendered
+probability_note: "probability reflects the weight of matched diagnostic features against the other hypotheses in the row, not statistical frequency"
 sec_conflicts: Contradictions shaping the conclusion
 sec_survey: Population counts and thresholds
 sec_survey_note: thresholds require verification against reference sources

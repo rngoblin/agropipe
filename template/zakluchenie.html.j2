@@ -338,6 +338,9 @@ li:last-child{ margin-bottom:0; }
     <div class="sec-h block"><span class="sec-n">08</span><span class="sec-t">{{ t.sec_objects }}</span>
       <span class="sec-note">{{ t.sec_objects_note }}</span></div>
 
+    {% if objects %}
+    <div style="font-family:'PlexM';font-size:0.72rem;color:var(--ink3);margin:0 0 1.5mm">{{ t.probability_note }}</div>
+    {% endif %}
     {% for o in objects %}
     <div class="obj block">
       <div class="obj-h">
