@@ -13,6 +13,18 @@ FORBIDDEN = ["мл/га", "л/га", "г/га", "кг/га", "срок ожид�
              "регистрационный номер", "рег. номер", "№ регламент"]
 LIMITS = {"diagnosis": 240, "risk": 280, "action": 200, "window": 200}
 CHECKS = ["культур", "яйцеклад", "фаз", "температур", "доступност", "повреждени"]
+# ключи WEIGHTS из reasoning/SCORE.py – внутренние имена признаков достоверности,
+# не должны попадать в текст, который читает агроном (поймано на kurgan_sunflower:
+# gaps.items дословно содержал "закрывает lab_confirmation и counts_provided").
+# Список продублирован, а не импортирован – та же причина, что в i18n/CHECK_EN.py:
+# явное дублирование заметно при рассинхронизации, тихий импорт – нет.
+SCORE_FLAG_NAMES = [
+    "photos_present", "angles_count", "closeup_of_affected_organ",
+    "overview_for_distribution", "comment_present", "crop_identified",
+    "phase_identified", "geo_present", "farm_field_identified",
+    "survey_date_known", "counts_provided", "field_history_provided",
+    "underside_examined", "lab_confirmation",
+]
 # абиотическое повреждение (ожог, дефицит, засуха, град, механическое) – это объект
 # с рядом версий, а не not_damage, ни при каких обстоятельствах (REASONING_2.0.md, п.6)
 NOT_DAMAGE_BANNED = ["ожог", "дефицит", "засух", "град", "механическ"]
@@ -192,6 +204,10 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
     for c in CHECKS:
         if c not in got:
             bad.append(f"нет проверки согласованности: «{c}...»")
+
+    for flag in SCORE_FLAG_NAMES:
+        if flag in blob:
+            bad.append(f"внутреннее имя признака достоверности в тексте: «{flag}»")
 
     for p in reasoning.get("protection", []):
         if not p.get("limit"):
