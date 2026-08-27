@@ -180,6 +180,28 @@ def build_confidence_table(rows, t):
     return out
 
 
+def filter_consistency(consistency, objects, protection):
+    """REASONING_2.0.md §6 перечисляет ровно шесть проверок в фиксированном
+    порядке: 1-3 про вредный объект (культура/яйцекладка/фаза), 4-5 про
+    действующее вещество (температура/доступность), 6 – про ложный признак
+    повреждения, не завязана на объект вовсе. Модель обязана явно разобрать
+    все шесть даже когда объекта нет (CHECK_REASONING.py это требует – проверка
+    должна быть НАЗВАНА и её неприменимость проговорена, а не тихо пропущена
+    во втором проходе), но читателю показывать «ПРОЙДЕНА: вредный объект против
+    типа яйцекладки» в кейсе без единого вредного объекта – нечего (AUDIT3,
+    п.8.4: bairamgulovo, кукуруза без объектов, всё равно печатала все шесть).
+    Позиция, а не текст заголовка: check переводится задачей 3
+    (i18n/TRANSLATE_2.0.md) и по-английски не содержит русских слов."""
+    out = []
+    for i, c in enumerate(consistency):
+        if i < 3 and not objects:
+            continue
+        if 3 <= i < 5 and not protection:
+            continue
+        out.append(c)
+    return out
+
+
 def build_title(crop_rows, t):
     # crop[].param переводится задачей 3 (TRANSLATE_2.0.md): "Культура" ->
     # "Crop" в EN. Ищем оба варианта, а не жёстко русский – иначе заголовок
@@ -254,7 +276,9 @@ def build(reasoning, score, case_dir, lang="ru"):
         "observed": reasoning.get("observed", {}),
         "objects": objects,
         "conflicts": reasoning.get("conflicts", []),
-        "consistency": reasoning.get("consistency", []),
+        "consistency": filter_consistency(reasoning.get("consistency", []),
+                                           reasoning.get("objects", []),
+                                           reasoning.get("protection", [])),
         "survey": reasoning.get("survey", []),
         "protection": reasoning.get("protection", []),
         "protection_note": reasoning.get("protection_note", ""),
