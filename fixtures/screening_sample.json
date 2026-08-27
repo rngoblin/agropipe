@@ -1,0 +1,40 @@
+{
+  "schema": "agro.screening/1.0",
+  "observed": [
+    "Один кадр, макросъёмка фрагмента листа подсолнечника.",
+    "Повреждение листовой пластинки: объедание края неправильной формы.",
+    "По кромке повреждения подсохшая каёмка – повреждение не свежее.",
+    "Насекомых, кладок и налёта в кадре не видно."
+  ],
+  "identified": {
+    "crop": { "value": "подсолнечник, Helianthus annuus", "confidence": 0.85, "source": "photo" },
+    "phase": { "value": null, "confidence": 0, "source": null }
+  },
+  "cannot_determine": [
+    { "what": "вид вредного объекта", "why": "нет ни насекомого, ни кладки в кадре – видно только повреждение" },
+    { "what": "фаза развития", "why": "снят только фрагмент листа, ни стебель, ни корзинка не попали в кадр" },
+    { "what": "давность и динамика повреждения", "why": "снят один кадр в одной точке времени, сравнить не с чем" }
+  ],
+  "next_frames": [
+    { "slot": "ВПЛОТНУЮ", "answers": "крупный план края повреждения различит характер объедания и тип вредителя" },
+    { "slot": "ИЗНАНКА", "answers": "нижняя сторона листа – там чаще всего сидят вредители и кладки, сейчас не видна вовсе" },
+    { "slot": "РАСТЕНИЕ", "answers": "растение целиком, с корзинкой – определит фазу развития" },
+    { "slot": "ПОЛЕ", "answers": "общий план поля – покажет, насколько распространено повреждение" }
+  ],
+  "evidence_flags": {
+    "photos_present": true,
+    "angles_count": 1,
+    "closeup_of_affected_organ": true,
+    "overview_for_distribution": false,
+    "comment_present": false,
+    "crop_identified": true,
+    "phase_identified": false,
+    "geo_present": false,
+    "farm_field_identified": false,
+    "survey_date_known": false,
+    "counts_provided": false,
+    "field_history_provided": false,
+    "underside_examined": false,
+    "lab_confirmation": false
+  }
+}
