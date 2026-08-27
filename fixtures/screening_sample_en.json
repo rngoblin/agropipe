@@ -1,0 +1,40 @@
+{
+  "schema": "agro.screening/1.0",
+  "observed": [
+    "One frame, macro shot of a sunflower leaf fragment.",
+    "Leaf blade damage: irregular-shaped margin feeding.",
+    "A dried rim along the damage edge – the damage is not fresh.",
+    "No insects, egg clusters, or coating visible in the frame."
+  ],
+  "identified": {
+    "crop": { "value": "sunflower, Helianthus annuus", "confidence": 0.85, "source": "photo" },
+    "phase": { "value": null, "confidence": 0, "source": null }
+  },
+  "cannot_determine": [
+    { "what": "pest species", "why": "no insect or egg cluster in the frame – only damage is visible" },
+    { "what": "growth stage", "why": "only a leaf fragment was captured, neither the stem nor the head is in frame" },
+    { "what": "damage age and dynamics", "why": "one frame at one point in time, nothing to compare it to" }
+  ],
+  "next_frames": [
+    { "slot": "CLOSE-UP", "answers": "a close-up of the damage edge will distinguish the feeding pattern and the pest type" },
+    { "slot": "UNDERSIDE", "answers": "the underside of the leaf – pests and egg clusters usually sit there, not visible at all right now" },
+    { "slot": "PLANT", "answers": "the whole plant, including the head, will determine the growth stage" },
+    { "slot": "FIELD", "answers": "a wide field shot will show how widespread the damage is" }
+  ],
+  "evidence_flags": {
+    "photos_present": true,
+    "angles_count": 1,
+    "closeup_of_affected_organ": true,
+    "overview_for_distribution": false,
+    "comment_present": false,
+    "crop_identified": true,
+    "phase_identified": false,
+    "geo_present": false,
+    "farm_field_identified": false,
+    "survey_date_known": false,
+    "counts_provided": false,
+    "field_history_provided": false,
+    "underside_examined": false,
+    "lab_confirmation": false
+  }
+}
