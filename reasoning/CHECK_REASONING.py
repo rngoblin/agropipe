@@ -44,6 +44,18 @@ CLASS_C_KEYWORDS = [
 CLASS_C_UNIT = re.compile(r"\d[\d.,]*\s*(%|ц/га|т/га|кг/га|кг/т|г/л|мг/кг|сек\b|грамм\w*|\bг\b)")
 CLASS_C_WINDOW = 40
 
+# gaps.lead – только слова, числа баллов считает gaps.py (REASONING_2.0.md,
+# §10.1). Поймано на реальных кейсах: nut_saratov "поднимают оценку с 49 до
+# 69", test_02 "поднимает оценку с 36 до 96" – причём второе разошлось с тем,
+# что реально даёт самый дешёвый путь по gaps.py (там потолок за те же
+# трудозатраты – 68, не 96): счёт вручную не только запрещённая, но и
+# ошибающаяся практика.
+GAPS_SCORE_PATTERN = re.compile(
+    r"\d{1,3}\s*(?:/|из)\s*100"
+    r"|с\s*\d{1,3}\s*до\s*\d{1,3}"
+    r"|подним\w*\s*(?:оценк\w*|балл\w*)?\s*(?:до\s*)?\d{1,3}"
+)
+
 # урожайность легальна только со ссылкой на CROPCALC.py (класс B, считает код).
 # кг/га уже запрещена FORBIDDEN как норма расхода – здесь скан только по ц/га
 # и т/га, единицам, в которых реально пишут ориентир урожайности.
@@ -212,6 +224,10 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
     for p in reasoning.get("protection", []):
         if not p.get("limit"):
             bad.append(f"схема защиты: «{p.get('ai')}» без ограничения")
+
+    gaps_lead = reasoning.get("gaps", {}).get("lead", "")
+    if GAPS_SCORE_PATTERN.search(gaps_lead):
+        bad.append("gaps.lead: число баллов посчитано моделью, это должен делать gaps.py")
 
     econ = reasoning.get("economics", {})
     if not econ.get("rows") and not econ.get("note"):

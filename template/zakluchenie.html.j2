@@ -452,6 +452,12 @@ li:last-child{ margin-bottom:0; }
         <div class="sec-h"><span class="sec-n">16</span><span class="sec-t">{{ t.sec_gaps }}</span></div>
         <div class="note" style="margin-top:0;margin-bottom:1.8mm">{{ gaps.lead }}</div>
         <ul>{% for g in gaps["items"] %}<li>{{ g }}</li>{% endfor %}</ul>
+        {% if confidence_ladder %}
+        <div style="font-family:'PlexM';font-size:0.72rem;color:var(--ink3);margin-top:1.5mm;line-height:1.5">
+          {{ t.ladder_now }} {{ verdict.confidence }}<br>
+          {% for s in confidence_ladder %}+ {{ s.name }} ({{ s.effort }}) {{ s.total_after }}<br>{% endfor %}
+        </div>
+        {% endif %}
       </div>
     </div>
   </div>
