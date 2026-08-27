@@ -260,6 +260,47 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
     return pages
 
 
+# ---------------------------------------------------------------- скрининг
+
+SCREENING_BASE_FONT_PT = 9.8
+SCREENING_MIN_FONT_PT = 8.0
+
+
+def render_screening(data: dict, out_pdf: str, lang: str = "ru") -> int:
+    """data – результат screening.build_screening.build(), не путь к файлу:
+    в отличие от render()/render_list(), скрининг не хранит промежуточный
+    case.json обязательным контрактом – build_screening.py его пишет для
+    отладки, но render_screening() принимает уже готовый словарь."""
+    t = load_lang(lang)
+    env = Environment(loader=FileSystemLoader(HERE), autoescape=True,
+                       finalize=lambda v: "–" if v is None else v)
+    template = env.get_template("screening.html.j2")
+
+    def attempt(font_pt: float):
+        html = template.render(**{**data, "t": t, "base_font_pt": font_pt})
+        doc = HTML(string=html, base_url=str(HERE)).render()
+        return html, doc
+
+    font = SCREENING_BASE_FONT_PT
+    html, doc = attempt(font)
+    pages = len(doc.pages)
+    while pages > 1 and font > SCREENING_MIN_FONT_PT:
+        font = round(font - FONT_STEP, 1)
+        html, doc = attempt(font)
+        pages = len(doc.pages)
+
+    Path(out_pdf).with_suffix(".html").write_text(html, encoding="utf-8")
+    doc.write_pdf(out_pdf)
+
+    if pages > 1:
+        print(f"! скрининг {pages} стр. даже при кегле {font}pt – сокращать "
+              f"формулировки, скрининг на вторую страницу не растягивается")
+    else:
+        note = f" (кегль {font}pt)" if font < SCREENING_BASE_FONT_PT else ""
+        print(f"OK: 1 стр.{note} -> {out_pdf}")
+    return pages
+
+
 if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "case_sample.json"
     out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(src).parent

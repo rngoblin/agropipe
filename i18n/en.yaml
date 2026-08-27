@@ -50,6 +50,17 @@ effort_label:
   лаборатория: lab confirmation
 ladder_now: "now"
 
+screening_title: Screening
+scr_observed: What I see
+scr_can_tell: Determinable
+scr_cannot_tell: Not determinable
+scr_next_frames: What to shoot next
+scr_ladder: Evidence score ladder
+scr_footer_line1: "This is an intake check, not a report."
+identified_label:
+  crop: crop
+  phase: growth stage
+
 confidence_band:
   "Недостаточная. Только описание": "Insufficient. Description only"
   "С оговорками": "With reservations"

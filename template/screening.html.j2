@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>{{ t.screening_title }} · {{ meta.case_id }}</title>
+<style>
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Regular.woff') format('woff'); font-weight:400; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Medium.woff') format('woff'); font-weight:500; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-SemiBold.woff') format('woff'); font-weight:600; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Italic.woff') format('woff'); font-weight:400; font-style:italic; }
+@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-Regular.woff') format('woff'); font-weight:400; }
+@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-Medium.woff') format('woff'); font-weight:500; }
+@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-SemiBold.woff') format('woff'); font-weight:600; }
+
+:root{
+  --ink:#15161A; --ink2:#41434A; --ink3:#6C6F78;
+  --rule:#C9C7C0; --rule2:#E3E1DA; --fill:#F4F3EF;
+  --flag:#A32D2D; --flagbg:#FBEDEC;
+}
+
+/* Формат: A4 целиком, содержание – естественно компактное, около половины
+   страницы (TASK_screening.md, задача 4: "полстраницы A4 либо A5 целиком –
+   на твой выбор с обоснованием"). A4 выбран, а не A5: тот же лист бумаги
+   и та же инфраструктура шрифтов/печати, что у полного заключения – скрининг
+   не должен требовать другой физический формат, чтобы его распечатали или
+   переслали рядом с остальными документами кейса. Половина страницы – это
+   объём содержания, а не насильно ужатый page-height. */
+@page {
+  size:A4; margin:14mm 14mm 14mm 14mm;
+  @bottom-right{ content:counter(page) " / " counter(pages);
+                 font-family:'PlexM'; font-size:6.6pt; color:#6C6F78; }
+}
+
+*{ box-sizing:border-box; margin:0; padding:0; }
+html{ font-size:{{ base_font_pt | default(9.8) }}pt; }
+body{ font-family:'Plex'; font-size:1rem; line-height:1.34; color:var(--ink); -weasy-hyphens:none; }
+
+/* Служебный тон (задача 4): без шапки с реквизитами, без полосы ИТОГ,
+   без нумерации разделов, без подвала на три строки оговорок – одна строка
+   сверху, три блока, лестница, одна строка снизу. */
+.tag{ font-family:'PlexM'; font-size:0.68rem; font-weight:600; letter-spacing:.08em;
+      text-transform:uppercase; color:var(--flag); }
+.topline{ display:flex; justify-content:space-between; align-items:baseline;
+          border-bottom:1.6pt solid var(--ink); padding-bottom:2.4mm; margin-bottom:3.2mm; }
+.topline .l{ font-size:1.15rem; font-weight:600; }
+.topline .l span{ font-weight:400; color:var(--ink2); }
+.topline .r{ font-family:'PlexM'; font-size:0.76rem; color:var(--ink2); text-align:right; }
+
+.blk{ margin-top:3mm; }
+.blk-h{ font-size:0.92rem; font-weight:600; border-bottom:.9pt solid var(--ink);
+        padding-bottom:0.9mm; margin-bottom:1.6mm; }
+.blk ul{ list-style:none; }
+.blk li{ padding-left:3mm; position:relative; margin-bottom:1mm; }
+.blk li::before{ content:"–"; position:absolute; left:0; color:var(--ink3); }
+
+.cols2{ display:grid; grid-template-columns:1fr 1fr; gap:0 6mm; }
+.cd-what{ font-weight:500; }
+.cd-why{ color:var(--ink2); }
+
+.nf-row{ display:grid; grid-template-columns:0.9fr 2fr; gap:0 3mm; margin-bottom:1.2mm; }
+.nf-slot{ font-family:'PlexM'; font-size:0.76rem; font-weight:600; letter-spacing:.02em; }
+.nf-answers{ color:var(--ink2); }
+
+.ladder{ font-family:'PlexM'; font-size:0.78rem; color:var(--ink2); line-height:1.55; margin-top:1mm; }
+.ladder b{ color:var(--ink); }
+
+.photos{ display:flex; gap:2mm; margin-top:3mm; flex-wrap:wrap; }
+.photos img{ height:26mm; width:auto; border:.5pt solid var(--rule); display:block; }
+
+.foot{ margin-top:4mm; padding-top:2mm; border-top:.7pt solid var(--rule); }
+.foot .line1{ font-weight:600; }
+.foot .line2{ font-family:'PlexM'; font-size:0.7rem; color:var(--ink3); margin-top:0.8mm; }
+</style>
+</head>
+<body>
+
+  <div class="topline">
+    <div class="l">
+      <span class="tag">{{ t.screening_title }}</span><br>
+      {{ meta.crop }}
+    </div>
+    <div class="r">
+      {{ t.case_word }} <b>{{ meta.case_id }}</b><br>
+      {{ meta.generated_at }}
+    </div>
+  </div>
+
+  <div class="blk block">
+    <div class="blk-h">{{ t.scr_observed }}</div>
+    <ul>{% for o in observed %}<li>{{ o }}</li>{% endfor %}</ul>
+  </div>
+
+  <div class="blk block cols2">
+    <div>
+      <div class="blk-h">{{ t.scr_can_tell }}</div>
+      <ul>{% for d in determined %}<li>{{ d }}</li>{% endfor %}</ul>
+    </div>
+    <div>
+      <div class="blk-h">{{ t.scr_cannot_tell }}</div>
+      <ul>{% for c in cannot_determine %}<li><span class="cd-what">{{ c.what }}</span> – <span class="cd-why">{{ c.why }}</span></li>{% endfor %}</ul>
+    </div>
+  </div>
+
+  <div class="blk block">
+    <div class="blk-h">{{ t.scr_next_frames }}</div>
+    {% for f in next_frames %}
+    <div class="nf-row"><span class="nf-slot">{{ f.slot }}</span><span class="nf-answers">{{ f.answers }}</span></div>
+    {% endfor %}
+  </div>
+
+  <div class="blk block">
+    <div class="blk-h">{{ t.scr_ladder }}</div>
+    <div class="ladder">
+      {{ t.ladder_now }} <b>{{ score_now }}</b> {{ t.out_of_100 }}<br>
+      {% for s in ladder %}+ {{ s.name }} ({{ s.effort }}) <b>{{ s.total_after }}</b><br>{% endfor %}
+    </div>
+  </div>
+
+  <div class="photos block">
+    {% for p in photos %}<img src="{{ p.src }}" alt="{{ p.id }}">{% endfor %}
+  </div>
+
+  <div class="foot block">
+    <div class="line1">{{ t.scr_footer_line1 }}</div>
+    <div class="line2">{{ meta.executor }} · {{ t.case_label }} {{ meta.case_id }} · {{ meta.generated_at }}</div>
+  </div>
+
+</body>
+</html>
