@@ -516,7 +516,8 @@ li:last-child{ margin-bottom:0; }
 
   <div class="endnote block">
     <b>{{ t.version_word_cap }} {{ meta.version }} · {{ meta.status }} · {{ t.not_approved }}</b>
-    {{ footer }}<br>
+    {{ footer }}
+    {% if omitted_sections %}· {{ t.omitted_sections_prefix }} {{ omitted_sections|join(', ') }}{% endif %}<br>
     {{ t.executor_label }} {{ meta.executor }} ·
     {% if meta.presenter %}{{ t.presenter_prefix }} {{ meta.presenter }} · {% endif %}
     {{ t.prompt_label }} {{ meta.prompt_version }} · {{ t.refbook_label }} {{ meta.refbook_version }} ·

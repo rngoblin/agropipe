@@ -87,6 +87,13 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
 
     overrides: dict = {}
     steps: list[str] = []
+    # AUDIT3, п.8.6: усечение убирало разделы 17/18 целиком, номер следующего
+    # раздела прыгал (10 -> 14) без единого слова читателю – скептик решает,
+    # что часть документа потерялась, а не что она осознанно опущена ради
+    # объёма. Только confidence_table/consistency реально снимают целый
+    # пронумерованный раздел – сжатие фотополосы, свёртка версий и кегль
+    # меняют вёрстку внутри разделов, номера не трогают, в эту заметку не идут.
+    omitted_sections: list[str] = []
     html, doc = attempt(overrides)
     pages = len(doc.pages)
 
@@ -95,12 +102,14 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
         html, doc = attempt(overrides)
         pages = len(doc.pages)
         steps.append("убран расчёт достоверности")
+        omitted_sections.append(t["sec_confidence_table"])
 
     if pages > SOFT_CEIL:
         overrides["consistency"] = []
         html, doc = attempt(overrides)
         pages = len(doc.pages)
         steps.append("убраны проверки по справочникам")
+        omitted_sections.append(t["sec_consistency"])
 
     if pages > SOFT_CEIL:
         overrides["photo_h_mm"] = COMPACT_PHOTO_MM
@@ -122,6 +131,11 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
         pages = len(doc.pages)
     if font < BASE_FONT_PT:
         steps.append(f"кегль уменьшен до {font}pt")
+
+    if omitted_sections:
+        overrides["omitted_sections"] = omitted_sections
+        html, doc = attempt(overrides)
+        pages = len(doc.pages)
 
     Path(out_pdf).with_suffix(".html").write_text(html, encoding="utf-8")
     doc.write_pdf(out_pdf)

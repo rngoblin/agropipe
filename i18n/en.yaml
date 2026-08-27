@@ -178,6 +178,7 @@ footer_species_all: species identified for all objects
 footer_species_partial: species not identified for all objects
 footer_conditional: recommendations are conditional
 footer_not_a_basis: document is not a basis for prescribing treatment
+omitted_sections_prefix: "sections omitted for length:"
 
 full_report_note_1: "The full report,"
 full_report_note_2_line1: "page(s), is attached as a separate file;"

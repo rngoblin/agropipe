@@ -191,6 +191,7 @@ footer_species_all: вид определён по всем объектам
 footer_species_partial: вид определён не по всем объектам
 footer_conditional: рекомендации условны
 footer_not_a_basis: документ не является основанием для назначения обработки
+omitted_sections_prefix: "для объёма опущены разделы:"
 
 full_report_note_1: "Полное заключение на"
 full_report_note_2_line1: "стр. прилагается отдельным файлом,"
