@@ -4,3 +4,5 @@ cases/
 *.pyc
 .venv/
 .DS_Store
+webhook.log
+
