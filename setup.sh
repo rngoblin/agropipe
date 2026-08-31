@@ -66,6 +66,26 @@ else
   echo "    macOS: ожидаются библиотеки Homebrew (см. README/Brewfile при наличии)"
 fi
 
+echo "==> ffmpeg (конвертация голосовых MAX в mp3, intake.py)"
+if command -v ffmpeg >/dev/null 2>&1; then
+  echo "    найден: $(command -v ffmpeg)"
+elif [ "$OS" = "Linux" ]; then
+  if [ -t 0 ]; then
+    read -r -p "    не найден, поставить через sudo apt install ffmpeg? [y/N] " ans
+  else
+    ans="n"
+  fi
+  if [ "$ans" = "y" ] || [ "$ans" = "Y" ]; then
+    sudo apt-get update && sudo apt-get install -y ffmpeg
+  else
+    echo "    поставьте вручную:  sudo apt-get install -y ffmpeg" >&2
+    exit 1
+  fi
+else
+  echo "    не найден. Поставьте:  brew install ffmpeg" >&2
+  exit 1
+fi
+
 echo "==> Зависимости (requirements.txt)"
 .venv/bin/pip install --quiet --upgrade pip
 .venv/bin/pip install --quiet -r requirements.txt

@@ -1,0 +1,329 @@
+"""Приёмка материалов от бота MAX и доставка готовых заключений.
+
+Состояние копящегося пакета живёт на диске (`cases/_draft/<user_id>/`), не в
+памяти процесса – служба перезапускается, недособранный пакет не должен
+теряться. По нажатию кнопки «Отправить» черновик становится кейсом по
+структуре RUNBOOK, и дальше его руками прогоняет Никита. Доставка PDF –
+отдельный фоновый цикл, реагирует на метку `APPROVED`, которую тоже ставит
+Никита руками.
+
+Все обращения к MAX идут через `MaxAPI`, единый httpx.AsyncClient с
+российскими корневыми сертификатами (`CA_BUNDLE`) – без них TLS до
+platform-api2.max.ru не поднимается.
+"""
+import asyncio
+import json
+import re
+import shutil
+import subprocess
+import time
+import traceback
+from datetime import datetime
+from pathlib import Path
+
+import httpx
+from PIL import Image
+
+from resize_photos import resize_one
+
+HERE = Path(__file__).parent
+API = "https://platform-api2.max.ru"
+CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
+
+CASES_DIR = HERE / "cases"
+DRAFTS_DIR = CASES_DIR / "_draft"
+
+POLL_INTERVAL = 45      # секунд, обход cases/*/ на предмет APPROVED
+RETRY_BACKOFF = 180     # секунд, не чаще повторной попытки после ошибки отправки
+
+IMAGE_EXT = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp"}
+AUDIO_EXT = {
+    "audio/mpeg": "mp3", "audio/mp3": "mp3",
+    "audio/ogg": "ogg", "audio/opus": "opus",
+    "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/aac": "aac",
+    "audio/wav": "wav", "audio/x-wav": "wav",
+}
+
+
+# ---------- MAX API ----------
+
+class MaxAPI:
+    def __init__(self, token: str):
+        self.token = token
+        self.client = httpx.AsyncClient(verify=CA_BUNDLE, timeout=30)
+
+    async def aclose(self):
+        await self.client.aclose()
+
+    async def send_text(self, user_id, text, buttons=None):
+        payload = {"text": text}
+        if buttons:
+            payload["attachments"] = [{"type": "inline_keyboard", "payload": {"buttons": buttons}}]
+        r = await self.client.post(f"{API}/messages", params={"user_id": user_id},
+                                    headers={"Authorization": self.token}, json=payload)
+        r.raise_for_status()
+        return r.json()
+
+    async def send_file(self, user_id, token, text=""):
+        payload = {"text": text, "attachments": [{"type": "file", "payload": {"token": token}}]}
+        r = await self.client.post(f"{API}/messages", params={"user_id": user_id},
+                                    headers={"Authorization": self.token}, json=payload)
+        r.raise_for_status()
+        return r.json()
+
+    async def answer_callback(self, callback_id, text):
+        r = await self.client.post(f"{API}/answers", params={"callback_id": callback_id},
+                                    headers={"Authorization": self.token},
+                                    json={"message": {"text": text}})
+        r.raise_for_status()
+        return r.json()
+
+    async def download(self, url):
+        r = await self.client.get(url)
+        r.raise_for_status()
+        return r.content, r.headers.get("content-type", "")
+
+    async def upload_file(self, path: Path) -> str:
+        """POST /uploads?type=file – два шага: получить url для загрузки,
+        залить туда байты, получить token для вложения type=file."""
+        r = await self.client.post(f"{API}/uploads", params={"type": "file"},
+                                    headers={"Authorization": self.token})
+        r.raise_for_status()
+        upload_url = r.json()["url"]
+        r2 = await self.client.post(upload_url, files={"data": (path.name, path.read_bytes())})
+        r2.raise_for_status()
+        return r2.json()["token"]
+
+
+# ---------- черновик (приём без состояния в памяти) ----------
+
+_user_locks: dict[int, asyncio.Lock] = {}
+_id_lock = asyncio.Lock()
+
+
+def get_user_lock(user_id) -> asyncio.Lock:
+    return _user_locks.setdefault(user_id, asyncio.Lock())
+
+
+def draft_dir(user_id) -> Path:
+    return DRAFTS_DIR / str(user_id)
+
+
+def load_meta(user_id) -> dict:
+    p = draft_dir(user_id) / "meta.json"
+    if p.is_file():
+        return json.loads(p.read_text(encoding="utf-8"))
+    return {"user_id": user_id, "name": None, "photos": 0, "voice": 0, "texts": 0, "greeted": False}
+
+
+def save_meta(user_id, meta: dict):
+    d = draft_dir(user_id)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def append_text(user_id, text: str):
+    d = draft_dir(user_id)
+    d.mkdir(parents=True, exist_ok=True)
+    with (d / "text.txt").open("a", encoding="utf-8") as f:
+        f.write(text.strip() + "\n")
+
+
+def save_photo(user_id, content: bytes, ext: str) -> Path:
+    d = draft_dir(user_id) / "photos"
+    d.mkdir(parents=True, exist_ok=True)
+    n = len(list(d.glob("*"))) + 1
+    p = d / f"{n:03d}.{ext}"
+    p.write_bytes(content)
+    return p
+
+
+def save_voice_raw(user_id, content: bytes, ext: str) -> Path:
+    d = draft_dir(user_id)
+    d.mkdir(parents=True, exist_ok=True)
+    existing = sorted(d.glob("voice*.*"))
+    stem = "voice" if not existing else f"voice_{len(existing) + 1}"
+    p = d / f"{stem}.{ext}"
+    p.write_bytes(content)
+    return p
+
+
+# ---------- сборка кейса по нажатию кнопки ----------
+
+def next_case_id() -> str:
+    """<дата>_<порядковый номер обращения за день>, например 2026-08-31_001."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    pattern = re.compile(rf"^{re.escape(today)}_(\d+)$")
+    nums = [int(m.group(1)) for name in
+            (p.name for p in CASES_DIR.glob(f"{today}_*") if p.is_dir())
+            if (m := pattern.match(name))]
+    return f"{today}_{(max(nums) + 1) if nums else 1:03d}"
+
+
+def _ensure_mp3(src: Path, dst: Path):
+    if src.suffix.lower() == ".mp3":
+        shutil.copy(src, dst)
+        return
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), str(dst)],
+                    check=True, capture_output=True)
+
+
+def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    exif_present = False
+    n = 0
+    for src in sorted(src_dir.glob("*")) if src_dir.is_dir() else []:
+        dst = dst_dir / src.name
+        shutil.copy(src, dst)
+        with Image.open(dst) as im:
+            if im.info.get("exif"):
+                exif_present = True
+        resize_one(dst)
+        n += 1
+    return n, exif_present
+
+
+def _collect_voice(draft: Path, case_dir: Path) -> int:
+    voice_files = sorted(draft.glob("voice*.*"))
+    for i, src in enumerate(voice_files, start=1):
+        name = "voice.mp3" if i == 1 else f"voice_{i}.mp3"
+        _ensure_mp3(src, case_dir / name)
+    return len(voice_files)
+
+
+def _comment_label(has_text: bool, voice_n: int) -> str:
+    parts = []
+    if has_text:
+        parts.append("текстом ниже")
+    if voice_n == 1:
+        parts.append("голосовое voice.mp3")
+    elif voice_n > 1:
+        parts.append(f"голосовые ({voice_n} файла)")
+    return " и ".join(parts) if parts else "нет"
+
+
+def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: int, comment_text: str) -> str:
+    lines = [
+        "съёмка:        не заявлена",
+        f"обращение:     {datetime.now().strftime('%d.%m.%Y')}",
+        "тип:           не заявлен",
+        "хозяйство:     не заявлено",
+        "поле:          не заявлено",
+        "культура:      со слов не заявлена",
+        "гибрид/сорт:   не заявлен",
+        "регион:        не заявлен",
+        "площадь:       не заявлена",
+        "дата сева:     не заявлена",
+        "предшественник: не заявлен",
+        "цель уборки:   не заявлена",
+        "подсчёты:      не проводились",
+        f"exif:          {'есть' if exif_present else 'вычищен'}",
+        "геометка:      нет",
+        f"комментарий:   {_comment_label(bool(comment_text), voice_n)}",
+        "представитель: не заявлено",
+        f"max_user_id:   {meta['user_id']}",
+        f"отправитель:   {meta.get('name') or 'не указано'}",
+        f"кадров:        {photos_n}",
+        f"голосовое:     {'есть' if voice_n else 'нет'}",
+    ]
+    body = "\n".join(lines) + "\n"
+    if comment_text:
+        body += "\n" + comment_text.strip() + "\n"
+    return body
+
+
+async def assemble_case(user_id, meta: dict, log=None) -> tuple[str, str]:
+    log = log or (lambda kind, payload: None)
+    d = draft_dir(user_id)
+
+    async with _id_lock:
+        case_id = next_case_id()
+        case_dir = CASES_DIR / case_id
+        case_dir.mkdir(parents=True)
+
+    try:
+        photos_n, exif_present = await asyncio.to_thread(_collect_photos, d / "photos", case_dir / "photos")
+        voice_n = await asyncio.to_thread(_collect_voice, d, case_dir)
+        text_path = d / "text.txt"
+        comment_text = text_path.read_text(encoding="utf-8").strip() if text_path.is_file() else ""
+
+        (case_dir / "intake.md").write_text(
+            _render_intake_md(meta, exif_present, photos_n, voice_n, comment_text), encoding="utf-8")
+    except Exception:
+        shutil.rmtree(case_dir, ignore_errors=True)
+        raise
+
+    shutil.rmtree(d, ignore_errors=True)
+    log("case_assembled", {"case_id": case_id, "user_id": user_id,
+                            "photos": photos_n, "voice": voice_n, "comment": bool(comment_text)})
+
+    summary = (f"Кадров: {photos_n}. Голосовое: {'есть' if voice_n else 'нет'}. "
+               f"Комментарий: {'есть' if comment_text else 'нет'}.")
+    return case_id, summary
+
+
+# ---------- доставка готового заключения ----------
+
+def read_max_user_id(intake_md_path: Path):
+    if not intake_md_path.is_file():
+        return None
+    for line in intake_md_path.read_text(encoding="utf-8").splitlines():
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        if key.strip() == "max_user_id":
+            value = value.strip()
+            return int(value) if value.isdigit() else None
+    return None
+
+
+_last_attempt: dict[str, float] = {}
+
+
+async def run_delivery_loop(api: MaxAPI, log=None):
+    log = log or (lambda kind, payload: None)
+    while True:
+        try:
+            await _deliver_once(api, log)
+        except Exception:
+            log("delivery_loop_error", {"trace": traceback.format_exc()})
+        await asyncio.sleep(POLL_INTERVAL)
+
+
+async def _deliver_once(api: MaxAPI, log):
+    if not CASES_DIR.is_dir():
+        return
+    for case_dir in sorted(p for p in CASES_DIR.iterdir() if p.is_dir()):
+        if case_dir.name == "_draft":
+            continue
+        if not (case_dir / "APPROVED").is_file() or (case_dir / "SENT").is_file():
+            continue
+
+        last = _last_attempt.get(case_dir.name)
+        if last is not None and (time.monotonic() - last) < RETRY_BACKOFF:
+            continue
+
+        pdfs = sorted(case_dir.glob("*_zakluchenie.pdf"))
+        if not pdfs:
+            log("delivery_no_pdf", {"case_id": case_dir.name})
+            _last_attempt[case_dir.name] = time.monotonic()
+            continue
+
+        user_id = read_max_user_id(case_dir / "intake.md")
+        if not user_id:
+            log("delivery_no_user_id", {"case_id": case_dir.name})
+            _last_attempt[case_dir.name] = time.monotonic()
+            continue
+
+        try:
+            token = await api.upload_file(pdfs[0])
+            resp = await api.send_file(user_id, token, text="Готовое агрономическое заключение по вашему обращению.")
+            mid = resp.get("message", {}).get("body", {}).get("mid")
+            (case_dir / "SENT").write_text(
+                json.dumps({"sent_at": datetime.now().isoformat(), "mid": mid}, ensure_ascii=False, indent=2),
+                encoding="utf-8")
+            log("delivery_sent", {"case_id": case_dir.name, "mid": mid})
+            _last_attempt.pop(case_dir.name, None)
+        except Exception:
+            log("delivery_error", {"case_id": case_dir.name, "trace": traceback.format_exc()})
+            _last_attempt[case_dir.name] = time.monotonic()
