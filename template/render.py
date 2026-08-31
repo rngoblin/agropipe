@@ -305,6 +305,7 @@ if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "case_sample.json"
     out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(src).parent
 
+    out_dir.mkdir(parents=True, exist_ok=True)
     case_data = json.loads(Path(src).read_text(encoding="utf-8"))
     slug = case_slug(case_data)
     zakl_pdf = out_dir / f"{slug}_zakluchenie.pdf"
