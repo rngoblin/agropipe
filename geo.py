@@ -147,7 +147,12 @@ def _query_variants(place_name: str) -> list[str]:
 
 def _geocode_query(query: str) -> dict | None:
     """Один запрос к геокодеру для конкретной строки, с кешем по этой строке –
-    так регион, общий для многих кейсов, запрашивается один раз на всех."""
+    так регион, общий для многих кейсов, запрашивается один раз на всех.
+
+    Кешируется только настоящее «не найдено» (пустой results от геокодера).
+    Сетевая ошибка или битый ответ – не то же самое, что отсутствие места
+    в базе: кеш не пишется, следующий кейс с тем же названием получит ещё
+    одну попытку, а не унаследует чужой сбой сети (AUDIT4, дефект 10)."""
     key = query.strip().lower()
     cache = _load_cache()
     if key in cache:
@@ -159,8 +164,6 @@ def _geocode_query(query: str) -> dict | None:
         resp.raise_for_status()
         data = resp.json()
     except (httpx.HTTPError, ValueError):
-        cache[key] = None
-        _save_cache(cache)
         return None
 
     results = data.get("results") or []

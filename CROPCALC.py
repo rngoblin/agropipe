@@ -453,13 +453,28 @@ def calc_vegetation(extraction: dict, weather: dict | None, geo: dict | None) ->
     return base
 
 
+def _load_optional(path_str: str | None) -> dict | None:
+    """weather.json не создаётся вовсе, если координат не было (RUNBOOK.md,
+    шаг 5) – путь до него в команде тем не менее фиксированный, чтобы шаг
+    не менялся от кейса к кейсу. Отсутствующий файл – не ошибка вызова,
+    а тот же "нет данных", что calc_vegetation() и так обрабатывает через
+    None (AUDIT4, дефект 4: раньше эти аргументы не передавались вовсе)."""
+    if not path_str:
+        return None
+    p = Path(path_str)
+    if not p.is_file():
+        print(f"нет файла {p}, соответствующий вход в вегетацию – None", file=sys.stderr)
+        return None
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("python CROPCALC.py extraction.json [cropcalc.json] [weather.json] [geo.json]")
     extraction_ = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     result = calc(extraction_)
-    weather_ = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")) if len(sys.argv) > 3 else None
-    geo_ = json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")) if len(sys.argv) > 4 else None
+    weather_ = _load_optional(sys.argv[3] if len(sys.argv) > 3 else None)
+    geo_ = _load_optional(sys.argv[4] if len(sys.argv) > 4 else None)
     result["vegetation"] = calc_vegetation(extraction_, weather_, geo_)
     y = result["yield"]
     if y["status"] == "рассчитан":

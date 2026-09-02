@@ -122,7 +122,11 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
     # округляет по своей арифметике (QUEUE3_refbook_weather.md, задача 5)
     if cropcalc:
         y_calc = cropcalc.get("yield", {})
-        yp = reasoning.get("yield_potential", {})
+        # reasoning.json из кейсов до подключения cropcalc к этому прогону
+        # (AUDIT4, дефект 4) писал "yield_potential": null, а не пустой
+        # объект со status: "протокол" – .get(key, {}) при явном null в
+        # значении возвращает None, не запасное значение, поэтому нужен `or {}`
+        yp = reasoning.get("yield_potential") or {}
         if y_calc.get("status") == "рассчитан":
             calc_range = y_calc.get("range_kg_ha")
             reasoning_range = _parse_yield_range_kg(yp.get("range", ""))
@@ -136,7 +140,7 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
                                f"с cropcalc.yield.range_kg_ha ({calc_range})")
 
         veg_calc = cropcalc.get("vegetation", {})
-        veg_r = reasoning.get("vegetation", {})
+        veg_r = reasoning.get("vegetation") or {}  # тот же случай null, что и yield_potential выше
         if veg_calc.get("status") == "рассчитан":
             if veg_r.get("status") != "рассчитан":
                 bad.append("cropcalc.vegetation рассчитан, но reasoning.vegetation.status "
