@@ -107,6 +107,10 @@ li:last-child{ margin-bottom:0; }
 .ver .nm{ font-size:0.9583rem; font-weight:500; line-height:1.25; }
 .ver .nm span{ display:block; font-weight:400; font-size:0.8542rem; color:var(--ink3);
                font-style:italic; }
+.ver .nm .src{ display:inline; font-style:normal; font-family:'PlexM'; font-size:0.6875rem;
+               font-weight:600; letter-spacing:.03em; text-transform:uppercase; margin-left:1.5mm; }
+.ver .nm .src.refbook{ color:var(--ink3); }
+.ver .nm .src.memory{ color:var(--flag); }
 .ver .p{ font-family:'PlexM'; font-size:1.1979rem; font-weight:600; text-align:right; }
 .ver .tx{ font-size:0.9271rem; line-height:1.3; color:var(--ink2); }
 
@@ -349,7 +353,10 @@ li:last-child{ margin-bottom:0; }
       </div>
       {% for v in o.versions %}
       <div class="ver">
-        <div class="nm">{{ v.name }}{% if v.sub %}<span>{{ v.sub }}</span>{% endif %}</div>
+        <div class="nm">{{ v.name }}
+          {%- if v.src == "refbook" %}<span class="src refbook">{{ t.src_refbook }}</span>
+          {%- elif v.src == "memory" %}<span class="src memory">{{ t.src_memory }}</span>{% endif %}
+          {% if v.sub %}<span>{{ v.sub }}</span>{% endif %}</div>
         <div class="p">{{ v.p }}%</div>
         <div class="tx">{{ v.text }}</div>
       </div>
@@ -507,6 +514,24 @@ li:last-child{ margin-bottom:0; }
     <div class="client">
       {% for para in client_note %}<p>{{ para }}</p>{% endfor %}
     </div>
+  </div>
+  {% endif %}
+
+  {% if checked_absent or not_checked %}
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-t">{{ t.sec_examined }}</span></div>
+    {% if checked_absent %}
+    <div style="font-size:0.875rem;line-height:1.3;margin-bottom:1.3mm">
+      <b>{{ t.examined_clean_label }}</b>
+      {% for c in checked_absent %}{{ c.what }}{% if not loop.last %} · {% endif %}{% endfor %}
+    </div>
+    {% endif %}
+    {% if not_checked %}
+    <div class="dim" style="font-size:0.875rem;line-height:1.3">
+      <b>{{ t.examined_gap_label }}</b>
+      {% for c in not_checked %}{{ c.what }}{% if not loop.last %} · {% endif %}{% endfor %}
+    </div>
+    {% endif %}
   </div>
   {% endif %}
 

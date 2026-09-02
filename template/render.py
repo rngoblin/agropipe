@@ -171,13 +171,15 @@ def _object_summary(objects: list) -> list:
     for o in objects:
         vs = o.get("versions", [])
         if not vs:
-            out.append({"label": o.get("label", ""), "name": "-", "p": 0, "established": False})
+            out.append({"label": o.get("label", ""), "name": "-", "p": 0,
+                        "established": False, "src": None})
             continue
         lead = vs[0]
         gap = lead["p"] - vs[1]["p"] if len(vs) > 1 else 100
         established = lead["p"] >= 50 and gap >= 15
         out.append({"label": o.get("label", ""), "name": lead.get("name", ""),
-                    "p": lead.get("p", 0), "established": established})
+                    "p": lead.get("p", 0), "established": established,
+                    "src": lead.get("src")})
     return out
 
 

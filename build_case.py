@@ -313,6 +313,16 @@ def build(reasoning, score, case_dir, lang="ru"):
         "yield_potential": reasoning.get("yield_potential", {}),
         "vegetation": reasoning.get("vegetation", {}),
         "harvest_readiness": reasoning.get("harvest_readiness", {}),
+        # AUDIT4, дефект 3: extraction.checked_absent/not_checked – доказательство
+        # осмотра и дыра осмотра (CLAUDE.md, правило 5) – раньше строились первым
+        # проходом, проверялись CHECK_EXTRACTION.py и на этом терялись: build()
+        # их не передавал дальше, и путь до документа зависел от того, перескажет
+        # ли их своими словами второй проход. Теперь передаются как есть – их
+        # присутствие в документе не зависит от модели. Как и подписи фото
+        # (build_photos выше) – текст первого прохода, TRANSLATE_2.0.md его не
+        # переводит, для lang != "ru" не выводится вовсе, а не остаётся кириллицей.
+        "checked_absent": extraction.get("checked_absent", []) if lang == "ru" else [],
+        "not_checked": extraction.get("not_checked", []) if lang == "ru" else [],
         "photos": build_photos(extraction, case_dir, lang),
         "footer": build_footer(reasoning.get("objects", []), appl["level"], t),
         "confidence_table": build_confidence_table(conf["rows"], t),

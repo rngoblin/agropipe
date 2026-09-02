@@ -95,6 +95,8 @@ sec_objects: "Pest and disease objects: ranked hypotheses"
 sec_objects_list: Objects and leading hypotheses
 sec_objects_note: no verdict is rendered
 probability_note: "probability reflects the weight of matched diagnostic features against the other hypotheses in the row, not statistical frequency"
+src_refbook: per refbook
+src_memory: general knowledge, not checked against refbook
 sec_conflicts: Contradictions shaping the conclusion
 sec_survey: Population counts and thresholds
 sec_survey_note: thresholds require verification against reference sources
@@ -112,6 +114,9 @@ sec_consistency: Reference-book consistency checks
 sec_consistency_note: "performed by code, not by the model"
 sec_client_note: Client-facing summary
 sec_client_note_note: "no jargon, reads aloud"
+sec_examined: Examined and checked
+examined_clean_label: "Examined, nothing found:"
+examined_gap_label: "Not examined:"
 sec_photos: Photo evidence
 
 th_param: Parameter

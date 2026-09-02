@@ -211,6 +211,13 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
         for v in vs:
             if not v.get("distinguish") and not v["name"].lower().startswith("не определ"):
                 bad.append(f"{o.get('label')} / {v['name']}: нет признака различения")
+            # провенанс версии (REASONING_2.0.md §3, §12; CLAUDE.md правило 7) –
+            # без этой проверки src мог остаться пустым или перепутанным, и
+            # ничто не мешало версии из общих знаний модели выглядеть в
+            # документе так же, как сверенная со справочником (AUDIT4, дефект 2)
+            if v.get("src") not in ("refbook", "memory"):
+                bad.append(f"{o.get('label')} / {v['name']}: src не «refbook» и не «memory» "
+                            f"(получено {v.get('src')!r})")
 
     diag = reasoning.get("verdict", {}).get("diagnosis", "").lower()
     if leading_weak and "не установлен" not in diag:

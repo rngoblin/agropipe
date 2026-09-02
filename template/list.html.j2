@@ -62,6 +62,10 @@ h1{ font-size:1.4rem; font-weight:600; letter-spacing:-.01em; }
 .objs .row:last-child{ border-bottom:none; }
 .objs .lbl{ font-size:0.82rem; }
 .objs .lbl .lead{ color:var(--ink2); }
+.objs .lbl .src{ font-family:'PlexM'; font-size:0.62rem; font-weight:600; letter-spacing:.03em;
+                 text-transform:uppercase; margin-left:1mm; }
+.objs .lbl .src.refbook{ color:var(--ink3); }
+.objs .lbl .src.memory{ color:var(--flag); }
 .objs .p{ font-family:'PlexM'; font-size:0.86rem; font-weight:600; text-align:right; white-space:nowrap; }
 .objs .un{ font-family:'PlexM'; font-size:0.62rem; font-weight:600; letter-spacing:.03em;
            color:var(--flag); white-space:nowrap; }
@@ -141,7 +145,10 @@ li:last-child{ margin-bottom:0; }
     <div class="objs">
       {% for o in objects_summary %}
       <div class="row">
-        <div class="lbl">{{ o.label }} <span class="lead">– {{ o.name }}</span></div>
+        <div class="lbl">{{ o.label }} <span class="lead">– {{ o.name }}</span>
+          {%- if o.src == "refbook" %}<span class="src refbook">{{ t.src_refbook }}</span>
+          {%- elif o.src == "memory" %}<span class="src memory">{{ t.src_memory }}</span>{% endif %}
+        </div>
         <div class="p">{{ o.p }}%</div>
         <div class="un">{{ '' if o.established else t.not_established }}</div>
       </div>
