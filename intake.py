@@ -48,6 +48,7 @@ RETRY_BACKOFF = 180     # секунд, не чаще повторной поп�
 HOUSEKEEPING_INTERVAL = 1200    # секунд, реже основного цикла: диск и застрявшие кейсы
 STALE_CASE_HOURS = 48           # кейс без APPROVED/SENT дольше этого — уведомление раз
 DISK_FREE_MIN_BYTES = 1 * 1024 * 1024 * 1024   # 1 ГБ свободного места — порог
+DRAFT_ABANDONED_HOURS = 6       # черновик без нового файла дольше этого — уведомление раз
 
 # AUDIT4, дефект 13: границы одного вложения, всего пакета и числа кейсов
 # от пользователя в сутки – раньше не было ни одной, приём вёл себя
@@ -132,15 +133,46 @@ class MaxAPI:
         return r2.json()["token"]
 
 
+_NOTIFY_RATE_LIMIT = 2      # сообщений в секунду в один диалог (лимит MAX)
+_notify_send_times: list[float] = []
+_owner_status_logged = False
+
+
+def log_owner_status_once(log) -> None:
+    """Вызывается один раз при старте службы (TASK_owner_notifications.md):
+    OWNER_USER_ID отсутствует или пуст – уведомления молча выключены, но
+    факт этого попадает в лог один раз, а не теряется совсем."""
+    global _owner_status_logged
+    if _owner_status_logged:
+        return
+    _owner_status_logged = True
+    if OWNER_USER_ID:
+        log("notify_owner_enabled", {"owner_user_id": OWNER_USER_ID})
+    else:
+        log("notify_owner_disabled", {"reason": "OWNER_USER_ID не задан или пуст в .env"})
+
+
 async def notify_owner(api: MaxAPI, text: str, log=None):
     """Единственный канал наблюдаемости для автоматического режима, кроме
-    webhook.log (AUDIT4, дефект 8). Сама отправка тоже может не дойти –
-    тогда остаётся только лог, честно, а не молча."""
+    webhook.log (AUDIT4, дефект 8). Уведомление второстепенно по
+    определению – вся функция за одним try/except, вызывающий код никогда
+    не должен сам беспокоиться о том, что уведомление может не дойти или
+    упасть: сборка кейса, одобрение и доставка идут своим чередом в любом
+    случае (TASK_owner_notifications.md, "Отказ уведомления не ломает
+    основной путь"). Лимит MAX – два сообщения в секунду в один диалог;
+    при нескольких событиях подряд (например, обход housekeeping нашёл
+    сразу три брошенных черновика) вызовы просто ждут своей очереди –
+    вызовы последовательны (один цикл asyncio, не параллельные задачи),
+    поэтому общего ограничения на process уровне достаточно."""
     log = log or (lambda kind, payload: None)
     if not OWNER_USER_ID:
-        log("notify_no_owner_configured", {"text": text})
         return
     try:
+        now = time.monotonic()
+        _notify_send_times[:] = [t for t in _notify_send_times if now - t < 1.0]
+        if len(_notify_send_times) >= _NOTIFY_RATE_LIMIT:
+            await asyncio.sleep(1.0 - (now - _notify_send_times[0]))
+        _notify_send_times.append(time.monotonic())
         await api.send_text(int(OWNER_USER_ID), text)
     except Exception:
         log("notify_error", {"text": text, "trace": traceback.format_exc()})
@@ -295,7 +327,7 @@ def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: in
     return body
 
 
-async def assemble_case(user_id, meta: dict, log=None) -> tuple[str, str]:
+async def assemble_case(user_id, meta: dict, api: MaxAPI = None, log=None) -> tuple[str, str]:
     log = log or (lambda kind, payload: None)
     d = draft_dir(user_id)
 
@@ -319,6 +351,22 @@ async def assemble_case(user_id, meta: dict, log=None) -> tuple[str, str]:
     shutil.rmtree(d, ignore_errors=True)
     log("case_assembled", {"case_id": case_id, "user_id": user_id,
                             "photos": photos_n, "voice": voice_n, "comment": bool(comment_text)})
+
+    # TASK_owner_notifications.md, событие 1: рабочая записка, не отчёт –
+    # ссылок на аватарки, текста комментария в сообщении нет, только то, что
+    # нужно для работы (имя, user_id, счётчики, путь). Маркер на диске –
+    # тот же приём, что и у остальных событий этого задания, хотя сборка
+    # кейса и так происходит ровно один раз на нажатие кнопки.
+    if api is not None:
+        (case_dir / "NOTIFIED_ASSEMBLED").write_text(datetime.now().isoformat(), encoding="utf-8")
+        await notify_owner(
+            api,
+            f"Кейс собран: {case_id}\n"
+            f"Отправитель: {meta.get('name') or 'не указано'} (user_id {user_id})\n"
+            f"Кадров: {photos_n}. Голосовое: {'есть' if voice_n else 'нет'}. "
+            f"Комментарий: {'есть' if comment_text else 'нет'}.\n"
+            f"Папка: {case_dir.resolve()}",
+            log)
 
     summary = (f"Кадров: {photos_n}. Голосовое: {'есть' if voice_n else 'нет'}. "
                f"Комментарий: {'есть' if comment_text else 'нет'}.")
@@ -431,15 +479,76 @@ async def _housekeeping_once(api: MaxAPI, log):
             api, f"Кейс {case_dir.name}: материал принят более {STALE_CASE_HOURS} ч. "
                  f"назад, а APPROVED так и нет – проверить, не забыт ли.", log)
 
+    # TASK_owner_notifications.md, событие 3: черновик, который начали и не
+    # довели до кнопки «Отправить». "Момент последнего файла" – самый свежий
+    # mtime среди всех файлов черновика (не только meta.json – он пишется на
+    # каждое успешно принятое вложение или текст, но дата фото/голосового на
+    # диске надёжнее в общем случае).
+    if not DRAFTS_DIR.is_dir():
+        return
+    for draft_dir in DRAFTS_DIR.iterdir():
+        if not draft_dir.is_dir():
+            continue
+        marker = draft_dir / ".notified_abandoned"
+        if marker.is_file():
+            continue
+        files = [p for p in draft_dir.rglob("*") if p.is_file() and p.name != marker.name]
+        if not files:
+            continue
+        age_hours = (now - max(p.stat().st_mtime for p in files)) / 3600
+        if age_hours < DRAFT_ABANDONED_HOURS:
+            continue
+        marker.write_text(datetime.now().isoformat(), encoding="utf-8")
+        meta = load_meta(draft_dir.name)
+        log("abandoned_draft", {"user_id": draft_dir.name, "age_hours": round(age_hours, 1)})
+        await notify_owner(
+            api, f"Черновик от {meta.get('name') or 'не указано'} (user_id {draft_dir.name}) "
+                 f"не отправлен более {DRAFT_ABANDONED_HOURS} ч.: "
+                 f"{meta.get('photos', 0)} фото, голосовое "
+                 f"{'есть' if meta.get('voice') else 'нет'}, текст "
+                 f"{'есть' if meta.get('texts') else 'нет'}.", log)
+
+
+async def _check_awaiting_approval(api: MaxAPI, log):
+    """TASK_owner_notifications.md, событие 2. На основном такте (не
+    housekeeping) – собранный PDF без одобрения актуален сразу, ждать
+    HOUSEKEEPING_INTERVAL незачем. Отдельно от _deliver_once() и его
+    условий (STUCK, SENDING, retry-backoff) – та логика про доставку УЖЕ
+    одобренного, эта – про сам факт ожидания одобрения, разные вещи, и
+    задание прямо просит не трогать логику доставки."""
+    if not CASES_DIR.is_dir():
+        return
+    for case_dir in CASES_DIR.iterdir():
+        if not case_dir.is_dir() or case_dir.name == "_draft":
+            continue
+        if (case_dir / "APPROVED").is_file():
+            continue
+        marker = case_dir / "NOTIFIED_AWAITING_APPROVAL"
+        if marker.is_file():
+            continue
+        pdfs = sorted(case_dir.glob("*_zakluchenie.pdf"))
+        if not pdfs:
+            continue
+        marker.write_text(datetime.now().isoformat(), encoding="utf-8")
+        log("notify_awaiting_approval", {"case_id": case_dir.name})
+        await notify_owner(
+            api, f"Кейс {case_dir.name}: документ собран, ждёт одобрения.\n{pdfs[0].resolve()}",
+            log)
+
 
 async def run_delivery_loop(api: MaxAPI, log=None):
     log = log or (lambda kind, payload: None)
+    log_owner_status_once(log)
     last_housekeeping = 0.0
     while True:
         try:
             await _deliver_once(api, log)
         except Exception:
             log("delivery_loop_error", {"trace": traceback.format_exc()})
+        try:
+            await _check_awaiting_approval(api, log)
+        except Exception:
+            log("awaiting_approval_loop_error", {"trace": traceback.format_exc()})
         if time.monotonic() - last_housekeeping >= HOUSEKEEPING_INTERVAL:
             try:
                 await _housekeeping_once(api, log)

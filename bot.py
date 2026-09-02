@@ -17,10 +17,15 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 
-import intake
-
 HERE = Path(__file__).parent
 load_dotenv(HERE / ".env")
+
+# intake.py читает OWNER_USER_ID из окружения на уровне модуля – импорт
+# обязан идти после load_dotenv(), иначе .env не подхватывается вовсе
+# (было так до этого задания: OWNER_USER_ID из .env всегда читался как
+# None, потому что import intake стоял раньше load_dotenv – подтверждено
+# прогоном, не только чтением).
+import intake
 
 TOKEN = os.environ["MAX_BOT_TOKEN"]
 LOG = HERE / "webhook.log"
@@ -208,7 +213,7 @@ async def handle_message_callback(body, api: intake.MaxAPI):
             )
             return
         try:
-            case_id, summary = await intake.assemble_case(user_id, meta, log=_log)
+            case_id, summary = await intake.assemble_case(user_id, meta, api=api, log=_log)
         except Exception:
             _log("assembly_error", {"user_id": user_id, "trace": traceback.format_exc()})
             await api.answer_callback(callback_id, "Не получилось собрать материал, напишите нам отдельно.")
