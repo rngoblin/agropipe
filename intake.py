@@ -50,6 +50,17 @@ STALE_CASE_HOURS = 48           # кейс без APPROVED/SENT дольше э�
 DISK_FREE_MIN_BYTES = 1 * 1024 * 1024 * 1024   # 1 ГБ свободного места — порог
 DRAFT_ABANDONED_HOURS = 6       # черновик без нового файла дольше этого — уведомление раз
 
+# TASK_bot_ux.md
+MIN_CASE_PHOTOS = 3             # меньше — кейс не собирается, человек видит счёт
+MAX_DRAFT_PHOTOS = 20           # защита от случайной выгрузки галереи целиком
+LAST_CASE_WINDOW_MINUTES = 30   # материал от того же user_id дополняет кейс, не заводит новый
+# порог, после которого недособранный черновик считается устаревшим и не
+# дополняется новым материалом молча (п.9 – возврат через неделю не должен
+# склеить старые кадры с новыми в одном пакете); то же число, что и порог
+# уведомления владельца о брошенном черновике – если housekeeping его уже
+# счёл забытым, дописывать в него дальше не годится
+DRAFT_STALE_HOURS = DRAFT_ABANDONED_HOURS
+
 # AUDIT4, дефект 13: границы одного вложения, всего пакета и числа кейсов
 # от пользователя в сутки – раньше не было ни одной, приём вёл себя
 # неопределённо на гигабайтном файле или сотне фотографий
@@ -234,6 +245,38 @@ def save_voice_raw(user_id, content: bytes, ext: str) -> Path:
     return p
 
 
+def draft_last_activity(user_id) -> float | None:
+    """mtime самого свежего файла черновика – momент последнего файла,
+    не meta.json конкретно (используется и здесь, и в _housekeeping_once)."""
+    d = draft_dir(user_id)
+    files = [p for p in d.rglob("*") if p.is_file()] if d.is_dir() else []
+    return max((p.stat().st_mtime for p in files), default=None)
+
+
+def reset_draft_if_stale(user_id, log=None) -> bool:
+    """TASK_bot_ux.md, п.9: человек вернулся через неделю, старый недосланный
+    черновик всё ещё лежит на диске. Склеивать новые кадры со старыми в один
+    пакет нельзя – разные визиты в поле, разные даты. Если черновику больше
+    DRAFT_STALE_HOURS (тот же порог, что уже увёл его в число "брошенных"
+    для владельца) – архивируем как есть (не теряем данные, CLAUDE.md) и
+    даём вызывающему коду начать приём с чистого листа. Возвращает True,
+    если архивация произошла."""
+    log = log or (lambda kind, payload: None)
+    last = draft_last_activity(user_id)
+    if last is None:
+        return False
+    age_hours = (time.time() - last) / 3600
+    if age_hours < DRAFT_STALE_HOURS:
+        return False
+    d = draft_dir(user_id)
+    stale_root = DRAFTS_DIR / "_stale"
+    stale_root.mkdir(parents=True, exist_ok=True)
+    dest = stale_root / f"{user_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    shutil.move(str(d), str(dest))
+    log("draft_reset_stale", {"user_id": user_id, "age_hours": round(age_hours, 1), "archived_to": str(dest)})
+    return True
+
+
 # ---------- сборка кейса по нажатию кнопки ----------
 
 def next_case_id() -> str:
@@ -253,6 +296,104 @@ def cases_today_for_user(user_id) -> int:
     today = datetime.now().strftime("%Y-%m-%d")
     return sum(1 for p in CASES_DIR.glob(f"{today}_*")
                if p.is_dir() and read_max_user_id(p / "intake.md") == user_id)
+
+
+# ---------- окно дослания (TASK_bot_ux.md, п.6) ----------
+
+def _last_case_marker_path(user_id) -> Path:
+    return DRAFTS_DIR / "_last_case" / f"{user_id}.json"
+
+
+def record_last_case(user_id, case_id: str) -> None:
+    p = _last_case_marker_path(user_id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"case_id": case_id, "assembled_at": datetime.now().isoformat()},
+                             ensure_ascii=False), encoding="utf-8")
+
+
+def recent_case_dir(user_id) -> Path | None:
+    """Кейс того же пользователя, собранный меньше LAST_CASE_WINDOW_MINUTES
+    назад – новый материал дополняет его, а не заводит кейс-близнец
+    (наблюдалось живьём: два кейса от одного человека с разницей в минуту,
+    потому что дослать было некуда)."""
+    p = _last_case_marker_path(user_id)
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        assembled_at = datetime.fromisoformat(data["assembled_at"])
+    except (json.JSONDecodeError, OSError, KeyError, ValueError):
+        return None
+    if (datetime.now() - assembled_at).total_seconds() > LAST_CASE_WINDOW_MINUTES * 60:
+        return None
+    case_dir = CASES_DIR / data["case_id"]
+    return case_dir if case_dir.is_dir() else None
+
+
+def case_photo_count(case_dir: Path) -> int:
+    d = case_dir / "photos"
+    return len(list(d.glob("*"))) if d.is_dir() else 0
+
+
+def case_total_bytes(case_dir: Path) -> int:
+    return sum(p.stat().st_size for p in case_dir.rglob("*") if p.is_file())
+
+
+def append_photo_to_case(case_dir: Path, content: bytes, ext: str) -> Path:
+    d = case_dir / "photos"
+    d.mkdir(parents=True, exist_ok=True)
+    n = len(list(d.glob("*"))) + 1
+    p = d / f"{n:03d}.{ext}"
+    p.write_bytes(content)
+    resize_one(p)
+    return p
+
+
+def append_voice_to_case(case_dir: Path, content: bytes, ext: str) -> Path:
+    """Голосовые в собранном кейсе уже .mp3 (assemble_case конвертирует при
+    сборке) – добавляемое может прийти в любом поддерживаемом формате,
+    конвертируем сразу, как _ensure_mp3 делает при первичной сборке."""
+    existing = sorted(case_dir.glob("voice*.mp3"))
+    stem = "voice" if not existing else f"voice_{len(existing) + 1}"
+    raw = case_dir / f"_raw_{stem}.{ext}"
+    raw.write_bytes(content)
+    dst = case_dir / f"{stem}.mp3"
+    _ensure_mp3(raw, dst)
+    raw.unlink(missing_ok=True)
+    return dst
+
+
+def append_text_to_case(case_dir: Path, text: str) -> None:
+    with (case_dir / "intake.md").open("a", encoding="utf-8") as f:
+        f.write(f"\n--- дополнено {datetime.now().strftime('%d.%m.%Y %H:%M')} ---\n{text.strip()}\n")
+
+
+def bump_intake_counts(case_dir: Path, added_photos: int, added_voice: int, added_text: bool) -> None:
+    """Точечно поднимает счётчики "кадров:"/"голосовое:"/"комментарий:" в уже
+    существующем intake.md, не перегенерируя файл целиком – к моменту
+    дослания человек мог уже начать вписывать туда хозяйство/поле/культуру
+    руками (RUNBOOK, шаг 2), полная перезапись стёрла бы это."""
+    p = case_dir / "intake.md"
+    if not p.is_file():
+        return
+    text = p.read_text(encoding="utf-8")
+
+    if added_photos:
+        m = re.search(r"^(кадров\s*:\s*)(\d+)$", text, re.MULTILINE)
+        if m:
+            text = text[:m.start()] + m.group(1) + str(int(m.group(2)) + added_photos) + text[m.end():]
+
+    if added_voice:
+        m = re.search(r"^(голосовое\s*:\s*)(.*)$", text, re.MULTILINE)
+        if m and m.group(2).strip() == "нет":
+            text = text[:m.start()] + m.group(1) + "есть" + text[m.end():]
+
+    if added_text:
+        m = re.search(r"^(комментарий\s*:\s*)(.*)$", text, re.MULTILINE)
+        if m and m.group(2).strip() == "нет":
+            text = text[:m.start()] + m.group(1) + "текстом ниже (дополнено)" + text[m.end():]
+
+    p.write_text(text, encoding="utf-8")
 
 
 def _ensure_mp3(src: Path, dst: Path):
@@ -349,6 +490,7 @@ async def assemble_case(user_id, meta: dict, api: MaxAPI = None, log=None) -> tu
         raise
 
     shutil.rmtree(d, ignore_errors=True)
+    record_last_case(user_id, case_id)
     log("case_assembled", {"case_id": case_id, "user_id": user_id,
                             "photos": photos_n, "voice": voice_n, "comment": bool(comment_text)})
 
@@ -487,7 +629,12 @@ async def _housekeeping_once(api: MaxAPI, log):
     if not DRAFTS_DIR.is_dir():
         return
     for draft_dir in DRAFTS_DIR.iterdir():
-        if not draft_dir.is_dir():
+        # TASK_bot_ux.md, п.6 и п.9 завели свои служебные подпапки прямо в
+        # DRAFTS_DIR (_last_case/ – метки окна дослания, _stale/ – архив
+        # брошенных черновиков) – ни та, ни другая не черновик пользователя,
+        # без этой проверки цикл принял бы "_last_case" за user_id и попытался
+        # бы уведомить о "брошенном черновике" несуществующего пользователя.
+        if not draft_dir.is_dir() or draft_dir.name.startswith("_"):
             continue
         marker = draft_dir / ".notified_abandoned"
         if marker.is_file():

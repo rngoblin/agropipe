@@ -31,6 +31,7 @@ TOKEN = os.environ["MAX_BOT_TOKEN"]
 LOG = HERE / "webhook.log"
 
 SUBMIT_PAYLOAD = "intake_submit"
+HOW_TO_SHOOT_PAYLOAD = "how_to_shoot"
 
 
 def _ru_plural(n: int, one: str, few: str, many: str) -> str:
@@ -41,13 +42,42 @@ def _ru_plural(n: int, one: str, few: str, many: str) -> str:
         return few
     return many
 
+
+# TASK_bot_ux.md, п.1: человек приходит в бота сразу после телефонного
+# разговора – три вещи и ничего сверх: кто это, что сделать, кто ответит.
+# Последнее связывает бота с тем, кто только что звонил. Слова "сопровождение"
+# нет нарочно – продукт даёт разбор по фотографиям, не ведение сезона,
+# ожидание нельзя завышать. Кнопки "Начать" нет – у бота нет режимов,
+# приём идёт в любой момент, кнопка без функции только сбивает.
 GREETING = (
-    "Здравствуйте. Пришлите фото по посеву и, если удобно, голосовой "
-    "комментарий – приму материал в работу.\n\n"
-    "Что снять: листок бумаги с датой и номером поля, общий вид поля, рядок, "
-    "растение целиком, поражённый участок вблизи, обратную сторону листа.\n"
-    "Комментарий проще наговорить голосовым, чем печатать."
+    "Здравствуйте. Это бот приёма материалов для разбора полевых проблем, "
+    "ООО «ЕвроАгроКемикалс».\n\n"
+    "Пришлите 3–6 фотографий участка и комментарий текстом или голосовым, "
+    "затем нажмите «Отправить».\n\n"
+    "Разбор готовит Мичурин Н. И., ответ придёт сюда же."
 )
+
+# TASK_bot_ux.md, п.2: те же шесть обязательных слотов события "обращение",
+# теми же словами, что в RUNBOOK.md/EXTRACTION_2.0.md – расхождение между
+# инструкцией в боте и протоколом извлечения означает, что человек снимет
+# не то, что нужно конвейеру. Короткие строки, читается с телефона одной
+# рукой в поле.
+HOW_TO_SHOOT = (
+    "БУМАЖКА — листок с датой и номером поля в кадре\n"
+    "ПОЛЕ — общий план, рельеф и состояние массива\n"
+    "РЯДОК — 3–4 метра рядка, густота и выравненность\n"
+    "РАСТЕНИЕ — одно растение целиком\n"
+    "ВПЛОТНУЮ — поражённый участок крупно\n"
+    "ИЗНАНКА — нижняя сторона листа\n\n"
+    "Комментарий — голосовым, это проще, чем печатать."
+)
+
+# TASK_bot_ux.md, п.3: раньше текст звучал как реакция на завершённую
+# загрузку ("Материал получен"), но появляется уже после первого кадра.
+# Формулировка должна быть верной и на первом вложении, и на шестом.
+RECEIVED_TEXT = "Принято. Присылайте остальное, когда закончите — нажмите «Отправить»."
+
+UNSUPPORTED_ATTACHMENT_TEXT = "Принимаются фотографии, текст и голосовые — этот файл не подходит."
 
 
 def _log(kind, payload):
@@ -77,7 +107,180 @@ async def handle_bot_started(body, api: intake.MaxAPI):
     user_id = body.get("user_id")
     if not user_id:
         return
-    await api.send_text(user_id, GREETING)
+    await api.send_text(
+        user_id, GREETING,
+        buttons=[[{"type": "callback", "text": "Как снимать", "payload": HOW_TO_SHOOT_PAYLOAD}]],
+    )
+
+
+class _DraftSink:
+    """Куда складывать входящее: обычный случай – черновик пользователя.
+    n_photos/n_files/n_bytes читают meta "на лету", save_* пишут файл и сразу
+    поднимают счётчики в том же meta – после цикла meta.save_meta() одним
+    вызовом, как было."""
+
+    def __init__(self, user_id, meta):
+        self.user_id = user_id
+        self.meta = meta
+        self.added_photos = self.added_voice = 0
+
+    @property
+    def n_photos(self):
+        return self.meta.get("photos", 0)
+
+    @property
+    def n_files(self):
+        return self.meta.get("photos", 0) + self.meta.get("voice", 0)
+
+    @property
+    def n_bytes(self):
+        return self.meta.get("bytes", 0)
+
+    def save_photo(self, content, ext):
+        intake.save_photo(self.user_id, content, ext)
+        self.meta["photos"] = self.meta.get("photos", 0) + 1
+        self.meta["bytes"] = self.meta.get("bytes", 0) + len(content)
+        self.added_photos += 1
+
+    def save_voice(self, content, ext):
+        intake.save_voice_raw(self.user_id, content, ext)
+        self.meta["voice"] = self.meta.get("voice", 0) + 1
+        self.meta["bytes"] = self.meta.get("bytes", 0) + len(content)
+        self.added_voice += 1
+
+
+class _CaseSink:
+    """TASK_bot_ux.md, п.6 – окно дослания: тот же приёмный цикл, но пишет
+    прямо в уже собранный кейс, а не в черновик. Счётчики читаются с диска
+    один раз при создании (не из meta – после сборки черновика уже нет)."""
+
+    def __init__(self, case_dir):
+        self.case_dir = case_dir
+        self._n_photos = intake.case_photo_count(case_dir)
+        self._n_voice = len(list(case_dir.glob("voice*.mp3")))
+        self._n_bytes = intake.case_total_bytes(case_dir)
+        self.added_photos = self.added_voice = 0
+
+    @property
+    def n_photos(self):
+        return self._n_photos
+
+    @property
+    def n_files(self):
+        return self._n_photos + self._n_voice
+
+    @property
+    def n_bytes(self):
+        return self._n_bytes
+
+    def save_photo(self, content, ext):
+        intake.append_photo_to_case(self.case_dir, content, ext)
+        self._n_photos += 1
+        self._n_bytes += len(content)
+        self.added_photos += 1
+
+    def save_voice(self, content, ext):
+        intake.append_voice_to_case(self.case_dir, content, ext)
+        self._n_voice += 1
+        self._n_bytes += len(content)
+        self.added_voice += 1
+
+
+async def _ingest_attachments(api, sink, attachments):
+    """Общий приёмный цикл для черновика и для дослания в кейс – различие
+    только в sink. Возвращает (got_content, failed_network, failed_too_big,
+    failed_limit, failed_unsupported)."""
+    got_content = False
+    failed_network = failed_too_big = failed_limit = failed_unsupported = 0
+
+    for att in attachments:
+        kind = att.get("type")
+        url = (att.get("payload") or {}).get("url")
+
+        # TASK_bot_ux.md, п.8: стикер, видеокружок, документ и т.п. – тип
+        # вложения не image/audio (AttachmentTypes: image, video, audio,
+        # file, sticker, contact, share, location). Раньше тихо
+        # пропускались, ни один счётчик отказа не срабатывал.
+        if kind not in ("image", "audio") or not url:
+            failed_unsupported += 1
+            continue
+
+        if sink.n_files >= intake.MAX_DRAFT_FILES or sink.n_bytes >= intake.MAX_DRAFT_TOTAL_BYTES:
+            failed_limit += 1
+            continue
+        if kind == "image" and sink.n_photos >= intake.MAX_DRAFT_PHOTOS:
+            failed_limit += 1
+            continue
+
+        try:
+            content, ctype = await api.download(url)
+        except intake.AttachmentTooLarge:
+            _log("download_too_large", {"type": kind})
+            failed_too_big += 1
+            continue
+        except httpx.HTTPError:
+            _log("download_error", {"type": kind, "trace": traceback.format_exc()})
+            failed_network += 1
+            continue
+
+        if sink.n_bytes + len(content) > intake.MAX_DRAFT_TOTAL_BYTES:
+            failed_limit += 1
+            continue
+
+        ctype = ctype.split(";")[0].strip()
+        # TASK_bot_ux.md, п.8: неподдерживаемый формат изображения/аудио –
+        # раньше молча подставлялось "jpg"/"ogg" по умолчанию (.get(ctype,
+        # "jpg")), файл принимался под чужим расширением вместо явного
+        # отказа – PIL/ffmpeg могли споткнуться об это уже при сборке кейса,
+        # без всякой связи с исходной причиной.
+        if kind == "image":
+            ext = intake.IMAGE_EXT.get(ctype)
+            if ext is None:
+                failed_unsupported += 1
+                continue
+            sink.save_photo(content, ext)
+        else:
+            ext = intake.AUDIO_EXT.get(ctype)
+            if ext is None:
+                failed_unsupported += 1
+                continue
+            sink.save_voice(content, ext)
+        got_content = True
+
+    return got_content, failed_network, failed_too_big, failed_limit, failed_unsupported
+
+
+async def _send_failure_messages(api, user_id, failed_network, failed_too_big, failed_limit, failed_unsupported):
+    # AUDIT4, дефект 9: раньше при неудачном скачивании бот молчал, человек
+    # решал, что материал дошёл. Ссылка на вложение у MAX живёт около суток –
+    # сказать нужно сразу, повторной попытки позже уже не будет.
+    if failed_network:
+        word = _ru_plural(failed_network, "вложение", "вложения", "вложений")
+        await api.send_text(
+            user_id,
+            f"Не получилось скачать {failed_network} {word} – пришлите ещё раз "
+            f"прямо сейчас, ссылка живёт около суток.",
+        )
+    if failed_too_big:
+        word = _ru_plural(failed_too_big, "вложение", "вложения", "вложений")
+        verb = "не принято" if failed_too_big == 1 else "не приняты"
+        mb = intake.MAX_ATTACHMENT_BYTES // (1024 * 1024)
+        await api.send_text(
+            user_id,
+            f"{failed_too_big} {word} {verb}: больше {mb} МБ. Пришлите файл меньшего размера.",
+        )
+    if failed_limit:
+        word = _ru_plural(failed_limit, "вложение", "вложения", "вложений")
+        verb = "не принято" if failed_limit == 1 else "не приняты"
+        mb = intake.MAX_DRAFT_TOTAL_BYTES // (1024 * 1024)
+        await api.send_text(
+            user_id,
+            f"Пакет уже большой (лимит {intake.MAX_DRAFT_FILES} файлов, "
+            f"{intake.MAX_DRAFT_PHOTOS} фото или {mb} МБ) – {failed_limit} {word} {verb}. "
+            f"Нажмите «Отправить» с тем, что уже пришло, остальное – отдельным обращением.",
+        )
+    if failed_unsupported:
+        await api.send_text(user_id, UNSUPPORTED_ATTACHMENT_TEXT)
 
 
 async def handle_message_created(body, api: intake.MaxAPI):
@@ -90,97 +293,84 @@ async def handle_message_created(body, api: intake.MaxAPI):
     attachments = b.get("attachments") or []
     text = b.get("text")
 
+    if not attachments and not text and b.get("link"):
+        # TASK_bot_ux.md, п.8: пересланное или ответное сообщение без своих
+        # вложений и текста – MAX кладёт это в body.link, не в attachments
+        # (tamtam-bot-api-schema: MessageBody.link, тот же протокол, что
+        # у MAX). Раньше уходило в тишину: ни один счётчик отказов не видел
+        # такое сообщение вовсе.
+        await api.send_text(user_id, UNSUPPORTED_ATTACHMENT_TEXT)
+        return
+
     async with intake.get_user_lock(user_id):
+        # TASK_bot_ux.md, п.6: материал от того же пользователя в течение
+        # получаса после сборки кейса дополняет его, а не заводит кейс-
+        # близнец (наблюдалось живьём: два кейса с разницей в минуту).
+        recent_case = intake.recent_case_dir(user_id)
+        if recent_case is not None:
+            sink = _CaseSink(recent_case)
+            got_content, fn, ftb, fl, fu = await _ingest_attachments(api, sink, attachments)
+
+            added_text = False
+            if text:
+                intake.append_text_to_case(recent_case, text)
+                added_text = True
+                got_content = True
+
+            if sink.added_photos or sink.added_voice or added_text:
+                intake.bump_intake_counts(recent_case, sink.added_photos, sink.added_voice, added_text)
+                parts = []
+                if sink.added_photos:
+                    parts.append(f"+{sink.added_photos} фото")
+                if sink.added_voice:
+                    parts.append("+голосовое")
+                if added_text:
+                    parts.append("+текст")
+                _log("case_augmented", {"case_id": recent_case.name, "user_id": user_id,
+                                         "photos": sink.added_photos, "voice": sink.added_voice,
+                                         "text": added_text})
+                await intake.notify_owner(
+                    api, f"Кейс {recent_case.name} дополнен: {', '.join(parts)}.", _log)
+
+            await _send_failure_messages(api, user_id, fn, ftb, fl, fu)
+            if got_content:
+                await api.send_text(user_id, "Дополнение принято, спасибо.")
+            return
+
+        # TASK_bot_ux.md, п.9: возврат через неделю не должен склеить старые
+        # недосланные кадры с новыми в одном пакете – если черновик уже
+        # признан брошенным (тот же порог, что и уведомление владельцу),
+        # архивируем его и начинаем приём заново.
+        intake.reset_draft_if_stale(user_id, log=_log)
+
         meta = intake.load_meta(user_id)
         if not meta.get("name"):
             meta["name"] = sender.get("name") or " ".join(
                 p for p in (sender.get("first_name"), sender.get("last_name")) if p) or None
 
-        got_content = False
-        failed_network = failed_too_big = failed_limit = 0
-        for att in attachments:
-            kind = att.get("type")
-            url = (att.get("payload") or {}).get("url")
-            if not url or kind not in ("image", "audio"):
-                continue
-
-            n_files = meta.get("photos", 0) + meta.get("voice", 0)
-            if n_files >= intake.MAX_DRAFT_FILES or meta.get("bytes", 0) >= intake.MAX_DRAFT_TOTAL_BYTES:
-                failed_limit += 1
-                continue
-
-            try:
-                content, ctype = await api.download(url)
-            except intake.AttachmentTooLarge:
-                _log("download_too_large", {"user_id": user_id, "type": kind})
-                failed_too_big += 1
-                continue
-            except httpx.HTTPError:
-                _log("download_error", {"user_id": user_id, "type": kind, "trace": traceback.format_exc()})
-                failed_network += 1
-                continue
-
-            if meta.get("bytes", 0) + len(content) > intake.MAX_DRAFT_TOTAL_BYTES:
-                failed_limit += 1
-                continue
-
-            ctype = ctype.split(";")[0].strip()
-            if kind == "image":
-                intake.save_photo(user_id, content, intake.IMAGE_EXT.get(ctype, "jpg"))
-                meta["photos"] = meta.get("photos", 0) + 1
-            else:
-                intake.save_voice_raw(user_id, content, intake.AUDIO_EXT.get(ctype, "ogg"))
-                meta["voice"] = meta.get("voice", 0) + 1
-            meta["bytes"] = meta.get("bytes", 0) + len(content)
-            got_content = True
+        sink = _DraftSink(user_id, meta)
+        got_content, failed_network, failed_too_big, failed_limit, failed_unsupported = \
+            await _ingest_attachments(api, sink, attachments)
 
         if text:
             intake.append_text(user_id, text)
             meta["texts"] = meta.get("texts", 0) + 1
             got_content = True
 
-        failed_total = failed_network + failed_too_big + failed_limit
+        failed_total = failed_network + failed_too_big + failed_limit + failed_unsupported
         if not got_content and not failed_total:
             return
 
         intake.save_meta(user_id, meta)
 
-        # AUDIT4, дефект 9: раньше при неудачном скачивании бот молчал, человек
-        # решал, что материал дошёл. Ссылка на вложение у MAX живёт около суток –
-        # сказать нужно сразу, повторной попытки позже уже не будет.
-        if failed_network:
-            word = _ru_plural(failed_network, "вложение", "вложения", "вложений")
-            await api.send_text(
-                user_id,
-                f"Не получилось скачать {failed_network} {word} – пришлите ещё раз "
-                f"прямо сейчас, ссылка живёт около суток.",
-            )
-        if failed_too_big:
-            word = _ru_plural(failed_too_big, "вложение", "вложения", "вложений")
-            verb = "не принято" if failed_too_big == 1 else "не приняты"
-            mb = intake.MAX_ATTACHMENT_BYTES // (1024 * 1024)
-            await api.send_text(
-                user_id,
-                f"{failed_too_big} {word} {verb}: больше {mb} МБ. Пришлите файл меньшего размера.",
-            )
-        if failed_limit:
-            word = _ru_plural(failed_limit, "вложение", "вложения", "вложений")
-            verb = "не принято" if failed_limit == 1 else "не приняты"
-            mb = intake.MAX_DRAFT_TOTAL_BYTES // (1024 * 1024)
-            await api.send_text(
-                user_id,
-                f"Пакет уже большой (лимит {intake.MAX_DRAFT_FILES} файлов или {mb} МБ) – "
-                f"{failed_limit} {word} {verb}. Нажмите «Отправить» с тем, что уже пришло, "
-                f"остальное – отдельным обращением.",
-            )
+        await _send_failure_messages(api, user_id, failed_network, failed_too_big, failed_limit, failed_unsupported)
 
         if not got_content:
             return
 
         if not meta.get("greeted"):
             await api.send_text(
-                user_id,
-                "Материал получен. Можно прислать ещё, а когда всё пришлёте – нажмите «Отправить».",
+                user_id, RECEIVED_TEXT,
                 buttons=[[{"type": "callback", "text": "Отправить", "payload": SUBMIT_PAYLOAD}]],
             )
             meta["greeted"] = True
@@ -189,19 +379,45 @@ async def handle_message_created(body, api: intake.MaxAPI):
 
 async def handle_message_callback(body, api: intake.MaxAPI):
     cb = body.get("callback") or {}
-    if cb.get("payload") != SUBMIT_PAYLOAD:
-        return
+    payload = cb.get("payload")
     callback_id = cb.get("callback_id")
+    if not callback_id:
+        return
+
+    if payload == HOW_TO_SHOOT_PAYLOAD:
+        await api.answer_callback(callback_id, HOW_TO_SHOOT)
+        return
+
+    if payload != SUBMIT_PAYLOAD:
+        return
     user_id = (cb.get("user") or {}).get("user_id")
-    if not user_id or not callback_id:
+    if not user_id:
         return
 
     case_id = None
+    incomplete_warning = ""
     async with intake.get_user_lock(user_id):
         meta = intake.load_meta(user_id)
         if not (meta.get("photos") or meta.get("voice") or meta.get("texts")):
             await api.answer_callback(callback_id, "Материалов не нашлось, пришлите фото или голосовое ещё раз.")
             return
+
+        # TASK_bot_ux.md, п.5: раньше кейс собирался и при нуле кадров –
+        # проверено живьём, человек прислал одну точку и получил
+        # "принято в работу". Порог – три кадра, меньше – счёт, а не отказ.
+        photos_n = meta.get("photos", 0)
+        if photos_n < intake.MIN_CASE_PHOTOS:
+            word = _ru_plural(photos_n, "фотография", "фотографии", "фотографий")
+            await api.answer_callback(
+                callback_id,
+                f"Принято {photos_n} {word}, нужно хотя бы {intake.MIN_CASE_PHOTOS}. "
+                f"Пришлите ещё и нажмите «Отправить» снова.",
+            )
+            return
+        if photos_n < 6:
+            incomplete_warning = (" Кадров меньше полного набора (3–5 из 6) — "
+                                   "достоверность разбора будет ниже.")
+
         # AUDIT4, дефект 13: ничем не было ограничено число кейсов от одного
         # пользователя в сутки – ни для повторных нажатий по ошибке, ни для
         # умышленного злоупотребления.
@@ -215,11 +431,20 @@ async def handle_message_callback(body, api: intake.MaxAPI):
         try:
             case_id, summary = await intake.assemble_case(user_id, meta, api=api, log=_log)
         except Exception:
+            # TASK_bot_ux.md, п.7: внутренний сбой при сборке – извинение и
+            # просьба повторить человеку, владелец узнаёт отдельно, не только
+            # из webhook.log. Черновик не теряется: assemble_case чистит
+            # только частично собранный case_dir, черновик остаётся на месте
+            # (см. intake.assemble_case) – "попробуйте ещё раз" не пустые слова.
             _log("assembly_error", {"user_id": user_id, "trace": traceback.format_exc()})
-            await api.answer_callback(callback_id, "Не получилось собрать материал, напишите нам отдельно.")
+            await api.answer_callback(
+                callback_id, "Извините, не получилось собрать материал — нажмите «Отправить» ещё раз.")
+            await intake.notify_owner(
+                api, f"Сбой при сборке кейса, user_id {user_id} — подробности в webhook.log "
+                     f"(assembly_error).", _log)
             return
 
-    await api.answer_callback(callback_id, summary)
+    await api.answer_callback(callback_id, summary + incomplete_warning)
     await asyncio.sleep(0.6)
     await api.send_text(user_id, "Принято в работу.")
 
