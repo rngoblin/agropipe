@@ -13,6 +13,7 @@ platform-api2.max.ru не поднимается.
 """
 import asyncio
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -33,8 +34,20 @@ CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 CASES_DIR = HERE / "cases"
 DRAFTS_DIR = CASES_DIR / "_draft"
 
+# AUDIT4, дефект 8: единственный канал уведомления владельца раньше был
+# webhook.log, который никто не обязан читать в автоматическом режиме.
+# OWNER_USER_ID – тот же MAX, той же переменной .env, что и MAX_BOT_TOKEN;
+# отдельного сервиса оповещений это задание не проектирует. Падение самой
+# службы этим каналом принципиально не поймать – она же и должна была бы
+# его подать: см. HOUSEKEEPING_INTERVAL ниже и известное ограничение
+# в отчёте по итогам блока 7.
+OWNER_USER_ID = os.environ.get("OWNER_USER_ID")
+
 POLL_INTERVAL = 45      # секунд, обход cases/*/ на предмет APPROVED
 RETRY_BACKOFF = 180     # секунд, не чаще повторной попытки после ошибки отправки
+HOUSEKEEPING_INTERVAL = 1200    # секунд, реже основного цикла: диск и застрявшие кейсы
+STALE_CASE_HOURS = 48           # кейс без APPROVED/SENT дольше этого — уведомление раз
+DISK_FREE_MIN_BYTES = 1 * 1024 * 1024 * 1024   # 1 ГБ свободного места — порог
 
 # AUDIT4, дефект 13: границы одного вложения, всего пакета и числа кейсов
 # от пользователя в сутки – раньше не было ни одной, приём вёл себя
@@ -117,6 +130,20 @@ class MaxAPI:
         r2 = await self.client.post(upload_url, files={"data": (path.name, path.read_bytes())})
         r2.raise_for_status()
         return r2.json()["token"]
+
+
+async def notify_owner(api: MaxAPI, text: str, log=None):
+    """Единственный канал наблюдаемости для автоматического режима, кроме
+    webhook.log (AUDIT4, дефект 8). Сама отправка тоже может не дойти –
+    тогда остаётся только лог, честно, а не молча."""
+    log = log or (lambda kind, payload: None)
+    if not OWNER_USER_ID:
+        log("notify_no_owner_configured", {"text": text})
+        return
+    try:
+        await api.send_text(int(OWNER_USER_ID), text)
+    except Exception:
+        log("notify_error", {"text": text, "trace": traceback.format_exc()})
 
 
 # ---------- черновик (приём без состояния в памяти) ----------
@@ -345,7 +372,7 @@ def _bump_attempts(case_dir: Path, stage: str, trace: str) -> int:
     return n
 
 
-def _give_up_if_exhausted(case_dir: Path, attempts: int, log) -> None:
+async def _give_up_if_exhausted(case_dir: Path, attempts: int, api: MaxAPI, log) -> None:
     if attempts < MAX_DELIVERY_ATTEMPTS:
         return
     (case_dir / "STUCK").write_text(
@@ -353,15 +380,72 @@ def _give_up_if_exhausted(case_dir: Path, attempts: int, log) -> None:
         f"автоматически – нужен разбор вручную (причины по попыткам в "
         f"webhook.log и delivery_attempts.json)\n", encoding="utf-8")
     log("delivery_gave_up", {"case_id": case_dir.name, "attempts": attempts})
+    await notify_owner(
+        api, f"Кейс {case_dir.name}: отправка не удалась {attempts} раз подряд, "
+             f"дальше не повторяется. cases/{case_dir.name}/STUCK", log)
+
+
+async def _housekeeping_once(api: MaxAPI, log):
+    """Раз в HOUSEKEEPING_INTERVAL, реже основного цикла доставки (AUDIT4,
+    дефект 8). Два из перечисленных в задании событий, которые действительно
+    видны изнутри этого процесса: свободное место на диске и кейс, застрявший
+    до приёма (материал есть, а RUNBOOK так и не довели до APPROVED). Внешние
+    сервисы (Open-Meteo) и CHECK_*.py вызываются вручную в RUNBOOK, не этим
+    процессом – отсюда их недоступность не видна, честно не покрыто."""
+    try:
+        usage = shutil.disk_usage(CASES_DIR if CASES_DIR.is_dir() else HERE)
+        marker = HERE / ".disk_low_notified"
+        if usage.free < DISK_FREE_MIN_BYTES:
+            if not marker.is_file():
+                marker.write_text(datetime.now().isoformat(), encoding="utf-8")
+                gb_free, gb_min = usage.free / 1024**3, DISK_FREE_MIN_BYTES / 1024**3
+                await notify_owner(
+                    api, f"Свободного места на диске {gb_free:.1f} ГБ – ниже порога "
+                         f"{gb_min:.0f} ГБ.", log)
+        else:
+            marker.unlink(missing_ok=True)
+    except OSError:
+        log("housekeeping_disk_error", {"trace": traceback.format_exc()})
+
+    if not CASES_DIR.is_dir():
+        return
+    now = time.time()
+    for case_dir in CASES_DIR.iterdir():
+        if not case_dir.is_dir() or case_dir.name == "_draft":
+            continue
+        intake_md = case_dir / "intake.md"
+        if not intake_md.is_file():
+            continue
+        if (case_dir / "APPROVED").is_file() or (case_dir / "SENT").is_file() \
+                or (case_dir / "STUCK").is_file():
+            continue
+        age_hours = (now - intake_md.stat().st_mtime) / 3600
+        if age_hours < STALE_CASE_HOURS:
+            continue
+        marker = case_dir / ".stale_notified"
+        if marker.is_file():
+            continue
+        marker.write_text(datetime.now().isoformat(), encoding="utf-8")
+        log("stale_case", {"case_id": case_dir.name, "age_hours": round(age_hours, 1)})
+        await notify_owner(
+            api, f"Кейс {case_dir.name}: материал принят более {STALE_CASE_HOURS} ч. "
+                 f"назад, а APPROVED так и нет – проверить, не забыт ли.", log)
 
 
 async def run_delivery_loop(api: MaxAPI, log=None):
     log = log or (lambda kind, payload: None)
+    last_housekeeping = 0.0
     while True:
         try:
             await _deliver_once(api, log)
         except Exception:
             log("delivery_loop_error", {"trace": traceback.format_exc()})
+        if time.monotonic() - last_housekeeping >= HOUSEKEEPING_INTERVAL:
+            try:
+                await _housekeeping_once(api, log)
+            except Exception:
+                log("housekeeping_error", {"trace": traceback.format_exc()})
+            last_housekeeping = time.monotonic()
         await asyncio.sleep(POLL_INTERVAL)
 
 
@@ -392,6 +476,10 @@ async def _deliver_once(api: MaxAPI, log):
                     "SENDING и этот файл, отправка повторится в следующем цикле.\n",
                     encoding="utf-8")
                 log("delivery_interrupted", {"case_id": case_dir.name})
+                await notify_owner(
+                    api, f"Кейс {case_dir.name}: отправка прервана в неизвестной точке, "
+                         f"неясно, дошёл ли документ. Нужна ручная сверка с получателем. "
+                         f"cases/{case_dir.name}/STUCK", log)
             continue
 
         last = _last_attempt.get(case_dir.name)
@@ -416,7 +504,7 @@ async def _deliver_once(api: MaxAPI, log):
             n = _bump_attempts(case_dir, "upload", traceback.format_exc())
             log("delivery_error", {"case_id": case_dir.name, "stage": "upload",
                                     "trace": traceback.format_exc(), "attempt": n})
-            _give_up_if_exhausted(case_dir, n, log)
+            await _give_up_if_exhausted(case_dir, n, api, log)
             _last_attempt[case_dir.name] = time.monotonic()
             continue
 
@@ -437,11 +525,15 @@ async def _deliver_once(api: MaxAPI, log):
                 "быть обработан, неизвестно. Сверить с получателем вручную (см. выше).\n",
                 encoding="utf-8")
             log("delivery_timeout_ambiguous", {"case_id": case_dir.name})
+            await notify_owner(
+                api, f"Кейс {case_dir.name}: таймаут при отправке, неясно, дошёл ли "
+                     f"документ. Нужна ручная сверка с получателем. "
+                     f"cases/{case_dir.name}/STUCK", log)
             _last_attempt[case_dir.name] = time.monotonic()
         except Exception:
             (case_dir / "SENDING").unlink(missing_ok=True)
             n = _bump_attempts(case_dir, "send", traceback.format_exc())
             log("delivery_error", {"case_id": case_dir.name, "stage": "send",
                                     "trace": traceback.format_exc(), "attempt": n})
-            _give_up_if_exhausted(case_dir, n, log)
+            await _give_up_if_exhausted(case_dir, n, api, log)
             _last_attempt[case_dir.name] = time.monotonic()

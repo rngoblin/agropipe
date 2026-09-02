@@ -1,0 +1,22 @@
+# AUDIT4, дефект 11: webhook.log растёт неограниченно и хранит имена,
+# ссылки на аватарки и тексты сообщений обратившихся — без ротации это
+# бессрочное хранение персональных данных в плоском файле.
+#
+# Ставится вручную, не автоматизировано setup.sh (systemd-юнит рядом тоже
+# ставится руками — деплой самой службы одноразовый):
+#
+#   sudo cp deploy/agropipe-bot.logrotate /etc/logrotate.d/agropipe-bot
+#
+# Сигнал процессу не нужен: bot.py._log() открывает webhook.log на дозапись
+# и закрывает при каждой записи, а не держит файл открытым — после поворота
+# следующая же запись откроет свежий файл по тому же пути сама.
+/home/nikita/agropipe/webhook.log {
+    weekly
+    rotate 4
+    maxsize 20M
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 nikita nikita
+}

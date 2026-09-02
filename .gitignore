@@ -5,4 +5,5 @@ cases/
 .venv/
 .DS_Store
 webhook.log
+.disk_low_notified
 

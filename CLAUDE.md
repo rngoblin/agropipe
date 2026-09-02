@@ -118,7 +118,8 @@ AUTOMATIZATION/
   resize_photos.py  ужимает кадры кейса, кросс-платформенная замена sips
   transcribe.py     расшифровка голосовых, faster-whisper локально
   .venv/         изолированное окружение Python, в git не едет
-  deploy/        systemd-юнит службы бота
+  deploy/        systemd-юнит службы бота, ротация webhook.log (logrotate,
+                 хранение 4 недели) — оба ставятся на сервере вручную
   extraction/    EXTRACTION_2.0.md, CHECK_EXTRACTION.py
   reasoning/     REASONING_2.0.md, CHECK_REASONING.py, SCORE.py
   screening/     отдельный вход «ответ за минуту» до полного конвейера (TASK_screening.md)
