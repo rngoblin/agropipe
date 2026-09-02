@@ -315,6 +315,45 @@ def read_max_user_id(intake_md_path: Path):
 
 _last_attempt: dict[str, float] = {}
 
+# AUDIT4, дефект 7: раньше повтор шёл раз в RETRY_BACKOFF бесконечно – кейс
+# с постоянной (не временной) ошибкой отправки застревал навсегда незаметно
+# для владельца. Счётчик персистентный (файл в папке кейса), не в памяти –
+# иначе перезапуск службы обнулял бы его и снова давал кейсу полный запас
+# попыток, обходя предел.
+MAX_DELIVERY_ATTEMPTS = 5
+
+
+def _attempts_path(case_dir: Path) -> Path:
+    return case_dir / "delivery_attempts.json"
+
+
+def _read_attempts(case_dir: Path) -> int:
+    p = _attempts_path(case_dir)
+    if not p.is_file():
+        return 0
+    try:
+        return json.loads(p.read_text(encoding="utf-8")).get("count", 0)
+    except (json.JSONDecodeError, OSError):
+        return 0
+
+
+def _bump_attempts(case_dir: Path, stage: str, trace: str) -> int:
+    n = _read_attempts(case_dir) + 1
+    _attempts_path(case_dir).write_text(
+        json.dumps({"count": n, "stage": stage, "last_at": datetime.now().isoformat()},
+                   ensure_ascii=False, indent=2), encoding="utf-8")
+    return n
+
+
+def _give_up_if_exhausted(case_dir: Path, attempts: int, log) -> None:
+    if attempts < MAX_DELIVERY_ATTEMPTS:
+        return
+    (case_dir / "STUCK").write_text(
+        f"отправка не удалась {attempts} раз подряд, дальше не повторяется "
+        f"автоматически – нужен разбор вручную (причины по попыткам в "
+        f"webhook.log и delivery_attempts.json)\n", encoding="utf-8")
+    log("delivery_gave_up", {"case_id": case_dir.name, "attempts": attempts})
+
 
 async def run_delivery_loop(api: MaxAPI, log=None):
     log = log or (lambda kind, payload: None)
@@ -333,6 +372,26 @@ async def _deliver_once(api: MaxAPI, log):
         if case_dir.name == "_draft":
             continue
         if not (case_dir / "APPROVED").is_file() or (case_dir / "SENT").is_file():
+            continue
+        if (case_dir / "STUCK").is_file():
+            continue
+
+        # AUDIT4, дефект 6: SENDING – метка "отправка начата, чем закончилась –
+        # неизвестно", ставится перед send_file и снимается сразу после успеха.
+        # Если она уже стоит на входе сюда – прошлая попытка прервалась между
+        # отправкой и записью SENT (перезапуск службы) либо получила таймаут
+        # при ожидании ответа MAX. В обоих случаях неизвестно, ушёл документ
+        # клиенту или нет – автоматика не имеет права рискнуть дублем, только
+        # ручная сверка с получателем снимает эту метку.
+        if (case_dir / "SENDING").is_file():
+            if not (case_dir / "STUCK").is_file():
+                (case_dir / "STUCK").write_text(
+                    "отправка была начата и прервана в неизвестной точке (перезапуск "
+                    "службы или таймаут ответа MAX) – неизвестно, ушёл ли документ. "
+                    "Спросить получателя. Дошёл – создать файл SENT. Не дошёл – удалить "
+                    "SENDING и этот файл, отправка повторится в следующем цикле.\n",
+                    encoding="utf-8")
+                log("delivery_interrupted", {"case_id": case_dir.name})
             continue
 
         last = _last_attempt.get(case_dir.name)
@@ -353,13 +412,36 @@ async def _deliver_once(api: MaxAPI, log):
 
         try:
             token = await api.upload_file(pdfs[0])
+        except Exception:
+            n = _bump_attempts(case_dir, "upload", traceback.format_exc())
+            log("delivery_error", {"case_id": case_dir.name, "stage": "upload",
+                                    "trace": traceback.format_exc(), "attempt": n})
+            _give_up_if_exhausted(case_dir, n, log)
+            _last_attempt[case_dir.name] = time.monotonic()
+            continue
+
+        (case_dir / "SENDING").write_text(datetime.now().isoformat(), encoding="utf-8")
+        try:
             resp = await api.send_file(user_id, token, text="Готовое агрономическое заключение по вашему обращению.")
             mid = resp.get("message", {}).get("body", {}).get("mid")
             (case_dir / "SENT").write_text(
                 json.dumps({"sent_at": datetime.now().isoformat(), "mid": mid}, ensure_ascii=False, indent=2),
                 encoding="utf-8")
+            (case_dir / "SENDING").unlink(missing_ok=True)
+            _attempts_path(case_dir).unlink(missing_ok=True)
             log("delivery_sent", {"case_id": case_dir.name, "mid": mid})
             _last_attempt.pop(case_dir.name, None)
+        except httpx.TimeoutException:
+            (case_dir / "STUCK").write_text(
+                "таймаут при ожидании ответа на отправку – запрос мог дойти до MAX и "
+                "быть обработан, неизвестно. Сверить с получателем вручную (см. выше).\n",
+                encoding="utf-8")
+            log("delivery_timeout_ambiguous", {"case_id": case_dir.name})
+            _last_attempt[case_dir.name] = time.monotonic()
         except Exception:
-            log("delivery_error", {"case_id": case_dir.name, "trace": traceback.format_exc()})
+            (case_dir / "SENDING").unlink(missing_ok=True)
+            n = _bump_attempts(case_dir, "send", traceback.format_exc())
+            log("delivery_error", {"case_id": case_dir.name, "stage": "send",
+                                    "trace": traceback.format_exc(), "attempt": n})
+            _give_up_if_exhausted(case_dir, n, log)
             _last_attempt[case_dir.name] = time.monotonic()
