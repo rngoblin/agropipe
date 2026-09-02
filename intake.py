@@ -36,6 +36,14 @@ DRAFTS_DIR = CASES_DIR / "_draft"
 POLL_INTERVAL = 45      # секунд, обход cases/*/ на предмет APPROVED
 RETRY_BACKOFF = 180     # секунд, не чаще повторной попытки после ошибки отправки
 
+# AUDIT4, дефект 13: границы одного вложения, всего пакета и числа кейсов
+# от пользователя в сутки – раньше не было ни одной, приём вёл себя
+# неопределённо на гигабайтном файле или сотне фотографий
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024       # одно фото или голосовое
+MAX_DRAFT_FILES = 40                          # фото + голосовые в одном черновике
+MAX_DRAFT_TOTAL_BYTES = 150 * 1024 * 1024     # весь черновик до нажатия «Отправить»
+MAX_CASES_PER_USER_PER_DAY = 5
+
 IMAGE_EXT = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp"}
 AUDIO_EXT = {
     "audio/mpeg": "mp3", "audio/mp3": "mp3",
@@ -43,6 +51,10 @@ AUDIO_EXT = {
     "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/aac": "aac",
     "audio/wav": "wav", "audio/x-wav": "wav",
 }
+
+
+class AttachmentTooLarge(Exception):
+    pass
 
 
 # ---------- MAX API ----------
@@ -78,10 +90,22 @@ class MaxAPI:
         r.raise_for_status()
         return r.json()
 
-    async def download(self, url):
-        r = await self.client.get(url)
-        r.raise_for_status()
-        return r.content, r.headers.get("content-type", "")
+    async def download(self, url, max_bytes: int = MAX_ATTACHMENT_BYTES):
+        """Потоково, с обрывом по max_bytes – .get() буферизовал бы всё
+        вложение целиком в память до единственной проверки размера постфактум
+        (AUDIT4, дефект 13: файл в гигабайт вёл себя неопределённо)."""
+        async with self.client.stream("GET", url) as r:
+            r.raise_for_status()
+            cl = r.headers.get("content-length")
+            if cl and int(cl) > max_bytes:
+                raise AttachmentTooLarge(f"{cl} байт по content-length, лимит {max_bytes}")
+            chunks, total = [], 0
+            async for chunk in r.aiter_bytes():
+                total += len(chunk)
+                if total > max_bytes:
+                    raise AttachmentTooLarge(f">{max_bytes} байт (content-length не был указан)")
+                chunks.append(chunk)
+            return b"".join(chunks), r.headers.get("content-type", "")
 
     async def upload_file(self, path: Path) -> str:
         """POST /uploads?type=file – два шага: получить url для загрузки,
@@ -112,8 +136,11 @@ def draft_dir(user_id) -> Path:
 def load_meta(user_id) -> dict:
     p = draft_dir(user_id) / "meta.json"
     if p.is_file():
-        return json.loads(p.read_text(encoding="utf-8"))
-    return {"user_id": user_id, "name": None, "photos": 0, "voice": 0, "texts": 0, "greeted": False}
+        meta = json.loads(p.read_text(encoding="utf-8"))
+        meta.setdefault("bytes", 0)  # черновики, начатые до подсчёта размера
+        return meta
+    return {"user_id": user_id, "name": None, "photos": 0, "voice": 0, "texts": 0,
+            "bytes": 0, "greeted": False}
 
 
 def save_meta(user_id, meta: dict):
@@ -158,6 +185,15 @@ def next_case_id() -> str:
             (p.name for p in CASES_DIR.glob(f"{today}_*") if p.is_dir())
             if (m := pattern.match(name))]
     return f"{today}_{(max(nums) + 1) if nums else 1:03d}"
+
+
+def cases_today_for_user(user_id) -> int:
+    """AUDIT4, дефект 13: без этого нажатие «Отправить» ничем не было
+    ограничено — ни для честной путаницы (несколько раз подряд), ни для
+    умышленного злоупотребления."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    return sum(1 for p in CASES_DIR.glob(f"{today}_*")
+               if p.is_dir() and read_max_user_id(p / "intake.md") == user_id)
 
 
 def _ensure_mp3(src: Path, dst: Path):
