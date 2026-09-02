@@ -180,6 +180,17 @@ def check(path: str) -> list[str]:
         elif not isinstance(val, bool):
             bad.append(f"evidence_flags.{flag}: должно быть true/false, получено {val!r}")
 
+    # AUDIT4, дефект 17 (довести): CHECK_REASONING.py ловит внутренние имена
+    # признаков достоверности в тексте второго прохода (реальный случай на
+    # kurgan_sunflower), но у первого прохода такой защиты не было – имена
+    # ровно те же 14 ключей, только законно живут внутри evidence_flags,
+    # поэтому сканируется не весь документ, а документ без этого поддерева
+    free_text = {k: v for k, v in d.items() if k != "evidence_flags"}
+    free_blob = json.dumps(free_text, ensure_ascii=False).lower()
+    for flag in FLAGS:
+        if flag in free_blob:
+            bad.append(f"внутреннее имя признака достоверности вне evidence_flags: «{flag}»")
+
     timing = d.get("timing", {})
     for key in ("date_survey", "date_intake"):
         v = timing.get(key, {}).get("value")

@@ -522,13 +522,13 @@ li:last-child{ margin-bottom:0; }
     <div class="sec-h"><span class="sec-t">{{ t.sec_examined }}</span></div>
     {% if checked_absent %}
     <div style="font-size:0.875rem;line-height:1.3;margin-bottom:1.3mm">
-      <b>{{ t.examined_clean_label }}</b>
+      <b style="font-weight:600">{{ t.examined_clean_label }}</b>
       {% for c in checked_absent %}{{ c.what }}{% if not loop.last %} · {% endif %}{% endfor %}
     </div>
     {% endif %}
     {% if not_checked %}
     <div class="dim" style="font-size:0.875rem;line-height:1.3">
-      <b>{{ t.examined_gap_label }}</b>
+      <b style="font-weight:600">{{ t.examined_gap_label }}</b>
       {% for c in not_checked %}{{ c.what }}{% if not loop.last %} · {% endif %}{% endfor %}
     </div>
     {% endif %}

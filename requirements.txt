@@ -27,6 +27,13 @@ onnxruntime==1.29.0
 packaging==26.3
 pillow==12.3.0
 protobuf==7.36.0
+# pydantic/pydantic_core: обязательная зависимость fastapi (её требует сам
+# fastapi, даже без единой BaseModel в этом проекте), не решение для
+# валидации схем в этом коде – ту работу делают CHECK_*.py вручную, по
+# всей цепочке. Убрать из requirements.txt нельзя: pip либо переустановит
+# её как транзитивную зависимость fastapi без явной версии, либо fastapi
+# не импортируется вовсе (AUDIT4, дефект 14 – проверено: `pip show fastapi`
+# называет pydantic обязательным, не опциональным, requirement'ом).
 pycparser==3.0
 pydantic==2.13.5
 pydantic_core==2.46.5
