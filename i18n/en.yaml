@@ -164,12 +164,14 @@ protection_list_note: "The protection scheme is conditional; see the full report
 survey_items_intro: "During the site visit, check:"
 
 executor_label: "Prepared by"
+analyst_label: "Analysis by"
 presenter_prefix: represented by
 prompt_label: prompt
 refbook_label: reference book
 collected_label: compiled
 case_label: case
-executor_name: "OOO Pestitsidy RU (ООО «Пестициды РУ»), Russian Federation"
+executor_name: "OOO EvroAgroKemikals (ООО «ЕвроАгроКемикалс»), Russian Federation"
+analyst_name: "N. Michurin"
 pro_contra_against: "Against:"
 title_untitled: Untitled
 farm_not_stated: farm not stated

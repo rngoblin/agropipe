@@ -216,7 +216,7 @@ li:last-child{ margin-bottom:0; }
     <b>{{ t.version_word_cap }} {{ meta.version }} · {{ meta.status }} · {{ t.not_approved }}</b>
     {{ t.full_report_note_1 }} {{ full_pages }} {{ t.full_report_note_2_line1 }}
     {{ t.full_report_note_2_line2 }}<br>
-    {{ t.executor_label }} {{ meta.executor }} ·
+    {{ t.executor_label }} {{ meta.executor }} · {{ t.analyst_label }} {{ t.analyst_name }} ·
     {% if meta.presenter %}{{ t.presenter_prefix }} {{ meta.presenter }} · {% endif %}
     {{ t.prompt_label }} {{ meta.prompt_version }} · {{ t.collected_label }} {{ meta.generated_at }} · {{ t.case_label }} {{ meta.case_id }}
   </div>

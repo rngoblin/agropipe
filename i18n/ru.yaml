@@ -177,12 +177,14 @@ protection_list_note: "Схема защиты условна и приведе�
 survey_items_intro: "При выезде проверить:"
 
 executor_label: Исполнитель
+analyst_label: Разбор подготовил
 presenter_prefix: представляет
 prompt_label: промпт
 refbook_label: справочник
 collected_label: собрано
 case_label: кейс
-executor_name: "ООО «Пестициды РУ»"
+executor_name: "ООО «ЕвроАгроКемикалс»"
+analyst_name: "Мичурин Н. И."
 pro_contra_against: "Против:"
 title_untitled: Без названия
 farm_not_stated: хозяйство не заявлено

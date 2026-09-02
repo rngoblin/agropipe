@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 
 # задача 5: единственная разрешённая кириллица – оригинал наименования
 # исполнителя в скобках, дословно из i18n/en.yaml executor_name
-ALLOWED_CYRILLIC = "ООО «Пестициды РУ»"
+ALLOWED_CYRILLIC = "ООО «ЕвроАгроКемикалс»"
 
 CYRILLIC = re.compile(r"[а-яА-ЯёЁ]+")
 
