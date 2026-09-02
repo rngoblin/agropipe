@@ -8,6 +8,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "reasoning"))
+from SCORE import PARTIAL_ALLOWED, PARTIAL_VALUES  # noqa: E402
+
 BANNED_TAXA = ["helicoverpa", "spodoptera", "mamestra", "heliothis", "mythimna",
                "leucania", "armigera", "exigua", "brassicae", "совка", "медведиц",
                "кокцинеллид", "трихограмм", "фузариоз", "альтернариоз", "пероноспороз"]
@@ -43,10 +46,41 @@ COUNT_METRICS = {"густота", "озернённость", "рядов_зе�
                   "диаметр_корзинки", "длина_початка", "иное"}
 
 
+def _is_vacuous(d: dict) -> bool:
+    """Синтаксически валидный, но полностью пустой вход (AUDIT4, дефект 1 –
+    такой extraction.json раньше проходил с OK, неотличимо от кейса с низкой,
+    но настоящей достоверностью). Ни один evidence_flags не включён, нет
+    кадров, наблюдений, подсчётов, и ни одно value в identification/
+    field_context не заполнено."""
+    flags = d.get("evidence_flags", {})
+    if any(flags.values()):
+        return False
+    if d.get("observations") or d.get("frames") or d.get("counts"):
+        return False
+
+    def all_null(o) -> bool:
+        if isinstance(o, dict):
+            if "value" in o and "confidence" in o and o.get("value") is not None:
+                return False
+            return all(all_null(v) for v in o.values())
+        if isinstance(o, list):
+            return all(all_null(v) for v in o)
+        return True
+
+    return all_null(d.get("identification", {})) and all_null(d.get("field_context", {}))
+
+
 def check(path: str) -> list[str]:
+    case_dir = Path(path).resolve().parent
     d = json.loads(Path(path).read_text(encoding="utf-8"))
     blob = json.dumps(d, ensure_ascii=False).lower()
     bad: list[str] = []
+
+    if _is_vacuous(d):
+        bad.append("вход пуст: ни один evidence_flags не включён, ни одно значение "
+                    "identification/field_context не заполнено, нет ни кадров, ни "
+                    "наблюдений, ни подсчётов – это отсутствие материала, а не "
+                    "низкая достоверность, дальше по конвейеру не идёт")
 
     for group, words in (("видовое название", BANNED_TAXA),
                          ("хедж/вероятность", BANNED_HEDGE),
@@ -85,6 +119,17 @@ def check(path: str) -> list[str]:
         for c in f.get("contains", []):
             if c not in ids:
                 bad.append(f"кадр {f.get('file')} ссылается на несуществующее {c}")
+        # AUDIT4, дефект 15: frames[].file может назвать файл, которого нет в
+        # photos/ – раньше это не проверялось нигде, и в документ уходила
+        # аккуратная плашка вместо фото без единого предупреждения по дороге.
+        # По basename, не по всему пути – build_case.py._photo_src() тоже берёт
+        # только Path(file).name, часть реальных кейсов пишет "photos/xxx.jpg",
+        # часть просто "xxx.jpg" (расхождение само по себе не новое, но раз
+        # уж CHECK_EXTRACTION.py теперь трогает это поле – сверяться с тем же
+        # правилом, что и сборка документа, а не заводить второе)
+        file = f.get("file")
+        if file and not (case_dir / "photos" / Path(file).name).is_file():
+            bad.append(f"кадр {file}: файла нет в {case_dir / 'photos'}")
     for o in d.get("observations", []):
         if o["morphotype"] not in MORPHOTYPES:
             bad.append(f"морфотип вне словаря: {o['morphotype']}")
@@ -113,9 +158,27 @@ def check(path: str) -> list[str]:
     if ht not in HARVEST_TARGETS:
         bad.append(f"harvest_target вне словаря: {ht}")
 
-    missing = FLAGS - set(d.get("evidence_flags", {}))
+    evidence_flags = d.get("evidence_flags", {})
+    missing = FLAGS - set(evidence_flags)
     if missing:
         bad.append(f"нет признаков достоверности: {sorted(missing)}")
+
+    # AUDIT4, дефект 12: наличие всех 14 ключей проверялось выше, тип значения –
+    # нет. Нечисловой angles_count ронял reasoning/SCORE.py на int(val) молча
+    # для читателя (падение с трассировкой вместо понятного отказа здесь)
+    for flag, val in evidence_flags.items():
+        if flag not in FLAGS:
+            continue
+        if flag == "angles_count":
+            if not isinstance(val, int) or isinstance(val, bool):
+                bad.append(f"evidence_flags.angles_count: должно быть целым числом, "
+                            f"получено {val!r}")
+        elif flag in PARTIAL_ALLOWED:
+            if val not in PARTIAL_VALUES:
+                bad.append(f"evidence_flags.{flag}: значение вне допустимого набора "
+                            f"(full/true/partial/minimal/none/false/null), получено {val!r}")
+        elif not isinstance(val, bool):
+            bad.append(f"evidence_flags.{flag}: должно быть true/false, получено {val!r}")
 
     timing = d.get("timing", {})
     for key in ("date_survey", "date_intake"):
