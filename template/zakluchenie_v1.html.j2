@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>{{ meta.title }}</title>
+<style>
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Regular.woff') format('woff'); font-weight:400; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Medium.woff') format('woff'); font-weight:500; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-SemiBold.woff') format('woff'); font-weight:600; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Italic.woff') format('woff'); font-weight:400; font-style:italic; }
+@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-Regular.woff') format('woff'); font-weight:400; }
+@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-Medium.woff') format('woff'); font-weight:500; }
+@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-SemiBold.woff') format('woff'); font-weight:600; }
+
+:root{
+  --ink:#15161A; --ink2:#41434A; --ink3:#6C6F78;
+  --rule:#C9C7C0; --rule2:#E3E1DA; --fill:#F4F3EF;
+  --flag:#A32D2D; --flagbg:#FBEDEC;
+  --ok:#3B6D11;
+}
+
+@page {
+  size:A4; margin:11mm 11mm 13mm 11mm;
+  @bottom-left { content:"{{ meta.executor }} · {{ t.case_label }} {{ meta.case_id }} · {{ t.version_word_lc }} {{ meta.version }} · {{ meta.status }}";
+                 font-family:'PlexM'; font-size:6.6pt; color:#6C6F78; letter-spacing:.02em; }
+  @bottom-right{ content:counter(page) " / " counter(pages);
+                 font-family:'PlexM'; font-size:6.6pt; color:#6C6F78; }
+}
+
+*{ box-sizing:border-box; margin:0; padding:0; }
+/* единственный рычаг общего масштаба текста – все font-size в этом файле, кроме
+   колонтитула @page, заданы в rem от этого значения. Меняет render.py при усечении. */
+html{ font-size:{{ base_font_pt | default(9.6) }}pt; }
+body{ font-family:'Plex'; font-size:1rem; line-height:1.32; color:var(--ink);
+      -weasy-hyphens:none; }
+.grp{ }
+.block{ break-inside:avoid; page-break-inside:avoid; }
+tr{ break-inside:avoid; page-break-inside:avoid; }
+li{ break-inside:avoid; }
+.sec-h{ break-after:avoid; page-break-after:avoid; }
+
+/* ---------- шапка ---------- */
+.masthead{ display:flex; justify-content:space-between; align-items:flex-end;
+           border-bottom:1.6pt solid var(--ink); padding-bottom:2.6mm; margin-bottom:3.4mm; }
+.mh-l h1{ font-size:1.6667rem; white-space:nowrap; font-weight:600; letter-spacing:-.015em; line-height:1.08; }
+.mh-l .sub{ font-size:1rem; color:var(--ink2); margin-top:1.1mm; }
+.mh-r{ font-family:'PlexM'; font-size:0.7917rem; text-align:right; color:var(--ink2); line-height:1.5; white-space:nowrap; }
+.mh-r b{ font-weight:600; color:var(--ink); }
+
+/* ---------- секции ---------- */
+.sec{ margin-top:2.4mm; }
+.sec-h{ display:flex; align-items:baseline; gap:2.2mm;
+        border-bottom:.9pt solid var(--ink); padding-bottom:1.1mm; margin-bottom:2.0mm; }
+.sec-n{ font-family:'PlexM'; font-size:0.8333rem; font-weight:600; color:var(--flag); }
+.sec-t{ font-size:1.0833rem; font-weight:600; letter-spacing:.005em; }
+.sec-note{ font-family:'PlexM'; font-size:0.7708rem; color:var(--ink3); margin-left:auto; }
+
+/* ---------- итоговая полоса ---------- */
+.verdict{ display:grid; grid-template-columns:1.3fr .68fr .68fr 1fr 1fr 1fr; gap:0;
+          border:1pt solid var(--ink); }
+.vc{ padding:2.4mm 2.6mm; border-right:.5pt solid var(--rule); }
+.vc:last-child{ border-right:none; }
+.vc-l{ font-family:'PlexM'; font-size:0.7083rem; font-weight:600; letter-spacing:.09em;
+       text-transform:uppercase; color:var(--ink3); margin-bottom:1.5mm; }
+.vc-b{ font-size:0.9583rem; line-height:1.3; }
+.conf{ text-align:center; }
+.conf .num{ font-family:'PlexM'; font-size:2.7083rem; font-weight:600; line-height:.95; color:var(--flag); }
+.conf .den{ font-family:'PlexM'; font-size:0.8333rem; color:var(--ink3); }
+.conf .band{ font-size:0.8542rem; color:var(--flag); margin-top:1mm; line-height:1.25; }
+.appl-lvl{ font-family:'PlexM'; font-size:0.9375rem; font-weight:600; letter-spacing:.02em;
+           text-transform:uppercase; color:var(--ink); margin-bottom:1mm; }
+.appl-lvl.bad{ color:var(--flag); }
+.appl-note{ font-size:0.8542rem; line-height:1.28; color:var(--ink2); }
+
+/* ---------- таблицы ---------- */
+table{ width:100%; border-collapse:collapse; }
+th{ font-family:'PlexM'; font-size:0.7188rem; font-weight:600; letter-spacing:.08em;
+    text-transform:uppercase; color:var(--ink3); text-align:left;
+    padding:1.1mm 2mm 1.1mm 0; border-bottom:.5pt solid var(--rule); }
+td{ font-size:0.9583rem; padding:1.3mm 2mm 1.3mm 0; border-bottom:.5pt solid var(--rule2);
+    vertical-align:top; }
+td:last-child, th:last-child{ padding-right:0; }
+tr:last-child td{ border-bottom:none; }
+.k{ font-weight:500; white-space:nowrap; }
+.dim{ color:var(--ink2); }
+.flag{ font-family:'PlexM'; font-size:0.7292rem; font-weight:600; letter-spacing:.05em;
+       color:var(--flag); white-space:nowrap; }
+
+/* ---------- буллеты ---------- */
+.cols2{ display:grid; grid-template-columns:1fr 1fr; gap:0 6mm; }
+ul{ list-style:none; }
+li{ position:relative; padding-left:3.4mm; margin-bottom:1.5mm; font-size:0.9583rem; line-height:1.3; }
+li:before{ content:""; position:absolute; left:0; top:1.45mm;
+           width:1.5mm; height:1.5mm; background:var(--ink); }
+li:last-child{ margin-bottom:0; }
+
+/* ---------- версии диагноза ---------- */
+.obj{ margin-bottom:2.6mm; }
+.obj-h{ display:flex; align-items:baseline; gap:2.5mm; background:var(--ink); color:#fff;
+        padding:1.3mm 2.4mm; }
+.obj-h .n{ font-family:'PlexM'; font-size:0.8542rem; font-weight:600; letter-spacing:.05em;
+           text-transform:uppercase; }
+.obj-h .hn{ font-family:'PlexM'; font-size:0.75rem; color:#C9C7C0; margin-left:auto; }
+.ver{ display:grid; grid-template-columns:52mm 13mm 1fr; gap:0 3mm;
+      padding:1.35mm 2.4mm; border-bottom:.5pt solid var(--rule2); align-items:baseline; }
+.ver:last-child{ border-bottom:none; }
+.ver .nm{ font-size:0.9583rem; font-weight:500; line-height:1.25; }
+.ver .nm span{ display:block; font-weight:400; font-size:0.8542rem; color:var(--ink3);
+               font-style:italic; }
+.ver .nm .src{ display:inline; font-style:normal; font-family:'PlexM'; font-size:0.6875rem;
+               font-weight:600; letter-spacing:.03em; text-transform:uppercase; margin-left:1.5mm; }
+.ver .nm .src.refbook{ color:var(--ink3); }
+.ver .nm .src.memory{ color:var(--flag); }
+.ver .p{ font-family:'PlexM'; font-size:1.1979rem; font-weight:600; text-align:right; }
+.ver .tx{ font-size:0.9271rem; line-height:1.3; color:var(--ink2); }
+
+/* ---------- боксы противоречий ---------- */
+.conflicts{ display:grid; grid-template-columns:1fr 1fr; gap:4mm; }
+.cf{ border-left:2pt solid var(--flag); background:var(--flagbg); padding:2.0mm 2.4mm; }
+.cf h4{ font-family:'PlexM'; font-size:0.75rem; font-weight:600; letter-spacing:.07em;
+        text-transform:uppercase; color:var(--flag); margin-bottom:1.4mm; }
+.cf p{ font-size:0.9271rem; line-height:1.32; }
+
+/* ---------- заливка ---------- */
+.note{ background:var(--fill); padding:1.7mm 2.4mm; font-size:0.875rem; line-height:1.3;
+       color:var(--ink2); margin-top:1.6mm; }
+.missing{ border:.9pt dashed var(--rule); padding:2.2mm 2.6mm; }
+.missing .t{ font-family:'PlexM'; font-size:0.75rem; font-weight:600; letter-spacing:.07em;
+             text-transform:uppercase; color:var(--flag); margin-bottom:1.3mm; }
+.missing .f{ font-family:'PlexM'; font-size:0.8333rem; color:var(--ink2); line-height:1.45; }
+
+
+/* ---------- расчёт достоверности ---------- */
+.conf-tbl td{ padding:.85mm 2mm .85mm 0; font-size:0.9167rem; }
+.conf-tbl .w, .conf-tbl .g{ font-family:'PlexM'; text-align:right; white-space:nowrap; }
+.conf-tbl .g{ font-weight:600; }
+.conf-tbl .zero{ color:var(--flag); }
+.conf-tbl tr.total td{ border-top:.9pt solid var(--ink); border-bottom:none;
+                       font-weight:600; padding-top:1.3mm; }
+.chk{ display:grid; grid-template-columns:1fr 1fr; gap:0 6mm; }
+.chk h5{ font-family:'PlexM'; font-size:0.7292rem; font-weight:600; letter-spacing:.07em;
+         text-transform:uppercase; color:var(--ink3); margin-bottom:1.2mm; }
+.chk h5.bad{ color:var(--flag); }
+.chk .lst{ font-size:0.8958rem; line-height:1.4; color:var(--ink2); }
+.client{ border:1pt solid var(--ink); padding:2.6mm 3mm; }
+.client p{ font-size:0.9792rem; line-height:1.36; margin-bottom:1.6mm; }
+.client p:last-child{ margin-bottom:0; }
+
+/* ---------- фото ---------- */
+.photos{ display:grid; grid-template-columns:repeat(6,1fr); gap:2.6mm; }
+.ph .img{ width:100%; height:{{ photo_h_mm | default(17) }}mm; background:var(--fill); border:.5pt solid var(--rule);
+          display:flex; align-items:center; justify-content:center;
+          font-family:'PlexM'; font-size:0.8333rem; color:var(--ink3); overflow:hidden; }
+.ph img{ width:100%; height:{{ photo_h_mm | default(17) }}mm; object-fit:cover; border:.5pt solid var(--rule); display:block; }
+.ph .cap{ font-size:0.7708rem; line-height:1.25; color:var(--ink2); margin-top:1.2mm; }
+.ph .cap b{ font-family:'PlexM'; font-weight:600; color:var(--ink); }
+
+/* ---------- подвал документа ---------- */
+.endnote{ margin-top:2.2mm; border-top:.9pt solid var(--ink); padding-top:1.5mm;
+          font-family:'PlexM'; font-size:0.7083rem; letter-spacing:.02em; color:var(--ink3);
+          line-height:1.4; }
+.endnote b{ color:var(--flag); font-weight:600; }
+</style>
+</head>
+<body>
+
+
+  <div class="masthead block">
+    <div class="mh-l">
+      <h1>{{ t.doc_title_full }}</h1>
+      <div class="sub">{{ meta.title }}</div>
+    </div>
+    <div class="mh-r">
+      {{ t.case_word }} <b>{{ meta.case_id }}</b><br>
+      {{ t.survey_word }} <b>{{ meta.date_survey }}</b> · {{ t.intake_word }} <b>{{ meta.date_intake }}</b><br>
+      {{ t.lag_word }} <b>{{ meta.lag_days }} {{ t.days_short }}</b> · {{ t.version_word_lc }} <b>{{ meta.version }}</b><br>
+      {{ meta.urgency }}
+    </div>
+  </div>
+
+  <div class="verdict block">
+    <div class="vc">
+      <div class="vc-l">{{ t.diagnosis }}</div>
+      <div class="vc-b">{{ verdict.diagnosis }}</div>
+    </div>
+    <div class="vc conf">
+      <div class="vc-l">{{ t.confidence }}</div>
+      <div class="num">{{ verdict.confidence }}</div>
+      <div class="den">{{ t.out_of_100 }}</div>
+      <div class="band">{{ t.confidence_band[verdict.confidence_band] }}</div>
+    </div>
+    <div class="vc">
+      <div class="vc-l">{{ t.applicability }}</div>
+      <div class="appl-lvl{{ ' bad' if verdict.applicability.level == 'недействительно' else '' }}">{{ t.applicability_level[verdict.applicability.level] }}</div>
+      <div class="appl-note">{{ verdict.applicability.note }}</div>
+    </div>
+    <div class="vc">
+      <div class="vc-l">{{ t.risk }}</div>
+      <div class="vc-b">{{ verdict.risk }}</div>
+    </div>
+    <div class="vc">
+      <div class="vc-l">{{ t.action }}</div>
+      <div class="vc-b">{{ verdict.action }}</div>
+    </div>
+    <div class="vc">
+      <div class="vc-l">{{ t.deadline }}</div>
+      <div class="vc-b">{{ verdict.window }}</div>
+    </div>
+  </div>
+
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-n">01</span><span class="sec-t">{{ t.sec_farm }}</span></div>
+    {% if farm.provided %}
+    <table>
+      <tbody>
+      {% for r in farm.rows %}
+      <tr><td class="k" style="width:42mm">{{ r.param }}</td><td>{{ r.value }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="missing">
+      <div class="t">{{ t.not_provided_title }}</div>
+      <div class="f">{{ farm.missing }}</div>
+    </div>
+    <div class="note">{{ farm.note }}</div>
+    {% endif %}
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">02</span><span class="sec-t">{{ t.sec_crop }}</span></div>
+    <table>
+      <thead><tr><th style="width:32mm">{{ t.th_param }}</th><th style="width:56mm">{{ t.th_value }}</th><th>{{ t.th_basis }}</th></tr></thead>
+      <tbody>
+      {% for r in crop %}
+      <tr><td class="k">{{ r.param }}</td><td style="font-weight:500">{{ r.value }}</td><td class="dim">{{ r.basis }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">03</span><span class="sec-t">{{ t.sec_observed }}</span>
+      <span class="sec-note">{{ t.sec_observed_note }}</span></div>
+    <div class="cols2">
+      <ul>{% for b in observed.left %}<li>{{ b }}</li>{% endfor %}</ul>
+      <ul>{% for b in observed.right %}<li>{{ b }}</li>{% endfor %}</ul>
+    </div>
+  </div>
+
+
+
+  {% if harvest_readiness and harvest_readiness.target %}
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">04</span><span class="sec-t">{{ t.sec_readiness }}</span>
+      <span class="sec-note">{{ t.sec_readiness_target_prefix }} {{ t.harvest_target_display[harvest_readiness.target] }}</span></div>
+    {% if harvest_readiness.ready %}
+    <table>
+      <tbody>
+        <tr><td class="k" style="width:42mm">{{ t.readiness_row }}</td><td style="font-weight:500">{{ t.ready_yes }}</td></tr>
+      </tbody>
+    </table>
+    <div class="note">{{ harvest_readiness.window }}</div>
+    {% else %}
+    <div class="missing">
+      <div class="t">{{ t.readiness_not_confirmed_title }}</div>
+      <div class="f">{{ harvest_readiness.window }}</div>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if yield_potential and yield_potential.status %}
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">05</span><span class="sec-t">{{ t.sec_yield }}</span>
+      <span class="sec-note">{{ t.sec_class_b_note }}</span></div>
+    {% if yield_potential.status == 'рассчитан' %}
+    <table>
+      <tbody>
+        <tr><td class="k" style="width:42mm">{{ t.yield_row }}</td><td style="font-weight:500">{{ yield_potential.range }}</td></tr>
+      </tbody>
+    </table>
+    <div class="note">{{ yield_potential.note }}</div>
+    {% else %}
+    <div class="missing">
+      <div class="t">{{ t.yield_not_calc_title }}</div>
+      <div class="f">{{ yield_potential.note }}</div>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if vegetation and vegetation.status %}
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">06</span><span class="sec-t">{{ t.sec_vegetation }}</span>
+      <span class="sec-note">{{ t.sec_class_b_note }}</span></div>
+    {% if vegetation.status == 'рассчитан' %}
+    <table>
+      <tbody>
+        <tr><td class="k" style="width:42mm">{{ t.gdd_row }}</td><td style="font-weight:500">{{ vegetation.gdd }} {{ t.gdd_unit }}</td></tr>
+        <tr><td class="k">{{ t.maturity_group_row }}</td><td style="font-weight:500">{{ vegetation.maturity_group }}</td></tr>
+        <tr><td class="k">{{ t.days_to_maturity_row }}</td><td style="font-weight:500">{{ vegetation.days_to_maturity_range[0] }}–{{ vegetation.days_to_maturity_range[1] }}</td></tr>
+        <tr><td class="k">{{ t.temp_limit_row }}</td><td style="font-weight:500">{{ vegetation.temperature_limit_date }}<span class="dim"> {{ t.climatic_norm_suffix }}</span></td></tr>
+      </tbody>
+    </table>
+    <div class="note{{ ' ' }}"{% if vegetation.limited %} style="border-left:2pt solid var(--flag)"{% endif %}>{{ vegetation.harvest_window }}</div>
+    {% if vegetation.assumptions %}
+    <div class="dim" style="font-size:0.8542rem;margin-top:1.2mm">{% for a in vegetation.assumptions %}{{ a }}{% if not loop.last %} · {% endif %}{% endfor %}</div>
+    {% endif %}
+    {% else %}
+    <div class="missing">
+      <div class="t">{{ t.vegetation_not_calc_title }}</div>
+      <div class="f">{{ vegetation.note }}</div>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if meta.event_type == 'оценка_состояния' and quality_protocol %}
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">07</span><span class="sec-t">{{ t.sec_quality }}</span>
+      <span class="sec-note">{{ t.sec_quality_note }}</span></div>
+    <table>
+      <thead><tr><th style="width:48mm">{{ t.th_param }}</th><th style="width:56mm">{{ t.th_how_determine }}</th>
+          <th style="width:26mm">{{ t.th_samples }}</th><th style="width:22mm">{{ t.th_term }}</th><th>{{ t.th_decides }}</th></tr></thead>
+      <tbody>
+      {% for r in quality_protocol %}
+      <tr>
+        <td class="k" style="white-space:normal">{{ r.param }}</td>
+        <td class="dim">{{ r.how }}</td>
+        <td class="dim">{{ r.samples }}</td>
+        <td class="dim">{{ r.term }}</td>
+        <td class="dim">{{ r.decides }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  <div class="sec">
+    <div class="sec-h block"><span class="sec-n">08</span><span class="sec-t">{{ t.sec_objects }}</span>
+      <span class="sec-note">{{ t.sec_objects_note }}</span></div>
+
+    {% if objects %}
+    <div style="font-family:'PlexM';font-size:0.72rem;color:var(--ink3);margin:0 0 1.5mm">{{ t.probability_note }}</div>
+    {% endif %}
+    {% for o in objects %}
+    <div class="obj block">
+      <div class="obj-h">
+        <span class="n">{{ o.label }}</span>
+        {% if o.note %}<span class="hn">{{ o.note }}</span>{% endif %}
+      </div>
+      {% for v in o.versions %}
+      <div class="ver">
+        <div class="nm">{{ v.name }}
+          {%- if v.src == "refbook" %}<span class="src refbook">{{ t.src_refbook }}</span>
+          {%- elif v.src == "memory" %}<span class="src memory">{{ t.src_memory }}</span>{% endif %}
+          {% if v.sub %}<span>{{ v.sub }}</span>{% endif %}</div>
+        <div class="p">{{ v.p }}%</div>
+        <div class="tx">{{ v.text }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+
+  {% if conflicts %}
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-n">09</span><span class="sec-t">{{ t.sec_conflicts }}</span></div>
+    <div class="conflicts">
+      {% for c in conflicts %}
+      <div class="cf"><h4>{{ c.title }}</h4><p>{{ c.text }}</p></div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">10</span><span class="sec-t">{{ t.sec_survey }}</span>
+      <span class="sec-note">{{ t.sec_survey_note }}</span></div>
+    <table>
+      <thead><tr><th style="width:48mm">{{ t.th_indicator }}</th><th style="width:72mm">{{ t.th_how_count }}</th><th>{{ t.th_threshold }}</th></tr></thead>
+      <tbody>
+      {% for r in survey %}
+      <tr>
+        <td class="k" style="white-space:normal">{{ r.what }}</td>
+        <td class="dim">{{ r.how }}</td>
+        <td>{{ r.threshold }}{% if r.check %} <span class="flag">{{ t.verify_flag }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">11</span><span class="sec-t">{{ t.sec_protection }}</span>
+      <span class="sec-note">{{ t.sec_protection_note }}</span></div>
+    <table>
+      <thead><tr><th style="width:44mm">{{ t.th_active_ingredient }}</th><th style="width:56mm">{{ t.th_basis }}</th>
+          <th style="width:56mm">{{ t.th_limitation }}</th><th>{{ t.th_regulation }}</th></tr></thead>
+      <tbody>
+      {% for r in protection %}
+      <tr>
+        <td class="k" style="white-space:normal">{{ r.ai }}<br>
+          <span style="font-weight:400;font-size:0.8333rem;color:var(--ink3);font-style:italic">{{ r.cls }}</span></td>
+        <td class="dim">{{ r.why }}</td>
+        <td class="dim">{{ r.limit }}</td>
+        <td><span class="flag">{{ t.subject_to_verification_flag }}</span></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <div class="note">{{ protection_note }}</div>
+  </div>
+
+  {% if technology %}
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">12</span><span class="sec-t">{{ t.sec_technology }}</span></div>
+    <ul>{% for tech in technology %}<li>{{ tech }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  {% if economics %}
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-n">13</span><span class="sec-t">{{ t.sec_economics }}</span></div>
+    {% if economics.rows %}
+    <table>
+      <thead><tr><th style="width:70mm">{{ t.th_indicator }}</th><th style="width:40mm">{{ t.th_value }}</th><th>{{ t.th_basis }}</th></tr></thead>
+      <tbody>
+      {% for r in economics.rows %}
+      <tr><td class="k" style="white-space:normal">{{ r.name }}</td>
+          <td style="font-weight:500">{{ r.value }}</td><td class="dim">{{ r.basis }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="note" style="margin-top:0">{{ economics.note }}</div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if not_damage and not_damage.found %}
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-n">14</span><span class="sec-t">{{ t.sec_not_damage }}</span></div>
+    <div class="note" style="margin-top:0">{{ not_damage.text }}</div>
+  </div>
+  {% endif %}
+
+  <div class="sec">
+    <div class="cols2" style="gap:0 6mm">
+      <div>
+        <div class="sec-h"><span class="sec-n">15</span><span class="sec-t">{{ t.sec_donts }}</span></div>
+        <ul>{% for d in donts %}<li>{{ d }}</li>{% endfor %}</ul>
+      </div>
+      <div>
+        <div class="sec-h"><span class="sec-n">16</span><span class="sec-t">{{ t.sec_gaps }}</span></div>
+        <div class="note" style="margin-top:0;margin-bottom:1.8mm">{{ gaps.lead }}</div>
+        <ul>{% for g in gaps["items"] %}<li>{{ g }}</li>{% endfor %}</ul>
+        {% if confidence_ladder %}
+        <div style="font-family:'PlexM';font-size:0.72rem;color:var(--ink3);margin-top:1.5mm;line-height:1.5">
+          {{ t.ladder_now }} {{ verdict.confidence }}<br>
+          {% for s in confidence_ladder %}+ {{ s.name }} ({{ s.effort }}) {{ s.total_after }}<br>{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+
+  {% if confidence_table %}
+  <div class="sec">
+    <div class="sec-h"><span class="sec-n">17</span><span class="sec-t">{{ t.sec_confidence_table }}</span>
+      <span class="sec-note">{{ t.sec_confidence_table_note }}</span></div>
+    <table class="conf-tbl">
+      <thead><tr><th>{{ t.th_criterion }}</th><th class="w" style="width:14mm">{{ t.th_weight }}</th>
+          <th class="g" style="width:18mm">{{ t.th_obtained }}</th><th style="width:88mm">{{ t.th_basis }}</th></tr></thead>
+      <tbody>
+      {% for r in confidence_table %}
+      <tr>
+        <td>{{ r.name }}</td>
+        <td class="w dim">{{ r.weight }}</td>
+        <td class="g {% if r.got == 0 %}zero{% endif %}">{{ r.got }}</td>
+        <td class="dim">{{ r.basis }}</td>
+      </tr>
+      {% endfor %}
+      <tr class="total">
+        <td>{{ t.th_total }}</td><td class="w">100</td>
+        <td class="g">{{ verdict.confidence }}</td>
+        <td>{{ t.confidence_band[verdict.confidence_band] }}</td>
+      </tr>
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  {% if consistency %}
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-n">18</span><span class="sec-t">{{ t.sec_consistency }}</span>
+      <span class="sec-note">{{ t.sec_consistency_note }}</span></div>
+    <div class="chk">
+      <div><h5>{{ t.passed_label }}</h5><div class="lst">{% for c in consistency if 'противореч' not in c.result %}{{ c.check }}{% if not loop.last %} · {% endif %}{% endfor %}</div></div>
+      <div><h5 class="bad">{{ t.contradiction_label }}</h5><div class="lst">{% for c in consistency if 'противореч' in c.result %}{{ c.check }}: {{ c.text }}{% if not loop.last %} · {% endif %}{% endfor %}</div></div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if client_note %}
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-n">19</span><span class="sec-t">{{ t.sec_client_note }}</span>
+      <span class="sec-note">{{ t.sec_client_note_note }}</span></div>
+    <div class="client">
+      {% for para in client_note %}<p>{{ para }}</p>{% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if checked_absent or not_checked %}
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-t">{{ t.sec_examined }}</span></div>
+    {% if checked_absent %}
+    <div style="font-size:0.875rem;line-height:1.3;margin-bottom:1.3mm">
+      <b style="font-weight:600">{{ t.examined_clean_label }}</b>
+      {% for c in checked_absent %}{{ c.what }}{% if not loop.last %} · {% endif %}{% endfor %}
+    </div>
+    {% endif %}
+    {% if not_checked %}
+    <div class="dim" style="font-size:0.875rem;line-height:1.3">
+      <b style="font-weight:600">{{ t.examined_gap_label }}</b>
+      {% for c in not_checked %}{{ c.what }}{% if not loop.last %} · {% endif %}{% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="sec block">
+    <div class="sec-h"><span class="sec-t">{{ t.sec_photos }}</span></div>
+    <div class="photos">
+      {% for p in photos %}
+      <div class="ph">
+        {% if p.src %}<img src="{{ p.src }}" alt="{{ p.id }}">
+        {% else %}<div class="img">{{ p.id }}</div>{% endif %}
+        <div class="cap"><b>{{ p.id }}</b> {{ p.cap }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="endnote block">
+    <b>{{ t.version_word_cap }} {{ meta.version }} · {{ meta.status }} · {{ t.not_approved }}</b>
+    {{ footer }}
+    {% if omitted_sections %}· {{ t.omitted_sections_prefix }} {{ omitted_sections|join(', ') }}{% endif %}<br>
+    {{ t.executor_label }} {{ meta.executor }} · {{ t.analyst_label }} {{ t.analyst_name }} ·
+    {% if meta.presenter %}{{ t.presenter_prefix }} {{ meta.presenter }} · {% endif %}
+    {{ t.prompt_label }} {{ meta.prompt_version }} · {{ t.refbook_label }} {{ meta.refbook_version }} ·
+    {{ t.collected_label }} {{ meta.generated_at }} · {{ t.case_label }} {{ meta.case_id }}
+  </div>
+
+</body>
+</html>
