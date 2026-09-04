@@ -9,6 +9,7 @@
 import asyncio
 import json
 import os
+import re
 import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -31,7 +32,16 @@ TOKEN = os.environ["MAX_BOT_TOKEN"]
 LOG = HERE / "webhook.log"
 
 SUBMIT_PAYLOAD = "intake_submit"
+# TASK_polish_queue.md, блок B3: "Отправить как есть" после переспроса полей –
+# ведёт себя как SUBMIT_PAYLOAD, но помечает fields_asked до сборки, чтобы
+# вопрос не повторился.
+SUBMIT_ASIS_PAYLOAD = "intake_submit_asis"
 HOW_TO_SHOOT_PAYLOAD = "how_to_shoot"
+
+# TASK_polish_queue.md, блок B: команда владельца "повторить <id кейса>" –
+# тот же intake.retry_stuck_case(), что и кнопка "Повторить" на сообщении
+# о сдаче попыток (bot.py.handle_message_callback, payload RETRY_PAYLOAD_PREFIX).
+_RETRY_COMMAND_RE = re.compile(r"^повторить\s+(\S+)$", re.IGNORECASE)
 
 
 def _ru_plural(n: int, one: str, few: str, many: str) -> str:
@@ -285,6 +295,20 @@ async def _send_failure_messages(api, user_id, failed_network, failed_too_big, f
         await api.send_text(user_id, UNSUPPORTED_ATTACHMENT_TEXT)
 
 
+async def _handle_owner_command(text, user_id, api: intake.MaxAPI) -> bool:
+    """TASK_polish_queue.md, блок B2: текстовая команда "повторить <id>" –
+    тот же путь, что и кнопка "Повторить" на сообщении о сдаче попыток.
+    True – команда распознана и обработана, дальше сообщение не идёт в
+    приём материала."""
+    if not text or not intake.is_owner(user_id):
+        return False
+    m = _RETRY_COMMAND_RE.match(text.strip())
+    if not m:
+        return False
+    await api.send_text(user_id, intake.retry_stuck_case(m.group(1), log=_log))
+    return True
+
+
 async def handle_message_created(body, api: intake.MaxAPI):
     msg = body.get("message") or {}
     sender = msg.get("sender") or {}
@@ -294,6 +318,9 @@ async def handle_message_created(body, api: intake.MaxAPI):
     b = msg.get("body") or {}
     attachments = b.get("attachments") or []
     text = b.get("text")
+
+    if await _handle_owner_command(text, user_id, api):
+        return
 
     if not attachments and not text and b.get("link"):
         # TASK_bot_ux.md, п.8: пересланное или ответное сообщение без своих
@@ -346,6 +373,29 @@ async def handle_message_created(body, api: intake.MaxAPI):
         intake.reset_draft_if_stale(user_id, log=_log)
 
         meta = intake.load_meta(user_id)
+
+        # TASK_polish_queue.md, блок B3: ответ на переспрос обязательных
+        # полей (см. handle_message_callback, SUBMIT_PAYLOAD) – разбирается
+        # отдельно от обычного приёма, чтобы не задваивать текст и полем,
+        # и комментарием. Вложения в этом же сообщении (редкий случай) в
+        # этот ход не обрабатываются – следующим сообщением обычным порядком.
+        if meta.get("awaiting_fields") and text:
+            parsed, leftover = intake.parse_fields_reply(text)
+            meta.setdefault("fields", {}).update(parsed)
+            meta["awaiting_fields"] = False
+            intake.save_meta(user_id, meta)
+            if leftover:
+                intake.append_text(user_id, leftover)
+            if parsed:
+                confirm = "Записал: " + "; ".join(f"{k} — {v}" for k, v in parsed.items()) + "."
+            else:
+                confirm = "Принял как комментарий."
+            await api.send_text(
+                user_id, confirm + " Можно нажимать «Отправить».",
+                buttons=[[{"type": "callback", "text": "Отправить", "payload": SUBMIT_PAYLOAD}]],
+            )
+            return
+
         if not meta.get("name"):
             meta["name"] = sender.get("name") or " ".join(
                 p for p in (sender.get("first_name"), sender.get("last_name")) if p) or None
@@ -397,6 +447,23 @@ async def handle_message_created(body, api: intake.MaxAPI):
             intake.save_meta(user_id, meta)
 
 
+async def _handle_owner_case_action(payload: str, cb: dict, api: intake.MaxAPI, callback_id: str) -> None:
+    """approve:<id> / retry:<id> (TASK_polish_queue.md, блок B1/B2) – только
+    владелец, чужие нажатия получают нейтральный ответ, действие не
+    выполняется (ни APPROVED, ни сброс STUCK)."""
+    user_id = (cb.get("user") or {}).get("user_id")
+    if not intake.is_owner(user_id):
+        await api.answer_callback(callback_id, "Эта кнопка не для вас.")
+        return
+    if payload.startswith(intake.APPROVE_PAYLOAD_PREFIX):
+        case_id = payload[len(intake.APPROVE_PAYLOAD_PREFIX):]
+        result = intake.approve_case(case_id, log=_log)
+    else:
+        case_id = payload[len(intake.RETRY_PAYLOAD_PREFIX):]
+        result = intake.retry_stuck_case(case_id, log=_log)
+    await api.answer_callback(callback_id, result)
+
+
 async def handle_message_callback(body, api: intake.MaxAPI):
     cb = body.get("callback") or {}
     payload = cb.get("payload")
@@ -408,7 +475,12 @@ async def handle_message_callback(body, api: intake.MaxAPI):
         await api.answer_callback(callback_id, HOW_TO_SHOOT)
         return
 
-    if payload != SUBMIT_PAYLOAD:
+    if payload and (payload.startswith(intake.APPROVE_PAYLOAD_PREFIX)
+                    or payload.startswith(intake.RETRY_PAYLOAD_PREFIX)):
+        await _handle_owner_case_action(payload, cb, api, callback_id)
+        return
+
+    if payload not in (SUBMIT_PAYLOAD, SUBMIT_ASIS_PAYLOAD):
         return
     user_id = (cb.get("user") or {}).get("user_id")
     if not user_id:
@@ -459,6 +531,23 @@ async def handle_message_callback(body, api: intake.MaxAPI):
                 f"аккаунта – дневной лимит. Напишите нам напрямую, если это не повтор.",
             )
             return
+
+        # TASK_polish_queue.md, блок B3: кейс 2026-09-04_001 приехал без
+        # культуры, региона, хозяйства и даты съёмки – разбор ушёл в
+        # вырожденный режим, хотя фото было достаточно. Один переспрос за
+        # черновик (fields_asked), пропускается кнопкой "Отправить как есть"
+        # (SUBMIT_ASIS_PAYLOAD) – в переспрос не запирать.
+        if payload == SUBMIT_PAYLOAD and not meta.get("fields_asked") and not meta.get("fields"):
+            meta["fields_asked"] = True
+            meta["awaiting_fields"] = True
+            intake.save_meta(user_id, meta)
+            await api.answer_callback(callback_id, "Есть пара вопросов, смотрите чат.")
+            await api.send_text(
+                user_id, intake.build_fields_prompt(),
+                buttons=[[{"type": "callback", "text": "Отправить как есть", "payload": SUBMIT_ASIS_PAYLOAD}]],
+            )
+            return
+
         try:
             case_id, summary = await intake.assemble_case(user_id, meta, api=api, log=_log)
         except Exception:
