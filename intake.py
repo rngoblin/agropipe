@@ -50,7 +50,20 @@ def _load_bot_config() -> dict:
 
 _BOT_CONFIG = _load_bot_config()
 REQUIRED_FIELDS: list[dict] = _BOT_CONFIG.get("required_fields", [])
-DRAFTS_DIR = CASES_DIR / "_draft"
+
+
+def drafts_dir() -> Path:
+    """Не модульная константа – раньше DRAFTS_DIR = CASES_DIR / "_draft"
+    вычислялся один раз при импорте и кешировался: подмена intake.CASES_DIR
+    в тесте (temp-директория на время сценария) на него не действовала,
+    черновики продолжали писаться в настоящий cases/_draft/. Это и привело
+    к тому, что тестовые фото на секунду попали в реальный
+    cases/2026-09-04_001 (TASK_polish_queue.md, находка вне очереди после
+    блока B) – метка "недавний кейс" в реальной DRAFTS_DIR указала на
+    реальный кейс с тем же именем. CASES_DIR – теперь единственное место,
+    которое подменяет тест; всё остальное выводится из него заново при
+    каждом вызове."""
+    return CASES_DIR / "_draft"
 
 # AUDIT4, дефект 8: единственный канал уведомления владельца раньше был
 # webhook.log, который никто не обязан читать в автоматическом режиме.
@@ -242,7 +255,7 @@ def get_user_lock(user_id) -> asyncio.Lock:
 
 
 def draft_dir(user_id) -> Path:
-    return DRAFTS_DIR / str(user_id)
+    return drafts_dir() / str(user_id)
 
 
 def load_meta(user_id) -> dict:
@@ -333,7 +346,7 @@ def reset_draft_if_stale(user_id, log=None) -> bool:
     if age_hours < DRAFT_STALE_HOURS:
         return False
     d = draft_dir(user_id)
-    stale_root = DRAFTS_DIR / "_stale"
+    stale_root = drafts_dir() / "_stale"
     stale_root.mkdir(parents=True, exist_ok=True)
     dest = stale_root / f"{user_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     shutil.move(str(d), str(dest))
@@ -365,7 +378,7 @@ def cases_today_for_user(user_id) -> int:
 # ---------- окно дослания (TASK_bot_ux.md, п.6) ----------
 
 def _last_case_marker_path(user_id) -> Path:
-    return DRAFTS_DIR / "_last_case" / f"{user_id}.json"
+    return drafts_dir() / "_last_case" / f"{user_id}.json"
 
 
 def record_last_case(user_id, case_id: str) -> None:
@@ -863,11 +876,12 @@ async def _housekeeping_once(api: MaxAPI, log):
     # mtime среди всех файлов черновика (не только meta.json – он пишется на
     # каждое успешно принятое вложение или текст, но дата фото/голосового на
     # диске надёжнее в общем случае).
-    if not DRAFTS_DIR.is_dir():
+    drafts_root = drafts_dir()
+    if not drafts_root.is_dir():
         return
-    for draft_dir in DRAFTS_DIR.iterdir():
+    for draft_dir in drafts_root.iterdir():
         # TASK_bot_ux.md, п.6 и п.9 завели свои служебные подпапки прямо в
-        # DRAFTS_DIR (_last_case/ – метки окна дослания, _stale/ – архив
+        # drafts_dir() (_last_case/ – метки окна дослания, _stale/ – архив
         # брошенных черновиков) – ни та, ни другая не черновик пользователя,
         # без этой проверки цикл принял бы "_last_case" за user_id и попытался
         # бы уведомить о "брошенном черновике" несуществующего пользователя.
