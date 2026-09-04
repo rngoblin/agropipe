@@ -640,15 +640,27 @@ async def _send_file_when_ready(api: MaxAPI, user_id, token: str, text: str, log
     самого файла на стороне платформы. Эти внутренние повторы не считаются
     в delivery_attempts.json: тот счётчик про попытки доставки целиком,
     а не про ожидание готовности вложения. Любой другой код 400 (или
-    исчерпание пауз) уходит в обычный обработчик ошибок доставки, как раньше."""
+    исчерпание пауз) уходит в обычный обработчик ошибок доставки, как раньше.
+
+    TASK_polish_queue.md, блок A4: сколько ожиданий и секунд реально
+    понадобилось – в лог на каждой попытке и итогом при успехе, это и есть
+    данные для подбора самих пауз (сейчас 2/4/8/16/32 с подобраны по одному
+    наблюдению, не по статистике)."""
+    waited = 0.0
     for attempt, delay in enumerate([0] + ATTACHMENT_READY_RETRY_DELAYS):
         if delay:
             await asyncio.sleep(delay)
+            waited += delay
         try:
-            return await api.send_file(user_id, token, text=text)
+            resp = await api.send_file(user_id, token, text=text)
+            if attempt:
+                log("attachment_ready_after_wait",
+                    {"user_id": user_id, "waits": attempt, "waited_seconds": waited})
+            return resp
         except httpx.HTTPStatusError as e:
             if _is_attachment_not_ready(e) and attempt < len(ATTACHMENT_READY_RETRY_DELAYS):
-                log("attachment_not_ready", {"user_id": user_id, "attempt": attempt + 1})
+                log("attachment_not_ready",
+                    {"user_id": user_id, "attempt": attempt + 1, "waited_seconds": waited})
                 continue
             raise
 
