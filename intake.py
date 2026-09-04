@@ -12,6 +12,7 @@
 platform-api2.max.ru не поднимается.
 """
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -226,9 +227,30 @@ def append_text(user_id, text: str):
         f.write(text.strip() + "\n")
 
 
-def save_photo(user_id, content: bytes, ext: str) -> Path:
+def _photo_is_duplicate(hashes_path: Path, content: bytes) -> bool:
+    """Сверка по хешу исходных байт вложения, не по итоговым файлам на
+    диске: в собранном кейсе фото пересжимается сразу после записи
+    (resize_one), так что сравнение с уже лежащими файлами не поймало бы
+    настоящий повтор – байты на диске уже не те, что пришли. Отпечатки
+    ведём рядом, в hashes_path. MAX присылает один и тот же файл
+    повторно на неудачном ретрае клиента – наблюдалось живьём (user_id
+    130068606: 4 уникальных кадра пришли по три раза каждый)."""
+    digest = hashlib.sha256(content).hexdigest()
+    seen = set(json.loads(hashes_path.read_text(encoding="utf-8"))) if hashes_path.is_file() else set()
+    if digest in seen:
+        return True
+    seen.add(digest)
+    hashes_path.write_text(json.dumps(sorted(seen)), encoding="utf-8")
+    return False
+
+
+def save_photo(user_id, content: bytes, ext: str) -> Path | None:
+    """None – то же самое по содержимому фото уже в черновике, счётчик
+    его не считает и на диск оно не попадает второй раз."""
     d = draft_dir(user_id) / "photos"
     d.mkdir(parents=True, exist_ok=True)
+    if _photo_is_duplicate(draft_dir(user_id) / "photo_hashes.json", content):
+        return None
     n = len(list(d.glob("*"))) + 1
     p = d / f"{n:03d}.{ext}"
     p.write_bytes(content)
@@ -339,9 +361,15 @@ def case_total_bytes(case_dir: Path) -> int:
     return sum(p.stat().st_size for p in case_dir.rglob("*") if p.is_file())
 
 
-def append_photo_to_case(case_dir: Path, content: bytes, ext: str) -> Path:
+def append_photo_to_case(case_dir: Path, content: bytes, ext: str) -> Path | None:
+    """None – дубль (см. _photo_is_duplicate). photo_hashes.json кейса
+    заводится уже при сборке (_collect_photos), так что повтор одного из
+    исходных кадров в окне дослания тоже ловится, не только повтор внутри
+    самого дослания."""
     d = case_dir / "photos"
     d.mkdir(parents=True, exist_ok=True)
+    if _photo_is_duplicate(case_dir / "photo_hashes.json", content):
+        return None
     n = len(list(d.glob("*"))) + 1
     p = d / f"{n:03d}.{ext}"
     p.write_bytes(content)
@@ -405,10 +433,17 @@ def _ensure_mp3(src: Path, dst: Path):
 
 
 def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
+    """Черновик уже дедуплицирован на приёме (save_photo), так что здесь
+    копируем как есть – но заводим case/photo_hashes.json из исходных
+    (недо-пересжатых) байт, иначе append_photo_to_case не поймает дубль
+    одного из этих же кадров, присланный повторно уже после сборки."""
     dst_dir.mkdir(parents=True, exist_ok=True)
     exif_present = False
     n = 0
+    hashes = []
     for src in sorted(src_dir.glob("*")) if src_dir.is_dir() else []:
+        content = src.read_bytes()
+        hashes.append(hashlib.sha256(content).hexdigest())
         dst = dst_dir / src.name
         shutil.copy(src, dst)
         with Image.open(dst) as im:
@@ -416,6 +451,7 @@ def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
                 exif_present = True
         resize_one(dst)
         n += 1
+    (dst_dir.parent / "photo_hashes.json").write_text(json.dumps(hashes), encoding="utf-8")
     return n, exif_present
 
 

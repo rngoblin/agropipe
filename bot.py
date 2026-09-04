@@ -137,7 +137,8 @@ class _DraftSink:
         return self.meta.get("bytes", 0)
 
     def save_photo(self, content, ext):
-        intake.save_photo(self.user_id, content, ext)
+        if intake.save_photo(self.user_id, content, ext) is None:
+            return  # то же фото уже в черновике – не считаем новым
         self.meta["photos"] = self.meta.get("photos", 0) + 1
         self.meta["bytes"] = self.meta.get("bytes", 0) + len(content)
         self.added_photos += 1
@@ -174,7 +175,8 @@ class _CaseSink:
         return self._n_bytes
 
     def save_photo(self, content, ext):
-        intake.append_photo_to_case(self.case_dir, content, ext)
+        if intake.append_photo_to_case(self.case_dir, content, ext) is None:
+            return  # то же фото уже в кейсе – не считаем новым
         self._n_photos += 1
         self._n_bytes += len(content)
         self.added_photos += 1
@@ -368,7 +370,25 @@ async def handle_message_created(body, api: intake.MaxAPI):
         if not got_content:
             return
 
-        if not meta.get("greeted"):
+        if meta.get("awaiting_recount"):
+            # Досыл после отказа по недобору фото – раньше здесь было тихо,
+            # потому что "greeted" уже стоял с первого кадра и в этот блок
+            # код вообще не заходил (баг из практики, см. handle_message_callback).
+            # Пользователь должен увидеть новый счёт и снова получить кнопку.
+            photos_n = meta.get("photos", 0)
+            word = _ru_plural(photos_n, "фотография", "фотографии", "фотографий")
+            if photos_n >= intake.MIN_CASE_PHOTOS:
+                recount_text = f"Принято {photos_n} {word} — можно нажимать «Отправить»."
+            else:
+                recount_text = (f"Принято {photos_n} {word}, нужно хотя бы "
+                                 f"{intake.MIN_CASE_PHOTOS}. Пришлите ещё.")
+            await api.send_text(
+                user_id, recount_text,
+                buttons=[[{"type": "callback", "text": "Отправить", "payload": SUBMIT_PAYLOAD}]],
+            )
+            meta["awaiting_recount"] = False
+            intake.save_meta(user_id, meta)
+        elif not meta.get("greeted"):
             await api.send_text(
                 user_id, RECEIVED_TEXT,
                 buttons=[[{"type": "callback", "text": "Отправить", "payload": SUBMIT_PAYLOAD}]],
@@ -408,10 +428,21 @@ async def handle_message_callback(body, api: intake.MaxAPI):
         photos_n = meta.get("photos", 0)
         if photos_n < intake.MIN_CASE_PHOTOS:
             word = _ru_plural(photos_n, "фотография", "фотографии", "фотографий")
+            # Баг из практики: answer_callback только снимает "зависшую"
+            # кнопку (TASK_intake.md, п.104-105), новую клавиатуру не шлёт –
+            # а исходная с "Отправить" была прикреплена к самому первому
+            # сообщению черновика и на экране пользователя уже не видна.
+            # Без свежей кнопки текст "нажмите «Отправить» снова" лжёт.
+            meta["awaiting_recount"] = True
+            intake.save_meta(user_id, meta)
             await api.answer_callback(
                 callback_id,
                 f"Принято {photos_n} {word}, нужно хотя бы {intake.MIN_CASE_PHOTOS}. "
                 f"Пришлите ещё и нажмите «Отправить» снова.",
+            )
+            await api.send_text(
+                user_id, "Присылайте фотографии, когда будут готовы — нажмите «Отправить».",
+                buttons=[[{"type": "callback", "text": "Отправить", "payload": SUBMIT_PAYLOAD}]],
             )
             return
         if photos_n < 6:
