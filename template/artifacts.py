@@ -145,6 +145,28 @@ def _sub_obs(text: str, obs_map: dict) -> str:
     return OBS_RE.sub(repl, text)
 
 
+# TASK_polish_queue.md, блок C3: obs_NN как префикс-ярлык в начале строки
+# ("obs_01 – текст") – не перекрёстная ссылка внутри чужой прозы (тот
+# случай уже осмыслен и принят выше, в _build_obs_map: буква хотя бы
+# образует консистентный, пусть и произвольный, ярлык на существующий
+# объект), а плоский список case["observed"], которому REASONING_2.0.md
+# прямо запрещает нести интерпретацию через привязку к объекту. Если
+# такая буква ни разу не встретилась ни в одном реальном объекте,
+# получается ссылка на объект, которого читатель не найдёт больше нигде
+# в документе – хуже, чем просто голый код (реальный случай:
+# kurgan_sunflower, "объект G" при шести объектах A-F). Строка остаётся
+# описанием без ярлыка.
+OBS_BULLET_RE = re.compile(r"^obs_\d+\s*[–-]\s*")
+
+
+def _strip_obs_bullet(text: str) -> str:
+    m = OBS_BULLET_RE.match(text)
+    if not m:
+        return text
+    rest = text[m.end():]
+    return (rest[:1].upper() + rest[1:]) if rest else rest
+
+
 def _sub_extraction(text: str) -> str:
     text = EXTRACTION_PAREN_RE.sub("", text)
     text = EXTRACTION_PREP_RE.sub("", text)
@@ -195,6 +217,7 @@ def clean_text(text, obs_map: dict, field_key_label: dict = None, field_key_re=N
     checked_absent, чтобы не задеть цифры внутри obs_NN самих по себе."""
     if not isinstance(text, str) or not text:
         return text
+    text = _strip_obs_bullet(text)
     text = _sub_obs(text, obs_map)
     text = CHECKED_ABSENT_PAREN_RE.sub("", text)
     text = CHECKED_ABSENT_BARE_RE.sub("проверено, не обнаружено", text)

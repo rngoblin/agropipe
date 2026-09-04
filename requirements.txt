@@ -27,11 +27,14 @@ onnxruntime==1.29.0
 packaging==26.3
 pillow==12.3.0
 protobuf==7.36.0
-# pydantic/pydantic_core: обязательная зависимость fastapi (её требует сам
-# fastapi, даже без единой BaseModel в этом проекте), не решение для
-# валидации схем в этом коде – ту работу делают CHECK_*.py вручную, по
-# всей цепочке. Убрать из requirements.txt нельзя: pip либо переустановит
-# её как транзитивную зависимость fastapi без явной версии, либо fastapi
+# pydantic/pydantic_core: изначально была только обязательной зависимостью
+# fastapi (её требует сам fastapi, даже без единой BaseModel в проекте) –
+# TASK_polish_queue.md, блок C4 отменил это осознанно: template/case_schema.py
+# использует её как формальную схему case.json (BaseModel), валидирует на
+# выходе build_case.py, на входе template/render.py и в
+# experiments/visual-v2/CHECK_fixtures.py. Убрать из requirements.txt нельзя:
+# и раньше нельзя было (pip либо переустановит её как транзитивную
+# зависимость fastapi без явной версии, либо fastapi
 # не импортируется вовсе (AUDIT4, дефект 14 – проверено: `pip show fastapi`
 # называет pydantic обязательным, не опциональным, requirement'ом).
 pycparser==3.0

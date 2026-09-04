@@ -310,6 +310,20 @@ if __name__ == "__main__":
     s = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")) if len(sys.argv) > 2 else None
     e = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")) if len(sys.argv) > 3 else None
     c = json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")) if len(sys.argv) > 4 else None
+
+    # TASK_polish_queue.md, блок C1: аргументы 2 и 3 однажды перепутали
+    # местами (extraction.json вместо score.json и наоборот) – проверка
+    # честно отработала на неверном входе и обвинила данные в несуществующих
+    # obs_id (buguruslan_sunflower), хотя реального дефекта не было вовсе.
+    # score.json и extraction.json структурно разные (score – confidence/
+    # applicability, extraction – observations/frames) – дешёвая защита без
+    # знания семантики самих данных, только форма.
+    usage = "порядок: reasoning.json score.json extraction.json [cropcalc.json]"
+    if s is not None and not ("confidence" in s and "applicability" in s):
+        sys.exit(f"2-й аргумент не похож на score.json (нет confidence/applicability) – {usage}")
+    if e is not None and not ("observations" in e and "frames" in e):
+        sys.exit(f"3-й аргумент не похож на extraction.json (нет observations/frames) – {usage}")
+
     problems = check(r, s, e, c)
     if problems:
         print("\n".join("FAIL  " + p for p in problems))

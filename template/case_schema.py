@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Формальная схема case.json (TASK_polish_queue.md, блок C4).
+
+Контракт – experiments/visual-v2/RECON.md §4 (верхнеуровневые ключи, которые
+читает zakluchenie.html.j2), уточнён по факту реальных данных: build_case.py
+конструирует harvest_readiness/yield_potential/vegetation всегда как ключ
+(значение – возможно пустой словарь {} на кейсах старше этих полей), не
+пропускает ключ вовсе – модели ниже принимают такой пустой словарь как
+валидный (все поля этих трёх веток опциональны).
+
+pydantic здесь и до этой задачи (обязательная зависимость fastapi, см.
+requirements.txt) – раньше не использовался ни для чего, кроме fastapi самого
+(AUDIT4, дефект 14). Прежнее решение (TASK_v3_1, блок C: заменить валидацию
+схемой сверкой ключей со скриптом, CHECK_fixtures.py) отменено осознанно в
+этой задаче – сверка ключей не ловила типы и форму вложенных полей, только
+множество ключей верхнего уровня.
+
+    from template.case_schema import Case
+    Case.model_validate(case_dict)   # ValidationError, если форма не та
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+from pydantic import BaseModel, ConfigDict
+
+
+class Strict(BaseModel):
+    """Неизвестное поле – ошибка, а не молчаливо проигнорированное значение:
+    расхождение должно проявляться здесь, а не кривым PDF у клиента."""
+    model_config = ConfigDict(extra="forbid")
+
+
+class Meta(Strict):
+    case_id: str
+    title: str
+    event_type: Optional[str] = None
+    version: str
+    status: str
+    date_survey: Optional[str] = None
+    date_intake: Optional[str] = None
+    lag_days: Optional[int] = None
+    urgency: Optional[str] = None
+    executor: str
+    presenter: str = ""
+    prompt_version: Optional[str] = None
+    refbook_version: Optional[str] = None
+    generated_at: str
+
+
+class Applicability(Strict):
+    level: str
+    lag_days: Optional[int] = None
+    mobile: Optional[bool] = None
+    note: str = ""
+
+
+class Verdict(Strict):
+    diagnosis: str
+    confidence: int
+    confidence_band: str
+    risk: str
+    action: str
+    window: str
+    applicability: Applicability
+
+
+class FarmRow(Strict):
+    param: str
+    value: str
+
+
+class Farm(Strict):
+    provided: bool
+    missing: str = ""
+    note: str = ""
+    rows: list[FarmRow] = []
+
+
+class CropRow(Strict):
+    param: str
+    value: Optional[str] = None
+    basis: str = ""
+    src: Optional[str] = None
+
+
+class Observed(Strict):
+    left: list[str] = []
+    right: list[str] = []
+
+
+class HarvestReadiness(Strict):
+    """Пуст ({}) на кейсах старше этого поля – все поля опциональны."""
+    target: Optional[str] = None
+    ready: Optional[bool] = None
+    window: Optional[str] = None
+    basis: Optional[str] = None
+
+
+class YieldPotential(Strict):
+    status: Optional[str] = None
+    range: Optional[str] = None
+    note: Optional[str] = None
+
+
+class Vegetation(Strict):
+    status: Optional[str] = None
+    gdd: Optional[float] = None
+    maturity_group: Optional[str] = None
+    days_to_maturity_range: Optional[list[int]] = None
+    temperature_limit_date: Optional[str] = None
+    harvest_window: Optional[str] = None
+    limited: Optional[bool] = None
+    assumptions: list[str] = []
+    note: Optional[str] = None
+
+
+class QualityProtocolRow(Strict):
+    param: str
+    how: str
+    samples: str
+    term: str
+    decides: str
+
+
+class Version(Strict):
+    name: str
+    sub: str = ""
+    src: Optional[str] = None
+    p: int
+    text: str = ""
+    # Сквозные поля из reasoning.json (build_case.py копирует версию целиком
+    # через dict(v), затем добавляет text = merge_text(pro, contra) поверх –
+    # не заменяет исходные поля. Шаблон читает только text, но сами поля в
+    # case.json остаются, RECON.md §4 их не перечисляет как часть контракта
+    # именно потому что шаблон их не трогает, а не потому что их нет в файле.
+    pro: str = ""
+    contra: str = ""
+    distinguish: str = ""
+    hold_reason: str = ""
+    refs: list[str] = []
+
+
+class ObjectRow(Strict):
+    label: str
+    note: str = ""
+    basis_for_split: str = ""
+    versions: list[Version] = []
+
+
+class Conflict(Strict):
+    title: str
+    text: str
+    refs: list[str] = []
+
+
+class SurveyRow(Strict):
+    what: str
+    how: str
+    threshold: str = ""
+    check: Optional[bool] = None
+
+
+class ProtectionRow(Strict):
+    ai: Optional[str] = None
+    cls: Optional[str] = None
+    why: str = ""
+    limit: str = ""
+
+
+class EconomicsRow(Strict):
+    name: str
+    value: str
+    basis: str = ""
+
+
+class Economics(Strict):
+    rows: list[EconomicsRow] = []
+    note: str = ""
+
+
+class NotDamage(Strict):
+    found: bool
+    text: str = ""
+
+
+class Gaps(Strict):
+    lead: str = ""
+    items: list[str] = []
+
+
+class ConfidenceLadderRow(Strict):
+    flag: Optional[str] = None
+    name: str
+    effort: str
+    gain: int
+    total_after: int
+
+
+class ConfidenceTableRow(Strict):
+    flag: Optional[str] = None
+    name: str
+    weight: int
+    got: int
+    basis: str = ""
+
+
+class ConsistencyRow(Strict):
+    check: str
+    result: str
+    text: str = ""
+
+
+class CheckedAbsentRow(Strict):
+    what: str
+    why: Optional[str] = None
+    where: Optional[str] = None
+    note: Optional[str] = None
+
+
+class NotCheckedRow(Strict):
+    what: str
+    why: Optional[str] = None
+
+
+class Photo(Strict):
+    id: str
+    cap: str = ""
+    src: Optional[str] = None
+
+
+class Case(Strict):
+    meta: Meta
+    verdict: Verdict
+    farm: Farm
+    crop: list[CropRow] = []
+    observed: Observed
+    harvest_readiness: Optional[HarvestReadiness] = None
+    yield_potential: Optional[YieldPotential] = None
+    vegetation: Optional[Vegetation] = None
+    quality_protocol: list[QualityProtocolRow] = []
+    objects: list[ObjectRow] = []
+    conflicts: list[Conflict] = []
+    survey: list[SurveyRow] = []
+    protection: list[ProtectionRow] = []
+    protection_note: str = ""
+    technology: list[str] = []
+    economics: Economics
+    not_damage: NotDamage
+    donts: list[str] = []
+    gaps: Gaps
+    confidence_ladder: list[ConfidenceLadderRow] = []
+    confidence_table: list[ConfidenceTableRow] = []
+    consistency: list[ConsistencyRow] = []
+    client_note: list[str] = []
+    checked_absent: list[CheckedAbsentRow] = []
+    not_checked: list[NotCheckedRow] = []
+    photos: list[Photo] = []
+    footer: str = ""
+    omitted_sections: list[str] = []
