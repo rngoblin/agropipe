@@ -346,25 +346,38 @@ def _object_summary(objects: list) -> list:
     return out
 
 
-def _slug(text) -> str:
+def _slug(text) -> str | None:
     if not text:
-        return "x"
+        return None
     text = re.split(r"[,(;]", str(text))[0].strip()
     text = re.sub(r"\s+", "_", text)
     text = re.sub(r"[^\w-]", "", text, flags=re.UNICODE)
-    return text.lower() or "x"
+    return text.lower() or None
 
 
 def case_slug(data: dict) -> str:
     """<культура>_<регион>_<дата> для имён файлов на выдачу. crop[].param
     переводится задачей 3 (i18n/TRANSLATE_2.0.md) – в английском кейсе
     строка называется "Crop"/"Region", а не "Культура"/"Регион", пробуем
-    оба варианта, лишь бы не потерять слаг молча."""
+    оба варианта, лишь бы не потерять слаг молча.
+
+    TASK_polish_queue.md, блок A2: незаявленное поле выпадает из имени вместе
+    со своим разделителем, не заменяется плейсхолдером – "x" в названии
+    файла ("подсолнечник_x_04-09-2026_zakluchenie.pdf") показывает клиенту
+    дыру в данных, которую он сам не заявлял. Если после выпадения не
+    осталось ни культуры, ни региона (в имени только дата) – добавляется
+    номер кейса, иначе разные безымянные обращения одного дня схлопнутся
+    в один файл."""
     crop_rows = data.get("crop", [])
-    culture = _lookup(crop_rows, "Культура") or _lookup(crop_rows, "Crop")
-    region = _lookup(crop_rows, "Регион") or _lookup(crop_rows, "Region")
-    date = (data.get("meta", {}).get("generated_at") or "").replace(".", "-") or "x"
-    return f"{_slug(culture)}_{_slug(region)}_{date}"
+    culture = _slug(_lookup(crop_rows, "Культура") or _lookup(crop_rows, "Crop"))
+    region = _slug(_lookup(crop_rows, "Регион") or _lookup(crop_rows, "Region"))
+    date = (data.get("meta", {}).get("generated_at") or "").replace(".", "-")
+    parts = [p for p in (culture, region, date) if p]
+    if not culture and not region:
+        case_id = _slug((data.get("meta", {}) or {}).get("case_id"))
+        if case_id:
+            parts.append(case_id)
+    return "_".join(parts) if parts else "case"
 
 
 def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru") -> int:
