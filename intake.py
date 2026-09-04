@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 import httpx
+import yaml
 from PIL import Image
 
 from httpx_body import raise_with_body
@@ -34,6 +35,21 @@ API = "https://platform-api2.max.ru"
 CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 
 CASES_DIR = HERE / "cases"
+
+# TASK_polish_queue.md, блок B: настройки, которые меняются без правки кода –
+# пороги брошенного черновика (B4) и список полей, которые B3 переспрашивает
+# перед сборкой кейса.
+BOT_CONFIG_PATH = HERE / "bot_config.yaml"
+
+
+def _load_bot_config() -> dict:
+    if not BOT_CONFIG_PATH.is_file():
+        raise SystemExit(f"нет конфигурации бота: {BOT_CONFIG_PATH}")
+    return yaml.safe_load(BOT_CONFIG_PATH.read_text(encoding="utf-8"))
+
+
+_BOT_CONFIG = _load_bot_config()
+REQUIRED_FIELDS: list[dict] = _BOT_CONFIG.get("required_fields", [])
 DRAFTS_DIR = CASES_DIR / "_draft"
 
 # AUDIT4, дефект 8: единственный канал уведомления владельца раньше был
@@ -50,7 +66,16 @@ RETRY_BACKOFF = 180     # секунд, не чаще повторной поп�
 HOUSEKEEPING_INTERVAL = 1200    # секунд, реже основного цикла: диск и застрявшие кейсы
 STALE_CASE_HOURS = 48           # кейс без APPROVED/SENT дольше этого — уведомление раз
 DISK_FREE_MIN_BYTES = 1 * 1024 * 1024 * 1024   # 1 ГБ свободного места — порог
-DRAFT_ABANDONED_HOURS = 6       # черновик без нового файла дольше этого — уведомление раз
+# TASK_polish_queue.md, блок B4: раньше DRAFT_STALE_HOURS был жёстко равен
+# DRAFT_ABANDONED_HOURS ("одно и то же число") – но это разные вопросы:
+# ABANDONED про то, когда сказать владельцу, STALE про то, когда порвать
+# черновик и начать приём с чистого листа. Оба теперь в bot_config.yaml,
+# не обязаны совпадать; окно между ними (сейчас 6–24ч) – нормальное рабочее
+# состояние, не дефект: владелец уже знает о зависшем черновике, а человек
+# всё ещё может дослать материал в тот же самый (см. _housekeeping_once –
+# уведомление не повторяется, пока в черновик не пришло что-то новое после
+# предыдущего уведомления).
+DRAFT_ABANDONED_HOURS = _BOT_CONFIG.get("draft_abandoned_hours", 6)
 
 # TASK_bot_ux.md
 MIN_CASE_PHOTOS = 3             # меньше — кейс не собирается, человек видит счёт
@@ -58,10 +83,10 @@ MAX_DRAFT_PHOTOS = 20           # защита от случайной выгр�
 LAST_CASE_WINDOW_MINUTES = 30   # материал от того же user_id дополняет кейс, не заводит новый
 # порог, после которого недособранный черновик считается устаревшим и не
 # дополняется новым материалом молча (п.9 – возврат через неделю не должен
-# склеить старые кадры с новыми в одном пакете); то же число, что и порог
-# уведомления владельца о брошенном черновике – если housekeeping его уже
-# счёл забытым, дописывать в него дальше не годится
-DRAFT_STALE_HOURS = DRAFT_ABANDONED_HOURS
+# склеить старые кадры с новыми в одном пакете). Было 6 часов (=
+# DRAFT_ABANDONED_HOURS) – рвало заявку у человека, снявшего в поле утром и
+# вернувшегося к телефону вечером (реальный случай, зазор 9 минут).
+DRAFT_STALE_HOURS = _BOT_CONFIG.get("draft_stale_hours", 24)
 
 # AUDIT4, дефект 13: границы одного вложения, всего пакета и числа кейсов
 # от пользователя в сутки – раньше не было ни одной, приём вёл себя
@@ -169,7 +194,14 @@ def log_owner_status_once(log) -> None:
         log("notify_owner_disabled", {"reason": "OWNER_USER_ID не задан или пуст в .env"})
 
 
-async def notify_owner(api: MaxAPI, text: str, log=None):
+def is_owner(user_id) -> bool:
+    """TASK_polish_queue.md, блок B: чужие нажатия кнопок-команд владельца
+    (одобрить, повторить) должны получать нейтральный ответ, не выполнять
+    действие. OWNER_USER_ID пуст – значит владелец не настроен, всем отказ."""
+    return bool(OWNER_USER_ID) and user_id is not None and int(user_id) == int(OWNER_USER_ID)
+
+
+async def notify_owner(api: MaxAPI, text: str, log=None, buttons=None):
     """Единственный канал наблюдаемости для автоматического режима, кроме
     webhook.log (AUDIT4, дефект 8). Уведомление второстепенно по
     определению – вся функция за одним try/except, вызывающий код никогда
@@ -180,7 +212,11 @@ async def notify_owner(api: MaxAPI, text: str, log=None):
     при нескольких событиях подряд (например, обход housekeeping нашёл
     сразу три брошенных черновика) вызовы просто ждут своей очереди –
     вызовы последовательны (один цикл asyncio, не параллельные задачи),
-    поэтому общего ограничения на process уровне достаточно."""
+    поэтому общего ограничения на process уровне достаточно.
+
+    buttons – TASK_polish_queue.md, блок B1/B2: кнопка живёт вместе с этим
+    сообщением (одобрить, повторить после STUCK), не заменяет файл-метку –
+    она её и ставит."""
     log = log or (lambda kind, payload: None)
     if not OWNER_USER_ID:
         return
@@ -190,7 +226,7 @@ async def notify_owner(api: MaxAPI, text: str, log=None):
         if len(_notify_send_times) >= _NOTIFY_RATE_LIMIT:
             await asyncio.sleep(1.0 - (now - _notify_send_times[0]))
         _notify_send_times.append(time.monotonic())
-        await api.send_text(int(OWNER_USER_ID), text)
+        await api.send_text(int(OWNER_USER_ID), text, buttons=buttons)
     except Exception:
         log("notify_error", {"text": text, "trace": traceback.format_exc()})
 
@@ -284,9 +320,10 @@ def reset_draft_if_stale(user_id, log=None) -> bool:
     """TASK_bot_ux.md, п.9: человек вернулся через неделю, старый недосланный
     черновик всё ещё лежит на диске. Склеивать новые кадры со старыми в один
     пакет нельзя – разные визиты в поле, разные даты. Если черновику больше
-    DRAFT_STALE_HOURS (тот же порог, что уже увёл его в число "брошенных"
-    для владельца) – архивируем как есть (не теряем данные, CLAUDE.md) и
-    даём вызывающему коду начать приём с чистого листа. Возвращает True,
+    DRAFT_STALE_HOURS (порог из bot_config.yaml, не совпадает с
+    DRAFT_ABANDONED_HOURS – это ответ на другой вопрос, см. блок B4
+    TASK_polish_queue.md) – архивируем как есть (не теряем данные, CLAUDE.md)
+    и даём вызывающему коду начать приём с чистого листа. Возвращает True,
     если архивация произошла."""
     log = log or (lambda kind, payload: None)
     last = draft_last_activity(user_id)
@@ -429,6 +466,42 @@ def bump_intake_counts(case_dir: Path, added_photos: int, added_voice: int, adde
     p.write_text(text, encoding="utf-8")
 
 
+# TASK_polish_queue.md, блок B3: кейс 2026-09-04_001 приехал с комментарием
+# из одной точки – культура, регион, хозяйство, дата съёмки не были сказаны
+# ни разу, разбор ушёл в вырожденный режим. Бот знает, каких слотов не
+# хватает (он же и печатает "не заявлено" в intake.md) – переспрашивает
+# один раз перед сборкой, не после. Список полей – REQUIRED_FIELDS,
+# из bot_config.yaml, не отсюда.
+def build_fields_prompt() -> str:
+    lines = ["Пришлите одним сообщением, что из этого известно – можно не всё, "
+             "каждое поле с новой строки:", ""]
+    lines += [f"{f['key']}: {f['example']}" for f in REQUIRED_FIELDS]
+    lines += ["", "Если ничего из этого нет — нажмите «Отправить как есть»."]
+    return "\n".join(lines)
+
+
+_FIELD_LINE_RE = re.compile(r"^\s*([^:]+?)\s*:\s*(.+?)\s*$")
+
+
+def parse_fields_reply(text: str) -> tuple[dict, str]:
+    """Строки вида "ключ: значение" разбираются, если ключ совпадает с одним
+    из REQUIRED_FIELDS (без учёта регистра) – это тот же формат, что дан
+    примером в build_fields_prompt(). Не разобралось – ничего не
+    выдумывается: строка остаётся в свободном комментарии как есть.
+    Возвращает (распознанные поля по key, весь неразобранный остаток)."""
+    known = {f["key"].lower(): f["key"] for f in REQUIRED_FIELDS}
+    parsed: dict[str, str] = {}
+    leftover_lines: list[str] = []
+    for line in text.splitlines():
+        m = _FIELD_LINE_RE.match(line)
+        key = known.get(m.group(1).strip().lower()) if m else None
+        if m and key:
+            parsed[key] = m.group(2).strip()
+        elif line.strip():
+            leftover_lines.append(line)
+    return parsed, "\n".join(leftover_lines)
+
+
 def _ensure_mp3(src: Path, dst: Path):
     if src.suffix.lower() == ".mp3":
         shutil.copy(src, dst)
@@ -479,16 +552,32 @@ def _comment_label(has_text: bool, voice_n: int) -> str:
     return " и ".join(parts) if parts else "нет"
 
 
+# TASK_polish_queue.md, блок B3: REQUIRED_FIELDS ключуется по intake_line –
+# значение, отвеченное человеком в чате (meta["fields"]), подставляется в
+# соответствующую строку intake.md вместо заглушки "не заявлен(о/а)".
+_FIELD_KEY_BY_INTAKE_LINE = {f.get("intake_line", f["key"]): f["key"] for f in REQUIRED_FIELDS}
+
+
+def _field_value(fields: dict, intake_line: str) -> str | None:
+    key = _FIELD_KEY_BY_INTAKE_LINE.get(intake_line)
+    return fields.get(key) if key else None
+
+
 def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: int, comment_text: str) -> str:
+    fields = meta.get("fields", {})
+    culture = _field_value(fields, "культура")
+    region = _field_value(fields, "регион")
+    farm = _field_value(fields, "хозяйство")
+    survey_date = _field_value(fields, "съёмка")
     lines = [
-        "съёмка:        не заявлена",
+        f"съёмка:        {survey_date}" if survey_date else "съёмка:        не заявлена",
         f"обращение:     {datetime.now().strftime('%d.%m.%Y')}",
         "тип:           не заявлен",
-        "хозяйство:     не заявлено",
+        f"хозяйство:     {farm}" if farm else "хозяйство:     не заявлено",
         "поле:          не заявлено",
-        "культура:      со слов не заявлена",
+        f"культура:      со слов {culture}" if culture else "культура:      со слов не заявлена",
         "гибрид/сорт:   не заявлен",
-        "регион:        не заявлен",
+        f"регион:        {region}" if region else "регион:        не заявлен",
         "площадь:       не заявлена",
         "дата сева:     не заявлена",
         "предшественник: не заявлен",
@@ -595,25 +684,83 @@ def _read_attempts(case_dir: Path) -> int:
         return 0
 
 
-def _bump_attempts(case_dir: Path, stage: str, trace: str) -> int:
+def _bump_attempts(case_dir: Path, stage: str, error: str) -> int:
+    """error – короткая строка (str(исключения)), не полный traceback.
+    TASK_polish_queue.md, блок B2: раньше параметр назывался trace, принимал
+    traceback.format_exc() и никуда не сохранялся – в сообщении о сдаче
+    попыток нечем было назвать причину, только "смотри webhook.log". Первая
+    строка достаточна: с A3 (raise_with_body) она уже содержит код ответа
+    и тело – причину, ради которой это вообще писалось."""
     n = _read_attempts(case_dir) + 1
     _attempts_path(case_dir).write_text(
-        json.dumps({"count": n, "stage": stage, "last_at": datetime.now().isoformat()},
+        json.dumps({"count": n, "stage": stage, "last_at": datetime.now().isoformat(),
+                    "last_error": error.splitlines()[0] if error else ""},
                    ensure_ascii=False, indent=2), encoding="utf-8")
     return n
+
+
+APPROVE_PAYLOAD_PREFIX = "approve:"
+
+
+def approve_case(case_id: str, log=None) -> str:
+    """TASK_polish_queue.md, блок B1: ставит тот же файл-маркер APPROVED, что
+    и touch сейчас – кнопка его включает, не заменяет механику. Повторное
+    нажатие безопасно: кейс уже SENT – нейтральный ответ, без повторной
+    записи маркера и без риска повторной отправки (bot.py.handle_message_callback
+    проверяет is_owner() до вызова, здесь этого не дублируем – функция может
+    быть вызвана и из другого места без проверки владельца)."""
+    log = log or (lambda kind, payload: None)
+    case_dir = CASES_DIR / case_id
+    if not case_dir.is_dir():
+        return f"Кейс {case_id!r} не найден."
+    if (case_dir / "SENT").is_file():
+        return f"Кейс {case_id}: уже отправлено."
+    (case_dir / "APPROVED").write_text(datetime.now().isoformat(), encoding="utf-8")
+    log("approved_via_button", {"case_id": case_id})
+    return f"Кейс {case_id}: одобрен, отправка начнётся в течение {POLL_INTERVAL} с."
+
+
+RETRY_PAYLOAD_PREFIX = "retry:"
+
+
+def retry_stuck_case(case_id: str, log=None) -> str:
+    """TASK_polish_queue.md, блок B2: снимает STUCK, сбрасывает счётчик
+    попыток – кейс возвращается в очередь доставки без ssh. Общая логика для
+    кнопки «Повторить» на сообщении о сдаче попыток и текстовой команды
+    владельца «повторить <id>» (bot.py)."""
+    log = log or (lambda kind, payload: None)
+    case_dir = CASES_DIR / case_id
+    if not case_dir.is_dir():
+        return f"Кейс {case_id!r} не найден."
+    if not (case_dir / "STUCK").is_file():
+        return f"Кейс {case_id}: не помечен как застрявший, повторять нечего."
+    (case_dir / "STUCK").unlink(missing_ok=True)
+    (case_dir / "SENDING").unlink(missing_ok=True)
+    _attempts_path(case_dir).unlink(missing_ok=True)
+    _last_attempt.pop(case_id, None)
+    log("delivery_retry_requested", {"case_id": case_id})
+    return f"Кейс {case_id}: возвращён в очередь, следующая попытка в течение {POLL_INTERVAL} с."
 
 
 async def _give_up_if_exhausted(case_dir: Path, attempts: int, api: MaxAPI, log) -> None:
     if attempts < MAX_DELIVERY_ATTEMPTS:
         return
+    last_error = ""
+    try:
+        last_error = json.loads(_attempts_path(case_dir).read_text(encoding="utf-8")).get("last_error", "")
+    except (json.JSONDecodeError, OSError):
+        pass
+    reason_line = f"\nПричина последней ошибки: {last_error}" if last_error else ""
     (case_dir / "STUCK").write_text(
         f"отправка не удалась {attempts} раз подряд, дальше не повторяется "
         f"автоматически – нужен разбор вручную (причины по попыткам в "
-        f"webhook.log и delivery_attempts.json)\n", encoding="utf-8")
+        f"webhook.log и delivery_attempts.json){reason_line}\n", encoding="utf-8")
     log("delivery_gave_up", {"case_id": case_dir.name, "attempts": attempts})
     await notify_owner(
         api, f"Кейс {case_dir.name}: отправка не удалась {attempts} раз подряд, "
-             f"дальше не повторяется. cases/{case_dir.name}/STUCK", log)
+             f"дальше не повторяется.{reason_line}",
+        log, buttons=[[{"type": "callback", "text": "Повторить",
+                         "payload": f"{RETRY_PAYLOAD_PREFIX}{case_dir.name}"}]])
 
 
 # Кейс 2026-09-04_001, живой прогон: POST /messages сразу после upload_file
@@ -727,12 +874,18 @@ async def _housekeeping_once(api: MaxAPI, log):
         if not draft_dir.is_dir() or draft_dir.name.startswith("_"):
             continue
         marker = draft_dir / ".notified_abandoned"
-        if marker.is_file():
-            continue
         files = [p for p in draft_dir.rglob("*") if p.is_file() and p.name != marker.name]
         if not files:
             continue
-        age_hours = (now - max(p.stat().st_mtime for p in files)) / 3600
+        # TASK_polish_queue.md, блок B4: раньше маркер блокировал повторное
+        # уведомление навсегда, даже если после него в черновик пришёл новый
+        # файл – человек вернулся, а бросил его уже второй раз, по другой
+        # причине. Маркер честен только пока он новее последнего файла;
+        # если файл пришёл после уведомления, отсчёт идёт заново от него.
+        latest_file_mtime = max(p.stat().st_mtime for p in files)
+        if marker.is_file() and marker.stat().st_mtime >= latest_file_mtime:
+            continue
+        age_hours = (now - latest_file_mtime) / 3600
         if age_hours < DRAFT_ABANDONED_HOURS:
             continue
         marker.write_text(datetime.now().isoformat(), encoding="utf-8")
@@ -768,9 +921,14 @@ async def _check_awaiting_approval(api: MaxAPI, log):
             continue
         marker.write_text(datetime.now().isoformat(), encoding="utf-8")
         log("notify_awaiting_approval", {"case_id": case_dir.name})
+        # TASK_polish_queue.md, блок B1: кнопка ставит тот же файл-маркер
+        # APPROVED, что и `touch` сейчас – механика не меняется, добавляется
+        # способ её включить с телефона. bot.py.handle_message_callback
+        # проверяет is_owner() и SENT перед тем, как что-то делать.
         await notify_owner(
             api, f"Кейс {case_dir.name}: документ собран, ждёт одобрения.\n{pdfs[0].resolve()}",
-            log)
+            log, buttons=[[{"type": "callback", "text": "Одобрить и отправить",
+                             "payload": f"{APPROVE_PAYLOAD_PREFIX}{case_dir.name}"}]])
 
 
 async def run_delivery_loop(api: MaxAPI, log=None):
@@ -855,8 +1013,8 @@ async def _deliver_once(api: MaxAPI, log):
 
         try:
             token = await api.upload_file(pdfs[0])
-        except Exception:
-            n = _bump_attempts(case_dir, "upload", traceback.format_exc())
+        except Exception as e:
+            n = _bump_attempts(case_dir, "upload", str(e))
             log("delivery_error", {"case_id": case_dir.name, "stage": "upload",
                                     "trace": traceback.format_exc(), "attempt": n})
             await _give_up_if_exhausted(case_dir, n, api, log)
@@ -886,9 +1044,9 @@ async def _deliver_once(api: MaxAPI, log):
                      f"документ. Нужна ручная сверка с получателем. "
                      f"cases/{case_dir.name}/STUCK", log)
             _last_attempt[case_dir.name] = time.monotonic()
-        except Exception:
+        except Exception as e:
             (case_dir / "SENDING").unlink(missing_ok=True)
-            n = _bump_attempts(case_dir, "send", traceback.format_exc())
+            n = _bump_attempts(case_dir, "send", str(e))
             log("delivery_error", {"case_id": case_dir.name, "stage": "send",
                                     "trace": traceback.format_exc(), "attempt": n})
             await _give_up_if_exhausted(case_dir, n, api, log)
