@@ -154,28 +154,35 @@ def check_needs_review(tmp_dir: Path) -> list:
     import build_case
 
     # --- сценарий 1: кадр никогда не существовал (build_case.py) ---
+    # cases/ не в git (CLAUDE.md) – nut_saratov синхронизирован не на каждой
+    # машине (например, его нет на сервере доставки, там хранятся только
+    # материалы боевых кейсов). Нет reasoning.json/score.json – сценарий не
+    # применим здесь, пропускается молча, а не падает.
     case_dir = CASES / "nut_saratov"
-    case_json_path = case_dir / "case.json"
-    original_case_json = case_json_path.read_text(encoding="utf-8") if case_json_path.is_file() else None
-    marker = case_dir / "NEEDS_REVIEW"
-    marker.unlink(missing_ok=True)
-    try:
-        reasoning = json.loads((case_dir / "reasoning.json").read_text(encoding="utf-8"))
-        score = json.loads((case_dir / "score.json").read_text(encoding="utf-8"))
-        build_case.build(reasoning, score, case_dir)
-    except Exception as e:  # noqa: BLE001 – диагностика, не логика теста
-        bad.append(f"nut_saratov: build_case.build() упал ({e})")
-    else:
-        if not marker.is_file():
-            bad.append("nut_saratov: build_case.build() не создал NEEDS_REVIEW при отсутствующих кадрах")
-        elif "img_01.jpg" not in marker.read_text(encoding="utf-8"):
-            bad.append("nut_saratov: NEEDS_REVIEW создан, но не называет отсутствующий кадр img_01.jpg")
-    finally:
-        # build() перезаписывает case.json (в т.ч. meta.generated_at сегодняшним
-        # числом) – кейс тестовый, но менять реальный файл на диске без следа
-        # всё равно не стоит, восстанавливаем как было до проверки.
-        if original_case_json is not None:
-            case_json_path.write_text(original_case_json, encoding="utf-8")
+    reasoning_path = case_dir / "reasoning.json"
+    score_path = case_dir / "score.json"
+    if reasoning_path.is_file() and score_path.is_file():
+        case_json_path = case_dir / "case.json"
+        original_case_json = case_json_path.read_text(encoding="utf-8") if case_json_path.is_file() else None
+        marker = case_dir / "NEEDS_REVIEW"
+        marker.unlink(missing_ok=True)
+        try:
+            reasoning = json.loads(reasoning_path.read_text(encoding="utf-8"))
+            score = json.loads(score_path.read_text(encoding="utf-8"))
+            build_case.build(reasoning, score, case_dir)
+        except Exception as e:  # noqa: BLE001 – диагностика, не логика теста
+            bad.append(f"nut_saratov: build_case.build() упал ({e})")
+        else:
+            if not marker.is_file():
+                bad.append("nut_saratov: build_case.build() не создал NEEDS_REVIEW при отсутствующих кадрах")
+            elif "img_01.jpg" not in marker.read_text(encoding="utf-8"):
+                bad.append("nut_saratov: NEEDS_REVIEW создан, но не называет отсутствующий кадр img_01.jpg")
+        finally:
+            # build() перезаписывает case.json (в т.ч. meta.generated_at
+            # сегодняшним числом) – кейс тестовый, но менять реальный файл на
+            # диске без следа всё равно не стоит, восстанавливаем как было.
+            if original_case_json is not None:
+                case_json_path.write_text(original_case_json, encoding="utf-8")
 
     # --- сценарий 2: кадр существовал при сборке case.json, потом пропал (render.py) ---
     module = _load_render("v2")
