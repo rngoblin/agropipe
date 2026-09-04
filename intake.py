@@ -621,6 +621,43 @@ async def _give_up_if_exhausted(case_dir: Path, attempts: int, api: MaxAPI, log)
              f"дальше не повторяется. cases/{case_dir.name}/STUCK", log)
 
 
+# Кейс 2026-09-04_001, живой прогон: POST /messages сразу после upload_file
+# отвечает 400 {"code": "attachment.not.ready"} на файле 4.5 МБ – MAX
+# обрабатывает вложение асинхронно, документация этого не описывает.
+# Нарастающая пауза, суммарно около минуты – на файле такого размера
+# обработка платформой заметно дольше, чем на мелком вложении.
+ATTACHMENT_NOT_READY_CODE = "attachment.not.ready"
+ATTACHMENT_READY_RETRY_DELAYS = [2, 4, 8, 16, 32]
+
+
+def _is_attachment_not_ready(exc: httpx.HTTPStatusError) -> bool:
+    if exc.response is None or exc.response.status_code != 400:
+        return False
+    try:
+        return exc.response.json().get("code") == ATTACHMENT_NOT_READY_CODE
+    except ValueError:
+        return False
+
+
+async def _send_file_when_ready(api: MaxAPI, user_id, token: str, text: str, log):
+    """Повторяет send_file, пока MAX не закончит асинхронную обработку
+    вложения. Токен не перезапрашивается – он уже валиден, ждём готовности
+    самого файла на стороне платформы. Эти внутренние повторы не считаются
+    в delivery_attempts.json: тот счётчик про попытки доставки целиком,
+    а не про ожидание готовности вложения. Любой другой код 400 (или
+    исчерпание пауз) уходит в обычный обработчик ошибок доставки, как раньше."""
+    for attempt, delay in enumerate([0] + ATTACHMENT_READY_RETRY_DELAYS):
+        if delay:
+            await asyncio.sleep(delay)
+        try:
+            return await api.send_file(user_id, token, text=text)
+        except httpx.HTTPStatusError as e:
+            if _is_attachment_not_ready(e) and attempt < len(ATTACHMENT_READY_RETRY_DELAYS):
+                log("attachment_not_ready", {"user_id": user_id, "attempt": attempt + 1})
+                continue
+            raise
+
+
 async def _housekeeping_once(api: MaxAPI, log):
     """Раз в HOUSEKEEPING_INTERVAL, реже основного цикла доставки (AUDIT4,
     дефект 8). Два из перечисленных в задании событий, которые действительно
@@ -812,7 +849,8 @@ async def _deliver_once(api: MaxAPI, log):
 
         (case_dir / "SENDING").write_text(datetime.now().isoformat(), encoding="utf-8")
         try:
-            resp = await api.send_file(user_id, token, text="Готовое агрономическое заключение по вашему обращению.")
+            resp = await _send_file_when_ready(
+                api, user_id, token, text="Готовое агрономическое заключение по вашему обращению.", log=log)
             mid = resp.get("message", {}).get("body", {}).get("mid")
             (case_dir / "SENT").write_text(
                 json.dumps({"sent_at": datetime.now().isoformat(), "mid": mid}, ensure_ascii=False, indent=2),
