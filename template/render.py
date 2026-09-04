@@ -175,6 +175,37 @@ def _collapsed_objects(objects: list) -> list:
     return objects
 
 
+# TASK_polish_queue.md, блок C5: «Технология применения» из одних отрицаний
+# («неприменимо в этом сезоне», «обработка по вегетации не проводится» и
+# т.п.) в <ul> занимает непропорционально много места на кейс, где по факту
+# нечего печатать построчно (реальный buguruslan_corn – 5 пунктов, треть
+# страницы). Правило по ДАННЫМ, а не по названию раздела: если КАЖДЫЙ
+# пункт списка сигнализирует неприменимость/перенос действия на другой
+# сезон, схлопнуть список в один пункт – склейка исходных формулировок
+# через «; », без потери текста и без придумывания новой фразы «общей
+# причины» (правило 7 CLAUDE.md – ничего не достраивать).
+#
+# Закрытый набор маркеров ниже подобран по факту вокабуляра, реально
+# встречающегося в reasoning.json восьми кейсов (тот же принцип, что
+# PARTIAL_VALUES в reasoning/SCORE.py) – намеренно не расширяется общими
+# словами вроде «не» или «нет», чтобы не схлопывать содержательные пункты
+# (test_02, buguruslan_sunflower, kurgan_sunflower – ни один пункт не
+# совпадает, раздел остаётся полным).
+_TECH_NEGATION_RE = re.compile(
+    r"неприменим|недостижим|не назнача|не провод|не требу|не оценива|не выполня"
+    r"|на следующ\w* сезон|следующ\w* сев",
+    re.IGNORECASE,
+)
+
+
+def _collapse_technology(technology: list) -> list:
+    if len(technology) < 2:
+        return technology
+    if all(_TECH_NEGATION_RE.search(item) for item in technology):
+        return ["; ".join(technology)]
+    return technology
+
+
 def _with_constant_executor(data: dict, t: dict, fallback_label: str) -> dict:
     """TASK_v3_1_close_executor_deploy.md, блок B1: исполнитель – t["executor_name"]
     (i18n/ru.yaml / en.yaml, уже единственный источник для build_case.py), не
@@ -239,6 +270,7 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
         base_data = clean_case(base_data, case_label=case_path, field_key_label=t.get("field_key_label"))
         base_data["page_footer"] = _page_footer_line(base_data)
         base_data["colophon_footer"] = _colophon_footer(base_data.get("footer", ""))
+        base_data["technology"] = _collapse_technology(base_data.get("technology", []))
 
     # Общее правило (AUDIT3_adversarial.md, п.8.2): ни одно значение не выводится
     # сырым. None не должен утекать в вёрстку ни строкой "None" (test_02, реальный
