@@ -35,6 +35,8 @@ from pathlib import Path
 import httpx
 from PIL import Image
 
+from httpx_body import raise_with_body
+
 HERE = Path(__file__).resolve().parent
 CACHE_PATH = HERE / "geo_cache.json"
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
@@ -161,9 +163,13 @@ def _geocode_query(query: str) -> dict | None:
     try:
         resp = httpx.get(GEOCODE_URL, params={"name": query, "count": 1, "language": "ru"},
                           timeout=10)
-        resp.raise_for_status()
+        raise_with_body(resp)
         data = resp.json()
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, ValueError) as e:
+        # TASK_polish_queue.md, блок A3: раньше ошибка терялась молча – geo.json
+        # печатается в stdout (RUNBOOK, шаг 5, `> geo.json`), поэтому диагностика
+        # только в stderr, не портит перенаправленный вывод.
+        print(f"! geocode({query!r}): {e}", file=sys.stderr)
         return None
 
     results = data.get("results") or []

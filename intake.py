@@ -26,6 +26,7 @@ from pathlib import Path
 import httpx
 from PIL import Image
 
+from httpx_body import raise_with_body
 from resize_photos import resize_one
 
 HERE = Path(__file__).parent
@@ -99,29 +100,33 @@ class MaxAPI:
             payload["attachments"] = [{"type": "inline_keyboard", "payload": {"buttons": buttons}}]
         r = await self.client.post(f"{API}/messages", params={"user_id": user_id},
                                     headers={"Authorization": self.token}, json=payload)
-        r.raise_for_status()
+        raise_with_body(r)
         return r.json()
 
     async def send_file(self, user_id, token, text=""):
         payload = {"text": text, "attachments": [{"type": "file", "payload": {"token": token}}]}
         r = await self.client.post(f"{API}/messages", params={"user_id": user_id},
                                     headers={"Authorization": self.token}, json=payload)
-        self._raise_with_body(r)
+        raise_with_body(r)
         return r.json()
 
     async def answer_callback(self, callback_id, text):
         r = await self.client.post(f"{API}/answers", params={"callback_id": callback_id},
                                     headers={"Authorization": self.token},
                                     json={"message": {"text": text}})
-        r.raise_for_status()
+        raise_with_body(r)
         return r.json()
 
     async def download(self, url, max_bytes: int = MAX_ATTACHMENT_BYTES):
         """Потоково, с обрывом по max_bytes – .get() буферизовал бы всё
         вложение целиком в память до единственной проверки размера постфактум
-        (AUDIT4, дефект 13: файл в гигабайт вёл себя неопределённо)."""
+        (AUDIT4, дефект 13: файл в гигабайт вёл себя неопределённо). Тело
+        ошибки у потокового ответа нужно сначала дочитать (aread) – r.text
+        недоступен до этого, raise_with_body() без него упал бы сам."""
         async with self.client.stream("GET", url) as r:
-            r.raise_for_status()
+            if r.is_error:
+                await r.aread()
+                raise_with_body(r)
             cl = r.headers.get("content-length")
             if cl and int(cl) > max_bytes:
                 raise AttachmentTooLarge(f"{cl} байт по content-length, лимит {max_bytes}")
@@ -138,21 +143,11 @@ class MaxAPI:
         залить туда байты, получить token для вложения type=file."""
         r = await self.client.post(f"{API}/uploads", params={"type": "file"},
                                     headers={"Authorization": self.token})
-        self._raise_with_body(r)
+        raise_with_body(r)
         upload_url = r.json()["url"]
         r2 = await self.client.post(upload_url, files={"data": (path.name, path.read_bytes())})
-        self._raise_with_body(r2)
+        raise_with_body(r2)
         return r2.json()["token"]
-
-    @staticmethod
-    def _raise_with_body(r: httpx.Response) -> None:
-        """raise_for_status() голое теряет тело ответа – 400 в webhook.log
-        без него неотличим от любого другого 400 (кейс 2026-09-04_001, три
-        попытки send_file подряд, ни одного текста причины в логе)."""
-        if r.is_error:
-            raise httpx.HTTPStatusError(
-                f"{r.status_code} {r.reason_phrase} для {r.request.method} {r.url}: {r.text}",
-                request=r.request, response=r)
 
 
 _NOTIFY_RATE_LIMIT = 2      # сообщений в секунду в один диалог (лимит MAX)
