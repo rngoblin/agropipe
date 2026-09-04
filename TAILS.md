@@ -218,6 +218,40 @@
   `nut_saratov` 04.09.2026 (см. строку выше), только без счастливой
   случайности.
 
+- **Найдено 05.09.2026 (по следам C2): `comment_present` – не единственное
+  место, где строка от модели молча уходит в умолчание при незнакомом
+  значении.** Полный грепом-поиск нашёл ещё 14 мест той же механики, трёх
+  разных видов:
+  1. `reasoning/SCORE.py:47-55` (`_got`, сам прецедент C2) – громкого
+     предупреждения при попадании `val` не в `m` по-прежнему нет прямо в
+     коде подсчёта; единственная проверка того же набора живёт отдельно, в
+     `extraction/CHECK_EXTRACTION.py:176-179` (`PARTIAL_VALUES`), выше по
+     конвейеру, не в самом `SCORE.py`.
+  2. `build_case.py:309-310` – `t.get("urgency_" + appl["level"]...,
+     t["urgency_не_определена"])`: незнакомый `appl["level"]` молча получает
+     текст срочности "не определена" вместо явного `appl["level"]`. Слабее
+     остальных находок – `appl["level"]` сам берётся из закрытого набора
+     `reasoning/SCORE.py.applicability()`, не напрямую от модели.
+  3. **Словарные подстановки в Jinja без `StrictUndefined`** –
+     `t.confidence_band[verdict.confidence_band]`,
+     `t.applicability_level[verdict.applicability.level]`,
+     `t.harvest_target_display[harvest_readiness.target]` – по два раза в
+     `template/zakluchenie.html.j2` (566, 941, 654, 734) и
+     `template/zakluchenie_v1.html.j2` (190, 492, 194, 256), по разу в
+     `template/list.html.j2` (128, 139). `Environment` в `render.py:282-283`
+     ловит `None` через `finalize`, но не ловит `Undefined` – промах по
+     ключу словаря печатает пустую строку без тире, без ошибки, без лога.
+  4. **`if v.src == "refbook" / elif == "memory"` без `else`** –
+     `template/zakluchenie.html.j2:610-611`,
+     `template/zakluchenie_v1.html.j2:357-358`, `template/list.html.j2:149-150`
+     (там – `o.src`, тот же `v.src` через `render.py._object_summary()`).
+     Незнакомое или отсутствующее значение `src` – бейдж источника версии
+     просто не печатается, без предупреждения.
+
+  Больше двух мест одной и той же механики – значит отдельная задача про
+  громкое поведение при незнакомом значении, не точечная правка. Не
+  сделано сейчас, это только фиксация находки.
+
 - `.gitignore` не упоминает `.claude/settings.local.json` – сейчас он
   игнорируется глобальным `~/.config/git/ignore` на этой машине, не
   проектным `.gitignore`. На другой машине без такого глобального правила
