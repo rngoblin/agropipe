@@ -9,32 +9,39 @@
 тот же case.json, другая вёрстка (template/list.html.j2). Лист не выпускается
 без полного, поэтому render.py всегда делает оба за один вызов.
 
-Лимит страниц мягкий: цель 3, ориентир 5. Пять страниц – не потолок, а порог,
-после которого включается детерминированное усечение вёрстки (см. ниже).
-Если содержание не помещается даже после всех шагов усечения, документ выходит
-длиннее – наблюдение, версия или противоречие не удаляются ради объёма.
+Лимит страниц мягкий: цель 3, ориентир SOFT_CEIL_V2=6 для v2 (SOFT_CEIL_V1=5
+для v1, без изменений – BRIEF_v3_2_clean_service_text.md ограничен v2, см.
+ниже). Порог – не потолок, а граница, после которой включается
+детерминированное усечение вёрстки (см. ниже). Если содержание не
+помещается даже после всех шагов усечения, документ выходит длиннее –
+наблюдение, версия или противоречие не удаляются ради объёма.
 
 Усечение решает render.py, а не второй проход: reasoning.json ничего не знает
 о страницах и пишет столько, сколько требует материал.
 
 Порядок усечения, строго в этом порядке, каждый шаг – только если предыдущие
 не хватило:
-  1. убрать раздел «Расчёт достоверности» (справочный, число уже есть в шапке)
-  2. убрать раздел «Проверки по справочникам»
+  1. убрать раздел «Расчёт достоверности» – только v1
+  2. убрать раздел «Проверки по справочникам» / «Расхождения»
   3. сжать фотополосу по высоте (число кадров не трогается) – только v1
   4. свернуть аргументацию версий до одной строки на версию
   5. уменьшить базовый кегль шагом 0,2pt, не ниже 9,0pt – только v1
 
-Шаги 3 и 5 меняют photo_h_mm/base_font_pt – zakluchenie.html.j2 (TEMPLATE_
-VERSION=v2) их не читает, кегли и высоты там на закрытой шкале токенов
-брифа v3 §3. Для v2 оба шага явно пропускаются с пометкой в лог, не
-считаются попыткой усечения. Часть кейсов, укладывавшихся в SOFT_CEIL на
-v1 за счёт этих шагов, на v2 выйдут на страницу длиннее – это не баг,
-см. RUNBOOK.md, раздел «Версия шаблона заключения».
+BRIEF_v3_2_clean_service_text.md §7.1: шаг 1 существует только для v1 –
+для v2 «Расчёт достоверности» исключён из усечения полностью, не «уходит
+последним»: это единственный раздел, где видно, из чего сложилось число
+в шапке, самый убедительный для клиента раздел раньше выпадал первым же
+при малейшем перелиме. Шаги 3 и 5 тоже только v1 (другая причина): меняют
+photo_h_mm/base_font_pt – zakluchenie.html.j2 (TEMPLATE_VERSION=v2) их не
+читает, кегли и высоты там на закрытой шкале токенов брифа v3 §3. Для v2
+реально работают только шаги 2 и 4. Часть кейсов, укладывавшихся в
+SOFT_CEIL_V1 на v1 за счёт шагов 3/5, на v2 выйдут на страницу-две длиннее –
+это не баг, см. RUNBOOK.md, раздел «Версия шаблона заключения».
 
 Не режется ничем и никогда: полоса ИТОГ, применимость, все объекты, все версии
 с вероятностями, противоречия, «чего делать не следует», раздел для клиента,
-подвал с атрибуцией и оговоркой.
+подвал с атрибуцией и оговоркой – и, для v2, «Расчёт достоверности» (см. шаг 1
+выше).
 """
 import copy
 import json
@@ -48,10 +55,17 @@ from weasyprint import HTML
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from i18n.loader import load_lang  # noqa: E402
+from template.artifacts import clean_case  # noqa: E402
 
 HERE = Path(__file__).parent
 TARGET_PAGES = 3    # к чему стремимся
-SOFT_CEIL = 5        # ориентир: после него включается усечение
+# BRIEF_v3_2_clean_service_text.md §7.1 – только v2 (весь бриф ограничен
+# v2, TEMPLATE_VERSION=v1 обязан остаться прежним): порог поднят с 5 до 6
+# вместе с исключением «Расчёта достоверности» из списка опускаемых
+# разделов, шесть страниц вместо пяти признано нормальным исходом, не
+# дефектом. SOFT_CEIL_V1 – старое значение, без изменений.
+SOFT_CEIL_V1 = 5
+SOFT_CEIL_V2 = 6
 BASE_FONT_PT = 9.6
 MIN_FONT_PT = 9.0
 FONT_STEP = 0.2
@@ -96,10 +110,51 @@ def _with_constant_executor(data: dict, t: dict, fallback_label: str) -> dict:
     return {**data, "meta": {**meta, "executor": executor}}
 
 
+# BRIEF_v3_2_clean_service_text.md §3: латинский слаг кейса (buguruslan_corn)
+# – техническая метка, из футера убран. Заменяющая строка человекочитаема:
+# культура · населённый пункт (или регион целиком, если города нет) ·
+# дата сборки – та же пара "Культура"/"Регион" из case["crop"], что уже
+# читает case_slug() ниже (тот вариант – латиница для имени файла, этот –
+# для печати; используют один источник данных, не расходятся молча).
+def _page_footer_line(data: dict) -> str:
+    crop_rows = data.get("crop", [])
+    culture = _lookup(crop_rows, "Культура") or _lookup(crop_rows, "Crop") or ""
+    culture = culture.split(",")[0].strip()
+    region = _lookup(crop_rows, "Регион") or _lookup(crop_rows, "Region") or ""
+    locality = region.split(",")[-1].strip() if region else ""
+    date = (data.get("meta", {}) or {}).get("generated_at") or ""
+    return " · ".join(p for p in (culture, locality, date) if p)
+
+
+# BRIEF_v3_2 §6: колофон "составлено" дублировал слово из собственного ключа
+# ("составлено" + "Составлено по фотоматериалу…"). footer_no_visit – код-
+# контролируемая константа (i18n), всегда первым словом строки footer –
+# для EN она другая ("Compiled..."), startswith просто не сработает там,
+# и это верно: дублирования в EN нет, чинить нечего.
+_FOOTER_DUP_PREFIX = "Составлено "
+
+
+def _colophon_footer(footer: str) -> str:
+    if not footer or not footer.startswith(_FOOTER_DUP_PREFIX):
+        return footer
+    rest = footer[len(_FOOTER_DUP_PREFIX):]
+    return (rest[:1].lower() + rest[1:]) if rest else rest
+
+
 def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
     t = load_lang(lang)
     base_data = _with_constant_executor(base_data, t, case_path)
+    # BRIEF_v3_2_clean_service_text.md: весь бриф скопирован на v2 –
+    # "Песочница и zakluchenie_v1.html.j2 не трогаются" означает не только
+    # файл шаблона, но и его вывод (приёмка требует байт-в-байт прежний
+    # результат при TEMPLATE_VERSION=v1). Чистка текста, подпись футера и
+    # колофона – новое поведение только для v2, той же гвардой, что уже
+    # закрывает photo_h_mm/base_font_pt ниже.
+    if TEMPLATE_VERSION != "v1":
+        base_data = clean_case(base_data, case_label=case_path, field_key_label=t.get("field_key_label"))
+        base_data["page_footer"] = _page_footer_line(base_data)
+        base_data["colophon_footer"] = _colophon_footer(base_data.get("footer", ""))
 
     # Общее правило (AUDIT3_adversarial.md, п.8.2): ни одно значение не выводится
     # сырым. None не должен утекать в вёрстку ни строкой "None" (test_02, реальный
@@ -126,25 +181,39 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     # объёма. Только confidence_table/consistency реально снимают целый
     # пронумерованный раздел – сжатие фотополосы, свёртка версий и кегль
     # меняют вёрстку внутри разделов, номера не трогают, в эту заметку не идут.
+    #
+    # BRIEF_v3_2_clean_service_text.md §7.1: для v2 «Расчёт достоверности»
+    # исключён из усечения полностью – раньше уходил здесь первым шагом,
+    # самый убедительный для клиента раздел (единственное место, где видно,
+    # из чего сложилось число в шапке) выпадал первым же при малейшем
+    # перелиме. Порог для v2 поднят вместе с этим (6 страниц, не 5). Весь
+    # бриф – только v2 (см. шапку файла): v1 обязан остаться прежним,
+    # поэтому здесь ветка, а не общая замена SOFT_CEIL/шага – под
+    # TEMPLATE_VERSION=v1 каскад ведёт себя ровно как до этого брифа.
+    soft_ceil = SOFT_CEIL_V1 if TEMPLATE_VERSION == "v1" else SOFT_CEIL_V2
     omitted_sections: list[str] = []
     html, doc = attempt(overrides)
     pages = len(doc.pages)
 
-    if pages > SOFT_CEIL:
+    if TEMPLATE_VERSION == "v1" and pages > soft_ceil:
         overrides["confidence_table"] = []
         html, doc = attempt(overrides)
         pages = len(doc.pages)
         steps.append("убран расчёт достоверности")
         omitted_sections.append(t["sec_confidence_table"])
 
-    if pages > SOFT_CEIL:
+    if pages > soft_ceil:
         overrides["consistency"] = []
         html, doc = attempt(overrides)
         pages = len(doc.pages)
         steps.append("убраны проверки по справочникам")
-        omitted_sections.append(t["sec_consistency"])
+        # v2 показывает этот раздел под другим именем ("Расхождения",
+        # BRIEF_v3_2 §4) – заметка об опущенном разделе должна называть
+        # его так, как он называется в САМОМ документе, не старым именем v1.
+        omitted_sections.append(t["sec_consistency"] if TEMPLATE_VERSION == "v1"
+                                 else t["sec_discrepancies"])
 
-    if pages > SOFT_CEIL:
+    if pages > soft_ceil:
         if TEMPLATE_VERSION == "v2":
             # TASK_v3_1_close_executor_deploy.md, блок D (добавка после
             # приёмки): zakluchenie.html.j2 (v2) не читает photo_h_mm –
@@ -159,20 +228,20 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
             pages = len(doc.pages)
             steps.append("сжата фотополоса")
 
-    if pages > SOFT_CEIL:
+    if pages > soft_ceil:
         overrides["objects"] = _collapsed_objects(base_data.get("objects", []))
         html, doc = attempt(overrides)
         pages = len(doc.pages)
         steps.append("аргументация версий свёрнута до одной строки")
 
     font = BASE_FONT_PT
-    if pages > SOFT_CEIL and TEMPLATE_VERSION == "v2":
+    if pages > soft_ceil and TEMPLATE_VERSION == "v2":
         # см. комментарий выше про photo_h_mm – та же причина, base_font_pt
         # тоже не читается v2 (html{font-size} на фиксированной шкале).
         print("! шаг «уменьшить кегль» неприменимо для v2 "
               "(base_font_pt не читается новым шаблоном) – пропущен")
     else:
-        while pages > SOFT_CEIL and font > MIN_FONT_PT:
+        while pages > soft_ceil and font > MIN_FONT_PT:
             font = round(font - FONT_STEP, 1)
             overrides["base_font_pt"] = font
             html, doc = attempt(overrides)
@@ -188,7 +257,7 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     Path(out_pdf).with_suffix(".html").write_text(html, encoding="utf-8")
     doc.write_pdf(out_pdf)
 
-    if pages > SOFT_CEIL:
+    if pages > soft_ceil:
         print(f"{pages} стр., усечение исчерпано, содержание сохранено")
     elif steps:
         print(f"OK: {pages} стр. (потребовалось усечение: {'; '.join(steps)}) -> {out_pdf}")
@@ -260,6 +329,12 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
     # так же напрямую, как раньше это делал render(); блок B1 правил только
     # render(), сюда не дотянулся. Та же подстановка константы.
     base_data = _with_constant_executor(base_data, t, case_path)
+    # см. render() выше – тот же слой чистки, тот же вход (case.json), та же
+    # гварда: TEMPLATE_VERSION=v1 обязан остаться прежним вывод целиком,
+    # включая лист решения (list.html.j2 не версийный сам по себе, но
+    # запускается тем же вызовом render.py, что и v1-заключение).
+    if TEMPLATE_VERSION != "v1":
+        base_data = clean_case(base_data, case_label=case_path, field_key_label=t.get("field_key_label"))
 
     env = Environment(loader=FileSystemLoader(HERE), autoescape=True,
                        finalize=lambda v: "–" if v is None else v)

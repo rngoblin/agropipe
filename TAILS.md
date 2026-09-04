@@ -88,6 +88,35 @@
   заполнит `economics.rows` по реальным цифрам, контракта по именам полей
   у неё нет.
 
+- BRIEF_v3_2_clean_service_text.md §2.4: пост-обработка (`template/artifacts.py`,
+  `CHECK_artifacts.py`) чистит только известные токены и предупреждает о новых
+  снейк-кейс токенах, не чиня их. Первый прогон на реальных данных поймал живые
+  случаи за пределами тогдашней карты (`kurgan_sunflower` – слово `memory` в
+  хвосте значения поля "Фаза", токен `raw_tension` в `conflicts`; `test_01` –
+  `extraction` в формулировках, не совпадающих с единственным тогда известным
+  примером; `followup_question` в `gaps.items`). Все четыре добавлены в карту
+  (`memory`/`extraction` – общими паттернами вместо точных фраз, `raw_tension`/
+  `followup_question` – через новый словарь `i18n/*.yaml: field_key_label`,
+  человеческое название ключа схемы) – `CHECK_artifacts.py` зелёный на всех
+  фикстурах и кейсах. Хвост не закрыт целиком: пост-обработка – заплатка на
+  симптом, сама модель по-прежнему может написать `extraction`/`memory`/имя
+  ключа схемы в новой, ещё не встречавшейся формулировке или совсем новый
+  ключ (детектор его поймает и не пропустит молча, но не почистит). Настоящее
+  лечение – правка `extraction/EXTRACTION_2.0.md` и `reasoning/REASONING_2.0.md`
+  (промпты не трогались по прямому запрету брифа), затем защита находки в
+  `CHECK_EXTRACTION.py`/`CHECK_REASONING.py`, а не бесконечное расширение
+  `template/artifacts.py`.
+
+- Полный прогон `CHECK_*.py` перед мержем BRIEF_v3_2_clean_service_text.md
+  (не связано с самой задачей – template/ туда не входит) нашёл три
+  расхождения `extraction/CHECK_EXTRACTION.py` на реальных кейсах:
+  `kurgan_sunflower` – `evidence_flags.comment_present` = `"detailed"`, вне
+  допустимого набора (full/true/partial/minimal/none/false/null); `nut_saratov` –
+  кадр `img_04.jpg` в `frames[]`, файла нет в `cases/nut_saratov/photos/`;
+  `test_02` – `event_type: null`, уже описано отдельной строкой выше в этом
+  файле. Три случая старые (кейсы собраны раньше этой задачи), не regression
+  от неё – но и не почищены никем, сверка нужна.
+
 - `.gitignore` не упоминает `.claude/settings.local.json` – сейчас он
   игнорируется глобальным `~/.config/git/ignore` на этой машине, не
   проектным `.gitignore`. На другой машине без такого глобального правила

@@ -53,8 +53,13 @@
   margin:16mm;
   @bottom-right{ content:counter(page) " / " counter(pages);
                  font-family:'PlexM'; font-size:7pt; color:var(--ink-3); }
-  @bottom-left{ content:"{{ meta.case_id }}";
-                font-family:'PlexM'; font-size:7pt; color:var(--ink-3); letter-spacing:.02em; }
+  /* BRIEF_v3_2 п.3: латинский слаг кейса – техническая метка, клиенту не
+     адресована; в футере заменён человеко-читаемой строкой "культура ·
+     населённый пункт (или регион) · дата" (page_footer, посчитана в
+     render.py). Документ печатают и подшивают – страницы должны
+     опознаваться поодиночке, поэтому строка остаётся, просто не кодом. */
+  @bottom-left{ content:"{{ page_footer }}";
+                font-family:'Plex'; font-size:7pt; color:var(--ink-3); letter-spacing:.02em; }
 }
 
 /* ---------- §8 "Второй таргет": печать / веб одним классом и переменной
@@ -107,6 +112,12 @@ li{ break-inside:avoid; }
         border-bottom:.75pt solid var(--rule); padding-bottom:var(--s1); margin-bottom:var(--s2); }
 .sec-t{ font-size:var(--fs-2); font-weight:600; color:var(--ink); letter-spacing:0; }
 .sec-note{ font-size:var(--fs-1); color:var(--ink-3); margin-left:auto; }
+/* BRIEF_v3_2 п.1: оговорки, ограничивающие применение (не украшение, юридическая
+   рамка) – первая строка под заголовком раздела, тем же по духу стилем, что
+   .ver-src.memory (amber, некрупно, полужирным). Не путать с .sec-note выше –
+   та растёт из служебного комментария о механике продукта и убирается целиком,
+   эта переносится, текст не выдуман заново. */
+.sec-caveat{ font-size:8pt; font-weight:600; color:var(--amber); margin-bottom:var(--s2); }
 
 /* ---------- шапка ---------- */
 .masthead{ margin-bottom:var(--s3); }
@@ -293,6 +304,28 @@ ul{ list-style:none; }
 li{ position:relative; padding-left:var(--s2); margin-bottom:var(--s1); font-size:var(--fs-1); }
 li:before{ content:"–"; position:absolute; left:0; color:var(--ink-3); }
 li:last-child{ margin-bottom:0; }
+/* BRIEF_v3_2 п.7.3: короче восьми пунктов – держать целиком (сирота из
+   одного пункта на соседней странице хуже, чем чуть неровный остаток
+   текущей). Длиннее – разрешить разрыв, но orphans/widows на списках в
+   WeasyPrint не работают (это свойства для строк текста внутри ОДНОГО
+   блока, не для соседних <li> – семантически не тот инструмент, не
+   баг WeasyPrint). Вместо них – запрет разрыва ровно в двух точках:
+   сразу после первого пункта (иначе на текущей странице остаётся один
+   пункт-сирота) и сразу после предпоследнего (иначе на следующей
+   странице сиротой остаётся последний). Разрыв после пункта k безопасен
+   при 2 <= k <= N-2 (тогда с обеих сторон минимум по 2) – это ЛЮБАЯ
+   точка, кроме этих двух запрещённых, поэтому естественный разрыв не
+   трогается, если он и так падает в безопасное место.
+   FIX после ревью: более ранняя версия запрещала разрыв после КАЖДОГО
+   нечётного пункта (жёсткая группировка парами 1-2/3-4/…) – это лишнее:
+   на синтетическом тесте (11 пунктов) естественный разрыв ложился после
+   пункта 5 (5/6, оба >= 2, само по себе безопасно), но парное правило
+   всё равно сдвигало его на пункт 4, теряя место одного пункта на
+   странице без всякой пользы. Правило "только первый и предпоследний"
+   даёт тот же гарантированный минимум 2 с обеих сторон и меньше отходов. */
+.ul-short{ break-inside:avoid; page-break-inside:avoid; }
+.ul-long li:first-child{ break-after:avoid; page-break-after:avoid; }
+.ul-long li:nth-last-child(2){ break-after:avoid; page-break-after:avoid; }
 
 /* ---------- §5.G что сделать / чего не делать ---------- */
 .do-block{ background:var(--green-tint); border-left:1.6pt solid var(--green); padding:var(--s2) var(--s2); }
@@ -420,7 +453,11 @@ li:last-child{ margin-bottom:0; }
         <div class="mh-marg-row"><span class="k">{{ t.intake_word }}</span><span class="v">{{ meta.date_intake }}</span></div>
         <div class="mh-marg-row"><span class="k">{{ t.lag_word_short }}</span><span class="v">{{ meta.lag_days }} {{ t.days_short }}</span></div>
         <div class="mh-marg-row"><span class="k">{{ t.version_word_lc }}</span><span class="v">{{ meta.version }}</span></div>
-        <div class="mh-marg-row"><span class="k">{{ t.case_label }}</span><span class="v mono">{{ meta.case_id }}</span></div>
+        <!-- BRIEF_v3_2 п.3: единственное место, где код кейса остаётся –
+             по нему клиент ссылается на документ при обращении. Подпись
+             переименована в "номер заключения" (t.case_label_v2) – v1
+             продолжает читать t.case_label ("кейс") без изменений. -->
+        <div class="mh-marg-row"><span class="k">{{ t.case_label_v2 }}</span><span class="v mono">{{ meta.case_id }}</span></div>
         <!-- meta.urgency ("в пределах срока применения" / "требует выезда")
              туда же, последней строкой (FIX §5) – раньше была отдельной
              подписью под подзаголовком, вне метаданных -->
@@ -447,7 +484,7 @@ li:last-child{ margin-bottom:0; }
        версии (.ver в CSS), не на объекте и не на секции целиком – раньше
        это утягивало всю секцию на страницу 2 разом (FIX_visual_v2_1.md §1). -->
   <div class="sec" id="sec-objects">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_objects }}</span><span class="sec-note">{{ t.sec_objects_note }}</span></div>
+    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_objects }}</span></div>
 
     <!-- BRIEF_visual_v3.md §4: шкала достоверности вынесена ИЗ ветки
          "{% raw %}{% if objects %}{% endraw %}" наружу – раньше при нулевых
@@ -684,10 +721,10 @@ li:last-child{ margin-bottom:0; }
   </div>
 
   <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_observed }}</span><span class="sec-note">{{ t.sec_observed_note }}</span></div>
+    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_observed }}</span></div>
     <table class="two-col"><tr>
-      <td><ul>{% for b in observed.left %}<li>{{ b }}</li>{% endfor %}</ul></td>
-      <td><ul>{% for b in observed.right %}<li>{{ b }}</li>{% endfor %}</ul></td>
+      <td><ul class="{{ 'ul-short' if observed.left|length < 8 else 'ul-long' }}">{% for b in observed.left %}<li>{{ b }}</li>{% endfor %}</ul></td>
+      <td><ul class="{{ 'ul-short' if observed.right|length < 8 else 'ul-long' }}">{% for b in observed.right %}<li>{{ b }}</li>{% endfor %}</ul></td>
     </tr></table>
   </div>
 
@@ -708,7 +745,7 @@ li:last-child{ margin-bottom:0; }
 
   {% if yield_potential and yield_potential.status %}
   <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_yield }}</span><span class="sec-note">{{ t.sec_class_b_note }}</span></div>
+    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_yield }}</span></div>
     {% if yield_potential.status == 'рассчитан' %}
     <table><tbody><tr><td class="k" style="width:42mm">{{ t.yield_row }}</td><td style="font-weight:500">{{ yield_potential.range }}</td></tr></tbody></table>
     <div class="note">{{ yield_potential.note }}</div>
@@ -720,7 +757,7 @@ li:last-child{ margin-bottom:0; }
 
   {% if vegetation and vegetation.status %}
   <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_vegetation }}</span><span class="sec-note">{{ t.sec_class_b_note }}</span></div>
+    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_vegetation }}</span></div>
     {% if vegetation.status == 'рассчитан' %}
     <table>
       <tbody>
@@ -740,7 +777,7 @@ li:last-child{ margin-bottom:0; }
 
   {% if meta.event_type == 'оценка_состояния' and quality_protocol %}
   <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_quality }}</span><span class="sec-note">{{ t.sec_quality_note }}</span></div>
+    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_quality }}</span></div>
     <table>
       <thead><tr><th style="width:44mm">{{ t.th_param }}</th><th>{{ t.th_how_determine }}</th></tr></thead>
       <tbody>
@@ -783,7 +820,12 @@ li:last-child{ margin-bottom:0; }
   {% endif %}
 
   <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_survey }}</span><span class="sec-note">{{ t.sec_survey_note }}</span></div>
+    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_survey }}</span></div>
+    <!-- BRIEF_v3_2 п.1: та же оговорка, что раньше стояла серой подписью
+         справа от заголовка (t.sec_survey_note, значение не менялось) –
+         теперь первой строкой под ним, тем же .sec-caveat, что и у "Схемы
+         защиты" ниже. -->
+    <div class="sec-caveat">{{ t.sec_survey_note }}</div>
     <!-- FIX v2.1 §8: ширины колонок 28/47/25%, маркер сверки – колонка
          "Порог" разгружена. v3 п.1: метка теперь строкой в самой ячейке
          (.td-flag .verify-label в CSS), не абсолютно позиционированный
@@ -805,7 +847,11 @@ li:last-child{ margin-bottom:0; }
   </div>
 
   <div class="sec verify">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_protection }}</span><span class="sec-note">{{ t.sec_protection_note }}</span></div>
+    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_protection }}</span></div>
+    <!-- BRIEF_v3_2 п.1: "условная" убрано (декоративный комментарий), "только
+         при превышении порога" – юридическая рамка, сохранена и перенесена
+         сюда, под заголовок, тем же .sec-caveat, что у "Учёта численности". -->
+    <div class="sec-caveat">{{ t.sec_protection_caveat }}</div>
     <table>
       <thead><tr><th style="width:26%">{{ t.th_active_ingredient }}</th><th style="width:42%">{{ t.th_basis }}</th><th style="width:32%">{{ t.th_limitation }}</th></tr></thead>
       <tbody>
@@ -830,7 +876,7 @@ li:last-child{ margin-bottom:0; }
   {% if technology %}
   <div class="sec">
     <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_technology }}</span></div>
-    <ul>{% for tech in technology %}<li>{{ tech }}</li>{% endfor %}</ul>
+    <ul class="{{ 'ul-short' if technology|length < 8 else 'ul-long' }}">{% for tech in technology %}<li>{{ tech }}</li>{% endfor %}</ul>
   </div>
   {% endif %}
 
@@ -869,19 +915,19 @@ li:last-child{ margin-bottom:0; }
     <table class="two-col"><tr>
       <td><div class="dont-block">
         <div class="sec-t" style="margin-bottom:var(--s1)">{{ t.sec_donts }}</div>
-        <ul>{% for d in donts %}<li>{{ d }}</li>{% endfor %}</ul>
+        <ul class="{{ 'ul-short' if donts|length < 8 else 'ul-long' }}">{% for d in donts %}<li>{{ d }}</li>{% endfor %}</ul>
       </div></td>
       <td>
         <div class="sec-t" style="margin-bottom:var(--s1)">{{ t.sec_gaps }}</div>
         <div class="note" style="margin-top:0;margin-bottom:var(--s1)">{{ gaps.lead }}</div>
-        <ul>{% for g in gaps["items"] %}<li>{{ g }}</li>{% endfor %}</ul>
+        <ul class="{{ 'ul-short' if gaps['items']|length < 8 else 'ul-long' }}">{% for g in gaps["items"] %}<li>{{ g }}</li>{% endfor %}</ul>
       </td>
     </tr></table>
   </div>
 
   {% if confidence_table %}
   <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_confidence_table }}</span><span class="sec-note">{{ t.sec_confidence_table_note }}</span></div>
+    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_confidence_table }}</span></div>
     <!-- FIX v2.1 §9: строка компактнее, "Вес"/"Получено" по правому краю
          tabular-nums, "Основание" – ink-2 (уже .dim) -->
     <table class="conf-table">
@@ -898,19 +944,26 @@ li:last-child{ margin-bottom:0; }
   </div>
   {% endif %}
 
-  {% if consistency %}
+  <!-- BRIEF_v3_2 п.4: "Пройдена" убран целиком – внутренний контроль
+       качества, клиенту не нужен. Блок "Противоречие" не удалён (единственное
+       место, где документ говорит "здесь что-то не сходится") – раздел
+       переименован в "Расхождения" (t.sec_discrepancies, v2-only ключ,
+       t.sec_consistency не тронут – его читает zakluchenie_v1.html.j2) и
+       показывается только когда расхождения непусты. -->
+  {% set disc_ns = namespace(items=[]) %}
+  {% for c in consistency %}{% if 'противореч' in c.result %}{% set disc_ns.items = disc_ns.items + [c] %}{% endif %}{% endfor %}
+  {% if disc_ns.items %}
   <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_consistency }}</span><span class="sec-note">{{ t.sec_consistency_note }}</span></div>
-    <table class="chk"><tr>
-      <td><h5>{{ t.passed_label }}</h5><div class="lst">{% for c in consistency if 'противореч' not in c.result %}{{ c.check }}{% if not loop.last %} · {% endif %}{% endfor %}</div></td>
-      <td><h5 class="bad">{{ t.contradiction_label }}</h5><div class="lst">{% for c in consistency if 'противореч' in c.result %}{{ c.check }}: {{ c.text }}{% if not loop.last %} · {% endif %}{% endfor %}</div></td>
-    </tr></table>
+    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_discrepancies }}</span></div>
+    <ul class="{{ 'ul-short' if disc_ns.items|length < 8 else 'ul-long' }}">{% for c in disc_ns.items %}<li><b style="font-weight:600">{{ c.check }}:</b> {{ c.text }}</li>{% endfor %}</ul>
   </div>
   {% endif %}
 
   {% if client_note %}
   <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_client_note }}</span><span class="sec-note">{{ t.sec_client_note_note }}</span></div>
+    <!-- BRIEF_v3_2 п.5: заголовок переименован, t.sec_client_note (старое
+         название) не тронут – его по-прежнему читает zakluchenie_v1.html.j2. -->
+    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_client_note_v2 }}</span></div>
     <div class="client">{% for para in client_note %}<p>{{ para }}</p>{% endfor %}</div>
   </div>
   {% endif %}
@@ -939,13 +992,23 @@ li:last-child{ margin-bottom:0; }
       <!-- "статус"/"составлено" – презентационные подписи колофона, не из
            t{} (контракт i18n не расширяется, RECON.md §4) -->
       <table class="colophon-row"><tr><td class="cph-k">статус</td><td class="cph-v status">{{ meta.status }}, {{ t.not_approved|trim('. ') }}</td></tr></table>
-      <table class="colophon-row"><tr><td class="cph-k">составлено</td><td class="cph-v">{{ footer }}{% if omitted_sections %}, {{ t.omitted_sections_prefix }} {{ omitted_sections|join(', ') }}{% endif %}</td></tr></table>
+      <!-- BRIEF_v3_2 п.6: значение начиналось с того же слова, что и ключ
+           ("составлено" + "Составлено по фотоматериалу…") – colophon_footer
+           (render.py) снимает дублирующее слово из значения, сам footer
+           (используется другими подписями/EN, где дублирования нет) не
+           тронут. -->
+      <table class="colophon-row"><tr><td class="cph-k">составлено</td><td class="cph-v">{{ colophon_footer }}{% if omitted_sections %}, {{ t.omitted_sections_prefix }} {{ omitted_sections|join(', ') }}{% endif %}</td></tr></table>
       <table class="colophon-row"><tr><td class="cph-k">{{ t.collected_label }}</td><td class="cph-v mono">{{ meta.generated_at }}</td></tr></table>
       <table class="colophon-row"><tr><td class="cph-k">{{ t.executor_label }}</td><td class="cph-v">{{ meta.executor }}</td></tr></table>
       <table class="colophon-row"><tr><td class="cph-k">{{ t.analyst_label }}</td><td class="cph-v">{{ t.analyst_name }}{% if meta.presenter %}, {{ t.presenter_prefix }} {{ meta.presenter }}{% endif %}</td></tr></table>
-      <table class="colophon-row"><tr><td class="cph-k">{{ t.prompt_label }}</td><td class="cph-v mono">{{ meta.prompt_version }}</td></tr></table>
+      <!-- BRIEF_v3_2 п.6: строки "промпт" и "кейс" убраны – внутренние
+           идентификаторы, клиенту не нужны (код кейса уже есть в шапке,
+           см. п.3). "справочник" – условная строка: "не указан" был
+           признанием пробела, напечатанным в документе; когда справочник
+           реально указан, строка остаётся. -->
+      {% if meta.refbook_version and meta.refbook_version != t.refbook_not_specified %}
       <table class="colophon-row"><tr><td class="cph-k">{{ t.refbook_label }}</td><td class="cph-v">{{ meta.refbook_version }}</td></tr></table>
-      <table class="colophon-row"><tr><td class="cph-k">{{ t.case_label }}</td><td class="cph-v mono">{{ meta.case_id }}</td></tr></table>
+      {% endif %}
     </div>
   </div>
 
