@@ -27,6 +27,7 @@ import httpx
 import yaml
 from PIL import Image
 
+import backup_cases
 from httpx_body import raise_with_body
 from resize_photos import resize_one
 
@@ -1047,6 +1048,16 @@ async def _deliver_once(api: MaxAPI, log):
             _attempts_path(case_dir).unlink(missing_ok=True)
             log("delivery_sent", {"case_id": case_dir.name, "mid": mid})
             _last_attempt.pop(case_dir.name, None)
+            # Бэкап вне очереди (TASK_polish_queue.md, 04.09.2026): заявка,
+            # дошедшая до клиента, должна пережить что угодно – снапшот
+            # сразу же, не дожидаясь часового crontab. to_thread – tar и
+            # sha256 всего cases/ синхронны и не должны блокировать цикл
+            # доставки остальных кейсов. Ошибка бэкапа не должна выглядеть
+            # как ошибка доставки – документ уже ушёл клиенту к этому месту.
+            try:
+                await asyncio.to_thread(backup_cases.run_once)
+            except Exception:
+                log("backup_after_sent_error", {"case_id": case_dir.name, "trace": traceback.format_exc()})
         except httpx.TimeoutException:
             (case_dir / "STUCK").write_text(
                 "таймаут при ожидании ответа на отправку – запрос мог дойти до MAX и "
