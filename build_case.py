@@ -371,6 +371,16 @@ if __name__ == "__main__":
     reasoning_ = json.loads(reasoning_path_.read_text(encoding="utf-8"))
     score_ = json.loads(score_path_.read_text(encoding="utf-8"))
     case = build(reasoning_, score_, case_dir_, lang_)
+
+    # TASK_polish_queue.md, блок C4: расхождение с контрактом должно
+    # проявиться здесь, ошибкой сборки, а не кривым PDF у клиента.
+    from template.case_schema import Case
+    from pydantic import ValidationError
+    try:
+        Case.model_validate(case)
+    except ValidationError as e:
+        sys.exit(f"case.json не соответствует схеме (template/case_schema.py):\n{e}")
+
     out = case_dir_ / ("case.json" if lang_ == "ru" else f"case_{lang_}.json")
     out.write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"OK -> {out}")

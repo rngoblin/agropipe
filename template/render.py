@@ -58,6 +58,8 @@ from weasyprint import HTML
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from i18n.loader import load_lang  # noqa: E402
 from template.artifacts import clean_case  # noqa: E402
+from template.case_schema import Case  # noqa: E402
+from pydantic import ValidationError  # noqa: E402
 
 HERE = Path(__file__).parent
 TARGET_PAGES = 3    # к чему стремимся
@@ -147,6 +149,18 @@ def _with_print_photos(data: dict, case_dir: Path) -> dict:
     return {**data, "photos": new_photos}
 
 
+# TASK_polish_queue.md, блок C4: расхождение с контрактом (RECON.md §4)
+# должно остановить рендер понятной ошибкой, а не разойтись молча в кривой
+# PDF – build_case.py проверяет это же на выходе, здесь та же схема на
+# входе: ловит и случай, когда case.json собран старым build_case.py без
+# этой проверки, и случай, когда файл на диске поправлен руками мимо кода.
+def _validate_case(data: dict, case_path: str) -> None:
+    try:
+        Case.model_validate(data)
+    except ValidationError as e:
+        sys.exit(f"{case_path} не соответствует схеме (template/case_schema.py):\n{e}")
+
+
 def _one_line(text: str) -> str:
     if not text:
         return text
@@ -211,6 +225,7 @@ def _colophon_footer(footer: str) -> str:
 
 def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
+    _validate_case(base_data, case_path)
     base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
     t = load_lang(lang)
     base_data = _with_constant_executor(base_data, t, case_path)
@@ -405,6 +420,7 @@ def case_slug(data: dict) -> str:
 
 def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
+    _validate_case(base_data, case_path)
     base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
     t = load_lang(lang)
     # TASK_v3_1_close_executor_deploy.md, блок D5: найдено при перегенерации
