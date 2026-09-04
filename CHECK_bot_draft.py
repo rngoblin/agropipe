@@ -498,53 +498,79 @@ async def check_partial_fields_reply() -> list[str]:
 
 
 async def check_sandbox_guard_blocks_escape() -> list[str]:
-    """Предохранитель сам по себе: пока sandbox() активен, попытка писать
-    в REAL_CASES_DIR должна падать SandboxEscapeError, а не выполняться –
-    намеренная порча (TASK_polish_queue.md, находка вне очереди). Три
-    операции наугад: файл, директория, дерево.
+    """Предохранитель сам по себе – с ВКЛЮЧЁННОЙ, настоящей, ни разу не
+    тронутой _guard(), и с целью, которая физически не может задеть
+    реальные данные, даже если _guard() вообще ничего не остановит.
 
-    Мишень rmtree – собственная одноразовая папка-проба, никогда не имя
-    настоящего кейса: при разработке этого теста именно так (мишенью был
-    реальный cases/nut_saratov) отключённый на секунду предохранитель
-    необратимо удалил настоящие данные демо-кейса – пришлось восстанавливать
-    из fixtures/ и experiments/visual-v2/fixtures/ вручную. Не повторять."""
+    TASK_polish_queue.md, находка вне очереди: первая версия этой проверки
+    временно отключала саму _guard() (превращала её в no-op) и целилась
+    в реальный cases/nut_saratov, чтобы увидеть тест красным. С отключённой
+    на секунду защитой это по-настоящему и необратимо удалило демо-кейс с
+    диска – "проверка предохранителя" сама стала дырой в нём. Здесь иначе:
+    _guard() не трогается вообще, а _real_* – низкоуровневые операции, во
+    что делегирует вызов ПОСЛЕ проверки _guard() – на время теста подменены
+    на "отравленную" функцию, которая вместо настоящей ФС бросает
+    _PoisonPill. Если _guard() когда-нибудь пропустит запрещённый путь –
+    тест поймает это через _PoisonPill, а не через реальную запись:
+    настоящий cases/ недостижим в принципе на всём протяжении проверки,
+    а не "обычно заблокирован кодом, у которого могла быть ошибка"."""
     bad = []
-    probe_file = REAL_CASES_DIR / "_sandbox_guard_probe_file.tmp"
-    probe_dir = REAL_CASES_DIR / "_sandbox_guard_probe_dir.tmp"
-    probe_rmtree_target = REAL_CASES_DIR / "_sandbox_guard_probe_rmtree.tmp"
-    probe_rmtree_target.mkdir(exist_ok=True)
-    (probe_rmtree_target / "placeholder").write_text("x", encoding="utf-8")
+
+    class _PoisonPill(Exception):
+        pass
+
+    def _poison(*a, **kw):
+        raise _PoisonPill("вызов дошёл до делегирования в настоящую ФС – _guard() не остановил его раньше")
+
+    global _real_builtins_open, _real_io_open, _real_path_open, _real_path_mkdir
+    global _real_path_unlink, _real_path_rmdir, _real_shutil_rmtree
+    global _real_shutil_move, _real_shutil_copy, _real_shutil_copy2
+
+    saved = (_real_builtins_open, _real_io_open, _real_path_open, _real_path_mkdir,
+             _real_path_unlink, _real_path_rmdir, _real_shutil_rmtree,
+             _real_shutil_move, _real_shutil_copy, _real_shutil_copy2)
+    (_real_builtins_open, _real_io_open, _real_path_open, _real_path_mkdir,
+     _real_path_unlink, _real_path_rmdir, _real_shutil_rmtree,
+     _real_shutil_move, _real_shutil_copy, _real_shutil_copy2) = (_poison,) * 10
+
+    # Одноразовое имя, никогда не имя настоящего кейса – вторая, не
+    # единственная линия защиты (первая и решающая – отравленные _real_*
+    # выше). Файл/папка никогда фактически не создаются: делегирование
+    # либо не происходит (_guard() остановил раньше), либо ловится
+    # _PoisonPill – реальной операции над этим путём не бывает ни при
+    # каком исходе.
+    probe = REAL_CASES_DIR / "_sandbox_guard_probe.tmp"
     try:
         with sandbox():
-            try:
-                probe_file.write_text("не должно было записаться\n", encoding="utf-8")
-                bad.append("предохранитель: write_text в реальный cases/ не заблокирован")
-            except SandboxEscapeError:
-                pass
-
-            try:
-                probe_dir.mkdir()
-                bad.append("предохранитель: mkdir в реальном cases/ не заблокирован")
-            except SandboxEscapeError:
-                pass
-
-            try:
-                shutil.rmtree(probe_rmtree_target, ignore_errors=False)
-                bad.append("предохранитель: shutil.rmtree в реальном cases/ не заблокирован")
-            except SandboxEscapeError:
-                pass
+            for op_name, action in (
+                ("write_text", lambda: probe.write_text("x", encoding="utf-8")),
+                ("mkdir", lambda: probe.mkdir()),
+                ("rmtree", lambda: shutil.rmtree(probe)),
+            ):
+                try:
+                    action()
+                    bad.append(f"предохранитель: {op_name} в реальный cases/ не заблокирован")
+                except SandboxEscapeError:
+                    pass  # ожидаемо: _guard() остановил до делегирования
+                except _PoisonPill:
+                    bad.append(f"предохранитель: {op_name} дошёл до делегирования в настоящую ФС "
+                               f"(перехвачено заглушкой, реальных данных не коснулось)")
+            # Восстановить ДО выхода из sandbox() – иначе собственная уборка
+            # sandbox() (rmtree своей временной папки на __exit__) тоже
+            # наткнётся на отраву: это её законная работа с её же tmp, не
+            # с REAL_CASES_DIR, глушить незачем.
+            (_real_builtins_open, _real_io_open, _real_path_open, _real_path_mkdir,
+             _real_path_unlink, _real_path_rmdir, _real_shutil_rmtree,
+             _real_shutil_move, _real_shutil_copy, _real_shutil_copy2) = saved
     finally:
-        # Если предохранитель когда-нибудь регрессирует, эти операции выше
-        # реально запишут в REAL_CASES_DIR (проверено намеренной порчей при
-        # разработке этого теста) – подчистить за собой в любом случае, не
-        # оставлять мусор в реальном cases/ даже при падении теста.
-        probe_file.unlink(missing_ok=True)
-        if probe_dir.is_dir():
-            probe_dir.rmdir()
-        shutil.rmtree(probe_rmtree_target, ignore_errors=True)
+        (_real_builtins_open, _real_io_open, _real_path_open, _real_path_mkdir,
+         _real_path_unlink, _real_path_rmdir, _real_shutil_rmtree,
+         _real_shutil_move, _real_shutil_copy, _real_shutil_copy2) = saved
 
-    # предохранитель снят вместе с sandbox() – вне него та же запись обязана
-    # снова работать штатно (предохранитель не должен пережить контекст)
+    # предохранитель не должен пережить sandbox() – вне него та же запись
+    # обязана снова работать штатно. Это не проверка блокировки (мы здесь
+    # ждём успеха, не исключения), поэтому без отравленных заглушек: сама
+    # операция безобидна – одноразовое имя, немедленная уборка.
     real_probe = REAL_CASES_DIR / "_sandbox_guard_probe_outside.tmp"
     try:
         real_probe.write_text("ok", encoding="utf-8")
