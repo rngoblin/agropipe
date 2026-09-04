@@ -106,7 +106,7 @@ class MaxAPI:
         payload = {"text": text, "attachments": [{"type": "file", "payload": {"token": token}}]}
         r = await self.client.post(f"{API}/messages", params={"user_id": user_id},
                                     headers={"Authorization": self.token}, json=payload)
-        r.raise_for_status()
+        self._raise_with_body(r)
         return r.json()
 
     async def answer_callback(self, callback_id, text):
@@ -138,11 +138,21 @@ class MaxAPI:
         залить туда байты, получить token для вложения type=file."""
         r = await self.client.post(f"{API}/uploads", params={"type": "file"},
                                     headers={"Authorization": self.token})
-        r.raise_for_status()
+        self._raise_with_body(r)
         upload_url = r.json()["url"]
         r2 = await self.client.post(upload_url, files={"data": (path.name, path.read_bytes())})
-        r2.raise_for_status()
+        self._raise_with_body(r2)
         return r2.json()["token"]
+
+    @staticmethod
+    def _raise_with_body(r: httpx.Response) -> None:
+        """raise_for_status() голое теряет тело ответа – 400 в webhook.log
+        без него неотличим от любого другого 400 (кейс 2026-09-04_001, три
+        попытки send_file подряд, ни одного текста причины в логе)."""
+        if r.is_error:
+            raise httpx.HTTPStatusError(
+                f"{r.status_code} {r.reason_phrase} для {r.request.method} {r.url}: {r.text}",
+                request=r.request, response=r)
 
 
 _NOTIFY_RATE_LIMIT = 2      # сообщений в секунду в один диалог (лимит MAX)
