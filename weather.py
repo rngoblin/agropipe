@@ -46,6 +46,8 @@ from pathlib import Path
 
 import httpx
 
+from httpx_body import raise_with_body
+
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 FORECAST_URL = "https://historical-forecast-api.open-meteo.com/v1/forecast"
 MODEL = "era5_land"
@@ -66,7 +68,7 @@ def _fetch(url: str, lat: float, lon: float, start: date, end: date, model: str 
     if model:
         params["models"] = model
     resp = httpx.get(url, params=params, timeout=20)
-    resp.raise_for_status()
+    raise_with_body(resp)
     return resp.json()
 
 
