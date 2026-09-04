@@ -49,8 +49,10 @@ import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from jinja2 import Environment, FileSystemLoader
+from PIL import Image
 from weasyprint import HTML
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -77,6 +79,49 @@ COMPACT_PHOTO_MM = 12
 # шаблонов версийной логики нет.
 TEMPLATE_VERSION = os.environ.get("TEMPLATE_VERSION", "v2")
 ZAKLUCHENIE_TEMPLATE = "zakluchenie_v1.html.j2" if TEMPLATE_VERSION == "v1" else "zakluchenie.html.j2"
+
+
+# TASK_polish_queue.md, блок A1: case.json несёт photos[].src – file:// URI
+# на кадр в исходном размере (ужат resize_one под 1120px для извлечения
+# моделью), а печатается кадр шириной около 48мм (.ph, zakluchenie.html.j2).
+# 1120px там избыточны и раздувают вес PDF: на buguruslan_corn три кадра по
+# ~100-128 КБ webp на диске давали 6.5 МБ в PDF – WeasyPrint вставляет webp
+# перекодированием в поток без потерь, а не как есть; JPEG обычно проходит
+# в PDF почти без переразметки. Печатная копия – здесь, в render.py, а не в
+# build_case.py: tools/rerender_cases.sh намеренно перерендеривает уже
+# собранные case.json, не вызывая build_case.py заново (не двигать
+# meta.generated_at и не трогать reasoning/score) – с копией только на уровне
+# render.py экономия веса действует и на старых case.json без пересборки
+# кейса. Копия кладётся рядом с оригиналом, в photos/_print/, оригинал не
+# трогается.
+PRINT_PHOTOS_SUBDIR = "_print"
+PRINT_MAX_SIDE = 700     # ориентир 150 dpi на печатную ширину кадра ~48-56мм
+PRINT_JPEG_QUALITY = 78  # подобрано по факту, см. TASK_polish_queue.md, блок A1
+
+
+def _print_photo_uri(src_uri: str) -> str:
+    if not src_uri or not src_uri.startswith("file://"):
+        return src_uri
+    src = Path(unquote(urlparse(src_uri).path))
+    if not src.is_file() or src.parent.name == PRINT_PHOTOS_SUBDIR:
+        return src_uri
+    dst_dir = src.parent / PRINT_PHOTOS_SUBDIR
+    dst = dst_dir / f"{src.stem}.jpg"
+    if not (dst.is_file() and dst.stat().st_mtime >= src.stat().st_mtime):
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        img = Image.open(src)
+        if img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        img.thumbnail((PRINT_MAX_SIDE, PRINT_MAX_SIDE), Image.LANCZOS)
+        img.save(dst, "JPEG", quality=PRINT_JPEG_QUALITY, optimize=True)
+    return dst.resolve().as_uri()
+
+
+def _with_print_photos(data: dict) -> dict:
+    photos = data.get("photos")
+    if not photos:
+        return data
+    return {**data, "photos": [{**p, "src": _print_photo_uri(p.get("src"))} for p in photos]}
 
 
 def _one_line(text: str) -> str:
@@ -143,6 +188,7 @@ def _colophon_footer(footer: str) -> str:
 
 def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
+    base_data = _with_print_photos(base_data)
     t = load_lang(lang)
     base_data = _with_constant_executor(base_data, t, case_path)
     # BRIEF_v3_2_clean_service_text.md: весь бриф скопирован на v2 –
@@ -323,6 +369,7 @@ def case_slug(data: dict) -> str:
 
 def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
+    base_data = _with_print_photos(base_data)
     t = load_lang(lang)
     # TASK_v3_1_close_executor_deploy.md, блок D5: найдено при перегенерации
     # cases/ – лист решения (list.html.j2) читает meta.executor из case.json
