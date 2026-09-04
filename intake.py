@@ -805,6 +805,15 @@ async def _deliver_once(api: MaxAPI, log):
             continue
         if (case_dir / "STUCK").is_file():
             continue
+        if (case_dir / "NEEDS_REVIEW").is_file():
+            # Находка вне очереди (TASK_polish_queue.md): build_case.py/render.py
+            # ставят эту метку, когда case.json ссылается на кадр, которого нет
+            # на диске (nut_saratov: 4 кадра в extraction.json, ни одного файла
+            # в photos/, PDF собрался молча с пустыми местами). Кейс с дырой в
+            # материале не уходит клиенту молча, ждёт разбора руками – снять
+            # метку может только человек, убедившись, что дыра не критична.
+            log("delivery_needs_review", {"case_id": case_dir.name})
+            continue
 
         # AUDIT4, дефект 6: SENDING – метка "отправка начата, чем закончилась –
         # неизвестно", ставится перед send_file и снимается сразу после успеха.

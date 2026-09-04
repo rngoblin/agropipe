@@ -140,9 +140,72 @@ def check_all(tmp_dir: Path) -> list:
     return bad
 
 
+# TASK_polish_queue.md, находка вне очереди: cases/nut_saratov/NOTES.md –
+# extraction.json ссылается на 4 кадра, ни одного файла в photos/ нет, а
+# рендер отрабатывал молча (ни строки предупреждения, PDF выглядел готовым).
+# Три сценария: кадр никогда не существовал (build_case.py, реальный
+# nut_saratov – ровно тот кейс, что найден вживую), кадр существовал при
+# сборке case.json и пропал позже (render.py, изолированная синтетика, не
+# трогает реальные кейсы), и отрицательный случай – реальные фото не должны
+# давать ложный NEEDS_REVIEW.
+def check_needs_review(tmp_dir: Path) -> list:
+    bad: list = []
+    sys.path.insert(0, str(REPO_ROOT))
+    import build_case
+
+    # --- сценарий 1: кадр никогда не существовал (build_case.py) ---
+    case_dir = CASES / "nut_saratov"
+    case_json_path = case_dir / "case.json"
+    original_case_json = case_json_path.read_text(encoding="utf-8") if case_json_path.is_file() else None
+    marker = case_dir / "NEEDS_REVIEW"
+    marker.unlink(missing_ok=True)
+    try:
+        reasoning = json.loads((case_dir / "reasoning.json").read_text(encoding="utf-8"))
+        score = json.loads((case_dir / "score.json").read_text(encoding="utf-8"))
+        build_case.build(reasoning, score, case_dir)
+    except Exception as e:  # noqa: BLE001 – диагностика, не логика теста
+        bad.append(f"nut_saratov: build_case.build() упал ({e})")
+    else:
+        if not marker.is_file():
+            bad.append("nut_saratov: build_case.build() не создал NEEDS_REVIEW при отсутствующих кадрах")
+        elif "img_01.jpg" not in marker.read_text(encoding="utf-8"):
+            bad.append("nut_saratov: NEEDS_REVIEW создан, но не называет отсутствующий кадр img_01.jpg")
+    finally:
+        # build() перезаписывает case.json (в т.ч. meta.generated_at сегодняшним
+        # числом) – кейс тестовый, но менять реальный файл на диске без следа
+        # всё равно не стоит, восстанавливаем как было до проверки.
+        if original_case_json is not None:
+            case_json_path.write_text(original_case_json, encoding="utf-8")
+
+    # --- сценарий 2: кадр существовал при сборке case.json, потом пропал (render.py) ---
+    module = _load_render("v2")
+    fake_case_dir = tmp_dir / "cases" / "needs_review_probe"
+    fake_case_dir.mkdir(parents=True)
+    fake_data = {"photos": [{"id": "F1", "cap": "", "src": f"file://{fake_case_dir}/photos/ghost.jpg"}]}
+    module._with_print_photos(fake_data, fake_case_dir)
+    if not (fake_case_dir / "NEEDS_REVIEW").is_file():
+        bad.append("render.py: _with_print_photos не создал NEEDS_REVIEW для кадра, пропавшего после сборки")
+
+    # --- отрицательный случай: реальные фото на месте, ложного срабатывания нет ---
+    for name in ("buguruslan_corn", "kurgan_sunflower"):
+        real_case_json = CASES / name / "case.json"
+        if not real_case_json.is_file():
+            continue
+        real_marker = CASES / name / "NEEDS_REVIEW"
+        had_marker_before = real_marker.is_file()
+        data = json.loads(real_case_json.read_text(encoding="utf-8"))
+        module._with_print_photos(data, real_case_json.parent)
+        if not had_marker_before and real_marker.is_file():
+            bad.append(f"{name}: NEEDS_REVIEW появился на кейсе с фото на месте (ложное срабатывание)")
+            real_marker.unlink(missing_ok=True)
+
+    return bad
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         all_bad = check_all(Path(tmp))
+        all_bad += check_needs_review(Path(tmp))
 
     if all_bad:
         print("\n".join("FAIL  " + b for b in all_bad))

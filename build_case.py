@@ -89,16 +89,25 @@ def build_farm(extraction, t):
 MAX_CAPTION = 140
 
 
-def _photo_src(frame, case_dir):
+def _photo_src(frame, case_dir, missing: list):
     file = frame.get("file")
     if file:
         p = case_dir / "photos" / Path(file).name
         if p.is_file():
             return p.resolve().as_uri()
+        # TASK_polish_queue.md, блок вне очереди (находка A1): раньше файл,
+        # упомянутый в extraction.json, но отсутствующий на диске, тихо
+        # схлопывался в src: null – к моменту рендера этот случай уже
+        # неотличим от «кадр без фото», хотя это реальная дыра в материале
+        # (nut_saratov: 4 кадра в extraction.json, ни одного файла в photos/).
+        missing.append(file)
+        print(f"! кадр {file!r} упомянут в extraction.json, но отсутствует в {case_dir / 'photos'}")
     return None
 
 
-def build_photos(extraction, case_dir, lang="ru"):
+def build_photos(extraction, case_dir, lang="ru", missing: list | None = None):
+    if missing is None:
+        missing = []
     # Подписи собираются из extraction.observations[].what – это первый
     # проход, TRANSLATE_2.0.md его не переводит (только reasoning.json,
     # см. i18n/TRANSLATE_2.0.md §2). Расширять перевод на extraction.json –
@@ -111,7 +120,7 @@ def build_photos(extraction, case_dir, lang="ru"):
             continue
         if lang != "ru":
             photos.append({"id": f"F{i}", "cap": "",
-                           "src": _photo_src(frame, case_dir)})
+                           "src": _photo_src(frame, case_dir, missing)})
             continue
         cap_parts = [obs_by_id[oid]["what"] for oid in frame.get("contains", []) if oid in obs_by_id]
         kept, total = [], 0
@@ -125,8 +134,26 @@ def build_photos(extraction, case_dir, lang="ru"):
             cap += "…"
         if cap:
             cap = cap[0].upper() + cap[1:]
-        photos.append({"id": f"F{i}", "cap": cap, "src": _photo_src(frame, case_dir)})
+        photos.append({"id": f"F{i}", "cap": cap, "src": _photo_src(frame, case_dir, missing)})
     return photos
+
+
+def _flag_needs_review(case_dir: Path, missing: list) -> None:
+    """Отсутствие файла, на который ссылается кейс, должно быть громким –
+    не только принт, но и файл-метка в самой папке кейса: intake.py
+    (_deliver_once) отказывается доставлять кейс с NEEDS_REVIEW, как
+    сейчас отказывается с STUCK. Пишется только для настоящих кейсов
+    (cases/<id>/), не для фикстур песочницы experiments/visual-v2/fixtures/,
+    у которых нет папки photos/ и марка там не нужна."""
+    if not missing or case_dir.parent.name != "cases":
+        return
+    print(f"! {len(missing)} кадр(ов) отсутствуют в photos/ – {case_dir / 'NEEDS_REVIEW'} создан, "
+          f"на доставку клиенту кейс не уйдёт")
+    (case_dir / "NEEDS_REVIEW").write_text(
+        "кадры из extraction.json отсутствуют в photos/: " + ", ".join(missing) + "\n"
+        "заключение собрано с пустыми местами вместо этих фото – на доставку клиенту "
+        "не уходит, пока кто-то не разберётся руками (build_case.py)\n",
+        encoding="utf-8")
 
 
 def build_footer(objects, applicability_level, t):
@@ -265,6 +292,10 @@ def build(reasoning, score, case_dir, lang="ru"):
     refbook_version = (refbook_version_file.read_text(encoding="utf-8").strip()
                         if refbook_version_file.is_file() else t["refbook_not_specified"])
 
+    missing_photos: list = []
+    photos = build_photos(extraction, case_dir, lang, missing_photos)
+    _flag_needs_review(case_dir, missing_photos)
+
     return {
         "meta": {
             "case_id": case_dir.name,
@@ -323,7 +354,7 @@ def build(reasoning, score, case_dir, lang="ru"):
         # переводит, для lang != "ru" не выводится вовсе, а не остаётся кириллицей.
         "checked_absent": extraction.get("checked_absent", []) if lang == "ru" else [],
         "not_checked": extraction.get("not_checked", []) if lang == "ru" else [],
-        "photos": build_photos(extraction, case_dir, lang),
+        "photos": photos,
         "footer": build_footer(reasoning.get("objects", []), appl["level"], t),
         "confidence_table": build_confidence_table(conf["rows"], t),
         "confidence_ladder": build_confidence_ladder(extraction.get("evidence_flags", {}), t),

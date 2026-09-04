@@ -99,11 +99,20 @@ PRINT_MAX_SIDE = 700     # ориентир 150 dpi на печатную шир
 PRINT_JPEG_QUALITY = 78  # подобрано по факту, см. TASK_polish_queue.md, блок A1
 
 
-def _print_photo_uri(src_uri: str) -> str:
+def _print_photo_uri(src_uri: str, missing: list) -> str:
     if not src_uri or not src_uri.startswith("file://"):
         return src_uri
     src = Path(unquote(urlparse(src_uri).path))
-    if not src.is_file() or src.parent.name == PRINT_PHOTOS_SUBDIR:
+    if src.parent.name == PRINT_PHOTOS_SUBDIR:
+        return src_uri
+    if not src.is_file():
+        # Находка вне очереди (TASK_polish_queue.md): case.json ссылается на
+        # кадр, который на диске был при сборке, а сейчас пропал (перенос,
+        # удаление, откат photos/_print без пересборки кейса) – раньше здесь
+        # молча возвращался тот же (мёртвый) URI, WeasyPrint тихо не рисовал
+        # картинку, ни строчки в выводе. Ловится тем же приёмом, что и в
+        # build_case.py._photo_src – файл упомянут, но отсутствует.
+        missing.append(src.name)
         return src_uri
     dst_dir = src.parent / PRINT_PHOTOS_SUBDIR
     dst = dst_dir / f"{src.stem}.jpg"
@@ -117,11 +126,25 @@ def _print_photo_uri(src_uri: str) -> str:
     return dst.resolve().as_uri()
 
 
-def _with_print_photos(data: dict) -> dict:
+def _with_print_photos(data: dict, case_dir: Path) -> dict:
     photos = data.get("photos")
     if not photos:
         return data
-    return {**data, "photos": [{**p, "src": _print_photo_uri(p.get("src"))} for p in photos]}
+    missing: list = []
+    new_photos = [{**p, "src": _print_photo_uri(p.get("src"), missing)} for p in photos]
+    if missing and case_dir.parent.name == "cases":
+        # Марка только для настоящих кейсов (cases/<id>/) – у фикстур
+        # песочницы experiments/visual-v2/fixtures/ своя папка без photos/,
+        # и NEEDS_REVIEW там не нужен и не должен появляться в трекаемой
+        # директории (см. build_case.py._flag_needs_review, тот же приём).
+        print(f"! {len(missing)} кадр(ов) из case.json отсутствуют на диске: {', '.join(missing)} "
+              f"– {case_dir / 'NEEDS_REVIEW'} создан, на доставку клиенту кейс не уйдёт")
+        (case_dir / "NEEDS_REVIEW").write_text(
+            "case.json ссылается на кадры, которых нет на диске: " + ", ".join(missing) + "\n"
+            "PDF собран с пустыми местами вместо этих фото – на доставку клиенту не уходит, "
+            "пока кто-то не разберётся руками (template/render.py)\n",
+            encoding="utf-8")
+    return {**data, "photos": new_photos}
 
 
 def _one_line(text: str) -> str:
@@ -188,7 +211,7 @@ def _colophon_footer(footer: str) -> str:
 
 def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
-    base_data = _with_print_photos(base_data)
+    base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
     t = load_lang(lang)
     base_data = _with_constant_executor(base_data, t, case_path)
     # BRIEF_v3_2_clean_service_text.md: весь бриф скопирован на v2 –
@@ -382,7 +405,7 @@ def case_slug(data: dict) -> str:
 
 def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
-    base_data = _with_print_photos(base_data)
+    base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
     t = load_lang(lang)
     # TASK_v3_1_close_executor_deploy.md, блок D5: найдено при перегенерации
     # cases/ – лист решения (list.html.j2) читает meta.executor из case.json
