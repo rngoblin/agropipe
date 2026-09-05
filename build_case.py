@@ -261,6 +261,28 @@ def build_title(crop_rows, t):
     return " · ".join(parts) if parts else t["title_untitled"]
 
 
+def _urgency_text(level: str, t: dict, case_dir: Path) -> str:
+    """TASK_loud_defaults.md, блок B. appl["level"] – не строка от модели,
+    её вычисляет reasoning/SCORE.py.applicability() из закрытого набора
+    (4 значения); свободные слова от модели сюда не попадают. meta.urgency –
+    декоративный однострочный бейдж в шапке документа ("в пределах срока
+    применения" / "требует выезда"), не источник истины: реальная
+    рекомендация по срокам – verdict.applicability.note, которая тут же
+    рядом (appl_note_key) читается без запасного варианта и падает сама,
+    если уровня нет в словаре языка. Поэтому неизвестный уровень здесь не
+    роняет сборку кейса – достаточно предупредить и подставить самый
+    осторожный вариант (тот же текст, что для "недействительно"/
+    "не определена": "требует выезда"), не смягчающий картину."""
+    key = "urgency_" + level.replace(" ", "_")
+    if key in t:
+        return t[key]
+    fallback = t["urgency_не_определена"]
+    print(f"! {case_dir.name}: meta.urgency – неизвестный applicability.level "
+          f"{level!r}, нет ключа {key!r} в языковом файле, подставлено "
+          f"{fallback!r}")
+    return fallback
+
+
 def build(reasoning, score, case_dir, lang="ru"):
     extraction_path = case_dir / "extraction.json"
     if not extraction_path.is_file():
@@ -306,8 +328,7 @@ def build(reasoning, score, case_dir, lang="ru"):
             "date_survey": iso_to_ddmm(timing.get("date_survey", {}).get("value"), lang),
             "date_intake": iso_to_ddmm(timing.get("date_intake", {}).get("value"), lang),
             "lag_days": timing.get("lag_days"),
-            "urgency": t.get("urgency_" + appl["level"].replace(" ", "_"),
-                              t["urgency_не_определена"]),
+            "urgency": _urgency_text(appl["level"], t, case_dir),
             "executor": t["executor_name"],
             "presenter": read_presenter(case_dir),
             "prompt_version": prompt_version,
