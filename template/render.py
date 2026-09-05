@@ -149,6 +149,19 @@ def _with_print_photos(data: dict, case_dir: Path) -> dict:
     return {**data, "photos": new_photos}
 
 
+def _clear_analysis_started(case_dir: Path) -> None:
+    """Метка `ANALYSIS_STARTED` (mark_analysis_started.py, ставится вручную
+    первой командой шага 3 РУНБУКА) существует, чтобы панель кейсов отличала
+    "разбор идёт" от "собрали материал и забыли". Снимается появлением PDF –
+    как только `render()` дописал <...>_zakluchenie.pdf, разбор закончен,
+    держать метку дальше означало бы врать панели. Та же марка-в-папке-кейса
+    схема, что и NEEDS_REVIEW выше, только в обратную сторону (снимает, не
+    ставит). Молчит на фикстурах/tmp-каталогах, где метки и не было."""
+    marker = case_dir / "ANALYSIS_STARTED"
+    if marker.is_file():
+        marker.unlink()
+
+
 # TASK_polish_queue.md, блок C4: расхождение с контрактом (RECON.md §4)
 # должно остановить рендер понятной ошибкой, а не разойтись молча в кривой
 # PDF – build_case.py проверяет это же на выходе, здесь та же схема на
@@ -391,6 +404,7 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
 
     Path(out_pdf).with_suffix(".html").write_text(html, encoding="utf-8")
     doc.write_pdf(out_pdf)
+    _clear_analysis_started(Path(case_path).resolve().parent)
 
     if pages > soft_ceil:
         print(f"{pages} стр., усечение исчерпано, содержание сохранено")
