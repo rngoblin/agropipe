@@ -178,6 +178,23 @@ _GENITIVE_NEAR_FIELD_RE = re.compile(
     re.IGNORECASE)
 
 
+def _replace_whole_occurrence(text: str, needle: str, marker: str) -> tuple[str, bool]:
+    """Заменяет needle только там, где он не приклеен к соседнему слову –
+    дефис считается частью слова (составные названия вида "Заря-Агро").
+    Найдено на разборе вопроса про кеш подписи: "ООО Заря" как известное
+    значение поля "хозяйство" при обычном str.replace частично съедало
+    более длинное название "ООО Заря-Агро", оставляя "-Агро" в тексте
+    пакета молча – и при этом эвристика на маркер организационной формы
+    после замены уже не видела "ООО", чтобы поймать остаток. Не найдя
+    точное совпадение целиком, здесь оставляем текст как есть – это хуже
+    для автозамены (совпадение с более длинным именем не поймано), но
+    безопаснее: "ООО Заря-Агро" остаётся видимым для эвристики ниже,
+    вместо того чтобы полурастворить его в тексте без следа."""
+    pattern = re.compile(r"(?<![\w-])" + re.escape(needle) + r"(?![\w-])")
+    new_text, n = pattern.subn(marker, text)
+    return new_text, n > 0
+
+
 def redact_known_strings(text: str, intake_fields: dict) -> tuple[str, list[str]]:
     """Автозамена точным совпадением (п.3, часть "автоматически"). Возвращает
     (текст с заменами, список сработавших меток) – список нужен только для
@@ -188,13 +205,16 @@ def redact_known_strings(text: str, intake_fields: dict) -> tuple[str, list[str]
         if not raw:
             continue
         needle = _normalize_known_value(raw)
-        if needle and needle in text:
-            text = text.replace(needle, entry["marker"])
+        if not needle:
+            continue
+        text, hit = _replace_whole_occurrence(text, needle, entry["marker"])
+        if hit:
             applied.append(entry["key"])
     settlement = _settlement_part(intake_fields.get("регион"))
-    if settlement and settlement in text:
-        text = text.replace(settlement, "[населённый пункт]")
-        applied.append("регион (населённый пункт)")
+    if settlement:
+        text, hit = _replace_whole_occurrence(text, settlement, "[населённый пункт]")
+        if hit:
+            applied.append("регион (населённый пункт)")
     return text, applied
 
 
