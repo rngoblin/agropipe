@@ -5,6 +5,13 @@
 из которого ни разу не восстанавливали, бэкапом не является.
 
     .venv/bin/python verify_backup.py [--dest DIR]
+    .venv/bin/python verify_backup.py --name server   # назначение из backup_config.yaml
+
+--name резолвит назначение по имени из backup_config.yaml: для kind=local
+проверяет папку напрямую, для kind=rsync сначала тянет актуальный снапшот
+с удалённой машины во временную папку (rsync pull), а уже потом сверяет –
+так же честно, как для локального назначения, а не по локальному зеркалу,
+которое могло разойтись с тем, что реально лежит на той стороне.
 
 Код возврата 0 – манифест сошёлся, снапшот пригоден для восстановления.
 Код возврата 1 – расхождение, битый архив или снапшотов нет вовсе.
@@ -12,12 +19,13 @@
 Ручное восстановление из архива – RUNBOOK.md, раздел «Резервная копия cases/».
 """
 import argparse
+import subprocess
 import sys
 import tarfile
 import tempfile
 from pathlib import Path
 
-from backup_cases import DEFAULT_DEST, manifest_text
+from backup_cases import CONFIG_PATH, DEFAULT_DEST, load_destinations, manifest_text
 
 
 def latest_snapshot(dest: Path) -> Path | None:
@@ -66,8 +74,41 @@ def verify(dest: Path) -> bool:
     return True
 
 
+def verify_by_name(name: str, config_path: Path = CONFIG_PATH) -> bool:
+    destinations, _exclude = load_destinations(config_path)
+    matches = [d for d in destinations if d.name == name]
+    if not matches:
+        names = ", ".join(d.name for d in destinations)
+        print(f"назначения {name!r} нет в {config_path} (есть: {names})")
+        return False
+    dest = matches[0]
+    if dest.kind == "local":
+        return verify(dest.path)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        try:
+            subprocess.run(["rsync", "-az", f"{dest.ssh_host}:{dest.path}/", f"{tmp_path}/"],
+                           check=True, timeout=120, capture_output=True, text=True)
+        except subprocess.CalledProcessError as e:
+            print(f"не удалось забрать снапшот с {dest.ssh_host}:{dest.path}: {e.stderr}")
+            return False
+        except subprocess.TimeoutExpired:
+            print(f"таймаут rsync с {dest.ssh_host}:{dest.path}")
+            return False
+        return verify(tmp_path)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dest", type=Path, default=DEFAULT_DEST)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--dest", type=Path, help="проверить конкретную локальную папку")
+    group.add_argument("--name", help="проверить назначение по имени из backup_config.yaml")
+    parser.add_argument("--config", type=Path, default=CONFIG_PATH)
     args = parser.parse_args()
-    sys.exit(0 if verify(args.dest) else 1)
+
+    if args.name:
+        ok = verify_by_name(args.name, args.config)
+    else:
+        ok = verify(args.dest or DEFAULT_DEST)
+    sys.exit(0 if ok else 1)

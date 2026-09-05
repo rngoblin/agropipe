@@ -6,4 +6,6 @@ cases/
 .DS_Store
 webhook.log
 .disk_low_notified
+backup_config.yaml
+.backup_state_*
 

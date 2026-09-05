@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.agropipe.backup</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/Ouroboros/Desktop/AUTOMATIZATION/.venv/bin/python</string>
+        <string>/Users/Ouroboros/Desktop/AUTOMATIZATION/backup_cases.py</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/Ouroboros/Desktop/AUTOMATIZATION</string>
+
+    <!-- Раз в час, как cron на сервере. RunAtLoad – ещё и сразу после входа
+         в систему/перезагрузки, не дожидаясь первого часового тика. -->
+    <key>StartInterval</key>
+    <integer>3600</integer>
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/Ouroboros/Library/Logs/agropipe-backup.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/Ouroboros/Library/Logs/agropipe-backup.log</string>
+</dict>
+</plist>
