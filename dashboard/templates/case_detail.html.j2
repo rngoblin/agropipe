@@ -1,0 +1,82 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ case_id }} – Панель конвейера{% endblock %}
+{% block content %}
+<h1>{{ case_id }} <span class="badge badge-stage">{{ detail.summary.stage }}</span></h1>
+
+<dl class="kv">
+  <dt>Клиент</dt><dd>{{ detail.summary.client or '—' }} {% if detail.summary.max_user_id %}(max_user_id {{ detail.summary.max_user_id }}){% endif %}</dd>
+  <dt>Культура</dt><dd>{{ detail.summary.culture or '—' }}</dd>
+  <dt>Регион</dt><dd>{{ detail.summary.region or '—' }}</dd>
+  <dt>Дата обращения</dt><dd>{{ detail.summary.date_intake or '—' }}</dd>
+  <dt>Дата съёмки</dt><dd>{{ detail.summary.date_survey or '—' }}</dd>
+  <dt>На стадии</dt><dd class="age {{ 'stale' if detail.summary.stale }}">{{ detail.summary.stage_age_hours|humanage }}</dd>
+</dl>
+
+{% if detail.summary.needs_review_reason %}
+<div class="attn-row"><div><span class="badge badge-review">NEEDS_REVIEW</span> <span class="reason">{{ detail.summary.needs_review_reason }}</span></div></div>
+{% endif %}
+{% if detail.summary.privacy_review_reasons %}
+<div class="attn-row"><div><span class="badge badge-review">PRIVACY_REVIEW_REQUIRED</span> <span class="reason">{{ detail.summary.privacy_review_reasons|join('; ') }}</span></div></div>
+{% endif %}
+{% if detail.summary.stuck_reason %}
+<div class="attn-row"><div><span class="badge badge-stuck">STUCK</span> <span class="reason">{{ detail.summary.stuck_reason }}</span></div></div>
+{% endif %}
+
+<h2>Документы</h2>
+<div class="pdf-links">
+  {% if detail.zakluchenie_pdf %}<a href="/cases/{{ case_id }}/pdf/zakluchenie" target="_blank">Полное заключение (PDF)</a>{% endif %}
+  {% if detail.list_pdf %}<a href="/cases/{{ case_id }}/pdf/list" target="_blank">Лист решения (PDF)</a>{% endif %}
+  {% if not detail.zakluchenie_pdf and not detail.list_pdf %}<span class="muted">PDF ещё не собраны</span>{% endif %}
+</div>
+
+<h2>История</h2>
+{% if detail.history %}
+<ul class="history">
+  {% for row in detail.history %}
+  <li>{{ row.when|dt }} – {{ row.label }}</li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="muted">Меток пока нет.</p>
+{% endif %}
+
+<h2>Вводные (intake.md)</h2>
+{% if detail.intake_md %}
+<pre class="raw">{{ detail.intake_md }}</pre>
+{% else %}
+<p class="muted">intake.md нет.</p>
+{% endif %}
+
+<h2>Кадры</h2>
+{% if detail.photos %}
+<div class="photo-grid">
+  {% for name in detail.photos %}
+  <a href="/cases/{{ case_id }}/photo/{{ name }}" target="_blank">
+    <img src="/cases/{{ case_id }}/thumb/{{ name }}" alt="{{ name }}" loading="lazy">
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">Кадров нет.</p>
+{% endif %}
+
+<h2>Артефакты разбора</h2>
+{% for name in detail.artifact_names %}
+<details>
+  <summary>{{ name }}</summary>
+  <pre>{{ detail.artifacts[name]|tojson(indent=2) }}</pre>
+</details>
+{% else %}
+<p class="muted">Артефактов ещё нет.</p>
+{% endfor %}
+
+{% if detail.notes %}
+<h2>NOTES.md</h2>
+<pre class="raw">{{ detail.notes }}</pre>
+{% endif %}
+
+{% if detail.delivery_attempts %}
+<h2>Попытки отправки (delivery_attempts.json)</h2>
+<pre>{{ detail.delivery_attempts|tojson(indent=2) }}</pre>
+{% endif %}
+{% endblock %}

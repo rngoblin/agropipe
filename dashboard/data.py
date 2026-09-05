@@ -1,0 +1,359 @@
+"""Чтение состояния конвейера с диска – никакой своей логики (TASK_dashboard.md,
+п.3): стадия кейса определяется по меткам, которые уже пишут build_case.py,
+render.py, intake.py, mark_analysis_started.py и outbound.py, а не по правилам,
+придуманным здесь. Если для показа чего-то не хватает метки на диске – это
+повод завести метку в конвейере, не повод считать её тут.
+
+Ничего не пишет в cases/ – только Path.read_text/glob/stat. Единственная
+запись, которую делает пакет dashboard, – кеш превью в dashboard/.cache/
+(thumbs.py), вне cases/ намеренно (см. её докстринг)."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+import dashboard.config as config
+import outbound
+
+STAGE_ORDER = ["черновик", "принят", "в разборе", "собран", "одобрен", "отправлен", "застрял"]
+# Стадии, на которых кейс может "зависнуть" достаточно надолго, чтобы это
+# было находкой – "отправлен" уже финал, "застрял" и так виден отдельно.
+STALE_STAGES = {"принят", "в разборе", "собран", "одобрен"}
+
+
+def _mtime(path: Path) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime)
+    except OSError:
+        return None
+
+
+def _read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def _read_json(path: Path):
+    text = _read_text(path)
+    if text is None:
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return {"_parse_error": "файл есть, но не разобрался как JSON"}
+
+
+def age_hours(since: datetime | None) -> float | None:
+    if since is None:
+        return None
+    return (datetime.now() - since).total_seconds() / 3600
+
+
+def _pdf_path(case_dir: Path) -> Path | None:
+    pdfs = sorted(case_dir.glob("*_zakluchenie.pdf"))
+    return pdfs[0] if pdfs else None
+
+
+def _list_pdf_path(case_dir: Path) -> Path | None:
+    pdfs = sorted(case_dir.glob("*_list.pdf"))
+    return pdfs[0] if pdfs else None
+
+
+def intake_fields(case_dir: Path) -> dict:
+    text = _read_text(case_dir / "intake.md")
+    if text is None:
+        return {}
+    fields, _ = outbound.parse_intake_md(text)
+    return fields
+
+
+def _field(fields: dict, key: str) -> str | None:
+    # outbound._clean_value уже умеет снимать заглушки intake.py ("не
+    # заявлено", "нет", "со слов X" -> "X") – та же функция, что и в
+    # outbound.build_package(), не переписываю то же самое regex второй раз.
+    return outbound._clean_value(fields.get(key))
+
+
+def case_stage(case_dir: Path) -> tuple[str, datetime | None]:
+    """(стадия, время последней смены стадии = mtime метки, которая её
+    определила). Порядок проверки – от самого позднего исхода к самому
+    раннему, первое совпадение и есть стадия."""
+    sent = case_dir / "SENT"
+    if sent.is_file():
+        return "отправлен", _mtime(sent)
+    stuck = case_dir / "STUCK"
+    if stuck.is_file():
+        return "застрял", _mtime(stuck)
+    approved = case_dir / "APPROVED"
+    if approved.is_file():
+        return "одобрен", _mtime(approved)
+    pdf = _pdf_path(case_dir)
+    if pdf is not None:
+        return "собран", _mtime(pdf)
+    analysis_started = case_dir / "ANALYSIS_STARTED"
+    if analysis_started.is_file():
+        return "в разборе", _mtime(analysis_started)
+    notified_assembled = case_dir / "NOTIFIED_ASSEMBLED"
+    if notified_assembled.is_file():
+        return "принят", _mtime(notified_assembled)
+    # Кейсы, собранные вручную по РУНБУКУ (не через бота) не получают
+    # NOTIFIED_ASSEMBLED вовсе – она пишется только "if api is not None"
+    # (intake.py). Запасное время для "принят": intake.md, иначе сама папка.
+    fallback = _mtime(case_dir / "intake.md") or _mtime(case_dir)
+    return "принят", fallback
+
+
+@dataclass
+class CaseSummary:
+    case_id: str
+    stage: str
+    stage_since: datetime | None
+    stage_age_hours: float | None
+    stale: bool
+    culture: str | None
+    region: str | None
+    client: str | None
+    max_user_id: int | None
+    date_intake: str | None
+    date_survey: str | None
+    needs_review_reason: str | None
+    privacy_review_reasons: list[str] | None
+    stuck_reason: str | None
+    awaiting_approval: bool
+
+
+def _client_label(fields: dict) -> str | None:
+    return _field(fields, "отправитель") or _field(fields, "представитель") or _field(fields, "хозяйство")
+
+
+def case_summary(case_dir: Path) -> CaseSummary:
+    stage, since = case_stage(case_dir)
+    hours = age_hours(since)
+    fields = intake_fields(case_dir)
+
+    needs_review = case_dir / "NEEDS_REVIEW"
+    needs_review_reason = _read_text(needs_review).strip() if needs_review.is_file() else None
+
+    privacy = case_dir / "PRIVACY_REVIEW_REQUIRED"
+    privacy_reasons = None
+    if privacy.is_file():
+        data = _read_json(privacy) or {}
+        privacy_reasons = data.get("reasons", [])
+
+    stuck = case_dir / "STUCK"
+    stuck_reason = _read_text(stuck).strip() if stuck.is_file() else None
+
+    awaiting = (case_dir / "NOTIFIED_AWAITING_APPROVAL").is_file() and not (case_dir / "APPROVED").is_file()
+
+    max_user_id_raw = fields.get("max_user_id")
+    max_user_id = int(max_user_id_raw) if max_user_id_raw and str(max_user_id_raw).strip().isdigit() else None
+
+    return CaseSummary(
+        case_id=case_dir.name,
+        stage=stage,
+        stage_since=since,
+        stage_age_hours=hours,
+        stale=stage in STALE_STAGES and hours is not None and hours >= config.STALE_CASE_HOURS,
+        culture=_field(fields, "культура"),
+        region=_field(fields, "регион"),
+        client=_client_label(fields),
+        max_user_id=max_user_id,
+        date_intake=_field(fields, "обращение"),
+        date_survey=_field(fields, "съёмка"),
+        needs_review_reason=needs_review_reason,
+        privacy_review_reasons=privacy_reasons,
+        stuck_reason=stuck_reason,
+        awaiting_approval=awaiting,
+    )
+
+
+def list_case_dirs() -> list[Path]:
+    if not config.CASES_DIR.is_dir():
+        return []
+    return sorted(p for p in config.CASES_DIR.iterdir() if p.is_dir() and p.name != "_draft")
+
+
+def list_cases() -> list[CaseSummary]:
+    return [case_summary(d) for d in list_case_dirs()]
+
+
+@dataclass
+class DraftSummary:
+    user_id: str
+    name: str | None
+    photos: int
+    voice: int
+    texts: int
+    last_activity: datetime | None
+    idle_hours: float | None
+    abandoned: bool
+
+
+def _dir_last_activity(d: Path) -> datetime | None:
+    files = [p for p in d.rglob("*") if p.is_file()]
+    if not files:
+        return None
+    return datetime.fromtimestamp(max(p.stat().st_mtime for p in files))
+
+
+def list_drafts() -> list[DraftSummary]:
+    if not config.DRAFTS_DIR.is_dir():
+        return []
+    out = []
+    for d in sorted(config.DRAFTS_DIR.iterdir()):
+        if not d.is_dir():
+            continue
+        meta = _read_json(d / "meta.json") or {}
+        last = _dir_last_activity(d)
+        hours = age_hours(last)
+        out.append(DraftSummary(
+            user_id=d.name,
+            name=meta.get("name"),
+            photos=meta.get("photos", 0),
+            voice=meta.get("voice", 0),
+            texts=meta.get("texts", 0),
+            last_activity=last,
+            idle_hours=hours,
+            abandoned=hours is not None and hours >= config.DRAFT_ABANDONED_HOURS,
+        ))
+    return out
+
+
+@dataclass
+class AttentionBoard:
+    needs_review: list[CaseSummary] = field(default_factory=list)
+    privacy_review: list[CaseSummary] = field(default_factory=list)
+    stuck: list[CaseSummary] = field(default_factory=list)
+    awaiting_approval: list[CaseSummary] = field(default_factory=list)
+    stale: list[CaseSummary] = field(default_factory=list)
+    abandoned_drafts: list[DraftSummary] = field(default_factory=list)
+
+    @property
+    def is_empty(self) -> bool:
+        return not any([self.needs_review, self.privacy_review, self.stuck,
+                        self.awaiting_approval, self.stale, self.abandoned_drafts])
+
+
+def attention_board(cases: list[CaseSummary] | None = None,
+                     drafts: list[DraftSummary] | None = None) -> AttentionBoard:
+    cases = list_cases() if cases is None else cases
+    drafts = list_drafts() if drafts is None else drafts
+    board = AttentionBoard()
+    for c in cases:
+        if c.needs_review_reason is not None:
+            board.needs_review.append(c)
+        if c.privacy_review_reasons is not None:
+            board.privacy_review.append(c)
+        if c.stuck_reason is not None:
+            board.stuck.append(c)
+        if c.awaiting_approval:
+            board.awaiting_approval.append(c)
+        if c.stale:
+            board.stale.append(c)
+    board.abandoned_drafts = [d for d in drafts if d.abandoned]
+    return board
+
+
+# ---------- карточка кейса (4.3) ----------
+
+ARTIFACT_FILES = ["extraction.json", "score.json", "cropcalc.json", "geo.json",
+                   "weather.json", "reasoning.json", "case.json"]
+
+# (метка на диске, подпись в истории)
+HISTORY_MARKERS = [
+    ("NOTIFIED_ASSEMBLED", "принят"),
+    ("ANALYSIS_STARTED", "разбор начат"),
+    (None, "собран"),  # особый случай – время PDF, не отдельный файл-метка
+    ("APPROVED", "одобрен"),
+    ("SENT", "отправлен"),
+]
+
+
+def case_history(case_dir: Path) -> list[dict]:
+    out = []
+    for marker_name, label in HISTORY_MARKERS:
+        if marker_name is None:
+            pdf = _pdf_path(case_dir)
+            when = _mtime(pdf) if pdf else None
+        else:
+            p = case_dir / marker_name
+            when = _mtime(p) if p.is_file() else None
+        if when is not None:
+            out.append({"label": label, "when": when})
+    out.sort(key=lambda row: row["when"])
+    return out
+
+
+def case_artifacts(case_dir: Path) -> dict:
+    return {name: _read_json(case_dir / name) for name in ARTIFACT_FILES
+            if (case_dir / name).is_file()}
+
+
+def case_photos(case_dir: Path) -> list[str]:
+    photos_dir = case_dir / "photos"
+    if not photos_dir.is_dir():
+        return []
+    exts = (".jpg", ".jpeg", ".png", ".webp")
+    return [p.name for p in sorted(photos_dir.iterdir()) if p.suffix.lower() in exts]
+
+
+def case_detail(case_id: str) -> dict | None:
+    case_dir = config.CASES_DIR / case_id
+    if not case_dir.is_dir() or case_id == "_draft":
+        return None
+    summary = case_summary(case_dir)
+    zakl = _pdf_path(case_dir)
+    lst = _list_pdf_path(case_dir)
+    attempts = _read_json(case_dir / "delivery_attempts.json")
+    return {
+        "summary": summary,
+        "intake_md": _read_text(case_dir / "intake.md"),
+        "photos": case_photos(case_dir),
+        "artifacts": case_artifacts(case_dir),
+        "artifact_names": [n for n in ARTIFACT_FILES if (case_dir / n).is_file()],
+        "zakluchenie_pdf": zakl.name if zakl else None,
+        "list_pdf": lst.name if lst else None,
+        "history": case_history(case_dir),
+        "notes": _read_text(case_dir / "NOTES.md"),
+        "delivery_attempts": attempts,
+    }
+
+
+# ---------- клиенты (4.4) ----------
+
+@dataclass
+class ClientSummary:
+    key: str
+    max_user_id: int | None
+    name: str | None
+    case_count: int
+    last_case_at: datetime | None
+    by_stage: dict
+
+
+def clients_summary(cases: list[CaseSummary] | None = None) -> list[ClientSummary]:
+    cases = list_cases() if cases is None else cases
+    groups: dict[str, list[CaseSummary]] = {}
+    for c in cases:
+        key = str(c.max_user_id) if c.max_user_id is not None else f"без max_user_id: {c.client or c.case_id}"
+        groups.setdefault(key, []).append(c)
+    out = []
+    for key, group in groups.items():
+        by_stage: dict[str, int] = {}
+        for c in group:
+            by_stage[c.stage] = by_stage.get(c.stage, 0) + 1
+        last = max((c.stage_since for c in group if c.stage_since), default=None)
+        out.append(ClientSummary(
+            key=key,
+            max_user_id=group[0].max_user_id,
+            name=group[0].client,
+            case_count=len(group),
+            last_case_at=last,
+            by_stage=by_stage,
+        ))
+    out.sort(key=lambda cs: cs.last_case_at or datetime.min, reverse=True)
+    return out

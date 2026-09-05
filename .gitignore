@@ -9,4 +9,5 @@ webhook.log
 backup_config.yaml
 .backup_state_*
 max_ca_bundle.pem
+dashboard/.cache/
 

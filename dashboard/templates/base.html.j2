@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>{% block title %}Панель конвейера{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<nav>
+  <span class="brand">Панель конвейера</span>
+  <a href="/" class="{{ 'active' if request.url.path == '/' }}">Требует внимания</a>
+  <a href="/cases" class="{{ 'active' if request.url.path == '/cases' }}">Кейсы</a>
+  <a href="/clients" class="{{ 'active' if request.url.path == '/clients' }}">Клиенты</a>
+  <a href="/health" class="{{ 'active' if request.url.path == '/health' }}">Здоровье системы</a>
+</nav>
+<main>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

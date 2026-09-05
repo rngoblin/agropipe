@@ -1,0 +1,28 @@
+{% extends "base.html.j2" %}
+{% block title %}Клиенты – Панель конвейера{% endblock %}
+{% block content %}
+<h1>Клиенты</h1>
+<p class="muted">Реестра клиентов пока нет – группировка по max_user_id. Когда реестр появится,
+эта страница начнёт показывать название компании вместо номера, структура таблицы не меняется.</p>
+
+<table>
+  <thead>
+    <tr><th>Клиент</th><th>max_user_id</th><th>Кейсов</th><th>Последний кейс</th><th>По стадиям</th></tr>
+  </thead>
+  <tbody>
+    {% for cl in clients %}
+    <tr>
+      <td>{{ cl.name or cl.key }}</td>
+      <td>{{ cl.max_user_id or '—' }}</td>
+      <td>{{ cl.case_count }}</td>
+      <td>{{ cl.last_case_at|dt }}</td>
+      <td>
+        {% for stage, n in cl.by_stage.items() %}
+        <span class="badge badge-stage">{{ stage }}: {{ n }}</span>
+        {% endfor %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

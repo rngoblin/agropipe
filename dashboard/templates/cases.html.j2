@@ -1,0 +1,57 @@
+{% extends "base.html.j2" %}
+{% block title %}Кейсы – Панель конвейера{% endblock %}
+{% block content %}
+<h1>Кейсы</h1>
+
+<div class="filters">
+  <a href="/cases" class="{{ 'active' if not active_stage }}">все ({{ cases|length }})</a>
+  {% for s in stage_order %}
+  <a href="/cases?stage={{ s }}" class="{{ 'active' if active_stage == s }}">{{ s }}</a>
+  {% endfor %}
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>Кейс</th><th>Клиент</th><th>Культура</th><th>Регион</th>
+      <th>Стадия</th><th>Возраст на стадии</th><th>Обращение</th><th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for c in cases %}
+    <tr>
+      <td><a href="/cases/{{ c.case_id }}">{{ c.case_id }}</a></td>
+      <td>{{ c.client or '—' }}</td>
+      <td>{{ c.culture or '—' }}</td>
+      <td>{{ c.region or '—' }}</td>
+      <td><span class="badge badge-stage">{{ c.stage }}</span></td>
+      <td class="age {{ 'stale' if c.stale }}">{{ c.stage_age_hours|humanage }}</td>
+      <td>{{ c.date_intake or '—' }}</td>
+      <td>
+        {% if c.needs_review_reason is not none %}<span class="badge badge-review">разбор</span>{% endif %}
+        {% if c.privacy_review_reasons is not none %}<span class="badge badge-review">приватность</span>{% endif %}
+        {% if c.stuck_reason is not none %}<span class="badge badge-stuck">застрял</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% if not active_stage and drafts %}
+<h2>Черновики</h2>
+<table>
+  <thead><tr><th>Отправитель</th><th>Фото</th><th>Голосовые</th><th>Тексты</th><th>Активность</th></tr></thead>
+  <tbody>
+    {% for d in drafts %}
+    <tr>
+      <td>{{ d.name or ('user_id ' + d.user_id) }}</td>
+      <td>{{ d.photos }}</td>
+      <td>{{ d.voice }}</td>
+      <td>{{ d.texts }}</td>
+      <td class="age {{ 'stale' if d.abandoned }}">{{ d.idle_hours|humanage }} назад{{ ' – брошен' if d.abandoned }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

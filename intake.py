@@ -105,7 +105,10 @@ OWNER_USER_ID = os.environ.get("OWNER_USER_ID")
 POLL_INTERVAL = 45      # секунд, обход cases/*/ на предмет APPROVED
 RETRY_BACKOFF = 180     # секунд, не чаще повторной попытки после ошибки отправки
 HOUSEKEEPING_INTERVAL = 1200    # секунд, реже основного цикла: диск и застрявшие кейсы
-STALE_CASE_HOURS = 48           # кейс без APPROVED/SENT дольше этого — уведомление раз
+# TASK_dashboard.md, п.3: панель показывает "висит слишком долго" тем же
+# порогом, что и здесь – значит порог должен жить в конфигурации, а не
+# только в этой константе, иначе рано или поздно разойдутся.
+STALE_CASE_HOURS = _BOT_CONFIG.get("stale_case_hours", 48)  # кейс без APPROVED/SENT дольше этого — уведомление раз
 DISK_FREE_MIN_BYTES = 1 * 1024 * 1024 * 1024   # 1 ГБ свободного места — порог
 # TASK_polish_queue.md, блок B4: раньше DRAFT_STALE_HOURS был жёстко равен
 # DRAFT_ABANDONED_HOURS ("одно и то же число") – но это разные вопросы:
