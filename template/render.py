@@ -577,7 +577,13 @@ def render_screening(data: dict, out_pdf: str, lang: str = "ru") -> int:
     # когда есть более одной точки рендера. Та же защита здесь, для
     # единообразия и на случай будущего вызывающего кода с другими данными.
     data = _with_constant_executor(data, t, "screening")
+    # TASK_loud_defaults.md, блок C (добавка после приёмки, 05.09.2026):
+    # screening.html.j2 не входил в "три шаблона" находки по букве задачи,
+    # но это тот же рендер, отдающий документ наружу – оставлять его
+    # единственным без StrictUndefined значит через месяц ловить там ровно
+    # то же самое, что уже нашлось в остальных трёх.
     env = Environment(loader=FileSystemLoader(HERE), autoescape=True,
+                       undefined=StrictUndefined,
                        finalize=lambda v: "–" if v is None else v)
     template = env.get_template("screening.html.j2")
 

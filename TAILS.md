@@ -225,17 +225,6 @@
   входит ни в `allow`, ни в `ask` секцию `.claude/settings.json` – права на
   его правку никак не оговорены.
 
-- **Найдено 05.09.2026 (TASK_loud_defaults.md, блок C): `screening.html.j2`
-  вне StrictUndefined.** `render_screening()` (`template/render.py`) собирает
-  свой `Environment` отдельно от `render()`/`render_list()` и не получил
-  `StrictUndefined` – блок C называл ровно три шаблона
-  (`zakluchenie.html.j2`, `zakluchenie_v1.html.j2`, `list.html.j2`),
-  скрининг («ответ за минуту», `screening/`) в находку не входил и своего
-  паттерна `if/elif` без `else` там грепом не нашлось. Сейчас это не
-  дыра – рисков того же класса не выявлено, – но если в screening.html.j2
-  когда-нибудь появится словарная подстановка вроде `t.xxx[key]`, она
-  останется без защиты до отдельной правки.
-
 - **Найдено 05.09.2026 (TASK_loud_defaults.md, блок A): `_got()` не
   проверяет тип булевых признаков достоверности.** Блок A закрыл только
   ветку `PARTIAL_ALLOWED` (`comment_present`/`overview_for_distribution`,
