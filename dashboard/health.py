@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+import backup_cases
 import dashboard.config as config
 from dashboard.data import CaseSummary, STAGE_ORDER, list_cases
 
@@ -47,14 +48,29 @@ class BackupStatus:
 
 
 def backup_status() -> list[BackupStatus]:
+    """Перечисляет назначения из backup_config.yaml (backup_cases.load_
+    destinations – та же функция, что использует сам backup_cases.py, не
+    вторая её копия), а не только те, для которых уже есть файл-метка
+    успеха – так видно и назначение, для которого бэкап ещё ни разу не
+    прошёл. Имя "default" (backup_config.yaml нет вовсе, ровно одно
+    назначение по умолчанию – backup_cases.load_destinations) само по себе
+    ничего не говорит панели, показываем путь назначения вместо него;
+    настоящие имена из конфигурации ("local", "server") остаются как есть."""
+    try:
+        destinations, _ = backup_cases.load_destinations()
+    except SystemExit:
+        return []
     out = []
-    for p in sorted(config.REPO_ROOT.glob(".backup_state_last_success_*")):
-        name = p.name.removeprefix(".backup_state_last_success_")
-        try:
-            when = datetime.fromisoformat(p.read_text(encoding="utf-8").strip())
-        except (OSError, ValueError):
-            when = None
-        out.append(BackupStatus(name=name, last_success=when))
+    for dest in destinations:
+        marker = config.REPO_ROOT / f".backup_state_last_success_{dest.name}"
+        when = None
+        if marker.is_file():
+            try:
+                when = datetime.fromisoformat(marker.read_text(encoding="utf-8").strip())
+            except (OSError, ValueError):
+                when = None
+        label = dest.name if dest.name != "default" else str(dest.path)
+        out.append(BackupStatus(name=label, last_success=when))
     return out
 
 

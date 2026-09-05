@@ -172,9 +172,14 @@ def case_summary(case_dir: Path) -> CaseSummary:
 
 
 def list_case_dirs() -> list[Path]:
+    """Папки, начинающиеся с "_", – не кейсы: `_draft` (черновики, свой
+    обход в list_drafts), `_pre_*` (архивные рендеры внутри кейса, сюда
+    не попадают – это не имя папки кейса) и любая другая служебная/
+    синтетическая папка верхнего уровня cases/ (тот же принцип, что и
+    в list_drafts для _stale/_last_case)."""
     if not config.CASES_DIR.is_dir():
         return []
-    return sorted(p for p in config.CASES_DIR.iterdir() if p.is_dir() and p.name != "_draft")
+    return sorted(p for p in config.CASES_DIR.iterdir() if p.is_dir() and not p.name.startswith("_"))
 
 
 def list_cases() -> list[CaseSummary]:
@@ -205,7 +210,13 @@ def list_drafts() -> list[DraftSummary]:
         return []
     out = []
     for d in sorted(config.DRAFTS_DIR.iterdir()):
-        if not d.is_dir():
+        # cases/_draft/ несёт не только черновики по user_id, но и свою
+        # служебную бухгалтерию – _stale/ (архив просроченных черновиков,
+        # intake.py.reset_draft_if_stale) и _last_case/ (метки последнего
+        # кейса, intake.py.record_last_case). Оба начинаются с "_" – тот же
+        # признак, по которому cases/ отличает служебные/синтетические папки
+        # от настоящих кейсов (list_case_dirs ниже), не два разных правила.
+        if not d.is_dir() or d.name.startswith("_"):
             continue
         meta = _read_json(d / "meta.json") or {}
         last = _dir_last_activity(d)

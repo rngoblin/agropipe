@@ -4,9 +4,9 @@
 <h1>{{ case_id }} <span class="badge badge-stage">{{ detail.summary.stage }}</span></h1>
 
 <dl class="kv">
-  <dt>Клиент</dt><dd>{{ detail.summary.client or '—' }} {% if detail.summary.max_user_id %}(max_user_id {{ detail.summary.max_user_id }}){% endif %}</dd>
-  <dt>Культура</dt><dd>{{ detail.summary.culture or '—' }}</dd>
-  <dt>Регион</dt><dd>{{ detail.summary.region or '—' }}</dd>
+  <dt>Отправитель</dt><dd>{{ detail.summary.client or '—' }} {% if detail.summary.max_user_id %}(max_user_id {{ detail.summary.max_user_id }}){% endif %}</dd>
+  {% if detail.summary.culture %}<dt>Культура</dt><dd>{{ detail.summary.culture }}</dd>{% endif %}
+  {% if detail.summary.region %}<dt>Регион</dt><dd>{{ detail.summary.region }}</dd>{% endif %}
   <dt>Дата обращения</dt><dd>{{ detail.summary.date_intake or '—' }}</dd>
   <dt>Дата съёмки</dt><dd>{{ detail.summary.date_survey or '—' }}</dd>
   <dt>На стадии</dt><dd class="age {{ 'stale' if detail.summary.stale }}">{{ detail.summary.stage_age_hours|humanage }}</dd>

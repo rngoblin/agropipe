@@ -12,7 +12,13 @@
    пишет только в `dashboard/.cache/`.
 3. Классификация стадии – все семь стадий и запасной случай (кейс без единой
    метки) на синтетических папках с расставленными вручную метками.
-4. Path traversal: `..` как имя кейса или файла кадра не выходит за пределы
+4. Папки с "_" (`_draft/_stale`, `_draft/_last_case`, синтетические папки
+   верхнего уровня cases/) не попадают в обход ни как кейсы, ни как черновики.
+5. Формат времени: единый на весь экран, порог суток, дни одним знаком,
+   минуты не переполняются до 60.
+6. Здоровье системы: имя "default" (нет backup_config.yaml) заменяется путём
+   назначения, не показывается как есть.
+7. Path traversal: `..` как имя кейса или файла кадра не выходит за пределы
    `cases/`.
 
 Код возврата 0 – всё чисто. 1 – хотя бы один FAIL.
@@ -122,6 +128,104 @@ def check_stage_classification(tmp_dir: Path) -> list[str]:
     return bad
 
 
+def check_underscore_dirs_excluded(tmp_dir: Path) -> list[str]:
+    """Найдено на живой панели: cases/_draft/_stale и cases/_draft/_last_case
+    (служебная бухгалтерия intake.py, не черновики по user_id) показывались
+    как брошенные черновики. Правило одно на обе точки обхода: имя папки
+    с "_" – не кейс и не черновик, ни в cases/, ни в cases/_draft/."""
+    import os
+    import importlib
+
+    bad = []
+    cases_root = tmp_dir / "cases_root"
+    (cases_root / "_synthetic_thing").mkdir(parents=True)
+    (cases_root / "real_case").mkdir(parents=True)
+    draft_root = cases_root / "_draft"
+    (draft_root / "_stale").mkdir(parents=True)
+    (draft_root / "_stale" / "old.json").write_text("{}", encoding="utf-8")
+    (draft_root / "_last_case").mkdir(parents=True)
+    (draft_root / "_last_case" / "1.json").write_text("{}", encoding="utf-8")
+    (draft_root / "42").mkdir(parents=True)
+    (draft_root / "42" / "meta.json").write_text('{"name": "x"}', encoding="utf-8")
+
+    os.environ["AGROPIPE_CASES_DIR"] = str(cases_root)
+    import dashboard.config as config
+    importlib.reload(config)
+    import dashboard.data as data
+    importlib.reload(data)
+
+    case_names = [d.name for d in data.list_case_dirs()]
+    if case_names != ["real_case"]:
+        bad.append(f"list_case_dirs() вернул {case_names}, ожидался только ['real_case']")
+
+    draft_ids = [d.user_id for d in data.list_drafts()]
+    if draft_ids != ["42"]:
+        bad.append(f"list_drafts() вернул {draft_ids}, ожидался только ['42'] "
+                    "(_stale/_last_case не должны попадать как черновики)")
+
+    del os.environ["AGROPIPE_CASES_DIR"]
+    importlib.reload(config)
+    importlib.reload(data)
+    return bad
+
+
+def check_humanage_format(tmp_dir: Path) -> list[str]:
+    """Единый формат: до суток – часы и минуты, от суток – дни с одним
+    знаком после запятой. Отдельно – минуты не должны округляться до 60
+    (найдено при правке: 1.999ч раньше давало "1 ч 60 мин")."""
+    from dashboard.app import _humanage
+
+    bad = []
+    cases = [
+        (0.5, "30 мин"),
+        (1.0, "1 ч 0 мин"),
+        (23.99, "1.0 дн"),   # достаточно близко к суткам, чтобы round дал "0 мин" -> переносится в дни? см. ниже
+        (48.0, "2.0 дн"),
+    ]
+    # 23.99ч: h=23, m=round(0.99*60)=59 -> "23 ч 59 мин", не переходит в дни
+    # (порог "от суток" – ровно >=24, не округление вверх) – поправляем ожидание:
+    cases[2] = (23.99, "23 ч 59 мин")
+    for hours, expected in cases:
+        got = _humanage(hours)
+        if got != expected:
+            bad.append(f"_humanage({hours}) = {got!r}, ожидалось {expected!r}")
+
+    if "60 мин" in _humanage(1.999):
+        bad.append("_humanage(1.999) переполняет минуты до 60 вместо переноса в часы")
+
+    if "." not in _humanage(30):
+        bad.append("_humanage(30) (сутки с лишним) должен показывать дни с одним знаком после запятой")
+
+    return bad
+
+
+def check_backup_status_never_shows_default(tmp_dir: Path) -> list[str]:
+    """"default" – внутреннее имя backup_cases.load_destinations(), когда
+    backup_config.yaml нет вовсе, ничего не говорит панели. Подменяем
+    load_destinations так, будто конфигурации нет, и проверяем, что в
+    ярлыке остаётся путь назначения, а не буквальное слово "default"."""
+    import backup_cases
+    import dashboard.health as health
+
+    bad = []
+    orig = backup_cases.load_destinations
+
+    def fake():
+        return [backup_cases.Destination(name="default", kind="local",
+                                          path=Path("/tmp/whatever_backup_path"))], []
+
+    backup_cases.load_destinations = fake
+    try:
+        statuses = health.backup_status()
+        if any(s.name == "default" for s in statuses):
+            bad.append("backup_status() показал буквальное имя 'default' вместо пути назначения")
+        if not statuses or "whatever_backup_path" not in statuses[0].name:
+            bad.append(f"backup_status() не подставил путь назначения: {statuses}")
+    finally:
+        backup_cases.load_destinations = orig
+    return bad
+
+
 def check_path_traversal(tmp_dir: Path) -> list[str]:
     import dashboard.app as appmod
     from fastapi import HTTPException
@@ -151,6 +255,9 @@ if __name__ == "__main__":
         tmp_path = Path(tmp)
         all_bad += check_thumb_does_not_touch_cases(tmp_path)
         all_bad += check_stage_classification(tmp_path)
+        all_bad += check_underscore_dirs_excluded(tmp_path)
+        all_bad += check_humanage_format(tmp_path)
+        all_bad += check_backup_status_never_shows_default(tmp_path)
         all_bad += check_path_traversal(tmp_path)
 
     if all_bad:

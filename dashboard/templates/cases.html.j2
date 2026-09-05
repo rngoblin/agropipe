@@ -4,16 +4,18 @@
 <h1>Кейсы</h1>
 
 <div class="filters">
-  <a href="/cases" class="{{ 'active' if not active_stage }}">все ({{ cases|length }})</a>
+  <a href="/cases" class="{{ 'active' if not active_stage }}">все ({{ total_count }})</a>
   {% for s in stage_order %}
-  <a href="/cases?stage={{ s }}" class="{{ 'active' if active_stage == s }}">{{ s }}</a>
+  <a href="/cases?stage={{ s }}" class="{{ 'active' if active_stage == s }}">{{ s }} ({{ stage_counts.get(s, 0) }})</a>
   {% endfor %}
 </div>
 
 <table>
   <thead>
     <tr>
-      <th>Кейс</th><th>Клиент</th><th>Культура</th><th>Регион</th>
+      <th>Кейс</th><th>Отправитель</th>
+      {% if show_culture %}<th>Культура</th>{% endif %}
+      {% if show_region %}<th>Регион</th>{% endif %}
       <th>Стадия</th><th>Возраст на стадии</th><th>Обращение</th><th></th>
     </tr>
   </thead>
@@ -22,8 +24,8 @@
     <tr>
       <td><a href="/cases/{{ c.case_id }}">{{ c.case_id }}</a></td>
       <td>{{ c.client or '—' }}</td>
-      <td>{{ c.culture or '—' }}</td>
-      <td>{{ c.region or '—' }}</td>
+      {% if show_culture %}<td>{{ c.culture or '' }}</td>{% endif %}
+      {% if show_region %}<td>{{ c.region or '' }}</td>{% endif %}
       <td><span class="badge badge-stage">{{ c.stage }}</span></td>
       <td class="age {{ 'stale' if c.stale }}">{{ c.stage_age_hours|humanage }}</td>
       <td>{{ c.date_intake or '—' }}</td>

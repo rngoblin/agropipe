@@ -27,14 +27,17 @@ from dashboard.thumbs import get_or_create_thumb
 HERE = Path(__file__).resolve().parent
 
 def _humanage(hours: float | None) -> str:
+    """Единый формат на весь экран (не по одному на шаблон): до суток –
+    часы и минуты (0 ч не пишется, это тот же формат при h=0, не третий
+    отдельный случай), от суток – дни с одним знаком после запятой."""
     if hours is None:
         return "—"
-    if hours < 1:
-        return f"{round(hours * 60)} мин"
-    if hours < 48:
+    if hours < 24:
         h = int(hours)
         m = round((hours - h) * 60)
-        return f"{h} ч {m} мин" if m else f"{h} ч"
+        if m == 60:  # округление минут не должно перепрыгивать в 60
+            h, m = h + 1, 0
+        return f"{h} ч {m} мин" if h else f"{m} мин"
     return f"{hours / 24:.1f} дн"
 
 
@@ -79,9 +82,9 @@ def home(request: Request):
 
 @app.get("/cases")
 def cases_list(request: Request, stage: str | None = None, sort: str = "age"):
-    cases = data.list_cases()
-    if stage:
-        cases = [c for c in cases if c.stage == stage]
+    all_cases = data.list_cases()
+    stage_counts = {s: sum(1 for c in all_cases if c.stage == s) for s in data.STAGE_ORDER}
+    cases = [c for c in all_cases if c.stage == stage] if stage else all_cases
     if sort == "age":
         cases.sort(key=lambda c: c.stage_age_hours if c.stage_age_hours is not None else -1, reverse=True)
     elif sort == "id":
@@ -90,6 +93,9 @@ def cases_list(request: Request, stage: str | None = None, sort: str = "age"):
     return templates.TemplateResponse(request, "cases.html.j2", {
         "cases": cases, "drafts": drafts,
         "stage_order": data.STAGE_ORDER, "active_stage": stage, "sort": sort,
+        "stage_counts": stage_counts, "total_count": len(all_cases),
+        "show_culture": any(c.culture for c in cases),
+        "show_region": any(c.region for c in cases),
     })
 
 

@@ -73,7 +73,7 @@
   {% for d in board.abandoned_drafts %}
   <div class="attn-row">
     <div>{{ d.name or ('user_id ' + d.user_id) }} <span class="muted">({{ d.photos }} фото, {{ d.voice }} голосовых)</span></div>
-    <div class="age stale">{{ d.idle_hours|humanage }} без активности</div>
+    <div class="age stale">{{ d.idle_hours|humanage }} назад</div>
   </div>
   {% endfor %}
 </div>
