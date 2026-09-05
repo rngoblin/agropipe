@@ -33,7 +33,6 @@ from resize_photos import resize_one
 
 HERE = Path(__file__).parent
 API = "https://platform-api2.max.ru"
-CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 
 CASES_DIR = HERE / "cases"
 
@@ -51,6 +50,33 @@ def _load_bot_config() -> dict:
 
 _BOT_CONFIG = _load_bot_config()
 REQUIRED_FIELDS: list[dict] = _BOT_CONFIG.get("required_fields", [])
+
+# TASK_loud_defaults.md, блок D: хардкод серверного /etc/ssl/certs/
+# ca-certificates.crt на Linux не переживает выполнение на другом
+# окружении (найдено на маке в TASK_mac_backup.md – там пришлось заводить
+# отдельный max_ca_bundle.pem именно из-за этого). Путь того же смысла
+# (доверенные корни, включая Минцифры, без которых TLS до platform-api2.max.ru
+# не поднимается) – теперь настройка, значение по умолчанию то же, что было.
+CA_BUNDLE = _BOT_CONFIG.get("ca_bundle", "/etc/ssl/certs/ca-certificates.crt")
+
+
+def log_ca_bundle_status_once(log) -> None:
+    """Отсутствие файла на старте – явная строка в лог, не тишина: без него
+    любой вызов MaxAPI упадёт на первом же обращении к MAX с TLS-ошибкой,
+    которую по тексту не сразу свяжешь с этой причиной (см. CERTIFICATE_
+    VERIFY_FAILED, пойманное на маке при разборе TASK_mac_backup.md)."""
+    global _ca_bundle_status_logged
+    if _ca_bundle_status_logged:
+        return
+    _ca_bundle_status_logged = True
+    if Path(CA_BUNDLE).is_file():
+        log("ca_bundle_ok", {"path": CA_BUNDLE})
+    else:
+        log("ca_bundle_missing", {"path": CA_BUNDLE,
+                                   "effect": "обращения к MAX API будут падать с TLS-ошибкой"})
+
+
+_ca_bundle_status_logged = False
 
 
 def drafts_dir() -> Path:
@@ -949,6 +975,7 @@ async def _check_awaiting_approval(api: MaxAPI, log):
 async def run_delivery_loop(api: MaxAPI, log=None):
     log = log or (lambda kind, payload: None)
     log_owner_status_once(log)
+    log_ca_bundle_status_once(log)
     last_housekeeping = 0.0
     while True:
         try:

@@ -8,9 +8,11 @@
     .venv/bin/python subscribe.py
 """
 import os
+import sys
 from pathlib import Path
 
 import httpx
+import yaml
 from dotenv import load_dotenv
 
 HERE = Path(__file__).parent
@@ -18,9 +20,15 @@ load_dotenv(HERE / ".env")
 
 TOKEN = os.environ["MAX_BOT_TOKEN"]
 WEBHOOK_URL = os.environ.get("WEBHOOK_URL", "https://agropipeline.ru/webhook")
-CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
+# TASK_loud_defaults.md, блок D: тот же ca_bundle из bot_config.yaml, что и
+# intake.py – один источник, не разъезжаются на разных машинах.
+_bot_config_path = HERE / "bot_config.yaml"
+_bot_config = yaml.safe_load(_bot_config_path.read_text(encoding="utf-8")) if _bot_config_path.is_file() else {}
+CA_BUNDLE = _bot_config.get("ca_bundle", "/etc/ssl/certs/ca-certificates.crt")
 
 if __name__ == "__main__":
+    if not Path(CA_BUNDLE).is_file():
+        sys.exit(f"нет {CA_BUNDLE} – TLS до MAX не поднимется, см. bot_config.yaml: ca_bundle")
     r = httpx.post(
         "https://platform-api2.max.ru/subscriptions",
         headers={"Authorization": TOKEN},
