@@ -49,9 +49,20 @@ def _got(flag: str, val, weight: int) -> tuple[int, str]:
         n = int(val or 0)
         return (weight, f"{n} ракурса") if n >= 3 else (0, f"{n} ракурса, нужно 3")
     if flag in PARTIAL_ALLOWED:
+        # TASK_loud_defaults.md, блок A (прецедент C2): незнакомое значение
+        # здесь раньше молча получало 0 – "detailed" вместо "partial" увело
+        # достоверность на 10 п.п. у живого клиента, и никто бы не заметил.
+        # extraction/CHECK_EXTRACTION.py ловит это на границе после первого
+        # прохода, но SCORE.py не должен полагаться на то, что его вызвали
+        # только после проверки – достоверность идёт в документ клиенту,
+        # тихая подмена здесь недопустима вторым слоем тоже.
+        if val not in PARTIAL_VALUES:
+            raise ValueError(
+                f"evidence_flags.{flag}: значение вне допустимого набора "
+                f"(full/true/partial/minimal/none/false/null), получено {val!r}")
         m = {"full": weight, True: weight, "partial": weight // 2,
              "minimal": weight // 2, "none": 0, False: 0, None: 0}
-        got = m.get(val, 0)
+        got = m[val]
         return got, {weight: "полностью", weight // 2: "частично", 0: "нет"}[got]
     return (weight, "да") if val else (0, "нет")
 
@@ -115,7 +126,10 @@ def score(extraction: dict) -> dict:
 
 if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "../fixtures/extraction_nut_saratov.json"
-    res = score(json.loads(Path(src).read_text(encoding="utf-8")))
+    try:
+        res = score(json.loads(Path(src).read_text(encoding="utf-8")))
+    except ValueError as e:
+        sys.exit(f"SCORE.py: {e}")
     c, a = res["confidence"], res["applicability"]
     # человекочитаемая сводка – в stderr: видна в терминале при любом вызове,
     # не мешает stdout, если оттуда ждут JSON (см. ниже)
