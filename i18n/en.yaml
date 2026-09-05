@@ -20,6 +20,10 @@ harvest_target_display:
   зерно: Grain
   силос: Silage
   семена: Seed
+date_source_label:
+  exif: from photo metadata
+  text: as stated at intake
+date_mismatch_note: "stated {claimed} – differs from the photo metadata date by more than a day"
 score_criterion:
   photos_present: Photos or video attached
   angles_count: Three or more angles

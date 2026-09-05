@@ -38,6 +38,8 @@ class Meta(Strict):
     version: str
     status: str
     date_survey: Optional[str] = None
+    date_survey_source: Optional[str] = None
+    date_mismatch_note: Optional[str] = None
     date_intake: Optional[str] = None
     lag_days: Optional[int] = None
     urgency: Optional[str] = None
@@ -53,6 +55,13 @@ class Applicability(Strict):
     lag_days: Optional[int] = None
     mobile: Optional[bool] = None
     note: str = ""
+    # TASK_exif_extract.md: reasoning/SCORE.py.applicability() добавляет эти
+    # поля из geo.resolve_date() – приоритет EXIF, обе даты при расхождении.
+    date_survey: Optional[str] = None
+    date_survey_source: Optional[str] = None
+    date_survey_claimed: Optional[str] = None
+    date_mismatch: Optional[bool] = None
+    date_spread_days: Optional[int] = None
 
 
 class Verdict(Strict):

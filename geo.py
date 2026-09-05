@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
-"""Разрешение координат поля. Считает код, не модель.
+"""Разрешение координат поля и даты съёмки. Считает код, не модель.
 
     python geo.py cases/<id>
 
-Приоритет источников (QUEUE3_refbook_weather.md, задача 2):
-  1. EXIF кадра из cases/<id>/photos/*.jpg – точность "точная".
+Приоритет источников координат (QUEUE3_refbook_weather.md, задача 2;
+TASK_exif_extract.md добавил источник 0):
+  0. cases/<id>/photo_exif.json – EXIF, извлечённый intake.py при приёме,
+     до того, как resize_photos.resize_one вычистил метаданные из самого
+     файла (TASK_exif_extract.md). Точность "точная". Основной источник
+     для кейсов, собранных ботом после этой задачи.
+  1. EXIF кадра из cases/<id>/photos/*.jpg напрямую – точность "точная".
+     Резервный путь для кейсов без photo_exif.json (собраны до этой
+     задачи, либо кадры положены в photos/ вручную, не через intake.py) –
+     после TASK_exif_extract.md рабочий источник координат только для них,
+     обычный кейс к этому моменту уже лишился EXIF в самом файле.
   2. Геометка вложением, cases/<id>/geo_attachment.json {"lat":.., "lon":..} –
      "точная". Файл кладёт человек/бот на приёме кейса, если хозяйство
      прислало геолокацию отдельным вложением (шеринг местоположения из
@@ -27,14 +36,25 @@ CROPCALC.py – погодная часть).
 
 Кеш геокодирования – geo_cache.json в корне репозитория, коммитится
 и растёт со временем: одно и то же название не запрашивается дважды.
+
+Дата съёмки (TASK_exif_extract.md, п.4-5) резолвится здесь же, не в
+отдельном модуле: тот же источник (photo_exif.json), та же причина
+("объективный факт из материалов, а не из текста обращения"), тот же
+момент пайплайна (до reasoning/SCORE.py, который должен увидеть уже
+исправленный лаг материала, а не заявленный). resolve_date() смотрит
+и на заявленную дату из extraction.json ("со слов обращения") – приоритет
+у извлечённого, заявленная остаётся в кейсе только при расхождении
+больше суток (п.4: "не выбирать молча").
 """
 import json
 import sys
+from datetime import date as _date
 from pathlib import Path
 
 import httpx
 from PIL import Image
 
+import exif_extract
 from httpx_body import raise_with_body
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +69,32 @@ def _dms_to_decimal(dms, ref) -> float:
     if ref in ("S", "W"):
         value = -value
     return value
+
+
+def from_photo_exif(case_dir: Path) -> dict | None:
+    """TASK_exif_extract.md: источник 0, см. docstring модуля. Разброс
+    координат между кадрами (> 1 км, п.3 задачи) – в note, не молчаливое
+    усреднение: координата всё равно берётся (первая с валидным GPS,
+    exif_extract.summarize()), но человек, читающий geo.json, видит, что
+    кадры сняты не в одной точке."""
+    p = case_dir / exif_extract.PHOTO_EXIF_FILENAME
+    if not p.is_file():
+        return None
+    data = json.loads(p.read_text(encoding="utf-8"))
+    coords = data.get("coords")
+    if not coords or coords.get("lat") is None:
+        return None
+    note = "из EXIF кадров, извлечено при приёме"
+    spread = data.get("geo_spread_km", 0.0)
+    if spread > 1.0:
+        note += (f" – кадры сняты в разных точках (разброс {spread:.1f} км), "
+                 f"координаты не усреднены, взята первая с GPS")
+    return {
+        "lat": coords["lat"], "lon": coords["lon"],
+        "precision": "точная",
+        "source": "photo_exif",
+        "note": note,
+    }
 
 
 def from_exif(photos_dir: Path) -> dict | None:
@@ -207,6 +253,9 @@ def geocode(place_name: str) -> dict | None:
 
 
 def resolve(case_dir: Path) -> dict:
+    hit = from_photo_exif(case_dir)
+    if hit:
+        return hit
     hit = from_exif(case_dir / "photos")
     if hit:
         return hit
@@ -228,7 +277,49 @@ def resolve(case_dir: Path) -> dict:
             "note": "координаты не определены ни одним из источников"}
 
 
+def resolve_date(case_dir: Path) -> dict:
+    """TASK_exif_extract.md, п.4: приоритет у извлечённого из EXIF – оно
+    объективнее заявленного. Заявленное (timing.date_survey в
+    extraction.json, "со слов обращения") остаётся видимым в кейсе только
+    если расходится с извлечённым больше чем на сутки – иначе одна дата,
+    не задваивать то, что и так совпадает. EXIF отсутствует – поведение
+    как раньше, заявленное и есть date_survey, источник "text"."""
+    extraction_path = case_dir / "extraction.json"
+    claimed = None
+    if extraction_path.is_file():
+        extraction = json.loads(extraction_path.read_text(encoding="utf-8"))
+        claimed = extraction.get("timing", {}).get("date_survey", {}).get("value")
+
+    photo_exif_path = case_dir / exif_extract.PHOTO_EXIF_FILENAME
+    exif_date, date_spread_days = None, 0
+    if photo_exif_path.is_file():
+        data = json.loads(photo_exif_path.read_text(encoding="utf-8"))
+        exif_date = data.get("date_survey")
+        date_spread_days = data.get("date_spread_days", 0)
+
+    if not exif_date:
+        return {"date_survey": claimed, "date_survey_source": "text" if claimed else None,
+                "date_survey_claimed": None, "date_mismatch": False,
+                "date_spread_days": date_spread_days}
+
+    claimed_out, mismatch = None, False
+    if claimed:
+        try:
+            gap = abs((_date.fromisoformat(exif_date) - _date.fromisoformat(claimed)).days)
+            if gap > 1:
+                claimed_out, mismatch = claimed, True
+        except ValueError:
+            pass  # заявленная дата не ISO – не наша забота здесь, CHECK_EXTRACTION.py уже валит формат
+
+    return {"date_survey": exif_date, "date_survey_source": "exif",
+            "date_survey_claimed": claimed_out, "date_mismatch": mismatch,
+            "date_spread_days": date_spread_days}
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("python geo.py cases/<id>")
-    print(json.dumps(resolve(Path(sys.argv[1])), ensure_ascii=False, indent=2))
+    case_dir_ = Path(sys.argv[1])
+    result = resolve(case_dir_)
+    result.update(resolve_date(case_dir_))
+    print(json.dumps(result, ensure_ascii=False, indent=2))

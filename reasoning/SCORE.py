@@ -9,6 +9,7 @@
 """
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 # ---------------------------------------------------------------- достоверность
@@ -67,7 +68,19 @@ def _got(flag: str, val, weight: int) -> tuple[int, str]:
     return (weight, "да") if val else (0, "нет")
 
 
-def confidence(flags: dict) -> dict:
+def confidence(flags: dict, geo: dict | None = None) -> dict:
+    """geo – результат geo.resolve()/geo.py (cases/<id>/geo.json), если
+    есть. TASK_exif_extract.md, п.6: geo_present должен засчитываться по
+    наличию координат в кейсе, а не по строке в intake.md (и уж тем более
+    не по догадке модели, на которой держался этот признак до сих пор) –
+    "точная" (EXIF кадра или геометка-вложение, geo.py) значит признак
+    выполнен, "район" (геокодировано по названию, не по материалам) и
+    "нет" – не выполнен. Без geo.json (старые кейсы, вызов без case_dir) –
+    берётся то, что прислал первый проход, поведение как раньше."""
+    flags = dict(flags)
+    if geo is not None:
+        flags["geo_present"] = geo.get("precision") == "точная"
+
     rows, total = [], 0
     for flag, (weight, name) in WEIGHTS.items():
         got, why = _got(flag, flags.get(flag), weight)
@@ -97,37 +110,72 @@ MOBILE = {"имаго_чешуекрылого", "гусеница", "яйцек
 LIMITS = {True: (7, 14), False: (14, 30)}   # подвижный / статичный объект
 
 
-def applicability(extraction: dict) -> dict:
-    lag = extraction.get("timing", {}).get("lag_days")
+def _resolved_lag_days(extraction: dict, geo: dict | None) -> int | None:
+    """TASK_exif_extract.md, п.4-5: geo.json.date_survey уже разрешён с
+    приоритетом EXIF (geo.resolve_date()) – лаг материала, от которого
+    зависит применимость (CLAUDE.md, правило 2, "не обсуждается"), должен
+    считаться от него, а не от заявленной модели даты. date_intake код
+    не поправляет – это дата обращения, объективно проставленная intake.py
+    при сборке (не EXIF-зависима), первый проход её просто транскрибирует."""
+    if geo is None or not geo.get("date_survey"):
+        return extraction.get("timing", {}).get("lag_days")
+    date_intake = extraction.get("timing", {}).get("date_intake", {}).get("value")
+    if not date_intake:
+        return extraction.get("timing", {}).get("lag_days")
+    try:
+        return (date.fromisoformat(date_intake) - date.fromisoformat(geo["date_survey"])).days
+    except ValueError:
+        return extraction.get("timing", {}).get("lag_days")
+
+
+def applicability(extraction: dict, geo: dict | None = None) -> dict:
+    lag = _resolved_lag_days(extraction, geo)
     morphs = {o["morphotype"] for o in extraction.get("observations", [])}
     mobile = bool(morphs & MOBILE)
     ok, ref = LIMITS[mobile]
 
+    # TASK_exif_extract.md, п.4: обе даты в кейс при расхождении, источник
+    # разрешённой даты – видно в документе (build_case.py читает эти поля
+    # из score.json, не пересчитывает сам).
+    date_extra = {
+        "date_survey": (geo or {}).get("date_survey"),
+        "date_survey_source": (geo or {}).get("date_survey_source"),
+        "date_survey_claimed": (geo or {}).get("date_survey_claimed"),
+        "date_mismatch": bool((geo or {}).get("date_mismatch")),
+        "date_spread_days": (geo or {}).get("date_spread_days", 0),
+    }
+
     if lag is None:
         return {"level": "не определена", "lag_days": None, "mobile": mobile,
-                "note": "дата съёмки не установлена, срок материала не рассчитывается"}
+                "note": "дата съёмки не установлена, срок материала не рассчитывается", **date_extra}
     if lag <= ok:
         return {"level": "актуально", "lag_days": lag, "mobile": mobile,
-                "note": f"материалу {lag} сут., выводы применимы"}
+                "note": f"материалу {lag} сут., выводы применимы", **date_extra}
     if lag <= ref:
         return {"level": "справочно", "lag_days": lag, "mobile": mobile,
                 "note": f"материалу {lag} сут. Фенологическое состояние могло измениться: "
-                        f"выводы о сроках требуют подтверждения выездом"}
+                        f"выводы о сроках требуют подтверждения выездом", **date_extra}
     return {"level": "недействительно", "lag_days": lag, "mobile": mobile,
             "note": f"материалу {lag} сут. За этот срок наблюдавшиеся объекты прошли "
                     f"развитие. Документ фиксирует факт на дату съёмки и задаёт протокол "
-                    f"повторного обследования, но основанием для обработки не является"}
+                    f"повторного обследования, но основанием для обработки не является",
+            **date_extra}
 
 
-def score(extraction: dict) -> dict:
-    return {"confidence": confidence(extraction.get("evidence_flags", {})),
-            "applicability": applicability(extraction)}
+def score(extraction: dict, case_dir: Path | None = None) -> dict:
+    geo = None
+    if case_dir is not None:
+        geo_path = Path(case_dir) / "geo.json"
+        if geo_path.is_file():
+            geo = json.loads(geo_path.read_text(encoding="utf-8"))
+    return {"confidence": confidence(extraction.get("evidence_flags", {}), geo),
+            "applicability": applicability(extraction, geo)}
 
 
 if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "../fixtures/extraction_nut_saratov.json"
     try:
-        res = score(json.loads(Path(src).read_text(encoding="utf-8")))
+        res = score(json.loads(Path(src).read_text(encoding="utf-8")), case_dir=Path(src).resolve().parent)
     except ValueError as e:
         sys.exit(f"SCORE.py: {e}")
     c, a = res["confidence"], res["applicability"]

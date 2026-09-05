@@ -2,37 +2,60 @@
 """Ужимает кадры кейса по длинной стороне до 1120 px.
 
 Кросс-платформенная замена `sips -Z 1120` (RUNBOOK, шаг 0) – sips есть
-только на macOS, на сервере его нет. EXIF сохраняется как есть: если он
-был в присланном кадре, он остаётся и после ужимания (geo.py читает GPS
-из EXIF на следующем шаге).
+только на macOS, на сервере его нет.
 
-    python resize_photos.py cases/<id>/photos
-"""
+TASK_exif_extract.md, п.1: EXIF теперь вычищается полностью и безусловно –
+раньше он переживал ужимание (`img.save(path, exif=exif)`), из-за чего
+`geo.py` мог найти координаты прямо в `photos/`, но это единственная
+копия персональных геоданных, которая никуда не должна доезжать дальше
+первого сервера. Извлечение нужного (exif_extract.py) происходит раньше,
+из необработанных байт, до вызова этой функции – после неё читать уже
+нечего, и так и должно быть."""
 import sys
 from pathlib import Path
 
 from PIL import Image
+
+import exif_extract
 
 MAX_SIDE = 1120
 EXTS = (".jpg", ".jpeg", ".png", ".webp")
 
 
 def resize_one(path: Path) -> bool:
-    """Ужимает файл на месте. Возвращает True, если что-то поменялось."""
+    """Ужимает файл на месте и вычищает EXIF безусловно – даже если кадр
+    уже укладывается в MAX_SIDE и геометрия не меняется, метаданные всё
+    равно счищаются пересохранением. Возвращает True, если поменялась
+    геометрия (для CLI-вывода ниже); чистка EXIF в возврат не входит –
+    вызывающему коду в intake.py она не нужна, там своя проверка "был ли
+    EXIF" по возврату exif_extract.read_one()."""
     img = Image.open(path)
-    if max(img.size) <= MAX_SIDE:
-        return False
-    exif = img.info.get("exif")
-    img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
-    img.save(path, exif=exif) if exif else img.save(path)
-    return True
+    had_exif = bool(img.info.get("exif"))
+    resized = max(img.size) > MAX_SIDE
+    if resized:
+        img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+    if resized or had_exif:
+        img.save(path)  # без exif= – Pillow не пишет метаданные вовсе
+    return resized
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("python resize_photos.py <папка с кадрами>")
     folder = Path(sys.argv[1])
+    # TASK_exif_extract.md: этот CLI – путь для кейсов, собранных вручную,
+    # не через бота (intake.py извлекает EXIF сам, до своего собственного
+    # вызова resize_one – см. docstring модуля). Без этого извлечения здесь
+    # ручная сборка молча теряла бы EXIF без единого следа, ровно то, от
+    # чего вся задача.
+    new_entries: dict = {}
     for p in sorted(folder.iterdir()):
         if p.suffix.lower() in EXTS:
+            extracted = exif_extract.read_one(p)
+            new_entries[p.name] = extracted
+            if extracted["date"] is None and extracted["lat"] is None:
+                print(f"! кадр {p.name}: EXIF пуст или нечитаем")
             changed = resize_one(p)
             print(f"{'ужат' if changed else 'без изменений'} -> {p.name}")
+    if new_entries:
+        exif_extract.update_case_file(folder.parent, new_entries)
