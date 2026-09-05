@@ -1,0 +1,14 @@
+[Unit]
+Description=Agropipe dashboard (read-only)
+After=network.target
+
+[Service]
+Type=simple
+User=nikita
+WorkingDirectory=/home/nikita/agropipe
+ExecStart=/home/nikita/agropipe/.venv/bin/uvicorn dashboard.app:app --host 127.0.0.1 --port 8080
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

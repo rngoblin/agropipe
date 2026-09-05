@@ -1,0 +1,35 @@
+{% extends "base.html.j2" %}
+{% block title %}Здоровье системы – Панель конвейера{% endblock %}
+{% block content %}
+<h1>Здоровье системы</h1>
+
+<div class="health-grid">
+  <div class="health-tile">
+    <h3><span class="dot {{ 'dot-ok' if bot.active == True else ('dot-bad' if bot.active == False else 'dot-unknown') }}"></span>Бот</h3>
+    <div class="big">{{ 'жив' if bot.active == True else ('не отвечает' if bot.active == False else 'неизвестно') }}</div>
+    <div class="muted">способ проверки: {{ bot.method }} – {{ bot.detail }}</div>
+  </div>
+
+  <div class="health-tile">
+    <h3><span class="dot {{ 'dot-bad' if disk.low else 'dot-ok' }}"></span>Диск</h3>
+    <div class="big">{{ (disk.free_bytes / 1024**3)|round(1) }} ГБ свободно</div>
+    <div class="muted">из {{ (disk.total_bytes / 1024**3)|round(1) }} ГБ{{ ' – ниже порога' if disk.low }}</div>
+  </div>
+
+  {% for b in backups %}
+  <div class="health-tile">
+    <h3><span class="dot {{ 'dot-ok' if b.last_success else 'dot-unknown' }}"></span>Бэкап: {{ b.name }}</h3>
+    <div class="big">{{ b.last_success|dt }}</div>
+  </div>
+  {% else %}
+  <div class="health-tile"><h3>Бэкап</h3><div class="muted">снапшотов ещё не было</div></div>
+  {% endfor %}
+</div>
+
+<h2>Кейсов по стадиям</h2>
+<div class="filters">
+  {% for s in stage_order %}
+  <span class="badge badge-stage">{{ s }}: {{ stage_counts.get(s, 0) }}</span>
+  {% endfor %}
+</div>
+{% endblock %}

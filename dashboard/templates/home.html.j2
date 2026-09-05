@@ -1,0 +1,83 @@
+{% extends "base.html.j2" %}
+{% block title %}Требует внимания – Панель конвейера{% endblock %}
+{% block content %}
+<h1>Требует внимания</h1>
+
+{% if board.is_empty %}
+<div class="empty-ok">Пусто – всё в порядке, ничего не ждёт вмешательства.</div>
+{% else %}
+
+{% if board.needs_review %}
+<div class="attn-group">
+  <h2>Требуют ручной сверки (NEEDS_REVIEW)</h2>
+  {% for c in board.needs_review %}
+  <div class="attn-row">
+    <div><a href="/cases/{{ c.case_id }}">{{ c.case_id }}</a> <span class="badge badge-stage">{{ c.stage }}</span>
+      <div class="reason">{{ c.needs_review_reason }}</div></div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if board.privacy_review %}
+<div class="attn-group">
+  <h2>Ждут проверки перед отправкой (PRIVACY_REVIEW_REQUIRED)</h2>
+  {% for c in board.privacy_review %}
+  <div class="attn-row">
+    <div><a href="/cases/{{ c.case_id }}">{{ c.case_id }}</a> <span class="badge badge-review">приватность</span>
+      <div class="reason">{{ c.privacy_review_reasons|join('; ') }}</div></div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if board.stuck %}
+<div class="attn-group">
+  <h2>Застряли при отправке (STUCK)</h2>
+  {% for c in board.stuck %}
+  <div class="attn-row">
+    <div><a href="/cases/{{ c.case_id }}">{{ c.case_id }}</a> <span class="badge badge-stuck">застрял</span>
+      <div class="reason">{{ c.stuck_reason }}</div></div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if board.awaiting_approval %}
+<div class="attn-group">
+  <h2>Ждут одобрения</h2>
+  {% for c in board.awaiting_approval %}
+  <div class="attn-row">
+    <div><a href="/cases/{{ c.case_id }}">{{ c.case_id }}</a></div>
+    <div class="age">{{ c.stage_age_hours|humanage }}</div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if board.stale %}
+<div class="attn-group">
+  <h2>Висят на стадии дольше порога</h2>
+  {% for c in board.stale %}
+  <div class="attn-row">
+    <div><a href="/cases/{{ c.case_id }}">{{ c.case_id }}</a> <span class="badge badge-stage">{{ c.stage }}</span></div>
+    <div class="age stale">{{ c.stage_age_hours|humanage }}</div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if board.abandoned_drafts %}
+<div class="attn-group">
+  <h2>Брошенные черновики</h2>
+  {% for d in board.abandoned_drafts %}
+  <div class="attn-row">
+    <div>{{ d.name or ('user_id ' + d.user_id) }} <span class="muted">({{ d.photos }} фото, {{ d.voice }} голосовых)</span></div>
+    <div class="age stale">{{ d.idle_hours|humanage }} без активности</div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% endif %}
+{% endblock %}
