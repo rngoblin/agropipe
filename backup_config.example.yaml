@@ -1,0 +1,26 @@
+# Шаблон для backup_cases.py / verify_backup.py. Сам файл backup_config.yaml
+# в .gitignore, как .env – пути и хост у каждой машины свои, копировать
+# этот файл руками (TASK_mac_backup.md):
+#
+#   cp backup_config.example.yaml backup_config.yaml
+#
+# Файла backup_config.yaml нет вовсе – ровно одно назначение, старое
+# поведение (~/backups/agropipe_cases), без правок: так остаётся сервер.
+#
+# Ниже – состав для мака: локальная папка вне Desktop (см. RUNBOOK.md,
+# «Резервная копия cases/ на маке», про синхронизацию Desktop с iCloud) и
+# сервер по rsync через ssh-алиас из ~/.ssh/config (не IP – адрес не должен
+# лежать в репозитории).
+
+exclude:
+  - "_pre_*"   # архивные рендеры, пересобираются из case.json, места больше всего
+
+destinations:
+  - name: local
+    kind: local
+    path: ~/agropipe_backup/agropipe_cases
+
+  - name: server
+    kind: rsync
+    ssh_host: agropipe   # алиас должен быть в ~/.ssh/config этой машины
+    path: ~/backups/agropipe_cases_mac
