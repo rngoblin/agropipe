@@ -834,9 +834,15 @@ ss -tlnp | grep 8080   # должен показать 127.0.0.1:8080, не 0.0.
 **Локальный запуск без systemd** (разработка, проверка перед пушем):
 
 ```bash
-.venv/bin/uvicorn dashboard.app:app --host 127.0.0.1 --port 8080 --reload
+.venv/bin/python -m uvicorn dashboard.app:app --host 127.0.0.1 --port 8080 --reload
 .venv/bin/python CHECK_dashboard.py
 ```
+
+`python -m uvicorn`, не `.venv/bin/uvicorn` напрямую – консольный скрипт uvicorn
+несёт в шебанге абсолютный путь до интерпретатора на момент создания `.venv`,
+и ломается, если каталог проекта потом перенести (найдено на этом же маке,
+проект когда-то переехал с Desktop). Через `-m` путь резолвится заново при
+каждом запуске.
 
 `CHECK_dashboard.py` – регрессия панели: ни одного POST-маршрута, ни одной
 операции записи в `cases/` (кеш превью кадров живёт в `dashboard/.cache/`,
