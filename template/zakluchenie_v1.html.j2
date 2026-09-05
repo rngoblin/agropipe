@@ -111,6 +111,7 @@ li:last-child{ margin-bottom:0; }
                font-weight:600; letter-spacing:.03em; text-transform:uppercase; margin-left:1.5mm; }
 .ver .nm .src.refbook{ color:var(--ink3); }
 .ver .nm .src.memory{ color:var(--flag); }
+.ver .nm .src.unknown{ color:var(--flag); }
 .ver .p{ font-family:'PlexM'; font-size:1.1979rem; font-weight:600; text-align:right; }
 .ver .tx{ font-size:0.9271rem; line-height:1.3; color:var(--ink2); }
 
@@ -355,7 +356,8 @@ li:last-child{ margin-bottom:0; }
       <div class="ver">
         <div class="nm">{{ v.name }}
           {%- if v.src == "refbook" %}<span class="src refbook">{{ t.src_refbook }}</span>
-          {%- elif v.src == "memory" %}<span class="src memory">{{ t.src_memory }}</span>{% endif %}
+          {%- elif v.src == "memory" %}<span class="src memory">{{ t.src_memory }}</span>
+          {%- else %}<span class="src unknown">{{ t.src_unknown }}</span>{% endif %}
           {% if v.sub %}<span>{{ v.sub }}</span>{% endif %}</div>
         <div class="p">{{ v.p }}%</div>
         <div class="tx">{{ v.text }}</div>

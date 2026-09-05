@@ -12,7 +12,8 @@
     "presenter": "",
     "prompt_version": "v2.0",
     "refbook_version": "не указан",
-    "generated_at": "20.08.2026"
+    "generated_at": "20.08.2026",
+    "event_type": "обращение"
   },
   "verdict": {
     "diagnosis": "1 объект (obs_01). Ведущая версия ряда - спорынья, склероций, 58%, разрыв с версией 2 - 36 п.п. Не окончательный диагноз: нужен разрез образования и осмотр прочих колосьев. Культура (рожь) определена с долей 0.55.",
@@ -327,5 +328,12 @@
       "got": 0,
       "basis": "нет"
     }
-  ]
+  ],
+  "vegetation": {},
+  "checked_absent": [],
+  "confidence_ladder": [],
+  "quality_protocol": [],
+  "harvest_readiness": {},
+  "yield_potential": {},
+  "not_checked": []
 }
