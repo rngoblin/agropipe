@@ -8,12 +8,12 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/Ouroboros/Desktop/AUTOMATIZATION/.venv/bin/python</string>
-        <string>/Users/Ouroboros/Desktop/AUTOMATIZATION/backup_cases.py</string>
+        <string>/Users/Ouroboros/AUTOMATIZATION/.venv/bin/python</string>
+        <string>/Users/Ouroboros/AUTOMATIZATION/backup_cases.py</string>
     </array>
 
     <key>WorkingDirectory</key>
-    <string>/Users/Ouroboros/Desktop/AUTOMATIZATION</string>
+    <string>/Users/Ouroboros/AUTOMATIZATION</string>
 
     <!-- Раз в час, как cron на сервере. RunAtLoad – ещё и сразу после входа
          в систему/перезагрузки, не дожидаясь первого часового тика. -->

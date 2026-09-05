@@ -50,10 +50,27 @@ DEFAULT_DEST, как было до этой задачи (сервер сего�
 Уведомление владельцу при полном отказе (оба назначения недоступны за один
 прогон) или при деградации (назначение не проходит дольше суток) – тем же
 MAX API, что и доставка документа, но без intake.MaxAPI: там CA_BUNDLE
-прибит к серверному /etc/ssl/certs/ca-certificates.crt, которого на маке
-нет (macOS хранит доверенные корни иначе, httpx возьмёт их сам, если не
-передавать verify=). Дублирующий канал не заводится – только другой
-транспорт того же вызова.
+прибит к серверному /etc/ssl/certs/ca-certificates.crt. TLS до
+platform-api2.max.ru поднимается только с корневым сертификатом Минцифры
+("Russian Trusted Root CA") в доверенных – на сервере он в системном
+хранилище, на маке его нет нигде (ни в System Keychain, ни в certifi).
+Заводить его в System Keychain ради одного скрипта избыточно – вместо
+этого рядом со скриптом лежит max_ca_bundle.pem (certifi + Russian Trusted
+Root CA + Russian Trusted Sub CA, взятые с сервера – он их уже проверяет
+на практике; в .gitignore, как .env, готовится один раз на машину):
+
+    ssh agropipe "cat /etc/ssl/certs/ca-certificates.crt" > /tmp/server_ca_bundle.crt
+    .venv/bin/python -c "
+import certifi, re, subprocess
+certs = re.findall(r'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----',
+                    open('/tmp/server_ca_bundle.crt').read(), re.S)
+keep = [c for c in certs if 'russian' in subprocess.run(
+    ['openssl','x509','-noout','-subject'], input=c, capture_output=True, text=True
+).stdout.lower()]
+open('max_ca_bundle.pem', 'w').write(open(certifi.where()).read() + '\n'.join(keep))
+"
+
+Дублирующий канал не заводится – только другой транспорт того же вызова.
 """
 import argparse
 import fnmatch
@@ -74,6 +91,7 @@ CASES_DIR = HERE / "cases"
 DEFAULT_DEST = Path.home() / "backups" / "agropipe_cases"
 CONFIG_PATH = HERE / "backup_config.yaml"
 MIRROR_ROOT = Path.home() / ".agropipe_backup_mirror"
+NOTIFY_CA_BUNDLE = HERE / "max_ca_bundle.pem"
 
 HOURLY_WINDOW_HOURS = 24
 DAILY_RETENTION_DAYS = 14
@@ -287,7 +305,7 @@ def _notify_owner(text: str) -> None:
     """Лучшее усилие: не удалось – в лог, вызывающий код не падает.
     Тот же MAX API, что и intake.MaxAPI.send_text (тот же эндпоинт, тот же
     заголовок, тот же payload), но собственным httpx-вызовом – см. docstring
-    модуля про CA_BUNDLE."""
+    модуля про max_ca_bundle.pem."""
     try:
         from dotenv import load_dotenv
         load_dotenv(HERE / ".env")
@@ -296,14 +314,20 @@ def _notify_owner(text: str) -> None:
         if not token or not owner_id:
             _log("notify_owner_disabled", reason="MAX_BOT_TOKEN/OWNER_USER_ID не заданы в .env")
             return
+        if not NOTIFY_CA_BUNDLE.is_file():
+            _log("notify_owner_disabled",
+                 reason=f"нет {NOTIFY_CA_BUNDLE.name} – TLS до MAX не поднимется, см. docstring")
+            return
         import httpx
-        httpx.post(
+        r = httpx.post(
             "https://platform-api2.max.ru/messages",
             params={"user_id": int(owner_id)},
             headers={"Authorization": token},
             json={"text": text},
             timeout=10,
+            verify=str(NOTIFY_CA_BUNDLE),
         )
+        r.raise_for_status()
         _log("notify_owner_sent", text=text)
     except Exception as e:
         _log("notify_owner_error", error=repr(e))
