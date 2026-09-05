@@ -210,6 +210,7 @@ tr.lead-v .num-cell{ font-weight:600; }
 .ver-src{ display:block; font-size:7.6pt; font-weight:600; letter-spacing:.03em;
           color:var(--ink-3); margin-top:0; text-transform:none; }
 .ver-src.memory{ color:var(--amber); }
+.ver-src.unknown{ color:var(--amber); }
 .ver-sub{ font-size:var(--fs-0); color:var(--ink-2); font-style:italic; margin-bottom:0; }
 .ver-tx{ font-size:var(--fs-0); color:var(--ink-2); }
 
@@ -608,7 +609,8 @@ li:last-child{ margin-bottom:0; }
     <div class="ver-basis">
       <div class="nm">{{ v.name }}
         {%- if v.src == "refbook" %} <span class="ver-src">{{ t.src_refbook }}</span>
-        {%- elif v.src == "memory" %} <span class="ver-src memory">{{ t.src_memory }}</span>{% endif %}</div>
+        {%- elif v.src == "memory" %} <span class="ver-src memory">{{ t.src_memory }}</span>
+        {%- else %} <span class="ver-src unknown">{{ t.src_unknown }}</span>{% endif %}</div>
       {% if v.sub %}<div class="ver-sub">{{ v.sub }}</div>{% endif %}
       <div class="ver-tx">{{ v.text }}</div>
     </div>

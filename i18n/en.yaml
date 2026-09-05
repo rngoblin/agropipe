@@ -105,6 +105,7 @@ sec_objects_note: no verdict is rendered
 probability_note: "probability reflects the weight of matched diagnostic features against the other hypotheses in the row, not statistical frequency"
 src_refbook: per refbook
 src_memory: general knowledge, not checked against refbook
+src_unknown: source not recognized
 sec_conflicts: Contradictions shaping the conclusion
 sec_survey: Population counts and thresholds
 sec_survey_note: thresholds require verification against reference sources

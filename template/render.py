@@ -51,7 +51,7 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from PIL import Image
 from weasyprint import HTML
 
@@ -257,6 +257,7 @@ def _colophon_footer(footer: str) -> str:
 def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
     _validate_case(base_data, case_path)
+    _check_src_values(case_path, base_data.get("objects", []))
     base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
     t = load_lang(lang)
     base_data = _with_constant_executor(base_data, t, case_path)
@@ -280,11 +281,22 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     # farm.missing и т.п.), до finalize дело не доходит вовсе – эта заглушка
     # только для мест, которые сами по себе не формулируют отсутствие.
     env = Environment(loader=FileSystemLoader(HERE), autoescape=True,
+                       undefined=StrictUndefined,
                        finalize=lambda v: "–" if v is None else v)
     template = env.get_template(ZAKLUCHENIE_TEMPLATE)
 
     def attempt(overrides: dict):
-        data = {**base_data, "t": t, **overrides}
+        # TASK_loud_defaults.md, блок C: StrictUndefined вскрыл, что render.py
+        # никогда не передавал target, хотя zakluchenie.html.j2 (v2) читает
+        # его для переключения target-web/target-print. Ни один вызывающий
+        # код в репозитории не рендерит для web (grep не нашёл target="web"
+        # нигде) – render.py делает только PDF через WeasyPrint. "print" –
+        # не заглушка, а честное имя того, что и так всегда происходило.
+        # omitted_sections – по той же причине: overrides выставляет его,
+        # только когда усечение реально что-то убрало (см. ниже, п.375-376),
+        # обычный документ (без усечения) никогда не проходит через ту
+        # ветку – раньше это тихо читалось как пусто, теперь нужен явный [].
+        data = {**base_data, "t": t, "target": "print", "omitted_sections": [], **overrides}
         html = template.render(**data)
         doc = HTML(string=html, base_url=str(HERE)).render()
         return html, doc
@@ -397,6 +409,29 @@ def _lookup(rows: list, param: str, key: str = "value"):
     return None
 
 
+KNOWN_VERSION_SRC = {"refbook", "memory"}
+
+
+def _check_src_values(case_label: str, objects: list) -> None:
+    """TASK_loud_defaults.md, блок C. v.src уже проверяется на границе
+    (reasoning/CHECK_REASONING.py:218-219: обязан быть "refbook" или
+    "memory"), но шаблоны сами по себе никак не защищены, если проверка
+    была обойдена или появится третий легитимный источник раньше, чем о нём
+    узнают шаблоны: if/elif без else просто не печатал бейдж, молча.
+    Шаблоны теперь ставят видимую пометку (src unknown/ver-src unknown) –
+    здесь же, отдельно, запись в лог: пометка в документе видна только
+    тому, кто откроет PDF, а строка в терминале в момент сборки видна
+    сразу. o.src (list.html.j2, _object_summary() ниже) не проверяется
+    отдельно – это тот же v.src ведущей версии, уже покрыт этим циклом."""
+    for o in objects:
+        for v in o.get("versions", []):
+            src = v.get("src")
+            if src not in KNOWN_VERSION_SRC:
+                print(f"! {case_label}: версия {v.get('name')!r} объекта "
+                      f"{o.get('label')!r} – неизвестный src {src!r}, "
+                      f"ожидались {sorted(KNOWN_VERSION_SRC)}")
+
+
 def _object_summary(objects: list) -> list:
     """Ведущая версия на объект + пометка «не установлен» – та же логика,
     что и в CHECK_REASONING.py (ведущая < 50, либо разрыв V1/V2 < 15 п.п.)."""
@@ -453,6 +488,7 @@ def case_slug(data: dict) -> str:
 def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
     _validate_case(base_data, case_path)
+    _check_src_values(case_path, base_data.get("objects", []))
     base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
     t = load_lang(lang)
     # TASK_v3_1_close_executor_deploy.md, блок D5: найдено при перегенерации
@@ -468,6 +504,7 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
         base_data = clean_case(base_data, case_label=case_path, field_key_label=t.get("field_key_label"))
 
     env = Environment(loader=FileSystemLoader(HERE), autoescape=True,
+                       undefined=StrictUndefined,
                        finalize=lambda v: "–" if v is None else v)
     template = env.get_template("list.html.j2")
 
