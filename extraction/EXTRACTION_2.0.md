@@ -155,6 +155,13 @@
 значений (`reasoning/SCORE.py: PARTIAL_VALUES`), любое иное – ошибка
 проверки, не более точная формулировка.
 
+`geo_present` заполняй как обычно, но твоё значение здесь не окончательное:
+`reasoning/SCORE.py` проверяет его по факту наличия координат в кейсе (EXIF
+кадра, извлечённый кодом до тебя) и переписывает при расхождении – по
+пикселям кадра EXIF не увидеть, гадать точно не обязан (TASK_exif_extract.md).
+`media_meta` (photo_count/exif_stripped/geo_in_exif) убран из схемы целиком
+по той же причине – это было гадание о том, что код теперь знает достоверно.
+
 ## 9. Уточняющий вопрос
 
 `followup_question` – одна фраза, обращённая к приславшему, закрывающая самый тяжёлый пробел.
@@ -274,15 +281,6 @@
     "field_history_provided": false,
     "underside_examined": false,
     "lab_confirmation": false
-  },
-
-  "media_meta": {
-    "photo_count": 4,
-    "video_count": 0,
-    "audio_present": false,
-    "exif_stripped": true,
-    "geo_in_exif": false,
-    "note": "метаданные вычищены, характерно для передачи через мессенджер"
   },
 
   "gaps": [

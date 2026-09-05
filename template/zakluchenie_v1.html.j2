@@ -173,9 +173,10 @@ li:last-child{ margin-bottom:0; }
     </div>
     <div class="mh-r">
       {{ t.case_word }} <b>{{ meta.case_id }}</b><br>
-      {{ t.survey_word }} <b>{{ meta.date_survey }}</b> · {{ t.intake_word }} <b>{{ meta.date_intake }}</b><br>
+      {{ t.survey_word }} <b>{{ meta.date_survey }}{% if meta.date_survey_source %} · {{ t.date_source_label[meta.date_survey_source] }}{% endif %}</b> · {{ t.intake_word }} <b>{{ meta.date_intake }}</b><br>
       {{ t.lag_word }} <b>{{ meta.lag_days }} {{ t.days_short }}</b> · {{ t.version_word_lc }} <b>{{ meta.version }}</b><br>
       {{ meta.urgency }}
+      {% if meta.date_mismatch_note %}<br>{{ meta.date_mismatch_note }}{% endif %}
     </div>
   </div>
 

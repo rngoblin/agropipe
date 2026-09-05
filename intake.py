@@ -28,6 +28,7 @@ import yaml
 from PIL import Image
 
 import backup_cases
+import exif_extract
 from httpx_body import raise_with_body
 from resize_photos import resize_one
 
@@ -455,6 +456,10 @@ def append_photo_to_case(case_dir: Path, content: bytes, ext: str) -> Path | Non
     n = len(list(d.glob("*"))) + 1
     p = d / f"{n:03d}.{ext}"
     p.write_bytes(content)
+    extracted = exif_extract.read_one(p)
+    if extracted["date"] is None and extracted["lat"] is None:
+        print(f"! кадр {p.name}: EXIF пуст или нечитаем")
+    exif_extract.update_case_file(case_dir, {p.name: extracted})
     resize_one(p)
     return p
 
@@ -554,11 +559,16 @@ def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
     """Черновик уже дедуплицирован на приёме (save_photo), так что здесь
     копируем как есть – но заводим case/photo_hashes.json из исходных
     (недо-пересжатых) байт, иначе append_photo_to_case не поймает дубль
-    одного из этих же кадров, присланный повторно уже после сборки."""
+    одного из этих же кадров, присланный повторно уже после сборки.
+
+    TASK_exif_extract.md, п.1: EXIF читается из dst сразу после копии,
+    пока это ещё нетронутые исходные байты – resize_one() ниже вычищает
+    метаданные безусловно, после него читать уже нечего."""
     dst_dir.mkdir(parents=True, exist_ok=True)
     exif_present = False
     n = 0
     hashes = []
+    new_entries: dict = {}
     for src in sorted(src_dir.glob("*")) if src_dir.is_dir() else []:
         content = src.read_bytes()
         hashes.append(hashlib.sha256(content).hexdigest())
@@ -567,9 +577,15 @@ def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
         with Image.open(dst) as im:
             if im.info.get("exif"):
                 exif_present = True
+        extracted = exif_extract.read_one(dst)
+        new_entries[dst.name] = extracted
+        if extracted["date"] is None and extracted["lat"] is None:
+            print(f"! кадр {dst.name}: EXIF пуст или нечитаем")
         resize_one(dst)
         n += 1
     (dst_dir.parent / "photo_hashes.json").write_text(json.dumps(hashes), encoding="utf-8")
+    if new_entries:
+        exif_extract.update_case_file(dst_dir.parent, new_entries)
     return n, exif_present
 
 

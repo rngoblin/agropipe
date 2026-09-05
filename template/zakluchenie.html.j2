@@ -450,7 +450,11 @@ li:last-child{ margin-bottom:0; }
              метки не меняется по смыслу, только пунктуация подачи).
              Ровно один раз в шапке и один раз в подвале, больше нигде. -->
         <div class="draft-status">{{ meta.status }}, {{ t.not_approved|trim('. ') }}</div>
-        <div class="mh-marg-row"><span class="k">{{ t.survey_word|lower }}</span><span class="v">{{ meta.date_survey }}</span></div>
+        <!-- TASK_exif_extract.md, п.4: источник даты съёмки виден рядом с
+             самой датой – "по метаданным снимка" / "со слов обращения",
+             закрытый набор из geo.resolve_date(), сторонних значений не
+             бывает (см. reasoning/SCORE.py.applicability()). -->
+        <div class="mh-marg-row"><span class="k">{{ t.survey_word|lower }}</span><span class="v">{{ meta.date_survey }}{% if meta.date_survey_source %} · {{ t.date_source_label[meta.date_survey_source] }}{% endif %}</span></div>
         <div class="mh-marg-row"><span class="k">{{ t.intake_word }}</span><span class="v">{{ meta.date_intake }}</span></div>
         <div class="mh-marg-row"><span class="k">{{ t.lag_word_short }}</span><span class="v">{{ meta.lag_days }} {{ t.days_short }}</span></div>
         <div class="mh-marg-row"><span class="k">{{ t.version_word_lc }}</span><span class="v">{{ meta.version }}</span></div>
@@ -463,6 +467,10 @@ li:last-child{ margin-bottom:0; }
              туда же, последней строкой (FIX §5) – раньше была отдельной
              подписью под подзаголовком, вне метаданных -->
         {% if meta.urgency %}<div class="mh-urgency">{{ meta.urgency }}</div>{% endif %}
+        <!-- TASK_exif_extract.md, п.4: "обе даты в кейс, пометка о
+             расхождении" – заявленная дата и причина остаются видны,
+             не только разрешённая (уже показана строкой выше). -->
+        {% if meta.date_mismatch_note %}<div class="mh-urgency">{{ meta.date_mismatch_note }}</div>{% endif %}
       </td>
     </tr></table>
     <div class="rule"></div>

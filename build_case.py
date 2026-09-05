@@ -156,6 +156,27 @@ def _flag_needs_review(case_dir: Path, missing: list) -> None:
         encoding="utf-8")
 
 
+def _flag_needs_review_date_mismatch(case_dir: Path, appl: dict) -> None:
+    """TASK_exif_extract.md, п.4: заявленная и извлечённая из EXIF даты
+    расходятся больше чем на сутки – кейс на ручной просмотр, тем же
+    механизмом, что и пропавшие кадры (_flag_needs_review выше). Не тот
+    же вызов – разные условия, разный текст, но один и тот же файл-метка:
+    два действительных случая пометки не должны требовать двух проверок
+    от intake.py, поэтому дописывается в уже существующий NEEDS_REVIEW,
+    если пропавшие кадры его уже создали."""
+    if not appl.get("date_mismatch") or case_dir.parent.name != "cases":
+        return
+    msg = (f"дата съёмки: заявлено {appl.get('date_survey_claimed')}, по EXIF кадра "
+           f"{appl.get('date_survey')} – расхождение больше суток, взято значение из EXIF, "
+           f"обе даты видны в заключении – на доставку клиенту не уходит, пока кто-то "
+           f"не сверит руками (build_case.py)\n")
+    print(f"! расхождение дат больше суток – {case_dir / 'NEEDS_REVIEW'} создан/дополнен, "
+          f"на доставку клиенту кейс не уйдёт")
+    p = case_dir / "NEEDS_REVIEW"
+    with p.open("a", encoding="utf-8") as f:
+        f.write(msg)
+
+
 def build_footer(objects, applicability_level, t):
     clauses = [t["footer_no_visit"]]
     established = [o for o in objects if o.get("versions") and o["versions"][0]["p"] >= 50]
@@ -317,6 +338,19 @@ def build(reasoning, score, case_dir, lang="ru"):
     missing_photos: list = []
     photos = build_photos(extraction, case_dir, lang, missing_photos)
     _flag_needs_review(case_dir, missing_photos)
+    _flag_needs_review_date_mismatch(case_dir, appl)
+
+    # TASK_exif_extract.md, п.4-5: appl["date_survey"]/["lag_days"] –
+    # разрешённые reasoning/SCORE.py значения (приоритет EXIF), не сырые
+    # timing.* модели – документ обязан показывать ту же дату/лаг, по
+    # которым посчитана применимость выше, а не расходящуюся пару.
+    # Без geo.json (старый кейс) appl.get("date_survey") пуст – тогда
+    # запасной вариант ровно тот, что был всегда.
+    resolved_date_survey = appl.get("date_survey") or timing.get("date_survey", {}).get("value")
+    date_survey_claimed_ddmm = (iso_to_ddmm(appl["date_survey_claimed"], lang)
+                                 if appl.get("date_survey_claimed") else None)
+    date_mismatch_note = (t["date_mismatch_note"].format(claimed=date_survey_claimed_ddmm)
+                           if date_survey_claimed_ddmm else None)
 
     return {
         "meta": {
@@ -325,9 +359,11 @@ def build(reasoning, score, case_dir, lang="ru"):
             "event_type": extraction.get("event_type"),
             "version": "0.1",
             "status": t["status_draft"],
-            "date_survey": iso_to_ddmm(timing.get("date_survey", {}).get("value"), lang),
+            "date_survey": iso_to_ddmm(resolved_date_survey, lang),
+            "date_survey_source": appl.get("date_survey_source"),
+            "date_mismatch_note": date_mismatch_note,
             "date_intake": iso_to_ddmm(timing.get("date_intake", {}).get("value"), lang),
-            "lag_days": timing.get("lag_days"),
+            "lag_days": appl.get("lag_days"),
             "urgency": _urgency_text(appl["level"], t, case_dir),
             "executor": t["executor_name"],
             "presenter": read_presenter(case_dir),

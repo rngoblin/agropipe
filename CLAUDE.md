@@ -110,8 +110,13 @@ AUTOMATIZATION/
   build_case.py  reasoning.json + score.json -> case.json
   bot.py         вебхук MAX: приём материала, кнопка отправки, доставка PDF
   intake.py      логика bot.py: черновик кейса, сборка, доставка по APPROVED
-  geo.py         координаты поля: EXIF -> геометка -> геокодирование региона
-  weather.py     погода класса B, Open-Meteo ERA5-Land, кеш в cases/<id>/weather.json
+  geo.py         координаты поля и дата съёмки: photo_exif.json -> EXIF кадра ->
+                 геометка -> геокодирование региона; дата — приоритет EXIF
+                 над заявленной, обе при расхождении (TASK_exif_extract.md)
+  weather.py     погода класса B, Open-Meteo ERA5-Land, кеш в cases/<id>/weather.json,
+                 координаты и даты берёт из geo.json/extraction.json сам
+  exif_extract.py   дата и GPS из EXIF кадра, до resize_photos.resize_one –
+                    тот вычищает метаданные из файла безусловно и полностью
   CROPCALC.py    урожайность и вегетация класса B из extraction.json + погоды
   gaps.py        лестница «что закрыть, чтобы поднять достоверность»
   subscribe.py   разовая ручная переустановка вебхука MAX после деплоя
@@ -134,9 +139,13 @@ AUTOMATIZATION/
                  cultivars пуст в обеих – не «пусто» целиком, но узко
 ```
 
-Кейс – папка. Внутри `intake.md`, `photos/`, `extraction.json`, `score.json`,
+Кейс – папка. Внутри `intake.md`, `photos/`, `photo_exif.json` (дата и GPS
+кадров, извлечено при приёме, до кадров в `photos/` в самих файлах уже не
+осталось), `extraction.json`, `geo.json`, `weather.json`, `score.json`,
 `reasoning.json`, `case.json`, пара PDF – `<культура>_<регион>_<дата>_zakluchenie.pdf`
 и `<...>_list.pdf` – с промежуточными `.html` рядом (пишет рендер) и `NOTES.md`.
+Координаты живут только в `photo_exif.json`/`geo_attachment.json`/`geo.json` –
+не в `extraction.json`/`reasoning.json`, которые видит модель.
 Лист решения без полного заключения не выпускается, `render.py` всегда делает
 оба за один вызов.
 

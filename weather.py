@@ -151,12 +151,47 @@ def resolve(case_dir: Path, lat: float, lon: float, start_date: date, end_date: 
     return result
 
 
+def _auto_params(case_dir: Path) -> tuple[float, float, date, date] | None:
+    """TASK_exif_extract.md, п.5: координаты и даты берутся из файлов
+    кейса вместо ручного ввода глазами (RUNBOOK, шаг 5, читал geo.json
+    через cat и печатал числа в командную строку). Дата съёмки –
+    geo.json.date_survey (уже разрешённая с приоритетом EXIF, см.
+    geo.resolve_date()), не сырое extraction.timing.date_survey. Чего-то
+    одного не хватает – None: вызывающий код (RUNBOOK) обязан пропустить
+    вызов, не подставляя ничего по памяти, то же правило, что и раньше."""
+    geo_path = case_dir / "geo.json"
+    extraction_path = case_dir / "extraction.json"
+    if not geo_path.is_file() or not extraction_path.is_file():
+        return None
+    geo = json.loads(geo_path.read_text(encoding="utf-8"))
+    if geo.get("precision") == "нет" or geo.get("lat") is None:
+        return None
+    extraction = json.loads(extraction_path.read_text(encoding="utf-8"))
+    sowing = extraction.get("field_context", {}).get("sowing_date", {}).get("value")
+    survey = geo.get("date_survey")
+    if not sowing or not survey:
+        return None
+    try:
+        start = date.fromisoformat(sowing)
+        end = date.fromisoformat(survey)
+    except ValueError:
+        return None  # sowing_date не гарантирован ISO схемой (RUNBOOK §5) – не подставляем сами
+    return geo["lat"], geo["lon"], start, end
+
+
 if __name__ == "__main__":
-    if len(sys.argv) < 6:
-        sys.exit("python weather.py cases/<id> lat lon дата_сева(YYYY-MM-DD) дата_съёмки(YYYY-MM-DD)")
+    if len(sys.argv) < 2:
+        sys.exit("python weather.py cases/<id> [lat lon дата_сева(YYYY-MM-DD) дата_съёмки(YYYY-MM-DD)]")
     case_dir_ = Path(sys.argv[1])
-    lat_, lon_ = float(sys.argv[2]), float(sys.argv[3])
-    start_ = date.fromisoformat(sys.argv[4])
-    end_ = date.fromisoformat(sys.argv[5])
+    if len(sys.argv) >= 6:
+        lat_, lon_ = float(sys.argv[2]), float(sys.argv[3])
+        start_ = date.fromisoformat(sys.argv[4])
+        end_ = date.fromisoformat(sys.argv[5])
+    else:
+        auto = _auto_params(case_dir_)
+        if auto is None:
+            sys.exit("нет координат или дат в кейсе (geo.json/extraction.json) – "
+                      "передайте их явно: python weather.py cases/<id> lat lon сев съёмка")
+        lat_, lon_, start_, end_ = auto
     result_ = resolve(case_dir_, lat_, lon_, start_, end_)
     print(json.dumps(result_, ensure_ascii=False, indent=2))

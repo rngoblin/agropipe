@@ -258,6 +258,13 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
     _validate_case(base_data, case_path)
     _check_src_values(case_path, base_data.get("objects", []))
+    # TASK_exif_extract.md: case.json собранные до этой задачи (реальные
+    # кейсы и фикстуры песочницы) не несут meta.date_survey_source/
+    # date_mismatch_note вовсе – StrictUndefined уронит рендер на пустом
+    # месте, если не задать дефолт здесь же, рядом с остальными (target,
+    # omitted_sections выше по этому же файлу).
+    base_data.setdefault("meta", {}).setdefault("date_survey_source", None)
+    base_data["meta"].setdefault("date_mismatch_note", None)
     base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
     t = load_lang(lang)
     base_data = _with_constant_executor(base_data, t, case_path)
