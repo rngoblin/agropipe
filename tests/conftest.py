@@ -193,11 +193,13 @@ def hermetic_env(sandbox_root: Path) -> dict[str, str]:
     env.update({
         "PYTHONDONTWRITEBYTECODE": "1",
         "MAX_BOT_TOKEN": "regression-fake-token",
+        "MAX_WEBHOOK_SECRET": "regression-webhook-secret",
         "OWNER_USER_ID": "900000099",
         "AGROPIPE_CASES_DIR": str(state_root / "cases"),
         "AGROPIPE_THUMB_CACHE_DIR": str(state_root / "thumb-cache"),
         "AGROPIPE_HEARTBEAT_PATH": str(state_root / "heartbeat.txt"),
         "AGROPIPE_WEBHOOK_LOG": str(state_root / "webhook.log"),
+        "AGROPIPE_INGRESS_DB": str(state_root / "webhook-ingress.sqlite3"),
     })
     return env
 

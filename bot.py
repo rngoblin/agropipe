@@ -3,13 +3,15 @@
 того, как Никита пометит их `APPROVED`. Разбор (EXTRACTION, REASONING)
 здесь не идёт – его по-прежнему прогоняют руками по RUNBOOK.
 
-Всё входящее пишется в webhook.log целиком: формат Update на слово не
-берём, смотрим по факту.
+Webhook сначала аутентифицируется и транзакционно принимается в SQLite.
+Полные заголовки и тела запросов в операционный лог не пишутся.
 """
 import asyncio
+import hmac
 import json
 import os
 import re
+import tempfile
 import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,6 +19,9 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+import webhook_ingress
 
 HERE = Path(__file__).parent
 load_dotenv(HERE / ".env")
@@ -30,13 +35,20 @@ import intake
 
 TOKEN = os.environ["MAX_BOT_TOKEN"]
 LOG = Path(os.environ.get("AGROPIPE_WEBHOOK_LOG", HERE / "webhook.log"))
+INGRESS_DB = Path(os.environ.get(
+    "AGROPIPE_INGRESS_DB", HERE / ".state" / "webhook_ingress.sqlite3"))
+MAX_WEBHOOK_BODY_BYTES = int(os.environ.get("MAX_WEBHOOK_BODY_BYTES", str(1024 * 1024)))
+INGRESS_POLL_SECONDS = float(os.environ.get("AGROPIPE_INGRESS_POLL_SECONDS", "0.5"))
+INGRESS_MAX_ATTEMPTS = int(os.environ.get("AGROPIPE_INGRESS_MAX_ATTEMPTS", "3"))
+INGRESS_PAYLOAD_RETENTION_DAYS = int(
+    os.environ.get("AGROPIPE_INGRESS_PAYLOAD_RETENTION_DAYS", "30"))
 
 # TASK_outcome_and_health.md, блок B2: эндпоинт для внешнего мониторинга
 # (UptimeRobot, RUNBOOK.md, раздел «Мониторинг живости») – 200 и версия,
 # ничего о кейсах и клиентах, доступен снаружи в отличие от /webhook GET
 # (то тоже отвечает 200, но существует ради самой платформы MAX, не ради
 # внешнего мониторинга – смысл держать оба, менять поведение старого незачем).
-BOT_VERSION = "1.0"
+BOT_VERSION = "1.1"
 
 SUBMIT_PAYLOAD = "intake_submit"
 # TASK_polish_queue.md, блок B3: "Отправить как есть" после переспроса полей –
@@ -97,13 +109,40 @@ RECEIVED_TEXT = "Принято. Присылайте остальное, ког
 UNSUPPORTED_ATTACHMENT_TEXT = "Принимаются фотографии, текст и голосовые — этот файл не подходит."
 
 
+def _redact_log_payload(value, key=""):
+    lowered = key.lower()
+    if any(word in lowered for word in ("authorization", "secret", "token", "headers")):
+        return "[redacted]"
+    if isinstance(value, dict):
+        return {k: _redact_log_payload(v, str(k)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_log_payload(item, key) for item in value]
+    return value
+
+
 def _log(kind, payload):
     with LOG.open("a", encoding="utf-8") as f:
-        f.write(f"--- {kind}\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n")
+        safe_payload = _redact_log_payload(payload)
+        f.write(f"--- {kind}\n{json.dumps(safe_payload, ensure_ascii=False, indent=2)}\n")
+
+
+def _log_best_effort(kind, payload):
+    try:
+        _log(kind, payload)
+    except OSError:
+        pass
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    secret = webhook_ingress.validate_secret(os.environ.get("MAX_WEBHOOK_SECRET"))
+    store = webhook_ingress.IngressStore(Path(os.environ.get("AGROPIPE_INGRESS_DB", INGRESS_DB)))
+    store.initialize()
+    recovery = store.recover_interrupted()
+    app.state.webhook_secret = secret
+    app.state.ingress_store = store
+    app.state.ingress_wakeup = asyncio.Event()
+
     api = intake.MaxAPI(TOKEN)
     app.state.api = api
     task = asyncio.create_task(intake.run_delivery_loop(api, log=_log))
@@ -112,10 +151,15 @@ async def lifespan(app: FastAPI):
     # перестанет продвигаться), эта продолжает работать в том же event loop
     # и заметит, что heartbeat.txt перестал обновляться.
     watchdog_task = asyncio.create_task(intake.run_heartbeat_watchdog(api, log=_log))
-    yield
-    task.cancel()
-    watchdog_task.cancel()
-    await api.aclose()
+    ingress_task = asyncio.create_task(_run_ingress_worker(app))
+    _log_best_effort("ingress_recovery", recovery)
+    try:
+        yield
+    finally:
+        for background_task in (ingress_task, task, watchdog_task):
+            background_task.cancel()
+        await asyncio.gather(ingress_task, task, watchdog_task, return_exceptions=True)
+        await api.aclose()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -216,12 +260,18 @@ class _CaseSink:
         self.added_voice += 1
 
 
-async def _ingest_attachments(api, sink, attachments):
+class AttachmentDownloadRetryable(RuntimeError):
+    """A transient download failed before any staged attachment was saved."""
+
+
+async def _ingest_attachments(api, sink, attachments, *, fail_on_network=False):
     """Общий приёмный цикл для черновика и для дослания в кейс – различие
     только в sink. Возвращает (got_content, failed_network, failed_too_big,
     failed_limit, failed_unsupported)."""
     got_content = False
     failed_network = failed_too_big = failed_limit = failed_unsupported = 0
+    staged = []
+    staged_files = staged_photos = staged_bytes = 0
 
     for att in attachments:
         kind = att.get("type")
@@ -235,10 +285,11 @@ async def _ingest_attachments(api, sink, attachments):
             failed_unsupported += 1
             continue
 
-        if sink.n_files >= intake.MAX_DRAFT_FILES or sink.n_bytes >= intake.MAX_DRAFT_TOTAL_BYTES:
+        if (sink.n_files + staged_files >= intake.MAX_DRAFT_FILES
+                or sink.n_bytes + staged_bytes >= intake.MAX_DRAFT_TOTAL_BYTES):
             failed_limit += 1
             continue
-        if kind == "image" and sink.n_photos >= intake.MAX_DRAFT_PHOTOS:
+        if kind == "image" and sink.n_photos + staged_photos >= intake.MAX_DRAFT_PHOTOS:
             failed_limit += 1
             continue
 
@@ -249,11 +300,15 @@ async def _ingest_attachments(api, sink, attachments):
             failed_too_big += 1
             continue
         except httpx.HTTPError:
-            _log("download_error", {"type": kind, "trace": traceback.format_exc()})
+            _log_best_effort("download_error", {"type": kind, "category": "http_error"})
+            if fail_on_network:
+                for _, staged_file, _, _ in staged:
+                    staged_file.close()
+                raise AttachmentDownloadRetryable("attachment_download")
             failed_network += 1
             continue
 
-        if sink.n_bytes + len(content) > intake.MAX_DRAFT_TOTAL_BYTES:
+        if sink.n_bytes + staged_bytes + len(content) > intake.MAX_DRAFT_TOTAL_BYTES:
             failed_limit += 1
             continue
 
@@ -268,14 +323,42 @@ async def _ingest_attachments(api, sink, attachments):
             if ext is None:
                 failed_unsupported += 1
                 continue
-            sink.save_photo(content, ext)
+            if fail_on_network:
+                staged_file = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024)
+                staged_file.write(content)
+                staged_file.seek(0)
+                staged.append((kind, staged_file, len(content), ext))
+                staged_files += 1
+                staged_photos += 1
+                staged_bytes += len(content)
+            else:
+                sink.save_photo(content, ext)
         else:
             ext = intake.AUDIO_EXT.get(ctype)
             if ext is None:
                 failed_unsupported += 1
                 continue
-            sink.save_voice(content, ext)
+            if fail_on_network:
+                staged_file = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024)
+                staged_file.write(content)
+                staged_file.seek(0)
+                staged.append((kind, staged_file, len(content), ext))
+                staged_files += 1
+                staged_bytes += len(content)
+            else:
+                sink.save_voice(content, ext)
         got_content = True
+
+    try:
+        for kind, staged_file, _, ext in staged:
+            content = staged_file.read()
+            if kind == "image":
+                sink.save_photo(content, ext)
+            else:
+                sink.save_voice(content, ext)
+    finally:
+        for _, staged_file, _, _ in staged:
+            staged_file.close()
 
     return got_content, failed_network, failed_too_big, failed_limit, failed_unsupported
 
@@ -327,7 +410,7 @@ async def _handle_owner_command(text, user_id, api: intake.MaxAPI) -> bool:
     return True
 
 
-async def handle_message_created(body, api: intake.MaxAPI):
+async def handle_message_created(body, api: intake.MaxAPI, *, retry_attachment_downloads=False):
     msg = body.get("message") or {}
     sender = msg.get("sender") or {}
     user_id = sender.get("user_id")
@@ -364,7 +447,8 @@ async def handle_message_created(body, api: intake.MaxAPI):
         recent_case = intake.recent_case_dir(user_id)
         if recent_case is not None:
             sink = _CaseSink(recent_case)
-            got_content, fn, ftb, fl, fu = await _ingest_attachments(api, sink, attachments)
+            got_content, fn, ftb, fl, fu = await _ingest_attachments(
+                api, sink, attachments, fail_on_network=retry_attachment_downloads)
 
             added_text = False
             if text:
@@ -428,7 +512,8 @@ async def handle_message_created(body, api: intake.MaxAPI):
 
         sink = _DraftSink(user_id, meta)
         got_content, failed_network, failed_too_big, failed_limit, failed_unsupported = \
-            await _ingest_attachments(api, sink, attachments)
+            await _ingest_attachments(
+                api, sink, attachments, fail_on_network=retry_attachment_downloads)
 
         if text:
             intake.append_text(user_id, text)
@@ -603,22 +688,146 @@ async def handle_message_callback(body, api: intake.MaxAPI):
     await api.send_text(user_id, "Принято в работу.")
 
 
+async def _dispatch_durable_event(body, api: intake.MaxAPI):
+    update_type = body["update_type"]
+    if update_type == "bot_started":
+        await handle_bot_started(body, api)
+    elif update_type == "message_created":
+        await handle_message_created(body, api, retry_attachment_downloads=True)
+    elif update_type == "message_callback":
+        await handle_message_callback(body, api)
+
+
+async def process_one_ingress_event(
+    store: webhook_ingress.IngressStore,
+    api: intake.MaxAPI,
+) -> bool:
+    claimed = store.claim_next()
+    if claimed is None:
+        return False
+
+    event_ref = claimed.event_key[-12:]
+    try:
+        store.mark_mutation_started(claimed.event_key)
+    except webhook_ingress.IngressStorageError:
+        _log_best_effort(
+            "ingress_processing_error",
+            {"event_ref": event_ref, "category": "mutation_checkpoint_unavailable"},
+        )
+        raise
+
+    try:
+        await _dispatch_durable_event(claimed.payload, api)
+    except AttachmentDownloadRetryable:
+        retry_delays = (60, 150, 375)
+        delay = retry_delays[min(claimed.attempt - 1, len(retry_delays) - 1)]
+        state = store.mark_failed_retryable(
+            claimed.event_key,
+            "attachment_download",
+            delay_seconds=delay,
+            max_attempts=INGRESS_MAX_ATTEMPTS,
+        )
+        _log_best_effort(
+            "ingress_processing_result",
+            {"event_ref": event_ref, "state": state, "category": "attachment_download"},
+        )
+    except Exception as exc:
+        store.mark_failed_terminal(claimed.event_key, "ambiguous_processing_error")
+        _log_best_effort(
+            "ingress_processing_result",
+            {
+                "event_ref": event_ref,
+                "state": "failed_terminal",
+                "category": "ambiguous_processing_error",
+                "exception_type": type(exc).__name__,
+            },
+        )
+    else:
+        store.mark_processed(claimed.event_key)
+        _log_best_effort(
+            "ingress_processing_result",
+            {"event_ref": event_ref, "state": "processed", "category": "processed"},
+        )
+    return True
+
+
+async def _run_ingress_worker(app: FastAPI):
+    store: webhook_ingress.IngressStore = app.state.ingress_store
+    api: intake.MaxAPI = app.state.api
+    wakeup: asyncio.Event = app.state.ingress_wakeup
+    try:
+        redacted = store.redact_processed_payloads(INGRESS_PAYLOAD_RETENTION_DAYS)
+        if redacted:
+            _log_best_effort("ingress_payload_retention", {"redacted": redacted})
+    except webhook_ingress.IngressStorageError as exc:
+        _log_best_effort("ingress_storage_error", {"category": exc.category})
+
+    while True:
+        try:
+            worked = await process_one_ingress_event(store, api)
+        except webhook_ingress.IngressStorageError as exc:
+            _log_best_effort("ingress_storage_error", {"category": exc.category})
+            await asyncio.sleep(INGRESS_POLL_SECONDS)
+            continue
+        if worked:
+            continue
+        wakeup.clear()
+        try:
+            await asyncio.wait_for(wakeup.wait(), timeout=INGRESS_POLL_SECONDS)
+        except TimeoutError:
+            pass
+
+
+def _json_error(status_code: int, code: str, *, retry_after: int | None = None):
+    headers = {"Retry-After": str(retry_after)} if retry_after is not None else None
+    return JSONResponse(status_code=status_code, content={"ok": False, "error": code}, headers=headers)
+
+
 @app.post("/webhook")
 async def webhook(request: Request):
-    body = await request.json()
-    _log("headers", dict(request.headers))
-    _log("update", body)
+    expected_secret = request.app.state.webhook_secret
+    supplied_secret = request.headers.get("X-Max-Bot-Api-Secret", "")
+    if not hmac.compare_digest(supplied_secret, expected_secret):
+        return _json_error(401, "unauthorized")
 
-    api: intake.MaxAPI = request.app.state.api
-    update_type = body.get("update_type")
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/json":
+        return _json_error(415, "content_type_required")
+
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_WEBHOOK_BODY_BYTES:
+                return _json_error(413, "payload_too_large")
+        except ValueError:
+            return _json_error(400, "invalid_content_length")
+
     try:
-        if update_type == "bot_started":
-            await handle_bot_started(body, api)
-        elif update_type == "message_created":
-            await handle_message_created(body, api)
-        elif update_type == "message_callback":
-            await handle_message_callback(body, api)
+        raw_body = await request.body()
     except Exception:
-        _log("webhook_error", {"update_type": update_type, "trace": traceback.format_exc()})
+        return _json_error(400, "body_read_failed")
+    if len(raw_body) > MAX_WEBHOOK_BODY_BYTES:
+        return _json_error(413, "payload_too_large")
+    try:
+        body = json.loads(raw_body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return _json_error(400, "invalid_json")
 
-    return {"ok": True}
+    try:
+        event = webhook_ingress.normalize_event(body)
+    except webhook_ingress.PayloadValidationError:
+        return _json_error(422, "invalid_update")
+
+    store: webhook_ingress.IngressStore = request.app.state.ingress_store
+    try:
+        result = store.accept(event)
+    except Exception:
+        return _json_error(503, "temporary_storage_failure", retry_after=60)
+
+    if result.outcome == "conflict":
+        return _json_error(409, "event_identity_conflict")
+
+    wakeup = getattr(request.app.state, "ingress_wakeup", None)
+    if wakeup is not None:
+        wakeup.set()
+    return {"ok": True, "status": result.outcome}

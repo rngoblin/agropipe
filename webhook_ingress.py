@@ -1,0 +1,636 @@
+"""Durable and idempotent acceptance of authenticated MAX webhook events."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+
+EVENT_STATES = (
+    "accepted",
+    "processing",
+    "processed",
+    "failed_retryable",
+    "failed_terminal",
+)
+SUPPORTED_EVENT_TYPES = frozenset({"bot_started", "message_created", "message_callback"})
+SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{5,256}$")
+SCHEMA_VERSION = "1"
+
+
+class PayloadValidationError(ValueError):
+    """The authenticated request is not a processable MAX Update."""
+
+
+class IngressStorageError(RuntimeError):
+    """The event could not be durably committed or inspected."""
+
+    def __init__(self, category: str):
+        super().__init__(category)
+        self.category = category
+
+
+@dataclass(frozen=True)
+class NormalizedEvent:
+    event_key: str
+    source_event_id: str | None
+    event_type: str
+    payload_hash: str
+    payload_json: bytes
+    received_at: str
+
+
+@dataclass(frozen=True)
+class AcceptResult:
+    outcome: str
+    event_key: str
+    state: str
+
+
+@dataclass(frozen=True)
+class ClaimedEvent:
+    event_key: str
+    event_type: str
+    attempt: int
+    payload: dict[str, Any]
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def validate_secret(secret: str | None) -> str:
+    if not secret or not SECRET_PATTERN.fullmatch(secret):
+        raise ValueError(
+            "MAX_WEBHOOK_SECRET must contain 5 to 256 ASCII letters, digits, underscore or hyphen"
+        )
+    return secret
+
+
+def _canonical_json(body: dict[str, Any]) -> bytes:
+    try:
+        return json.dumps(
+            body,
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise PayloadValidationError("payload is not canonical JSON") from exc
+
+
+def _required_mapping(parent: dict[str, Any], key: str) -> dict[str, Any]:
+    value = parent.get(key)
+    if not isinstance(value, dict):
+        raise PayloadValidationError(f"{key} must be an object")
+    return value
+
+
+def _required_scalar(parent: dict[str, Any], key: str) -> str | int:
+    value = parent.get(key)
+    if isinstance(value, bool) or not isinstance(value, (str, int)) or value == "":
+        raise PayloadValidationError(f"{key} is required")
+    return value
+
+
+def _event_key(event_type: str, source_identity: str) -> str:
+    digest = hashlib.sha256(f"max\0{event_type}\0{source_identity}".encode("utf-8")).hexdigest()
+    return f"max:{digest}"
+
+
+def normalize_event(body: Any, received_at: str | None = None) -> NormalizedEvent:
+    if not isinstance(body, dict):
+        raise PayloadValidationError("payload root must be an object")
+
+    event_type = body.get("update_type")
+    if not isinstance(event_type, str) or event_type not in SUPPORTED_EVENT_TYPES:
+        raise PayloadValidationError("unsupported or missing update_type")
+    timestamp = _required_scalar(body, "timestamp")
+
+    source_event_id: str | None
+    if event_type == "message_created":
+        message = _required_mapping(body, "message")
+        message_body = _required_mapping(message, "body")
+        sender = _required_mapping(message, "sender")
+        _required_scalar(sender, "user_id")
+        source_event_id = str(_required_scalar(message_body, "mid"))
+        source_identity = source_event_id
+    elif event_type == "message_callback":
+        callback = _required_mapping(body, "callback")
+        callback_user = _required_mapping(callback, "user")
+        _required_scalar(callback_user, "user_id")
+        source_event_id = str(_required_scalar(callback, "callback_id"))
+        source_identity = source_event_id
+    else:
+        user_id = _required_scalar(body, "user_id")
+        chat_id = _required_scalar(body, "chat_id")
+        source_event_id = None
+        source_identity = f"{user_id}\0{chat_id}\0{timestamp}"
+
+    payload_json = _canonical_json(body)
+    return NormalizedEvent(
+        event_key=_event_key(event_type, source_identity),
+        source_event_id=source_event_id,
+        event_type=event_type,
+        payload_hash=hashlib.sha256(payload_json).hexdigest(),
+        payload_json=payload_json,
+        received_at=received_at or utc_now(),
+    )
+
+
+def _storage_category(exc: BaseException) -> str:
+    message = str(exc).lower()
+    if "full" in message or "space" in message:
+        return "storage_full"
+    if "readonly" in message or "read-only" in message or "permission" in message:
+        return "storage_permission"
+    if "locked" in message or "busy" in message:
+        return "storage_locked"
+    if isinstance(exc, sqlite3.DatabaseError):
+        return "sqlite_unavailable"
+    return "storage_unavailable"
+
+
+class IngressStore:
+    """Short SQLite transactions around the webhook acceptance ledger."""
+
+    def __init__(
+        self,
+        path: Path,
+        *,
+        busy_timeout_ms: int = 2500,
+        connection_factory: Callable[..., sqlite3.Connection] = sqlite3.connect,
+    ):
+        self.path = Path(path)
+        self.busy_timeout_ms = busy_timeout_ms
+        self._connection_factory = connection_factory
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = self._connection_factory(
+            str(self.path),
+            timeout=self.busy_timeout_ms / 1000,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("PRAGMA synchronous=FULL")
+        return connection
+
+    def _commit(self, connection: sqlite3.Connection) -> None:
+        connection.commit()
+
+    def _protect_files(self) -> None:
+        for suffix in ("", "-wal", "-shm"):
+            candidate = Path(f"{self.path}{suffix}")
+            if candidate.exists():
+                candidate.chmod(0o600)
+
+    def initialize(self) -> None:
+        try:
+            parent_existed = self.path.parent.exists()
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            if not parent_existed:
+                self.path.parent.chmod(0o700)
+            if not self.path.exists():
+                descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                os.close(descriptor)
+            connection = self._connect()
+            try:
+                journal_mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+                if str(journal_mode).lower() != "wal":
+                    raise sqlite3.OperationalError("WAL journal mode unavailable")
+                connection.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS ingress_events (
+                        event_key TEXT PRIMARY KEY,
+                        source_event_id TEXT,
+                        event_type TEXT NOT NULL,
+                        payload_hash TEXT NOT NULL,
+                        payload_json BLOB,
+                        received_at TEXT NOT NULL,
+                        durable_accepted_at TEXT NOT NULL,
+                        state TEXT NOT NULL CHECK (state IN (
+                            'accepted', 'processing', 'processed',
+                            'failed_retryable', 'failed_terminal'
+                        )),
+                        attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+                        processing_started_at TEXT,
+                        mutation_started INTEGER NOT NULL DEFAULT 0 CHECK (mutation_started IN (0, 1)),
+                        processed_at TEXT,
+                        next_attempt_at TEXT,
+                        result_category TEXT,
+                        last_error_category TEXT,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS ingress_events_work_idx
+                        ON ingress_events(state, next_attempt_at, durable_accepted_at);
+                    CREATE TABLE IF NOT EXISTS ingress_conflicts (
+                        event_key TEXT PRIMARY KEY,
+                        existing_payload_hash TEXT NOT NULL,
+                        conflicting_payload_hash TEXT NOT NULL,
+                        first_received_at TEXT NOT NULL,
+                        last_received_at TEXT NOT NULL,
+                        occurrences INTEGER NOT NULL DEFAULT 1 CHECK (occurrences >= 1)
+                    );
+                    CREATE TABLE IF NOT EXISTS ingress_metrics (
+                        metric TEXT PRIMARY KEY,
+                        value INTEGER NOT NULL CHECK (value >= 0)
+                    );
+                    CREATE TABLE IF NOT EXISTS ingress_metadata (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL
+                    );
+                    """
+                )
+                connection.execute(
+                    "INSERT OR REPLACE INTO ingress_metadata(key, value) VALUES ('schema_version', ?)",
+                    (SCHEMA_VERSION,),
+                )
+            finally:
+                connection.close()
+            self._protect_files()
+        except (OSError, sqlite3.Error) as exc:
+            raise IngressStorageError(_storage_category(exc)) from exc
+
+    @staticmethod
+    def _increment_metric(connection: sqlite3.Connection, metric: str) -> None:
+        connection.execute(
+            """
+            INSERT INTO ingress_metrics(metric, value) VALUES (?, 1)
+            ON CONFLICT(metric) DO UPDATE SET value = value + 1
+            """,
+            (metric,),
+        )
+
+    def accept(self, event: NormalizedEvent) -> AcceptResult:
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = self._connect()
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT payload_hash, state FROM ingress_events WHERE event_key = ?",
+                (event.event_key,),
+            ).fetchone()
+            if existing is not None:
+                if existing["payload_hash"] == event.payload_hash:
+                    self._increment_metric(connection, "duplicates")
+                    self._commit(connection)
+                    self._protect_files()
+                    return AcceptResult("duplicate", event.event_key, existing["state"])
+                connection.execute(
+                    """
+                    INSERT INTO ingress_conflicts(
+                        event_key, existing_payload_hash, conflicting_payload_hash,
+                        first_received_at, last_received_at, occurrences
+                    ) VALUES (?, ?, ?, ?, ?, 1)
+                    ON CONFLICT(event_key) DO UPDATE SET
+                        conflicting_payload_hash = excluded.conflicting_payload_hash,
+                        last_received_at = excluded.last_received_at,
+                        occurrences = ingress_conflicts.occurrences + 1
+                    """,
+                    (
+                        event.event_key,
+                        existing["payload_hash"],
+                        event.payload_hash,
+                        event.received_at,
+                        event.received_at,
+                    ),
+                )
+                self._increment_metric(connection, "conflicts")
+                self._commit(connection)
+                self._protect_files()
+                return AcceptResult("conflict", event.event_key, existing["state"])
+
+            accepted_at = utc_now()
+            connection.execute(
+                """
+                INSERT INTO ingress_events(
+                    event_key, source_event_id, event_type, payload_hash, payload_json,
+                    received_at, durable_accepted_at, state, attempt, mutation_started,
+                    result_category, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'accepted', 0, 0, 'accepted', ?)
+                """,
+                (
+                    event.event_key,
+                    event.source_event_id,
+                    event.event_type,
+                    event.payload_hash,
+                    event.payload_json,
+                    event.received_at,
+                    accepted_at,
+                    accepted_at,
+                ),
+            )
+            self._increment_metric(connection, "accepted")
+            self._commit(connection)
+            self._protect_files()
+            return AcceptResult("accepted", event.event_key, "accepted")
+        except Exception as exc:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            if isinstance(exc, IngressStorageError):
+                raise
+            raise IngressStorageError(_storage_category(exc)) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def recover_interrupted(self) -> dict[str, int]:
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = self._connect()
+            connection.execute("BEGIN IMMEDIATE")
+            now = utc_now()
+            safe = connection.execute(
+                """
+                UPDATE ingress_events
+                SET state = 'accepted', processing_started_at = NULL,
+                    result_category = 'recovered_pre_mutation', updated_at = ?
+                WHERE state = 'processing' AND mutation_started = 0
+                """,
+                (now,),
+            ).rowcount
+            ambiguous = connection.execute(
+                """
+                UPDATE ingress_events
+                SET state = 'failed_terminal', next_attempt_at = NULL,
+                    result_category = 'ambiguous',
+                    last_error_category = 'interrupted_after_mutation_start', updated_at = ?
+                WHERE state = 'processing' AND mutation_started = 1
+                """,
+                (now,),
+            ).rowcount
+            self._commit(connection)
+            self._protect_files()
+            return {"requeued": safe, "ambiguous": ambiguous}
+        except Exception as exc:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            raise IngressStorageError(_storage_category(exc)) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def claim_next(self) -> ClaimedEvent | None:
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = self._connect()
+            connection.execute("BEGIN IMMEDIATE")
+            now = utc_now()
+            row = connection.execute(
+                """
+                SELECT event_key, event_type, attempt, payload_json
+                FROM ingress_events
+                WHERE state = 'accepted'
+                   OR (state = 'failed_retryable' AND next_attempt_at <= ?)
+                ORDER BY durable_accepted_at, event_key
+                LIMIT 1
+                """,
+                (now,),
+            ).fetchone()
+            if row is None:
+                self._commit(connection)
+                return None
+            if row["payload_json"] is None:
+                raise sqlite3.DatabaseError("pending event payload unavailable")
+            attempt = int(row["attempt"]) + 1
+            changed = connection.execute(
+                """
+                UPDATE ingress_events
+                SET state = 'processing', attempt = ?, processing_started_at = ?,
+                    mutation_started = 0, next_attempt_at = NULL,
+                    result_category = 'processing', last_error_category = NULL, updated_at = ?
+                WHERE event_key = ? AND state IN ('accepted', 'failed_retryable')
+                """,
+                (attempt, now, now, row["event_key"]),
+            ).rowcount
+            if changed != 1:
+                connection.rollback()
+                return None
+            self._commit(connection)
+            payload = json.loads(bytes(row["payload_json"]).decode("utf-8"))
+            return ClaimedEvent(row["event_key"], row["event_type"], attempt, payload)
+        except Exception as exc:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            raise IngressStorageError(_storage_category(exc)) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def _transition(self, event_key: str, sql: str, parameters: tuple[Any, ...]) -> None:
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = self._connect()
+            connection.execute("BEGIN IMMEDIATE")
+            changed = connection.execute(sql, parameters).rowcount
+            if changed != 1:
+                raise sqlite3.DatabaseError("invalid ingress state transition")
+            self._commit(connection)
+            self._protect_files()
+        except Exception as exc:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            raise IngressStorageError(_storage_category(exc)) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def mark_mutation_started(self, event_key: str) -> None:
+        now = utc_now()
+        self._transition(
+            event_key,
+            """
+            UPDATE ingress_events SET mutation_started = 1, updated_at = ?
+            WHERE event_key = ? AND state = 'processing' AND mutation_started = 0
+            """,
+            (now, event_key),
+        )
+
+    def mark_processed(self, event_key: str) -> None:
+        now = utc_now()
+        self._transition(
+            event_key,
+            """
+            UPDATE ingress_events
+            SET state = 'processed', processed_at = ?, result_category = 'processed',
+                last_error_category = NULL, updated_at = ?
+            WHERE event_key = ? AND state = 'processing'
+            """,
+            (now, now, event_key),
+        )
+
+    def mark_failed_retryable(
+        self,
+        event_key: str,
+        category: str,
+        *,
+        delay_seconds: int,
+        max_attempts: int,
+    ) -> str:
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = self._connect()
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT attempt FROM ingress_events WHERE event_key = ? AND state = 'processing'",
+                (event_key,),
+            ).fetchone()
+            if row is None:
+                raise sqlite3.DatabaseError("invalid retry transition")
+            now = datetime.now(timezone.utc)
+            if int(row["attempt"]) >= max_attempts:
+                state = "failed_terminal"
+                result = "retry_exhausted"
+                next_attempt_at = None
+            else:
+                state = "failed_retryable"
+                result = "retry_scheduled"
+                next_attempt_at = (now + timedelta(seconds=delay_seconds)).isoformat(
+                    timespec="milliseconds"
+                )
+            connection.execute(
+                """
+                UPDATE ingress_events
+                SET state = ?, next_attempt_at = ?, result_category = ?,
+                    last_error_category = ?, updated_at = ?
+                WHERE event_key = ? AND state = 'processing'
+                """,
+                (
+                    state,
+                    next_attempt_at,
+                    result,
+                    category,
+                    now.isoformat(timespec="milliseconds"),
+                    event_key,
+                ),
+            )
+            self._commit(connection)
+            self._protect_files()
+            return state
+        except Exception as exc:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            raise IngressStorageError(_storage_category(exc)) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def mark_failed_terminal(self, event_key: str, category: str) -> None:
+        now = utc_now()
+        self._transition(
+            event_key,
+            """
+            UPDATE ingress_events
+            SET state = 'failed_terminal', next_attempt_at = NULL,
+                result_category = 'ambiguous', last_error_category = ?, updated_at = ?
+            WHERE event_key = ? AND state = 'processing'
+            """,
+            (category, now, event_key),
+        )
+
+    def redact_processed_payloads(self, older_than_days: int) -> int:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=older_than_days)).isoformat(
+            timespec="milliseconds"
+        )
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = self._connect()
+            connection.execute("BEGIN IMMEDIATE")
+            changed = connection.execute(
+                """
+                UPDATE ingress_events SET payload_json = NULL, updated_at = ?
+                WHERE state = 'processed' AND processed_at < ? AND payload_json IS NOT NULL
+                """,
+                (utc_now(), cutoff),
+            ).rowcount
+            self._commit(connection)
+            self._protect_files()
+            return changed
+        except Exception as exc:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            raise IngressStorageError(_storage_category(exc)) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def status(self) -> dict[str, Any]:
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = self._connect()
+            counts = {state: 0 for state in EVENT_STATES}
+            for row in connection.execute(
+                "SELECT state, COUNT(*) AS count FROM ingress_events GROUP BY state"
+            ):
+                counts[row["state"]] = int(row["count"])
+            metrics = {"accepted": 0, "duplicates": 0, "conflicts": 0}
+            for row in connection.execute("SELECT metric, value FROM ingress_metrics"):
+                if row["metric"] in metrics:
+                    metrics[row["metric"]] = int(row["value"])
+            oldest = connection.execute(
+                """
+                SELECT MIN(durable_accepted_at) AS value FROM ingress_events
+                WHERE state IN ('accepted', 'processing', 'failed_retryable')
+                """
+            ).fetchone()["value"]
+            settings = {
+                "journal_mode": connection.execute("PRAGMA journal_mode").fetchone()[0],
+                "synchronous": int(connection.execute("PRAGMA synchronous").fetchone()[0]),
+                "schema_version": connection.execute(
+                    "SELECT value FROM ingress_metadata WHERE key = 'schema_version'"
+                ).fetchone()[0],
+            }
+            return {
+                "database": str(self.path),
+                "states": counts,
+                "metrics": metrics,
+                "oldest_pending_at": oldest,
+                "settings": settings,
+            }
+        except Exception as exc:
+            raise IngressStorageError(_storage_category(exc)) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def event_state(self, event_key: str) -> dict[str, Any] | None:
+        connection = self._connect()
+        try:
+            row = connection.execute(
+                """
+                SELECT state, attempt, mutation_started, result_category, last_error_category
+                FROM ingress_events WHERE event_key = ?
+                """,
+                (event_key,),
+            ).fetchone()
+            return dict(row) if row is not None else None
+        finally:
+            connection.close()
