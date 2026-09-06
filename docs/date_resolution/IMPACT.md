@@ -18,6 +18,8 @@
 | `date_unavailable` | Нет | Нет | Нет | `vegetation.status=протокол`, без изменения | Не рассчитывалось → не рассчитывается | lag `null` → `null`, level `не определена` | Дата отсутствует, новая fallback semantics не добавлена | Да |
 
 Mismatch fixture также подтверждает согласованность: `weather.end_date=2026-08-14`, `score.applicability.date_survey=2026-08-14`, cropcalc использует ту же дату, `case.meta.date_survey=14.08`, HTML показывает 14.08 и claimed 10.08.
+Если существующий `score.json` несёт другой, но формально валидный timing contract,
+`build_case.py` теперь останавливает сборку и требует повторно запустить SCORE после geo.
 
 ## Существующие sanitized fixtures
 

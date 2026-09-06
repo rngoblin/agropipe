@@ -299,6 +299,23 @@ def test_weather_cli_rejects_claimed_end_date_when_resolved_exists(tmp_path):
     assert not (case_dir / "weather.json").exists()
 
 
+@pytest.mark.integration
+def test_build_case_rejects_stale_score_timing(tmp_path, monkeypatch):
+    spec = _load_spec("exif_mismatch_claimed.json")
+    result = _run_pipeline(spec, tmp_path, monkeypatch)
+    stale_score = copy.deepcopy(result["score"])
+    stale_score["applicability"].update({
+        "date_survey": spec["claimed_date"],
+        "date_survey_source": "text",
+        "date_survey_claimed": spec["claimed_date"],
+        "date_mismatch": False,
+    })
+    reasoning = _reasoning_with_vegetation(result["cropcalc"]["vegetation"])
+
+    with pytest.raises(SystemExit, match="score.json timing расходится"):
+        build_case.build(reasoning, stale_score, result["case_dir"])
+
+
 @pytest.mark.fast
 def test_timing_contract_rejects_silent_mismatch():
     with pytest.raises(ValidationError):

@@ -178,6 +178,26 @@ def _flag_needs_review_date_mismatch(case_dir: Path, appl: dict) -> None:
         f.write(msg)
 
 
+def _canonical_survey_timing(case_dir: Path, applicability: dict):
+    """Возвращает timing из geo.json и не допускает stale score.json.
+
+    Для старых кейсов без geo.json сохраняется прежний путь через applicability
+    и extraction fallback в build(). Если geo.json уже создан, score обязан
+    нести тот же versioned contract целиком.
+    """
+    score_timing = survey_timing_from_mapping(applicability)
+    geo_path = case_dir / "geo.json"
+    if not geo_path.is_file():
+        return score_timing
+    geo_timing = survey_timing_from_mapping(
+        json.loads(geo_path.read_text(encoding="utf-8")))
+    if score_timing.as_json_dict() != geo_timing.as_json_dict():
+        raise SystemExit(
+            f"score.json timing расходится с canonical {geo_path}: перезапустите "
+            f"reasoning/SCORE.py после geo.py")
+    return geo_timing
+
+
 def build_footer(objects, applicability_level, t):
     clauses = [t["footer_no_visit"]]
     established = [o for o in objects if o.get("versions") and o["versions"][0]["p"] >= 50]
@@ -314,6 +334,7 @@ def build(reasoning, score, case_dir, lang="ru"):
 
     conf = score["confidence"]
     appl = dict(score["applicability"])
+    survey_timing = _canonical_survey_timing(case_dir, appl)
     appl_note_key = "appl_note_" + appl["level"].replace(" ", "_")
     appl["note"] = t[appl_note_key].format(lag=appl.get("lag_days"))
 
@@ -347,7 +368,6 @@ def build(reasoning, score, case_dir, lang="ru"):
     # которым посчитана применимость выше, а не расходящуюся пару.
     # Без geo.json (старый кейс) appl.get("date_survey") пуст – тогда
     # запасной вариант ровно тот, что был всегда.
-    survey_timing = survey_timing_from_mapping(appl)
     resolved_date_survey = (survey_timing.resolved_iso
                             or timing.get("date_survey", {}).get("value"))
     date_survey_claimed_ddmm = (iso_to_ddmm(survey_timing.claimed_iso, lang)
