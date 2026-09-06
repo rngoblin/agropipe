@@ -1,0 +1,174 @@
+{
+  "audit_id": "P0.7A",
+  "audit_window_utc": {
+    "started": "2026-09-06T18:11:42Z",
+    "final_health_refresh": "2026-09-06T19:19:53Z"
+  },
+  "host": {
+    "role": "Server A production client and state plane",
+    "hostname": "8958299-jz770127.twc1.net",
+    "public_ipv4": "200.169.177.209",
+    "virtualization": "KVM QEMU",
+    "os": "Ubuntu 26.04.1 LTS",
+    "kernel": "7.0.0-30-generic",
+    "architecture": "x86_64",
+    "timezone": "UTC",
+    "ntp_synchronized": true,
+    "time_service": "chrony"
+  },
+  "deployment": {
+    "workdir": "/home/nikita/agropipe",
+    "service_user": "nikita",
+    "python": "3.14.4",
+    "virtualenv": "/home/nikita/agropipe/.venv",
+    "production_revision": "1647df2897d31247f9a3d0ace123c7620923bc19",
+    "audited_local_revision": "8a6f3e73b490a7214f878bde968fa12aaf9f9932",
+    "branch": "main",
+    "untracked_files": 4,
+    "untracked_files_class": "public certificate material and failed HTML downloads, no private key header"
+  },
+  "services_before_fault_tests": {
+    "bot": {
+      "unit": "agropipe-bot.service",
+      "pid": 105783,
+      "active": true,
+      "restart_policy": "always",
+      "restart_delay_seconds": 5,
+      "listen": "127.0.0.1:8000",
+      "restart_count": 1
+    },
+    "dashboard": {
+      "unit": "agropipe-dashboard.service",
+      "pid": 105759,
+      "active": true,
+      "restart_policy": "always",
+      "restart_delay_seconds": 5,
+      "listen": "127.0.0.1:8080",
+      "restart_count": 0
+    },
+    "reverse_proxy": {
+      "unit": "nginx.service",
+      "active": true,
+      "public_ports": [80, 443]
+    },
+    "backup_scheduler": {
+      "unit": "cron.service",
+      "active": true,
+      "schedule": "minute 0 of every hour"
+    }
+  },
+  "services_after_fault_tests": {
+    "bot": {
+      "pid": 115146,
+      "active": true,
+      "restart_count": 4,
+      "rss_kib": 61856,
+      "process_count": 1
+    },
+    "dashboard": {
+      "pid": 116004,
+      "active": true,
+      "restart_count": 1,
+      "rss_kib": 60120,
+      "process_count": 1
+    },
+    "nginx_active": true,
+    "cron_active": true
+  },
+  "production_state": {
+    "cases_root": "/home/nikita/agropipe/cases",
+    "completed_case_directories": 0,
+    "real_draft_directories": 1,
+    "real_draft_id_sha256_prefix": "dc0cf3a969b6",
+    "real_draft_files": 3,
+    "real_draft_bytes": 156,
+    "active_markers": 0,
+    "pretest_content_sha256": "10330f1bf1246434ca01458a6f6a0624cea05163dae2dcdb2b317035fbf782b2",
+    "posttest_content_sha256": "10330f1bf1246434ca01458a6f6a0624cea05163dae2dcdb2b317035fbf782b2",
+    "posttest_matches_pretest": true,
+    "synthetic_artifact_removed": true
+  },
+  "storage": {
+    "root_filesystem": "/dev/sda1",
+    "filesystem_type": "ext4",
+    "mount_options": "rw,relatime,discard,nobarrier,commit=30",
+    "size_gib_displayed": 77,
+    "used_gib_displayed": 4.2,
+    "available_gib_displayed": 73,
+    "used_percent": 6,
+    "inode_used_percent": 2,
+    "cases_size_kib_displayed": 24,
+    "webhook_log_size_kib_displayed": 104,
+    "dashboard_cache_size_kib_displayed": 184,
+    "backup_size_mib_displayed": 185
+  },
+  "memory": {
+    "total_gib_displayed": 7.7,
+    "used_mib_displayed": 658,
+    "available_gib_displayed": 7.1,
+    "swap_bytes": 0,
+    "load_average": [0.12, 0.14, 0.10]
+  },
+  "network": {
+    "public_tcp_ports_confirmed": [22, 80, 443, 10050],
+    "loopback_tcp_ports": [8000, 8080],
+    "dashboard_public_status": 404,
+    "tls_certificate_not_before": "2026-08-31T08:46:39Z",
+    "tls_certificate_not_after": "2026-11-29T08:46:38Z",
+    "tls_names": ["agropipeline.ru", "www.agropipeline.ru"],
+    "firewall_rules_observed": false,
+    "firewall_observation_reason": "root permission required"
+  },
+  "logs": {
+    "webhook_log_path": "/home/nikita/agropipe/webhook.log",
+    "webhook_log_bytes_after_tests": 100066,
+    "webhook_log_mode": "0664",
+    "webhook_sections_after_tests": 255,
+    "webhook_update_sections_after_tests": 68,
+    "delivery_error_sections": 9,
+    "delivery_gave_up_sections": 1,
+    "send_error_sections": 1,
+    "webhook_error_sections": 0,
+    "attachment_token_fields_observed": 25,
+    "nginx_access_log_bytes_at_baseline": 657934,
+    "nginx_error_log_bytes_at_baseline": 2740,
+    "nginx_rotation": "daily, 14 rotations, compression",
+    "application_rotation_installed": false,
+    "latest_observed_service_error": "synthetic malformed JSON produced JSONDecodeError in journal"
+  },
+  "backup": {
+    "destination": "/home/nikita/backups/agropipe_cases",
+    "same_filesystem_as_live_state": true,
+    "encrypted": false,
+    "archive_count": 28,
+    "archives_with_manifest": 28,
+    "latest_confirmed_archive": "cases_2026-09-06_190001.tar.gz",
+    "latest_confirmed_at_utc": "2026-09-06T19:00:01Z",
+    "latest_live_manifest_match": true,
+    "latest_restore_verified": true,
+    "latest_restore_validation_seconds": 0.10,
+    "schema_restore_seconds": 0.19
+  },
+  "fault_tests": {
+    "graceful_sigterm_recovery_seconds": 6.109,
+    "hard_sigkill_recovery_seconds": 5.885,
+    "downtime_http_status": 502,
+    "external_health_recovery_seconds_including_ssh_start": 8.333,
+    "dashboard_sigterm_recovery_seconds": 5.905,
+    "reboot": "NOT TESTED"
+  },
+  "resource_probes": {
+    "six_photo_intake_seconds": 0.99,
+    "six_photo_intake_max_rss_kib": 61392,
+    "two_pdf_render_seconds": 3.58,
+    "two_pdf_render_max_rss_kib": 99580,
+    "backup_seconds": 0.12,
+    "backup_max_rss_kib": 24816
+  },
+  "regression": {
+    "command": "./scripts/test.sh",
+    "passed": 149,
+    "failed": 0,
+    "duration_seconds": 32.15
+  }
+}
