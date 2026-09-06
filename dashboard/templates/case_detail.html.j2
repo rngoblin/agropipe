@@ -79,4 +79,20 @@
 <h2>Попытки отправки (delivery_attempts.json)</h2>
 <pre>{{ detail.delivery_attempts|tojson(indent=2) }}</pre>
 {% endif %}
+
+{% if detail.summary.outcome_status is not none %}
+<h2>Результат</h2>
+{% if detail.outcome %}
+<dl class="kv">
+  <dt>Вердикт</dt><dd><span class="badge badge-outcome-{{ detail.outcome.verdict }}">{{ detail.outcome.verdict|outcome_status_label }}</span></dd>
+  {% if detail.outcome.actual_diagnosis %}<dt>Оказалось</dt><dd>{{ detail.outcome.actual_diagnosis }}</dd>{% endif %}
+  {% if detail.outcome.verification_method %}<dt>Как проверяли</dt><dd>{{ detail.outcome.verification_method|outcome_method }}</dd>{% endif %}
+  <dt>Ведущая версия на момент ответа</dt>
+  <dd>{% if detail.outcome.leading_version %}{{ detail.outcome.leading_version }} ({{ detail.outcome.leading_version_probability }}%){% else %}—{% endif %}</dd>
+  <dt>Ответил</dt><dd>{{ detail.outcome.responded_at }}</dd>
+</dl>
+{% else %}
+<p class="muted">Заключение выпущено, ответа пока нет.</p>
+{% endif %}
+{% endif %}
 {% endblock %}

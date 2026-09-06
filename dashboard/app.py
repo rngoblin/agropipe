@@ -22,6 +22,7 @@ from starlette.requests import Request
 import dashboard.config as config
 import dashboard.data as data
 import dashboard.health as health
+import outcome
 from dashboard.thumbs import get_or_create_thumb
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +50,8 @@ app = FastAPI(title="Панель конвейера")
 templates = Jinja2Templates(directory=str(HERE / "templates"))
 templates.env.filters["humanage"] = _humanage
 templates.env.filters["dt"] = _dt
+templates.env.filters["outcome_method"] = lambda code: outcome.METHOD_LABELS.get(code, code)
+templates.env.filters["outcome_status_label"] = lambda code: outcome.STATUS_LABELS.get(code, code)
 app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
 if config.TEMPLATE_FONTS_DIR.is_dir():
     app.mount("/fonts", StaticFiles(directory=str(config.TEMPLATE_FONTS_DIR)), name="fonts")
@@ -149,6 +152,13 @@ def case_pdf(case_id: str, which: str):
 def clients(request: Request):
     return templates.TemplateResponse(request, "clients.html.j2", {
         "clients": data.clients_summary(),
+    })
+
+
+@app.get("/outcomes")
+def outcomes(request: Request):
+    return templates.TemplateResponse(request, "outcomes.html.j2", {
+        "stats": data.outcome_stats(),
     })
 
 

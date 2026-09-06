@@ -61,6 +61,10 @@ tr:hover td{ background:var(--field); }
 .badge-stuck{ background:var(--brick); }
 .badge-stale{ background:var(--amber); }
 .badge-ok{ background:var(--green); }
+.badge-outcome-confirmed{ background:var(--green); }
+.badge-outcome-different{ background:var(--brick); }
+.badge-outcome-partial{ background:var(--amber); }
+.badge-outcome-unknown{ background:var(--ink-3); }
 
 .age{ font-family:'PlexM', monospace; }
 .age.stale{ color:var(--brick); font-weight:600; }

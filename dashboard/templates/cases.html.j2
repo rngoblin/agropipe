@@ -16,7 +16,7 @@
       <th>Кейс</th><th>Отправитель</th>
       {% if show_culture %}<th>Культура</th>{% endif %}
       {% if show_region %}<th>Регион</th>{% endif %}
-      <th>Стадия</th><th>Возраст на стадии</th><th>Обращение</th><th></th>
+      <th>Стадия</th><th>Возраст на стадии</th><th>Обращение</th><th>Результат</th><th></th>
     </tr>
   </thead>
   <tbody>
@@ -29,6 +29,15 @@
       <td><span class="badge badge-stage">{{ c.stage }}</span></td>
       <td class="age {{ 'stale' if c.stale }}">{{ c.stage_age_hours|humanage }}</td>
       <td>{{ c.date_intake or '—' }}</td>
+      <td>
+        {% if c.outcome_status is none %}
+        <span class="muted">—</span>
+        {% elif c.outcome_status == 'no_answer' %}
+        <span class="muted">нет ответа</span>
+        {% else %}
+        <span class="badge badge-outcome-{{ c.outcome_status }}">{{ c.outcome_status|outcome_status_label }}</span>
+        {% endif %}
+      </td>
       <td>
         {% if c.needs_review_reason is not none %}<span class="badge badge-review">разбор</span>{% endif %}
         {% if c.privacy_review_reasons is not none %}<span class="badge badge-review">приватность</span>{% endif %}

@@ -238,6 +238,22 @@ class Photo(Strict):
     src: Optional[str] = None
 
 
+class Outcome(Strict):
+    """cases/<id>/outcome.json (TASK_outcome_and_health.md, блок A3) –
+    обратная связь от отправителя кейса по итогу поездки/обработки, не
+    часть case.json/PDF. leading_version/leading_version_probability –
+    снимок ведущей версии на момент ОТВЕТА (outcome.leading_version_snapshot),
+    не пересчитывается задним числом."""
+    verdict: str
+    actual_diagnosis: Optional[str] = None
+    verification_method: Optional[str] = None
+    comment: Optional[str] = None
+    responder_user_id: int
+    responded_at: str
+    leading_version: Optional[str] = None
+    leading_version_probability: Optional[int] = None
+
+
 class Case(Strict):
     meta: Meta
     verdict: Verdict

@@ -322,6 +322,14 @@ async def handle_message_created(body, api: intake.MaxAPI):
     if await _handle_owner_command(text, user_id, api):
         return
 
+    # TASK_outcome_and_health.md, блок A2, шаг 2: свободный текст "что
+    # именно оказалось" – если у этого user_id сейчас открыт этот шаг
+    # опроса, текст идёт туда, а не в черновик обычным комментарием.
+    # Вложения в этом же сообщении (редкий случай) в этот ход не
+    # обрабатываются, как и у похожего переспроса обязательных полей ниже.
+    if text and await intake.handle_outcome_text_reply(user_id, text, api, log=_log):
+        return
+
     if not attachments and not text and b.get("link"):
         # TASK_bot_ux.md, п.8: пересланное или ответное сообщение без своих
         # вложений и текста – MAX кладёт это в body.link, не в attachments
@@ -479,6 +487,14 @@ async def handle_message_callback(body, api: intake.MaxAPI):
                     or payload.startswith(intake.RETRY_PAYLOAD_PREFIX)):
         await _handle_owner_case_action(payload, cb, api, callback_id)
         return
+
+    # TASK_outcome_and_health.md, блок A: опрос про результат – кнопка
+    # "Сообщить результат" на сообщении о доставке и все шаги трёхшагового
+    # опроса. Доступна отправителю кейса, не владельцу (проверка внутри).
+    if payload and payload.startswith("outcome_"):
+        user_id = (cb.get("user") or {}).get("user_id")
+        if await intake.handle_outcome_callback(payload, user_id, api, callback_id, log=_log):
+            return
 
     if payload not in (SUBMIT_PAYLOAD, SUBMIT_ASIS_PAYLOAD):
         return

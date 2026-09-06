@@ -5,6 +5,16 @@
 хешу содержимого не считается новым фото, кнопки владельца (одобрить,
 повторить), переспрос обязательных полей перед сборкой.
 
+Плюс обратная связь по результату (TASK_outcome_and_health.md, блок A):
+кнопка "Сообщить результат" после реальной доставки (через настоящий
+intake._deliver_once()), доступность только отправителю кейса, все четыре
+вердикта шага 1 дают валидный по схеме outcome.json, шаги 2/3 пропускаются
+без поломки, повторное нажатие предлагает заменить (не плодит второй файл),
+ведущая версия снимается на момент ответа и не пересчитывается после
+перевыпуска case.json, напоминание через OUTCOME_REMINDER_DAYS уходит один
+раз, outcome.json попадает в манифест бэкапа, схема ловит порчу (лишний
+ключ, отсутствие обязательного поля).
+
     .venv/bin/python CHECK_bot_draft.py
 
 Разбор реального инцидента (user_id 130068606, 04.09.2026): (1) отказ
@@ -42,10 +52,12 @@ import asyncio
 import builtins
 import contextlib
 import io
+import json
 import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -58,6 +70,9 @@ os.environ.setdefault("OWNER_USER_ID", "900000099")
 
 import intake  # noqa: E402
 import bot  # noqa: E402
+import outcome  # noqa: E402
+import backup_cases  # noqa: E402
+from template.case_schema import Outcome  # noqa: E402
 
 USER_ID = 900000001
 OWNER_ID = int(os.environ["OWNER_USER_ID"])
@@ -194,14 +209,24 @@ def sandbox():
 
 class FakeAPI:
     def __init__(self):
-        self.sent = []       # (user_id, text, has_buttons)
-        self.answered = []   # (callback_id, text)
+        self.sent = []          # (user_id, text, has_buttons)
+        self.raw_buttons = []   # buttons целиком, тот же индекс, что и sent
+        self.answered = []      # (callback_id, text)
+        self.files_sent = []    # (user_id, token) – через send_file, не send_text
 
     async def send_text(self, user_id, text, buttons=None):
         self.sent.append((user_id, text, buttons is not None))
+        self.raw_buttons.append(buttons)
 
     async def answer_callback(self, callback_id, text):
         self.answered.append((callback_id, text))
+
+    async def upload_file(self, path):
+        return f"faketoken:{path.name}"
+
+    async def send_file(self, user_id, token, text=""):
+        self.files_sent.append((user_id, token))
+        return {"message": {"body": {"mid": 1}}}
 
     async def download(self, url, max_bytes=None):
         # Настоящий JPEG, не произвольные байты – assemble_case реально
@@ -240,6 +265,14 @@ def _cb(payload, user_id=USER_ID, callback_id="cb"):
 
 def _cb_submit():
     return _cb(bot.SUBMIT_PAYLOAD)
+
+
+def _payload(buttons, row=0, col=0):
+    return buttons[row][col]["payload"]
+
+
+def _last_buttons(api: "FakeAPI"):
+    return api.raw_buttons[-1]
 
 
 async def _assembled_case(cases_dir: Path) -> Path | None:
@@ -497,6 +530,335 @@ async def check_partial_fields_reply() -> list[str]:
     return bad
 
 
+def _log(kind, payload):
+    pass
+
+
+async def _deliver_case(cases_dir: Path, case_id: str, user_id: int, api: "FakeAPI") -> Path:
+    """Одобренный кейс с "PDF", доставленный настоящим intake._deliver_once()
+    – та же функция, что и в бою, ставит SENT и (A1) шлёт кнопку "Сообщить
+    результат" следом. backup_cases.run_once подменяется на no-op: настоящий
+    вызов попытался бы писать снапшот в ~/backups (или туда, куда указывает
+    backup_config.yaml на этой машине) – путь вне cases/, sandbox() его не
+    перехватывает, это не выдумка, а реальная запись за пределами песочницы."""
+    case_dir = cases_dir / case_id
+    case_dir.mkdir()
+    (case_dir / "intake.md").write_text(
+        f"съёмка: 01.09.2026\nобращение: 01.09.2026\nmax_user_id: {user_id}\n", encoding="utf-8")
+    (case_dir / "APPROVED").write_text("x", encoding="utf-8")
+    (case_dir / f"{case_id}_zakluchenie.pdf").write_bytes(b"%PDF-1.4 fake")
+
+    orig_run_once = backup_cases.run_once
+    backup_cases.run_once = lambda: None
+    try:
+        await intake._deliver_once(api, _log)
+    finally:
+        backup_cases.run_once = orig_run_once
+    return case_dir
+
+
+async def check_outcome_button_sent_after_delivery() -> list[str]:
+    """A1: кнопка "Сообщить результат" уходит отдельным сообщением сразу
+    вслед за доставленным документом, тому же отправителю."""
+    bad = []
+    with sandbox() as cases_dir:
+        api = FakeAPI()
+        case_dir = await _deliver_case(cases_dir, "probe_delivered", USER_ID, api)
+        if not (case_dir / "SENT").is_file():
+            bad.append("A1: тестовая доставка не поставила SENT — дальше проверять нечего")
+            return bad
+        if len(api.files_sent) != 1:
+            bad.append(f"A1: ожидался ровно один файл через send_file, отправлено {len(api.files_sent)}")
+            return bad
+        if len(api.sent) < 1:
+            bad.append("A1: кнопка результата не пришла отдельным сообщением после доставки файла")
+            return bad
+        last_user, _, has_buttons = api.sent[-1]
+        if last_user != USER_ID or not has_buttons:
+            bad.append("A1: кнопка результата не пришла тому же отправителю")
+        else:
+            payload = _payload(_last_buttons(api))
+            if payload != f"{intake.OUTCOME_START_PREFIX}probe_delivered":
+                bad.append(f"A1: неверный payload у кнопки результата: {payload!r}")
+    return bad
+
+
+async def check_outcome_only_sender_can_respond() -> list[str]:
+    """A1: кнопка доступна отправителю кейса, не первому встречному, кто
+    узнал case_id."""
+    bad = []
+    with sandbox() as cases_dir:
+        api = FakeAPI()
+        uid, stranger = USER_ID + 300, USER_ID + 301
+        case_id = "probe_stranger"
+        await _deliver_case(cases_dir, case_id, uid, api)
+
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_START_PREFIX}{case_id}", user_id=stranger, callback_id="cb_s"), api)
+        if "не найден" not in api.answered[-1][1]:
+            bad.append(f"A1: чужое нажатие «Сообщить результат» не отклонено: {api.answered[-1][1]!r}")
+        if intake.load_outcome_pending(stranger) is not None:
+            bad.append("A1: чужое нажатие всё равно завело состояние опроса")
+
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_START_PREFIX}{case_id}", user_id=uid, callback_id="cb_ok"), api)
+        if intake.load_outcome_pending(uid) is None:
+            bad.append("A1: настоящий отправитель не смог начать опрос")
+    return bad
+
+
+async def check_outcome_four_verdicts_produce_valid_json() -> list[str]:
+    """A2/A3: все четыре ветки шага 1 доходят до корректного, проходящего
+    схему outcome.json; свободный текст шага 2 (только для "другое"/
+    "частично") попадает в actual_diagnosis, состояние опроса очищается."""
+    bad = []
+    with sandbox() as cases_dir:
+        api = FakeAPI()
+        for i, code in enumerate(outcome.VERDICT_ORDER):
+            uid = USER_ID + 100 + i
+            case_id = f"probe_verdict_{code}"
+            case_dir = await _deliver_case(cases_dir, case_id, uid, api)
+
+            await bot.handle_message_callback(_cb(f"{intake.OUTCOME_START_PREFIX}{case_id}", user_id=uid), api)
+            await bot.handle_message_callback(
+                _cb(f"{intake.OUTCOME_VERDICT_PREFIX}{case_id}:{code}", user_id=uid), api)
+            if code in outcome.DETAIL_VERDICTS:
+                await bot.handle_message_created(_text_msg("оказалась пузырчатая головня", user_id=uid), api)
+            await bot.handle_message_callback(
+                _cb(f"{intake.OUTCOME_METHOD_PREFIX}{case_id}:field", user_id=uid), api)
+
+            p = case_dir / "outcome.json"
+            if not p.is_file():
+                bad.append(f"A2/A3 ({code}): outcome.json не создан")
+                continue
+            data = json.loads(p.read_text(encoding="utf-8"))
+            try:
+                Outcome.model_validate(data)
+            except Exception as e:
+                bad.append(f"A2/A3 ({code}): outcome.json не проходит схему: {e}")
+                continue
+            if data["verdict"] != code:
+                bad.append(f"A2/A3 ({code}): записан вердикт {data['verdict']!r}")
+            if code in outcome.DETAIL_VERDICTS and not data.get("actual_diagnosis"):
+                bad.append(f"A2/A3 ({code}): свободный текст шага 2 не попал в actual_diagnosis")
+            if code not in outcome.DETAIL_VERDICTS and data.get("actual_diagnosis") is not None:
+                bad.append(f"A2/A3 ({code}): actual_diagnosis заполнен без вопроса шага 2")
+            if data.get("responder_user_id") != uid:
+                bad.append(f"A2/A3 ({code}): responder_user_id не совпадает с ответившим")
+            if intake.load_outcome_pending(uid) is not None:
+                bad.append(f"A2/A3 ({code}): состояние опроса не очищено после ответа")
+    return bad
+
+
+async def check_outcome_steps_can_be_skipped() -> list[str]:
+    """A2: шаги 2 и 3 пропускаются кнопкой «Пропустить» без поломки —
+    outcome.json всё равно пишется, лишние поля остаются null."""
+    bad = []
+    with sandbox() as cases_dir:
+        api = FakeAPI()
+        uid = USER_ID + 200
+        case_id = "probe_skip"
+        case_dir = await _deliver_case(cases_dir, case_id, uid, api)
+        await bot.handle_message_callback(_cb(f"{intake.OUTCOME_START_PREFIX}{case_id}", user_id=uid), api)
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_VERDICT_PREFIX}{case_id}:different", user_id=uid), api)
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_SKIP_DETAIL_PREFIX}{case_id}", user_id=uid), api)
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_SKIP_METHOD_PREFIX}{case_id}", user_id=uid), api)
+        p = case_dir / "outcome.json"
+        if not p.is_file():
+            bad.append("A2: пропуск шагов 2/3 не дошёл до записи outcome.json")
+            return bad
+        data = json.loads(p.read_text(encoding="utf-8"))
+        Outcome.model_validate(data)
+        if data.get("actual_diagnosis") is not None or data.get("verification_method") is not None:
+            bad.append(f"A2: пропущенные шаги не должны оставлять значения — получено {data}")
+        if data["verdict"] != "different":
+            bad.append("A2: вердикт потерян при пропуске уточняющих шагов")
+    return bad
+
+
+async def check_outcome_repeat_offers_replace_not_second_file() -> list[str]:
+    """A1: повторное нажатие после уже поданного ответа предлагает
+    исправить (показывает записанное, спрашивает "заменить?"), не создаёт
+    второй файл и не переписывает ответ без явного подтверждения."""
+    bad = []
+    with sandbox() as cases_dir:
+        api = FakeAPI()
+        uid = USER_ID + 400
+        case_id = "probe_replace"
+        case_dir = await _deliver_case(cases_dir, case_id, uid, api)
+        await bot.handle_message_callback(_cb(f"{intake.OUTCOME_START_PREFIX}{case_id}", user_id=uid), api)
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_VERDICT_PREFIX}{case_id}:confirmed", user_id=uid), api)
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_SKIP_METHOD_PREFIX}{case_id}", user_id=uid), api)
+        first = json.loads((case_dir / "outcome.json").read_text(encoding="utf-8"))
+
+        sent_before = len(api.sent)
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_START_PREFIX}{case_id}", user_id=uid, callback_id="cb2"), api)
+        if len(api.sent) != sent_before + 1:
+            bad.append("A1: повторное нажатие не прислало предложение заменить")
+        elif "Заменить" not in json.dumps(_last_buttons(api), ensure_ascii=False):
+            bad.append("A1: повторное нажатие не предложило кнопку «Заменить»")
+        if json.loads((case_dir / "outcome.json").read_text(encoding="utf-8")) != first:
+            bad.append("A1: сам показ предложения заменить уже изменил записанный ответ")
+
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_KEEP_PREFIX}{case_id}", user_id=uid, callback_id="cb3"), api)
+        if json.loads((case_dir / "outcome.json").read_text(encoding="utf-8")) != first:
+            bad.append("A1: «Оставить как есть» изменил записанный ответ")
+
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_REPLACE_PREFIX}{case_id}", user_id=uid, callback_id="cb4"), api)
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_VERDICT_PREFIX}{case_id}:different", user_id=uid, callback_id="cb5"), api)
+        await bot.handle_message_created(_text_msg("на деле пыльная головня", user_id=uid), api)
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_SKIP_METHOD_PREFIX}{case_id}", user_id=uid, callback_id="cb6"), api)
+        files = list(case_dir.glob("outcome*.json"))
+        if len(files) != 1:
+            bad.append(f"A1: замена ответа должна оставить один файл outcome.json, найдено {len(files)}")
+        replaced = json.loads((case_dir / "outcome.json").read_text(encoding="utf-8"))
+        if replaced["verdict"] != "different":
+            bad.append("A1: замена не применила новый вердикт")
+    return bad
+
+
+async def check_outcome_leading_version_snapshot_at_answer_time() -> list[str]:
+    """A3: ведущая версия и её процент снимаются из case.json в момент
+    ответа и не пересчитываются позже — перевыпуск case.json ПОСЛЕ ответа
+    не должен задним числом менять уже записанный outcome.json."""
+    bad = []
+    with sandbox() as cases_dir:
+        api = FakeAPI()
+        uid = USER_ID + 500
+        case_id = "probe_leading"
+        case_dir = await _deliver_case(cases_dir, case_id, uid, api)
+        (case_dir / "case.json").write_text(json.dumps({
+            "objects": [{"versions": [{"name": "Версия A", "p": 60}, {"name": "Версия B", "p": 30}]}]
+        }, ensure_ascii=False), encoding="utf-8")
+
+        await bot.handle_message_callback(_cb(f"{intake.OUTCOME_START_PREFIX}{case_id}", user_id=uid), api)
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_VERDICT_PREFIX}{case_id}:confirmed", user_id=uid), api)
+        await bot.handle_message_callback(
+            _cb(f"{intake.OUTCOME_SKIP_METHOD_PREFIX}{case_id}", user_id=uid), api)
+        data = json.loads((case_dir / "outcome.json").read_text(encoding="utf-8"))
+        if data.get("leading_version") != "Версия A" or data.get("leading_version_probability") != 60:
+            bad.append(f"A3: ведущая версия на момент ответа снята неверно: "
+                       f"{data.get('leading_version')!r}, {data.get('leading_version_probability')!r}")
+
+        (case_dir / "case.json").write_text(json.dumps({
+            "objects": [{"versions": [{"name": "Версия C", "p": 90}]}]
+        }, ensure_ascii=False), encoding="utf-8")
+        data_after = json.loads((case_dir / "outcome.json").read_text(encoding="utf-8"))
+        if data_after.get("leading_version") != "Версия A":
+            bad.append("A3: outcome.json задним числом унаследовал версию из перевыпущенного case.json")
+    return bad
+
+
+async def check_outcome_reminder_sent_once_and_respects_outcome() -> list[str]:
+    """A5: напоминание уходит отправителю ровно один раз, через
+    OUTCOME_REMINDER_DAYS после SENT, и не уходит вовсе, если outcome.json
+    уже есть или порог ещё не прошёл."""
+    bad = []
+    with sandbox() as cases_dir:
+        api = FakeAPI()
+        old_time = time.time() - (intake.OUTCOME_REMINDER_DAYS + 1) * 86400
+
+        due = cases_dir / "probe_reminder_due"
+        due.mkdir()
+        (due / "intake.md").write_text(f"max_user_id: {USER_ID + 600}\n", encoding="utf-8")
+        (due / "SENT").write_text("{}", encoding="utf-8")
+        os.utime(due / "SENT", (old_time, old_time))
+
+        answered = cases_dir / "probe_reminder_answered"
+        answered.mkdir()
+        (answered / "intake.md").write_text(f"max_user_id: {USER_ID + 601}\n", encoding="utf-8")
+        (answered / "SENT").write_text("{}", encoding="utf-8")
+        os.utime(answered / "SENT", (old_time, old_time))
+        (answered / "outcome.json").write_text('{"verdict": "confirmed"}', encoding="utf-8")
+
+        fresh = cases_dir / "probe_reminder_fresh"
+        fresh.mkdir()
+        (fresh / "intake.md").write_text(f"max_user_id: {USER_ID + 602}\n", encoding="utf-8")
+        (fresh / "SENT").write_text("{}", encoding="utf-8")
+
+        # disk_usage не должен зависеть от того, сколько реально свободно на
+        # машине, где гоняется проверка – иначе на диске под порогом
+        # _housekeeping_once попытался бы писать .disk_low_notified вне
+        # песочницы (путь вне cases/, sandbox() его не перехватывает).
+        orig_disk_usage = shutil.disk_usage
+        shutil.disk_usage = lambda path: type("Usage", (), {"free": 10**12, "total": 10**12})()
+        try:
+            await intake._housekeeping_once(api, _log)
+            reminded_due = [u for u, _, _ in api.sent if u == USER_ID + 600]
+            if not reminded_due:
+                bad.append("A5: напоминание не ушло по кейсу старше порога без ответа")
+            if any(u == USER_ID + 601 for u, _, _ in api.sent):
+                bad.append("A5: напоминание ушло по кейсу, где ответ уже есть")
+            if any(u == USER_ID + 602 for u, _, _ in api.sent):
+                bad.append("A5: напоминание ушло раньше срока")
+            if not (due / ".outcome_reminder_sent").is_file():
+                bad.append("A5: маркер напоминания не записан")
+
+            sent_before = len(api.sent)
+            await intake._housekeeping_once(api, _log)
+            if len(api.sent) != sent_before:
+                bad.append("A5: напоминание отправлено повторно при повторном обходе")
+        finally:
+            shutil.disk_usage = orig_disk_usage
+    return bad
+
+
+async def check_outcome_json_included_in_backup_manifest() -> list[str]:
+    """A3: outcome.json попадает в бэкап – backup_cases.manifest_text()
+    (тот же обход, что и make_snapshot()) должен его перечислить."""
+    bad = []
+    with sandbox() as cases_dir:
+        case_dir = cases_dir / "probe_backup"
+        case_dir.mkdir()
+        (case_dir / "outcome.json").write_text('{"verdict": "confirmed"}', encoding="utf-8")
+        manifest = backup_cases.manifest_text(cases_dir)
+        if "probe_backup/outcome.json" not in manifest:
+            bad.append("A3: outcome.json не попал в манифест бэкапа")
+    return bad
+
+
+async def check_outcome_schema_rejects_corruption() -> list[str]:
+    """A3 (намеренная порча, по образцу template/CHECK_executor.py):
+    корректный outcome.json проходит схему, лишний ключ и отсутствие
+    обязательного поля – нет. Доказывает, что схема не тихая пустышка."""
+    bad = []
+    valid = {
+        "verdict": "confirmed", "actual_diagnosis": None, "verification_method": None,
+        "comment": None, "responder_user_id": 1, "responded_at": "2026-01-01T00:00:00",
+        "leading_version": None, "leading_version_probability": None,
+    }
+    try:
+        Outcome.model_validate(valid)
+    except Exception as e:
+        bad.append(f"A3: корректный outcome.json не проходит схему: {e}")
+
+    try:
+        Outcome.model_validate(dict(valid, farm_name="ООО Заря"))
+        bad.append("A3: схема пропустила лишний ключ в outcome.json")
+    except Exception:
+        pass
+
+    missing = dict(valid)
+    del missing["responder_user_id"]
+    try:
+        Outcome.model_validate(missing)
+        bad.append("A3: схема пропустила outcome.json без responder_user_id")
+    except Exception:
+        pass
+    return bad
+
+
 async def check_sandbox_guard_blocks_escape() -> list[str]:
     """Предохранитель сам по себе – с ВКЛЮЧЁННОЙ, настоящей, ни разу не
     тронутой _guard(), и с целью, которая физически не может задеть
@@ -590,6 +952,15 @@ async def _run() -> list[str]:
     bad += await check_retry_button_and_command()
     bad += await check_required_fields_prompt_and_asis()
     bad += await check_partial_fields_reply()
+    bad += await check_outcome_button_sent_after_delivery()
+    bad += await check_outcome_only_sender_can_respond()
+    bad += await check_outcome_four_verdicts_produce_valid_json()
+    bad += await check_outcome_steps_can_be_skipped()
+    bad += await check_outcome_repeat_offers_replace_not_second_file()
+    bad += await check_outcome_leading_version_snapshot_at_answer_time()
+    bad += await check_outcome_reminder_sent_once_and_respects_outcome()
+    bad += await check_outcome_json_included_in_backup_manifest()
+    bad += await check_outcome_schema_rejects_corruption()
     bad += await check_sandbox_guard_blocks_escape()
     return bad
 
