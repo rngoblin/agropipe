@@ -1,0 +1,331 @@
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from llm_execution import (
+    ExecutionStatus,
+    LLMExecutor,
+    MockLLMProvider,
+    MockScenario,
+    RetryPolicy,
+    apply_human_correction,
+    build_request,
+)
+from llm_execution.contracts import LLMRequest, ValidationState
+from llm_execution.providers import ProviderInputs, ProviderResponse
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+FIXTURES = REPOSITORY_ROOT / "fixtures"
+
+
+def _copy(path: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(path, destination)
+
+
+def _extraction_case(tmp_path: Path, name: str = "sanitized_extraction") -> Path:
+    case_dir = tmp_path / name
+    photos = case_dir / "photos"
+    photos.mkdir(parents=True)
+    (case_dir / "intake.md").write_text(
+        "съёмка: 10.09.2026\nобращение: 10.09.2026\nтип: оценка_состояния\n",
+        encoding="utf-8",
+    )
+    (case_dir / "voice.txt").write_text("Цель уборки – зерно.\n", encoding="utf-8")
+    for source in FIXTURES.joinpath("photos").iterdir():
+        _copy(source, photos / source.name)
+    return case_dir
+
+
+def _reasoning_case(tmp_path: Path, name: str = "sanitized_reasoning") -> Path:
+    case_dir = tmp_path / name
+    case_dir.mkdir(parents=True)
+    for filename in (
+        "extraction_kukuruza_zerno.json",
+        "score_kukuruza_zerno.json",
+        "cropcalc_kukuruza_zerno.json",
+    ):
+        target = {
+            "extraction_kukuruza_zerno.json": "extraction.json",
+            "score_kukuruza_zerno.json": "score.json",
+            "cropcalc_kukuruza_zerno.json": "cropcalc.json",
+        }[filename]
+        _copy(FIXTURES / filename, case_dir / target)
+    return case_dir
+
+
+@pytest.mark.fast
+def test_request_manifest_is_deterministic_and_media_order_is_explicit(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    first = build_request("extraction", case_dir)
+    second = build_request("extraction", case_dir)
+
+    assert first.case_revision == second.case_revision
+    assert first.input_manifest_hash == second.input_manifest_hash
+    assert first.input_artifacts == second.input_artifacts
+    assert first.ordered_media == second.ordered_media
+    assert first.prompt_id == "extraction.v2"
+    assert first.prompt_hash.startswith("sha256:")
+    assert first.expected_output_schema == "agro.extraction/v2.0"
+    assert [Path(item.relative_path).name for item in first.ordered_media[:6]] == [
+        "paper.jpg",
+        "field.jpg",
+        "row.jpg",
+        "split.jpg",
+        "ruler.jpg",
+        "frame.jpg",
+    ]
+    assert [item.position for item in first.ordered_media] == list(
+        range(1, len(first.ordered_media) + 1)
+    )
+
+
+@pytest.mark.fast
+def test_request_contract_is_frozen_and_serializable(tmp_path):
+    request = build_request("extraction", _extraction_case(tmp_path))
+    restored = LLMRequest.model_validate_json(request.model_dump_json(by_alias=True))
+    assert restored == request
+    with pytest.raises(ValidationError):
+        request.case_id = "changed"
+
+
+@pytest.mark.integration
+def test_mock_extraction_passes_both_validators_and_writes_artifact(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    result = LLMExecutor(MockLLMProvider()).execute(request, case_dir)
+
+    assert result.status == ExecutionStatus.SUCCESS
+    assert result.validation.structural == ValidationState.PASSED
+    assert result.validation.semantic == ValidationState.PASSED
+    assert result.request_id == request.request_id
+    assert result.attempt_id.startswith("att_")
+    assert result.provenance.provider == "mock"
+    assert result.provenance.model == "sanitized-fixture-v1"
+    assert result.provenance.prompt_hash == request.prompt_hash
+    assert result.provenance.input_manifest_hash == request.input_manifest_hash
+    assert result.provenance.case_revision == request.case_revision
+    assert result.output_artifact_reference.endswith("/validated_output.json")
+    assert result.accepted_artifact_reference == "extraction.json"
+    assert json.loads((case_dir / "extraction.json").read_text(encoding="utf-8"))["schema"] \
+        == "agro.extraction/v2.0"
+    attempt_dirs = list((case_dir / "llm_attempts" / request.request_id / "attempts").iterdir())
+    assert len(attempt_dirs) == 1
+    assert json.loads((attempt_dirs[0] / "attempt_started.json").read_text(encoding="utf-8"))[
+        "status"
+    ] == "running"
+    assert (attempt_dirs[0] / "attempt.json").is_file()
+    assert (attempt_dirs[0] / "provider_response.json").is_file()
+    assert (attempt_dirs[0] / "validated_output.json").is_file()
+
+
+@pytest.mark.integration
+def test_mock_reasoning_passes_both_validators_and_writes_artifact(tmp_path):
+    case_dir = _reasoning_case(tmp_path)
+    request = build_request("reasoning", case_dir)
+    result = LLMExecutor(MockLLMProvider()).execute(request, case_dir)
+
+    assert result.status == ExecutionStatus.SUCCESS
+    assert result.output_schema_id == "agro.reasoning/v2.0"
+    assert result.output_artifact_reference.endswith("/validated_output.json")
+    assert result.accepted_artifact_reference == "reasoning.json"
+    assert json.loads((case_dir / "reasoning.json").read_text(encoding="utf-8"))["schema"] \
+        == "agro.reasoning/v2.0"
+    assert [item.role for item in request.input_artifacts] == [
+        "extraction",
+        "score",
+        "cropcalc",
+        "refbook",
+    ]
+    assert request.ordered_media == ()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("stage", ["extraction", "reasoning"])
+def test_structurally_invalid_output_is_not_accepted(stage, tmp_path):
+    case_dir = _extraction_case(tmp_path) if stage == "extraction" else _reasoning_case(tmp_path)
+    request = build_request(stage, case_dir)
+    result = LLMExecutor(MockLLMProvider(MockScenario.INVALID_SCHEMA)).execute(
+        request,
+        case_dir,
+    )
+
+    assert result.status == ExecutionStatus.INVALID_OUTPUT
+    assert result.error_category == "structural_validation"
+    assert result.validation.structural == ValidationState.FAILED
+    target = case_dir / ("extraction.json" if stage == "extraction" else "reasoning.json")
+    assert not target.is_file()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("stage", ["extraction", "reasoning"])
+def test_semantically_invalid_output_is_not_accepted(stage, tmp_path):
+    case_dir = _extraction_case(tmp_path) if stage == "extraction" else _reasoning_case(tmp_path)
+    request = build_request(stage, case_dir)
+    result = LLMExecutor(MockLLMProvider(MockScenario.SEMANTIC_INVALID)).execute(
+        request,
+        case_dir,
+    )
+
+    assert result.status == ExecutionStatus.INVALID_OUTPUT
+    assert result.error_category == "semantic_validation"
+    assert result.validation.structural == ValidationState.PASSED
+    assert result.validation.semantic == ValidationState.FAILED
+    target = case_dir / ("extraction.json" if stage == "extraction" else "reasoning.json")
+    assert not target.exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    (
+        (MockScenario.INVALID_JSON, ExecutionStatus.INVALID_OUTPUT),
+        (MockScenario.TIMEOUT, ExecutionStatus.TIMEOUT),
+        (MockScenario.RATE_LIMIT, ExecutionStatus.RATE_LIMITED),
+        (MockScenario.REFUSAL, ExecutionStatus.REFUSAL),
+        (MockScenario.TRUNCATION, ExecutionStatus.TRUNCATED),
+        (MockScenario.PROVIDER_ERROR, ExecutionStatus.PROVIDER_ERROR),
+    ),
+)
+def test_provider_failures_are_normalized_and_not_published(scenario, expected, tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    result = LLMExecutor(MockLLMProvider(scenario)).execute(request, case_dir)
+
+    assert result.status == expected
+    assert not (case_dir / "extraction.json").exists()
+    assert result.provenance.provider == "mock"
+    assert result.provenance.model == "sanitized-fixture-v1"
+
+
+@pytest.mark.integration
+def test_retry_creates_a_new_attempt_and_preserves_the_old_one(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    provider = MockLLMProvider([MockScenario.TIMEOUT, MockScenario.SUCCESS])
+    result = LLMExecutor(provider, RetryPolicy(max_attempts=2)).execute(request, case_dir)
+
+    assert result.status == ExecutionStatus.SUCCESS
+    attempts_root = case_dir / "llm_attempts" / request.request_id / "attempts"
+    attempt_dirs = sorted(attempts_root.iterdir())
+    assert len(attempt_dirs) == 2
+    first = json.loads((attempt_dirs[0] / "attempt.json").read_text(encoding="utf-8"))
+    second = json.loads((attempt_dirs[1] / "attempt.json").read_text(encoding="utf-8"))
+    assert first["status"] == "timeout"
+    assert first["attempt_id"] != second["attempt_id"]
+    assert [first["attempt_number"], second["attempt_number"]] == [1, 2]
+    assert second["provider"] == "mock"
+    assert second["model"] == "sanitized-fixture-v1"
+    assert second["raw_provider_response_reference"]
+
+
+class _MutatingProvider:
+    provider_name = "mock"
+    model_name = "mutating-fixture-v1"
+
+    def __init__(self, case_dir: Path):
+        self.case_dir = case_dir
+        self.mock = MockLLMProvider()
+
+    def execute(self, request: LLMRequest, inputs: ProviderInputs) -> ProviderResponse:
+        response = self.mock.execute(request, inputs)
+        with (self.case_dir / "intake.md").open("a", encoding="utf-8") as stream:
+            stream.write("изменение после старта: да\n")
+        return response.model_copy(update={"model": self.model_name})
+
+
+@pytest.mark.integration
+def test_old_case_revision_cannot_publish_into_changed_case(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    result = LLMExecutor(_MutatingProvider(case_dir)).execute(request, case_dir)
+
+    assert result.status == ExecutionStatus.CANCELLED
+    assert result.error_category == "stale_case_revision"
+    assert not (case_dir / "extraction.json").exists()
+
+
+@pytest.mark.integration
+def test_existing_active_artifact_is_never_silently_overwritten(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    original = b'{"manual":"artifact"}\n'
+    (case_dir / "extraction.json").write_bytes(original)
+    request = build_request("extraction", case_dir)
+    result = LLMExecutor(MockLLMProvider()).execute(request, case_dir)
+
+    assert result.status == ExecutionStatus.CANCELLED
+    assert result.error_category == "artifact_conflict"
+    assert (case_dir / "extraction.json").read_bytes() == original
+
+
+@pytest.mark.integration
+def test_human_correction_is_a_new_revision_and_keeps_machine_attempt(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    result = LLMExecutor(MockLLMProvider()).execute(request, case_dir)
+    machine_output = json.loads((case_dir / "extraction.json").read_text(encoding="utf-8"))
+    corrected = json.loads(json.dumps(machine_output, ensure_ascii=False))
+    corrected["followup_question"] = "Уточните площадь поля одной строкой?"
+
+    correction = apply_human_correction(
+        case_dir,
+        result,
+        corrected,
+        actor="agronomist:test",
+        note="sanitized correction",
+    )
+
+    active = json.loads((case_dir / "extraction.json").read_text(encoding="utf-8"))
+    assert active["followup_question"] == corrected["followup_question"]
+    correction_dir = case_dir / "llm_attempts" / "corrections" / "extraction" \
+        / correction.correction_id
+    preserved = json.loads((correction_dir / "machine_source.json").read_text(encoding="utf-8"))
+    metadata = json.loads((correction_dir / "correction.json").read_text(encoding="utf-8"))
+    assert preserved["followup_question"] == machine_output["followup_question"]
+    assert metadata["source_attempt_id"] == result.attempt_id
+    assert metadata["actor"] == "agronomist:test"
+    attempt_outputs = list(
+        (case_dir / "llm_attempts" / request.request_id / "attempts").glob("*/validated_output.json")
+    )
+    assert len(attempt_outputs) == 1
+
+
+@pytest.mark.integration
+def test_cli_success_and_failure_exit_codes(tmp_path):
+    success_case = _extraction_case(tmp_path, "cli_success")
+    success = subprocess.run(
+        [sys.executable, "-m", "llm_execution", "extraction", str(success_case)],
+        cwd=REPOSITORY_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert success.returncode == 0, success.stderr
+    assert json.loads(success.stdout)["status"] == "success"
+
+    failure_case = _extraction_case(tmp_path, "cli_failure")
+    failure = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "llm_execution",
+            "extraction",
+            str(failure_case),
+            "mock",
+            "refusal",
+        ],
+        cwd=REPOSITORY_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert failure.returncode == 1, failure.stderr
+    assert json.loads(failure.stdout)["status"] == "refusal"

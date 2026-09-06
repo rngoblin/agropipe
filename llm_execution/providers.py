@@ -1,0 +1,167 @@
+"""Provider boundary and a hermetic mock implementation."""
+from __future__ import annotations
+
+import copy
+import json
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
+
+from pydantic import model_validator
+
+from .contracts import FrozenModel, LLMRequest, TokenUsage
+
+
+class ProviderStatus(str, Enum):
+    SUCCESS = "success"
+    TIMEOUT = "timeout"
+    RATE_LIMITED = "rate_limited"
+    PROVIDER_ERROR = "provider_error"
+    REFUSAL = "refusal"
+    TRUNCATED = "truncated"
+    CANCELLED = "cancelled"
+
+
+class ProviderResponse(FrozenModel):
+    status: ProviderStatus
+    provider: str
+    model: str
+    output_text: str | None = None
+    usage: TokenUsage | None = None
+    error_category: str | None = None
+    error_message: str | None = None
+    sanitized_response: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def successful_response_has_text(self):
+        if self.status == ProviderStatus.SUCCESS and self.output_text is None:
+            raise ValueError("successful provider response requires output_text")
+        return self
+
+
+@dataclass(frozen=True)
+class HydratedArtifact:
+    role: str
+    media_type: str
+    content: bytes
+
+
+@dataclass(frozen=True)
+class HydratedMedia:
+    position: int
+    relative_path: str
+    media_type: str
+    content: bytes
+
+
+@dataclass(frozen=True)
+class ProviderInputs:
+    prompt_text: str
+    artifacts: tuple[HydratedArtifact, ...]
+    ordered_media: tuple[HydratedMedia, ...]
+
+
+@runtime_checkable
+class LLMProvider(Protocol):
+    @property
+    def provider_name(self) -> str: ...
+
+    @property
+    def model_name(self) -> str: ...
+
+    def execute(self, request: LLMRequest, inputs: ProviderInputs) -> ProviderResponse: ...
+
+
+class MockScenario(str, Enum):
+    SUCCESS = "success"
+    INVALID_JSON = "invalid_json"
+    INVALID_SCHEMA = "invalid_schema"
+    SEMANTIC_INVALID = "semantic_invalid"
+    TIMEOUT = "timeout"
+    REFUSAL = "refusal"
+    TRUNCATION = "truncation"
+    RATE_LIMIT = "rate_limit"
+    PROVIDER_ERROR = "provider_error"
+
+
+class MockLLMProvider:
+    """Return sanitized repository fixtures or normalized simulated failures."""
+
+    provider_name = "mock"
+    model_name = "sanitized-fixture-v1"
+
+    def __init__(self, scenarios: MockScenario | list[MockScenario] = MockScenario.SUCCESS):
+        if isinstance(scenarios, MockScenario):
+            scenarios = [scenarios]
+        if not scenarios:
+            raise ValueError("at least one mock scenario is required")
+        self._scenarios = list(scenarios)
+        self.calls = 0
+
+    def _next_scenario(self) -> MockScenario:
+        index = min(self.calls, len(self._scenarios) - 1)
+        scenario = self._scenarios[index]
+        self.calls += 1
+        return scenario
+
+    @staticmethod
+    def _fixture(request: LLMRequest) -> dict[str, Any]:
+        fixture_name = (
+            "extraction_kukuruza_zerno.json"
+            if request.stage.value == "extraction"
+            else "reasoning_kukuruza_zerno.json"
+        )
+        path = Path(__file__).resolve().parent.parent / "fixtures" / fixture_name
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def execute(self, request: LLMRequest, inputs: ProviderInputs) -> ProviderResponse:
+        scenario = self._next_scenario()
+        raw = {
+            "mock_scenario": scenario.value,
+            "input_artifacts": len(inputs.artifacts),
+            "ordered_media": len(inputs.ordered_media),
+        }
+        usage = TokenUsage(input_tokens=100, output_tokens=200, total_tokens=300)
+
+        failures = {
+            MockScenario.TIMEOUT: (ProviderStatus.TIMEOUT, "timeout"),
+            MockScenario.REFUSAL: (ProviderStatus.REFUSAL, "provider_refusal"),
+            MockScenario.TRUNCATION: (ProviderStatus.TRUNCATED, "output_truncated"),
+            MockScenario.RATE_LIMIT: (ProviderStatus.RATE_LIMITED, "rate_limit"),
+            MockScenario.PROVIDER_ERROR: (ProviderStatus.PROVIDER_ERROR, "provider_failure"),
+        }
+        if scenario in failures:
+            status, category = failures[scenario]
+            return ProviderResponse(
+                status=status,
+                provider=self.provider_name,
+                model=self.model_name,
+                output_text="{\"partial\":" if scenario == MockScenario.TRUNCATION else None,
+                usage=None,
+                error_category=category,
+                error_message=f"simulated {scenario.value}",
+                sanitized_response=raw,
+            )
+
+        if scenario == MockScenario.INVALID_JSON:
+            output = "{invalid json"
+        else:
+            payload = copy.deepcopy(self._fixture(request))
+            if scenario == MockScenario.INVALID_SCHEMA:
+                payload.pop("schema", None)
+            elif scenario == MockScenario.SEMANTIC_INVALID:
+                if request.stage.value == "extraction":
+                    payload["followup_question"] = "Уточните данные " + "очень " * 35 + "?"
+                else:
+                    payload["client_note"] = []
+            output = json.dumps(payload, ensure_ascii=False)
+
+        return ProviderResponse(
+            status=ProviderStatus.SUCCESS,
+            provider=self.provider_name,
+            model=self.model_name,
+            output_text=output,
+            usage=usage,
+            sanitized_response=raw,
+        )
