@@ -43,8 +43,9 @@ CROPCALC.py – погодная часть).
 момент пайплайна (до reasoning/SCORE.py, который должен увидеть уже
 исправленный лаг материала, а не заявленный). resolve_date() смотрит
 и на заявленную дату из extraction.json ("со слов обращения") – приоритет
-у извлечённого, заявленная остаётся в кейсе только при расхождении
-больше суток (п.4: "не выбирать молча").
+у извлечённого, заявленная остаётся в timing contract для provenance.
+При расхождении больше суток ставится отдельный mismatch-флаг
+(п.4: "не выбирать молча").
 """
 import json
 import sys
@@ -56,6 +57,7 @@ from PIL import Image
 
 import exif_extract
 from httpx_body import raise_with_body
+from survey_timing import SurveyTimingV1
 
 HERE = Path(__file__).resolve().parent
 CACHE_PATH = HERE / "geo_cache.json"
@@ -280,10 +282,10 @@ def resolve(case_dir: Path) -> dict:
 def resolve_date(case_dir: Path) -> dict:
     """TASK_exif_extract.md, п.4: приоритет у извлечённого из EXIF – оно
     объективнее заявленного. Заявленное (timing.date_survey в
-    extraction.json, "со слов обращения") остаётся видимым в кейсе только
-    если расходится с извлечённым больше чем на сутки – иначе одна дата,
-    не задваивать то, что и так совпадает. EXIF отсутствует – поведение
-    как раньше, заявленное и есть date_survey, источник "text"."""
+    extraction.json, "со слов обращения") всегда остаётся в отдельном
+    provenance-поле. Если даты расходятся больше чем на сутки, дополнительно
+    ставится mismatch-флаг. EXIF отсутствует – поведение как раньше,
+    заявленное и есть date_survey, источник "text"."""
     extraction_path = case_dir / "extraction.json"
     claimed = None
     if extraction_path.is_file():
@@ -298,22 +300,30 @@ def resolve_date(case_dir: Path) -> dict:
         date_spread_days = data.get("date_spread_days", 0)
 
     if not exif_date:
-        return {"date_survey": claimed, "date_survey_source": "text" if claimed else None,
-                "date_survey_claimed": None, "date_mismatch": False,
-                "date_spread_days": date_spread_days}
+        return SurveyTimingV1(
+            date_survey=claimed,
+            date_survey_source="text" if claimed else None,
+            date_survey_claimed=claimed,
+            date_mismatch=False,
+            date_spread_days=date_spread_days,
+        ).as_json_dict()
 
-    claimed_out, mismatch = None, False
+    mismatch = False
     if claimed:
         try:
             gap = abs((_date.fromisoformat(exif_date) - _date.fromisoformat(claimed)).days)
             if gap > 1:
-                claimed_out, mismatch = claimed, True
+                mismatch = True
         except ValueError:
             pass  # заявленная дата не ISO – не наша забота здесь, CHECK_EXTRACTION.py уже валит формат
 
-    return {"date_survey": exif_date, "date_survey_source": "exif",
-            "date_survey_claimed": claimed_out, "date_mismatch": mismatch,
-            "date_spread_days": date_spread_days}
+    return SurveyTimingV1(
+        date_survey=exif_date,
+        date_survey_source="exif",
+        date_survey_claimed=claimed,
+        date_mismatch=mismatch,
+        date_spread_days=date_spread_days,
+    ).as_json_dict()
 
 
 if __name__ == "__main__":

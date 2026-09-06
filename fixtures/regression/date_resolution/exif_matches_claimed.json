@@ -1,0 +1,18 @@
+{
+  "schema": "agro.date_resolution_fixture/v1.0",
+  "case_id": "date_exif_matches_claimed",
+  "claimed_date": "2026-08-10",
+  "exif_date": "2026-08-10",
+  "date_intake": "2026-08-18",
+  "date_spread_days": 0,
+  "expected": {
+    "resolved_date": "2026-08-10",
+    "source": "exif",
+    "mismatch": false,
+    "lag_days": 8,
+    "weather_end_date": "2026-08-10",
+    "vegetation_status": "рассчитан",
+    "limited": true,
+    "harvest_window_contains": "10 сут."
+  }
+}

@@ -12,6 +12,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from survey_timing import survey_timing_from_mapping  # noqa: E402
+
 # ---------------------------------------------------------------- достоверность
 
 WEIGHTS = {
@@ -117,13 +120,14 @@ def _resolved_lag_days(extraction: dict, geo: dict | None) -> int | None:
     считаться от него, а не от заявленной модели даты. date_intake код
     не поправляет – это дата обращения, объективно проставленная intake.py
     при сборке (не EXIF-зависима), первый проход её просто транскрибирует."""
-    if geo is None or not geo.get("date_survey"):
+    resolved_date = survey_timing_from_mapping(geo).resolved_iso if geo is not None else None
+    if not resolved_date:
         return extraction.get("timing", {}).get("lag_days")
     date_intake = extraction.get("timing", {}).get("date_intake", {}).get("value")
     if not date_intake:
         return extraction.get("timing", {}).get("lag_days")
     try:
-        return (date.fromisoformat(date_intake) - date.fromisoformat(geo["date_survey"])).days
+        return (date.fromisoformat(date_intake) - date.fromisoformat(resolved_date)).days
     except ValueError:
         return extraction.get("timing", {}).get("lag_days")
 
@@ -137,13 +141,7 @@ def applicability(extraction: dict, geo: dict | None = None) -> dict:
     # TASK_exif_extract.md, п.4: обе даты в кейс при расхождении, источник
     # разрешённой даты – видно в документе (build_case.py читает эти поля
     # из score.json, не пересчитывает сам).
-    date_extra = {
-        "date_survey": (geo or {}).get("date_survey"),
-        "date_survey_source": (geo or {}).get("date_survey_source"),
-        "date_survey_claimed": (geo or {}).get("date_survey_claimed"),
-        "date_mismatch": bool((geo or {}).get("date_mismatch")),
-        "date_spread_days": (geo or {}).get("date_spread_days", 0),
-    }
+    date_extra = survey_timing_from_mapping(geo).as_json_dict()
 
     if lag is None:
         return {"level": "не определена", "lag_days": None, "mobile": mobile,

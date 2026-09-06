@@ -103,7 +103,9 @@ def check_list(tmp_dir: Path, template_render) -> list[str]:
     case_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
     out_pdf = tmp_dir / "list.pdf"
-    template_render.render_list(str(case_path), str(out_pdf), full_pages=1)
+    pages = template_render.render_list(str(case_path), str(out_pdf), full_pages=1)
+    if pages != 1:
+        bad.append(f"render_list(): ожидалась ровно 1 страница, получено {pages}")
     _check_output("render_list()", out_pdf, out_pdf.with_suffix(".html"), bad)
     return bad
 

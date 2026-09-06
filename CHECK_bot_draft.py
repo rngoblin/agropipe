@@ -1119,16 +1119,17 @@ async def check_sandbox_guard_blocks_escape() -> list[str]:
          _real_path_unlink, _real_path_rmdir, _real_shutil_rmtree,
          _real_shutil_move, _real_shutil_copy, _real_shutil_copy2) = saved
 
-    # предохранитель не должен пережить sandbox() – вне него та же запись
-    # обязана снова работать штатно. Это не проверка блокировки (мы здесь
-    # ждём успеха, не исключения), поэтому без отравленных заглушек: сама
-    # операция безобидна – одноразовое имя, немедленная уборка.
-    real_probe = REAL_CASES_DIR / "_sandbox_guard_probe_outside.tmp"
-    try:
-        real_probe.write_text("ok", encoding="utf-8")
-        real_probe.unlink()
-    except SandboxEscapeError:
-        bad.append("предохранитель остался активным после выхода из sandbox()")
+    # Предохранитель не должен пережить sandbox(). Проверяем восстановленные
+    # операции на отдельной временной папке, а не записью с последующим
+    # удалением в настоящем cases/: даже краткая пробная запись меняет metadata
+    # production-каталога и нарушает hermetic regression gate.
+    with tempfile.TemporaryDirectory() as tmp:
+        disposable_probe = Path(tmp) / "sandbox_guard_probe_outside.tmp"
+        try:
+            disposable_probe.write_text("ok", encoding="utf-8")
+            disposable_probe.unlink()
+        except SandboxEscapeError:
+            bad.append("предохранитель остался активным после выхода из sandbox()")
     return bad
 
 

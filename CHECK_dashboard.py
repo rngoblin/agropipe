@@ -68,6 +68,7 @@ def check_thumb_does_not_touch_cases(tmp_dir: Path) -> list[str]:
     Image.new("RGB", (8, 8), color="green").save(photos_dir / "photo1.jpg", format="JPEG")
 
     os.environ["AGROPIPE_CASES_DIR"] = str(cases_root)
+    os.environ["AGROPIPE_THUMB_CACHE_DIR"] = str(tmp_dir / "thumb_cache")
     import dashboard.config as config
     importlib.reload(config)
     import dashboard.data as data
@@ -91,6 +92,7 @@ def check_thumb_does_not_touch_cases(tmp_dir: Path) -> list[str]:
                         "панель не должна писать в cases/")
     finally:
         del os.environ["AGROPIPE_CASES_DIR"]
+        del os.environ["AGROPIPE_THUMB_CACHE_DIR"]
         importlib.reload(config)
         importlib.reload(data)
         importlib.reload(appmod)

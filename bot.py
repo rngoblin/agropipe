@@ -29,7 +29,7 @@ load_dotenv(HERE / ".env")
 import intake
 
 TOKEN = os.environ["MAX_BOT_TOKEN"]
-LOG = HERE / "webhook.log"
+LOG = Path(os.environ.get("AGROPIPE_WEBHOOK_LOG", HERE / "webhook.log"))
 
 # TASK_outcome_and_health.md, блок B2: эндпоинт для внешнего мониторинга
 # (UptimeRobot, RUNBOOK.md, раздел «Мониторинг живости») – 200 и версия,

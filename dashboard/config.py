@@ -18,7 +18,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CASES_DIR = Path(os.environ.get("AGROPIPE_CASES_DIR", REPO_ROOT / "cases"))
 DRAFTS_DIR = CASES_DIR / "_draft"
 TEMPLATE_FONTS_DIR = REPO_ROOT / "template" / "fonts"
-THUMB_CACHE_DIR = REPO_ROOT / "dashboard" / ".cache" / "thumbs"
+THUMB_CACHE_DIR = Path(os.environ.get(
+    "AGROPIPE_THUMB_CACHE_DIR", REPO_ROOT / "dashboard" / ".cache" / "thumbs"))
 
 _BOT_CONFIG_PATH = REPO_ROOT / "bot_config.yaml"
 

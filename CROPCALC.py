@@ -47,6 +47,7 @@ from pathlib import Path
 import yaml
 
 import weather as weather_mod
+from survey_timing import survey_timing_from_mapping
 
 HERE = Path(__file__).resolve().parent
 
@@ -395,7 +396,8 @@ def calc_vegetation(extraction: dict, weather: dict | None, geo: dict | None) ->
     fam = crop_family(crop_id.get("value"))
     sowing = extraction.get("field_context", {}).get("sowing_date", {}).get("value")
     harvest_target = extraction.get("field_context", {}).get("harvest_target", {}).get("value")
-    survey_date = extraction.get("timing", {}).get("date_survey", {}).get("value")
+    survey_date = (survey_timing_from_mapping(geo).resolved_iso
+                   if geo is not None else None)
 
     base = {"schema": "agro.vegetation/v1.0", "status": "протокол", "gdd": None,
             "maturity_group": None, "days_to_maturity_range": None,

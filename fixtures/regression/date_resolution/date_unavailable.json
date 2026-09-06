@@ -1,0 +1,18 @@
+{
+  "schema": "agro.date_resolution_fixture/v1.0",
+  "case_id": "date_unavailable",
+  "claimed_date": null,
+  "exif_date": null,
+  "date_intake": "2026-08-18",
+  "date_spread_days": 0,
+  "expected": {
+    "resolved_date": null,
+    "source": null,
+    "mismatch": false,
+    "lag_days": null,
+    "weather_end_date": null,
+    "vegetation_status": "протокол",
+    "limited": false,
+    "harvest_window_contains": null
+  }
+}

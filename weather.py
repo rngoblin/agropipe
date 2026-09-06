@@ -47,6 +47,7 @@ from pathlib import Path
 import httpx
 
 from httpx_body import raise_with_body
+from survey_timing import survey_timing_from_mapping
 
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 FORECAST_URL = "https://historical-forecast-api.open-meteo.com/v1/forecast"
@@ -168,7 +169,7 @@ def _auto_params(case_dir: Path) -> tuple[float, float, date, date] | None:
         return None
     extraction = json.loads(extraction_path.read_text(encoding="utf-8"))
     sowing = extraction.get("field_context", {}).get("sowing_date", {}).get("value")
-    survey = geo.get("date_survey")
+    survey = survey_timing_from_mapping(geo).resolved_iso
     if not sowing or not survey:
         return None
     try:
@@ -187,6 +188,15 @@ if __name__ == "__main__":
         lat_, lon_ = float(sys.argv[2]), float(sys.argv[3])
         start_ = date.fromisoformat(sys.argv[4])
         end_ = date.fromisoformat(sys.argv[5])
+        # Явная форма CLI остаётся для старых кейсов без geo.json, но при
+        # наличии canonical date не позволяет незаметно подменить её другой.
+        geo_path_ = case_dir_ / "geo.json"
+        if geo_path_.is_file():
+            geo_doc_ = json.loads(geo_path_.read_text(encoding="utf-8"))
+            canonical_end_ = survey_timing_from_mapping(geo_doc_).resolved_iso
+            if canonical_end_ and end_.isoformat() != canonical_end_:
+                sys.exit(f"явная дата съёмки {end_.isoformat()} расходится с canonical "
+                         f"geo.json.date_survey {canonical_end_}")
     else:
         auto = _auto_params(case_dir_)
         if auto is None:

@@ -31,7 +31,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 SANDBOX = REPO_ROOT / "experiments" / "visual-v2"
-CASES = REPO_ROOT / "cases"
+# Рендер создаёт _print cache и marker-файлы рядом с case.json. Реальные
+# cases/ не являются тестовым workspace: regression gate передаёт только
+# disposable fixture root.
+_CASES_ENV = os.environ.get("AGROPIPE_CASES_DIR")
+CASES = Path(_CASES_ENV) if _CASES_ENV else None
 
 # BRIEF_v3_2 п.2.3.1: "все кейсы, до которых дотягивается" – реальные папки
 # cases/ содержат и рабочие черновики (test_01, test_02 и т.п.), не все из
@@ -85,10 +89,11 @@ def _pdf_text(path: Path) -> str:
 
 def _inputs() -> list:
     paths = sorted(SANDBOX.glob("fixtures/*.json"))
-    for name in VERIFIED_CASES:
-        case_json = CASES / name / "case.json"
-        if case_json.is_file():
-            paths.append(case_json)
+    if CASES is not None:
+        for name in VERIFIED_CASES:
+            case_json = CASES / name / "case.json"
+            if case_json.is_file():
+                paths.append(case_json)
     return paths
 
 
@@ -158,10 +163,11 @@ def check_needs_review(tmp_dir: Path) -> list:
     # машине (например, его нет на сервере доставки, там хранятся только
     # материалы боевых кейсов). Нет reasoning.json/score.json – сценарий не
     # применим здесь, пропускается молча, а не падает.
-    case_dir = CASES / "nut_saratov"
-    reasoning_path = case_dir / "reasoning.json"
-    score_path = case_dir / "score.json"
-    if reasoning_path.is_file() and score_path.is_file():
+    case_dir = CASES / "nut_saratov" if CASES is not None else None
+    reasoning_path = case_dir / "reasoning.json" if case_dir is not None else None
+    score_path = case_dir / "score.json" if case_dir is not None else None
+    if (reasoning_path is not None and score_path is not None
+            and reasoning_path.is_file() and score_path.is_file()):
         case_json_path = case_dir / "case.json"
         original_case_json = case_json_path.read_text(encoding="utf-8") if case_json_path.is_file() else None
         marker = case_dir / "NEEDS_REVIEW"
@@ -194,7 +200,7 @@ def check_needs_review(tmp_dir: Path) -> list:
         bad.append("render.py: _with_print_photos не создал NEEDS_REVIEW для кадра, пропавшего после сборки")
 
     # --- отрицательный случай: реальные фото на месте, ложного срабатывания нет ---
-    for name in ("buguruslan_corn", "kurgan_sunflower"):
+    for name in ("buguruslan_corn", "kurgan_sunflower") if CASES is not None else ():
         real_case_json = CASES / name / "case.json"
         if not real_case_json.is_file():
             continue
@@ -210,6 +216,9 @@ def check_needs_review(tmp_dir: Path) -> list:
 
 
 if __name__ == "__main__":
+    if CASES is None:
+        sys.exit("AGROPIPE_CASES_DIR обязателен: CHECK_artifacts.py запускается только "
+                 "против disposable fixture root, не против real cases/")
     with tempfile.TemporaryDirectory() as tmp:
         all_bad = check_all(Path(tmp))
         all_bad += check_needs_review(Path(tmp))

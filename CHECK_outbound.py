@@ -38,9 +38,11 @@ from PIL import Image
 import outbound
 
 HERE = Path(__file__).resolve().parent
-# AGROPIPE_CASES_DIR – та же переменная, что dashboard/config.py, для проверки
-# на пустом/синтетическом окружении без переименования настоящей cases/.
-CASES_DIR = Path(os.environ.get("AGROPIPE_CASES_DIR", HERE / "cases"))
+# CHECK_outbound.py создаёт outbound_token.json и privacy-маркеры. Поэтому
+# production/local cases/ больше не является значением по умолчанию: вызывающий
+# обязан передать disposable root явно. Regression gate делает это всегда.
+_CASES_DIR_ENV = os.environ.get("AGROPIPE_CASES_DIR")
+CASES_DIR = Path(_CASES_DIR_ENV) if _CASES_DIR_ENV else None
 
 REAL_CASES = ["2026-09-04_001", "bairamgulovo", "buguruslan_corn", "buguruslan_sunflower",
               "kurgan_sunflower", "nut_saratov", "test_01", "test_02"]
@@ -204,6 +206,9 @@ def check_corruption_exif_frame(tmp_dir: Path) -> list[str]:
 
 
 if __name__ == "__main__":
+    if CASES_DIR is None:
+        sys.exit("AGROPIPE_CASES_DIR обязателен: CHECK_outbound.py запускается только "
+                 "против disposable fixture root, не против real cases/")
     all_bad: list[str] = []
     skipped: list[str] = []
     checked = 0

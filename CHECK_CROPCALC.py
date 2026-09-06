@@ -3,14 +3,18 @@
 
     python CHECK_CROPCALC.py cropcalc.json extraction.json [geo.json] [weather.json]
 
-Семь проверок (QUEUE3_refbook_weather.md, задача 5). Первые шесть – FAIL,
-седьмая (масса 1000 вне typical_tkw_g) – WARN: справочник задаёт коридор
+Девять проверок (QUEUE3_refbook_weather.md, задача 5; P0.2 date resolution).
+Первые шесть и последние две – FAIL, седьмая (масса 1000 вне
+typical_tkw_g) – WARN: справочник задаёт коридор
 как проверку правдоподобия, а не источник истины, реальный гибрид может
 из него выбиваться и без ошибки в замере.
 """
 import json
 import sys
 from pathlib import Path
+
+import CROPCALC as cropcalc_mod
+from survey_timing import survey_timing_from_mapping
 
 HERE = Path(__file__).resolve().parent
 
@@ -78,6 +82,28 @@ def check(cropcalc: dict, extraction: dict | None = None, geo: dict | None = Non
                 warn.append(f"масса 1000 = {v} г вне справочного коридора "
                             f"{tkw['min']}-{tkw['max']} г – проверить замер")
 
+    # 8. Погодный диапазон заканчивается на canonical resolved date.
+    timing = survey_timing_from_mapping(geo) if geo is not None else None
+    resolved_date = timing.resolved_iso if timing is not None else None
+    if weather and weather.get("complete") and resolved_date:
+        if weather.get("end_date") != resolved_date:
+            bad.append(f"weather.end_date ({weather.get('end_date')}) не совпадает с "
+                       f"canonical geo.date_survey ({resolved_date})")
+
+    # 9. Harvest-window воспроизводится от resolved date, а не claimed extraction date.
+    if veg.get("status") == "рассчитан" and extraction is not None and timing is not None:
+        harvest_target = extraction.get("field_context", {}).get("harvest_target", {}).get("value")
+        expected_window, expected_limited = cropcalc_mod.harvest_window_note(
+            harvest_target,
+            tuple(veg["days_to_maturity_range"]) if veg.get("days_to_maturity_range") else None,
+            veg.get("temperature_limit") or {},
+            resolved_date,
+        )
+        if veg.get("harvest_window") != expected_window:
+            bad.append("vegetation.harvest_window не воспроизводится от canonical geo.date_survey")
+        if bool(veg.get("limited")) != expected_limited:
+            bad.append("vegetation.limited не воспроизводится от canonical geo.date_survey")
+
     return bad, warn
 
 
@@ -93,8 +119,7 @@ if __name__ == "__main__":
     fam = cropcalc_.get("crop_family")
     if fam:
         sys.path.insert(0, str(HERE))
-        import CROPCALC
-        refbook_ = CROPCALC.load_refbook(fam)
+        refbook_ = cropcalc_mod.load_refbook(fam)
 
     bad_, warn_ = check(cropcalc_, extraction_, geo_, weather_, refbook_)
     for w in warn_:

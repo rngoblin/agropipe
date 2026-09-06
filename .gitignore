@@ -13,4 +13,4 @@ dashboard/.cache/
 heartbeat.txt
 .heartbeat_stale_notified
 .failure_notify_last
-
+build/

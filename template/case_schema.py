@@ -24,6 +24,8 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict
 
+from survey_timing import SurveyTimingV1
+
 
 class Strict(BaseModel):
     """Неизвестное поле – ошибка, а не молчаливо проигнорированное значение:
@@ -50,18 +52,13 @@ class Meta(Strict):
     generated_at: str
 
 
-class Applicability(Strict):
+class Applicability(SurveyTimingV1):
     level: str
     lag_days: Optional[int] = None
     mobile: Optional[bool] = None
     note: str = ""
-    # TASK_exif_extract.md: reasoning/SCORE.py.applicability() добавляет эти
-    # поля из geo.resolve_date() – приоритет EXIF, обе даты при расхождении.
-    date_survey: Optional[str] = None
-    date_survey_source: Optional[str] = None
-    date_survey_claimed: Optional[str] = None
-    date_mismatch: Optional[bool] = None
-    date_spread_days: Optional[int] = None
+    # Timing-поля наследуются из SurveyTimingV1: reasoning/SCORE.py переносит
+    # один валидированный EXIF-first контракт из geo.resolve_date().
 
 
 class Verdict(Strict):

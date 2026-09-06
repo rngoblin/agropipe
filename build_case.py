@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from i18n.loader import load_lang
+from survey_timing import survey_timing_from_mapping
 from gaps import ladder
 
 HERE = Path(__file__).resolve().parent
@@ -346,11 +347,13 @@ def build(reasoning, score, case_dir, lang="ru"):
     # которым посчитана применимость выше, а не расходящуюся пару.
     # Без geo.json (старый кейс) appl.get("date_survey") пуст – тогда
     # запасной вариант ровно тот, что был всегда.
-    resolved_date_survey = appl.get("date_survey") or timing.get("date_survey", {}).get("value")
-    date_survey_claimed_ddmm = (iso_to_ddmm(appl["date_survey_claimed"], lang)
-                                 if appl.get("date_survey_claimed") else None)
+    survey_timing = survey_timing_from_mapping(appl)
+    resolved_date_survey = (survey_timing.resolved_iso
+                            or timing.get("date_survey", {}).get("value"))
+    date_survey_claimed_ddmm = (iso_to_ddmm(survey_timing.claimed_iso, lang)
+                                 if survey_timing.claimed_iso else None)
     date_mismatch_note = (t["date_mismatch_note"].format(claimed=date_survey_claimed_ddmm)
-                           if date_survey_claimed_ddmm else None)
+                           if survey_timing.date_mismatch and date_survey_claimed_ddmm else None)
 
     return {
         "meta": {
@@ -360,7 +363,7 @@ def build(reasoning, score, case_dir, lang="ru"):
             "version": "0.1",
             "status": t["status_draft"],
             "date_survey": iso_to_ddmm(resolved_date_survey, lang),
-            "date_survey_source": appl.get("date_survey_source"),
+            "date_survey_source": survey_timing.date_survey_source,
             "date_mismatch_note": date_mismatch_note,
             "date_intake": iso_to_ddmm(timing.get("date_intake", {}).get("value"), lang),
             "lag_days": appl.get("lag_days"),
