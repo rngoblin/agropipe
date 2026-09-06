@@ -40,6 +40,16 @@ from pathlib import Path
 import yaml
 from PIL import Image
 
+from artifact_contracts import (
+    ArtifactContractError,
+    OUTBOUND_SCHEMA,
+    load_cropcalc,
+    load_extraction,
+    load_geo,
+    load_weather,
+    validate_outbound,
+)
+
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "outbound_config.yaml"
 
@@ -325,7 +335,7 @@ def _weather_summary(case_dir: Path) -> dict | None:
     path = case_dir / "weather.json"
     if not path.is_file():
         return None
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = load_weather(path)
     out = {k: data[k] for k in _CONFIG["weather_pass_through"] if k in data}
     days = data.get("days", [])
     sums = {}
@@ -342,8 +352,24 @@ def _cropcalc_summary(case_dir: Path) -> dict | None:
     path = case_dir / "cropcalc.json"
     if not path.is_file():
         return None
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = load_cropcalc(path)
     return {k: data[k] for k in _CONFIG["cropcalc_pass_through"] if k in data} or None
+
+
+def _survey_timing_summary(case_dir: Path) -> dict:
+    path = case_dir / "geo.json"
+    if not path.is_file():
+        return {
+            "date_survey_resolved": None,
+            "date_survey_resolved_source": None,
+            "date_survey_mismatch": False,
+        }
+    data = load_geo(path)
+    return {
+        "date_survey_resolved": data.get("date_survey"),
+        "date_survey_resolved_source": data.get("date_survey_source"),
+        "date_survey_mismatch": bool(data.get("date_mismatch")),
+    }
 
 
 # ---------- подсчёты (observations[*].count из extraction.json, если есть) ----------
@@ -352,7 +378,7 @@ def _counts_from_extraction(case_dir: Path) -> list[dict] | None:
     path = case_dir / "extraction.json"
     if not path.is_file():
         return None
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = load_extraction(path)
     counts = []
     for obs in data.get("observations", []):
         c = obs.get("count")
@@ -394,11 +420,15 @@ def build_package(case_dir: Path) -> tuple[dict, list[Path]]:
     photo_paths = _package_photos(case_dir)
     _flag_face_check_once(case_dir, photo_paths)
 
-    package: dict = {"case_id": token}
+    package: dict = {"schema": OUTBOUND_SCHEMA, "case_id": token}
     for entry in _CONFIG["intake_fields"]:
         package[entry["out"]] = _clean_value(fields.get(entry["key"]))
     package["region_oblast"] = region_oblast_only(_clean_value(fields.get("регион")))
-    package["date_survey"] = _clean_value(fields.get("съёмка"))
+    package["date_survey_claimed"] = _clean_value(fields.get("съёмка"))
+    package["date_survey_source"] = (
+        "intake" if package["date_survey_claimed"] is not None else None
+    )
+    package.update(_survey_timing_summary(case_dir))
     package["date_intake"] = _clean_value(fields.get("обращение"))
     package["free_text"] = tail_redacted or None
     package["counts_extraction"] = _counts_from_extraction(case_dir)
@@ -406,7 +436,7 @@ def build_package(case_dir: Path) -> tuple[dict, list[Path]]:
     package["cropcalc"] = _cropcalc_summary(case_dir)
     package["photos"] = [{"id": f"F{i}", "filename": p.name} for i, p in enumerate(photo_paths, 1)]
 
-    return package, photo_paths
+    return validate_outbound(package), photo_paths
 
 
 def package_size_bytes(package: dict, photo_paths: list[Path]) -> int:
@@ -421,7 +451,10 @@ if __name__ == "__main__":
     if not target:
         print("использование: outbound.py cases/<id>")
         raise SystemExit(2)
-    pkg, photos = build_package(target)
+    try:
+        pkg, photos = build_package(target)
+    except ArtifactContractError as exc:
+        raise SystemExit(f"outbound contract error: {exc}") from exc
     print(json.dumps(pkg, ensure_ascii=False, indent=2))
     print(f"--- {len(photos)} кадр(ов), пакет целиком: "
           f"{package_size_bytes(pkg, photos) / 1024:.1f} КБ ---", file=sys.stderr)

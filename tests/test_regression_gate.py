@@ -131,7 +131,9 @@ def test_score_and_cropcalc_offline_execution(sandbox_root, hermetic_env):
 
     score_data = json.loads(score.read_text(encoding="utf-8"))
     cropcalc_data = json.loads(cropcalc.read_text(encoding="utf-8"))
-    assert set(score_data) == {"confidence", "applicability"}
+    assert set(score_data) == {"schema", "confidence", "applicability", "provenance"}
+    assert score_data["schema"] == "agro.score/v1.0"
+    assert score_data["provenance"]["method"] == "deterministic_weights_v1"
     assert cropcalc_data.get("schema") == "agro.cropcalc/v1.0"
 
 

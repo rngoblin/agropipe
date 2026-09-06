@@ -14,6 +14,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from artifact_contracts import (
+    ArtifactContractError,
+    OUTCOME_SCHEMA,
+    load_outcome as load_outcome_contract,
+)
+
 VERDICT_LABELS = {
     "confirmed": "ведущая версия верна",
     "different": "оказалось другое",
@@ -48,8 +54,8 @@ def load_outcome(case_dir: Path) -> dict | None:
     if not p.is_file():
         return None
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+        return load_outcome_contract(p)
+    except ArtifactContractError:
         return None
 
 

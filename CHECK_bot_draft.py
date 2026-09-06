@@ -645,6 +645,8 @@ async def check_outcome_four_verdicts_produce_valid_json() -> list[str]:
             except Exception as e:
                 bad.append(f"A2/A3 ({code}): outcome.json не проходит схему: {e}")
                 continue
+            if data.get("schema") != "agro.outcome/v1.0":
+                bad.append(f"A2/A3 ({code}): outcome.json не содержит current schema ID")
             if data["verdict"] != code:
                 bad.append(f"A2/A3 ({code}): записан вердикт {data['verdict']!r}")
             if code in outcome.DETAIL_VERDICTS and not data.get("actual_diagnosis"):
@@ -817,7 +819,17 @@ async def check_outcome_reminder_sent_once_and_respects_outcome() -> list[str]:
         (answered / "intake.md").write_text(f"max_user_id: {USER_ID + 601}\n", encoding="utf-8")
         (answered / "SENT").write_text("{}", encoding="utf-8")
         os.utime(answered / "SENT", (old_time, old_time))
-        (answered / "outcome.json").write_text('{"verdict": "confirmed"}', encoding="utf-8")
+        (answered / "outcome.json").write_text(json.dumps({
+            "schema": "agro.outcome/v1.0",
+            "verdict": "confirmed",
+            "actual_diagnosis": None,
+            "verification_method": None,
+            "comment": None,
+            "responder_user_id": USER_ID,
+            "responded_at": "2026-01-01T00:00:00",
+            "leading_version": None,
+            "leading_version_probability": None,
+        }), encoding="utf-8")
 
         fresh = cases_dir / "probe_reminder_fresh"
         fresh.mkdir()

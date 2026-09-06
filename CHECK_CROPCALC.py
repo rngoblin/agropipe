@@ -14,6 +14,17 @@ import sys
 from pathlib import Path
 
 import CROPCALC as cropcalc_mod
+from artifact_contracts import (
+    ArtifactContractError,
+    load_cropcalc,
+    load_extraction,
+    load_geo,
+    load_weather,
+    validate_cropcalc,
+    validate_extraction,
+    validate_geo,
+    validate_weather,
+)
 from survey_timing import survey_timing_from_mapping
 
 HERE = Path(__file__).resolve().parent
@@ -21,6 +32,13 @@ HERE = Path(__file__).resolve().parent
 
 def check(cropcalc: dict, extraction: dict | None = None, geo: dict | None = None,
           weather: dict | None = None, refbook: dict | None = None) -> tuple[list[str], list[str]]:
+    cropcalc = validate_cropcalc(cropcalc)
+    if extraction is not None:
+        extraction = validate_extraction(extraction)
+    if geo is not None:
+        geo = validate_geo(geo)
+    if weather is not None:
+        weather = validate_weather(weather)
     bad: list[str] = []
     warn: list[str] = []
     veg = cropcalc.get("vegetation", {})
@@ -110,10 +128,13 @@ def check(cropcalc: dict, extraction: dict | None = None, geo: dict | None = Non
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("python CHECK_CROPCALC.py cropcalc.json [extraction.json] [geo.json] [weather.json]")
-    cropcalc_ = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    extraction_ = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")) if len(sys.argv) > 2 else None
-    geo_ = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")) if len(sys.argv) > 3 else None
-    weather_ = json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")) if len(sys.argv) > 4 else None
+    try:
+        cropcalc_ = load_cropcalc(sys.argv[1])
+        extraction_ = load_extraction(sys.argv[2]) if len(sys.argv) > 2 else None
+        geo_ = load_geo(sys.argv[3]) if len(sys.argv) > 3 else None
+        weather_ = load_weather(sys.argv[4]) if len(sys.argv) > 4 else None
+    except ArtifactContractError as exc:
+        sys.exit(f"structural contract error: {exc}")
 
     refbook_ = None
     fam = cropcalc_.get("crop_family")

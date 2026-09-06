@@ -46,6 +46,16 @@ from pathlib import Path
 
 import yaml
 
+from artifact_contracts import (
+    ArtifactContractError,
+    load_extraction,
+    load_geo,
+    load_weather,
+    validate_cropcalc,
+    validate_extraction,
+    validate_geo,
+    validate_weather,
+)
 import weather as weather_mod
 from survey_timing import survey_timing_from_mapping
 
@@ -150,6 +160,7 @@ def mass_1000(extraction: dict) -> tuple:
 
 
 def calc(extraction: dict) -> dict:
+    extraction = validate_extraction(extraction)
     crop_id = extraction.get("identification", {}).get("crop", {})
     fam = crop_family(crop_id.get("value"))
     counts = extraction.get("counts", [])
@@ -392,6 +403,12 @@ def calc_vegetation(extraction: dict, weather: dict | None, geo: dict | None) ->
     """Класс B, погодная часть: сумма эффективных температур, дни до спелости,
     температурное ограничение, окно уборки. Возвращает status: рассчитан |
     протокол, никогда не заполняет числа при недостающем входе."""
+    extraction = validate_extraction(extraction)
+    if weather is not None:
+        weather = validate_weather(weather)
+    if geo is not None:
+        geo = validate_geo(geo)
+
     crop_id = extraction.get("identification", {}).get("crop", {})
     fam = crop_family(crop_id.get("value"))
     sowing = extraction.get("field_context", {}).get("sowing_date", {}).get("value")
@@ -455,7 +472,7 @@ def calc_vegetation(extraction: dict, weather: dict | None, geo: dict | None) ->
     return base
 
 
-def _load_optional(path_str: str | None) -> dict | None:
+def _load_optional(path_str: str | None, loader) -> dict | None:
     """weather.json не создаётся вовсе, если координат не было (RUNBOOK.md,
     шаг 5) – путь до него в команде тем не менее фиксированный, чтобы шаг
     не менялся от кейса к кейсу. Отсутствующий файл – не ошибка вызова,
@@ -467,17 +484,23 @@ def _load_optional(path_str: str | None) -> dict | None:
     if not p.is_file():
         print(f"нет файла {p}, соответствующий вход в вегетацию – None", file=sys.stderr)
         return None
-    return json.loads(p.read_text(encoding="utf-8"))
+    return loader(p)
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("python CROPCALC.py extraction.json [cropcalc.json] [weather.json] [geo.json]")
-    extraction_ = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    result = calc(extraction_)
-    weather_ = _load_optional(sys.argv[3] if len(sys.argv) > 3 else None)
-    geo_ = _load_optional(sys.argv[4] if len(sys.argv) > 4 else None)
-    result["vegetation"] = calc_vegetation(extraction_, weather_, geo_)
+    try:
+        extraction_ = load_extraction(sys.argv[1])
+        result = calc(extraction_)
+        weather_ = _load_optional(
+            sys.argv[3] if len(sys.argv) > 3 else None, load_weather
+        )
+        geo_ = _load_optional(sys.argv[4] if len(sys.argv) > 4 else None, load_geo)
+        result["vegetation"] = calc_vegetation(extraction_, weather_, geo_)
+        result = validate_cropcalc(result, sys.argv[2] if len(sys.argv) > 2 else "<stdout>")
+    except ArtifactContractError as exc:
+        sys.exit(f"cropcalc contract error: {exc}")
     y = result["yield"]
     if y["status"] == "рассчитан":
         print(f"урожайность  {y['range_kg_ha'][0]}-{y['range_kg_ha'][1]} кг/га · {result['crop_family']}",

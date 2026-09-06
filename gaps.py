@@ -13,6 +13,8 @@
 import sys
 from pathlib import Path
 
+from artifact_contracts import load_extraction
+
 sys.path.insert(0, str(Path(__file__).resolve().parent / "reasoning"))
 from SCORE import WEIGHTS, PARTIAL_ALLOWED, confidence  # noqa: E402
 
@@ -114,10 +116,8 @@ def ladder(evidence_flags: dict) -> list[dict]:
 
 
 if __name__ == "__main__":
-    import json
-
     src = sys.argv[1] if len(sys.argv) > 1 else "fixtures/extraction_nut_saratov.json"
-    extraction = json.loads(Path(src).read_text(encoding="utf-8"))
+    extraction = load_extraction(src)
     flags = extraction.get("evidence_flags", {})
     current = confidence(flags)
     print(f"сейчас {current['score']}/100")

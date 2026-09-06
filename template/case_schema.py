@@ -20,11 +20,15 @@ requirements.txt) – раньше не использовался ни для �
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from survey_timing import SurveyTimingV1
+
+
+CASE_VERSION = "0.1"
+OUTCOME_SCHEMA = "agro.outcome/v1.0"
 
 
 class Strict(BaseModel):
@@ -37,7 +41,7 @@ class Meta(Strict):
     case_id: str
     title: str
     event_type: Optional[str] = None
-    version: str
+    version: Literal["0.1"]
     status: str
     date_survey: Optional[str] = None
     date_survey_source: Optional[str] = None
@@ -241,14 +245,21 @@ class Outcome(Strict):
     часть case.json/PDF. leading_version/leading_version_probability –
     снимок ведущей версии на момент ОТВЕТА (outcome.leading_version_snapshot),
     не пересчитывается задним числом."""
-    verdict: str
-    actual_diagnosis: Optional[str] = None
-    verification_method: Optional[str] = None
-    comment: Optional[str] = None
-    responder_user_id: int
-    responded_at: str
-    leading_version: Optional[str] = None
-    leading_version_probability: Optional[int] = None
+    schema_id: Literal["agro.outcome/v1.0"] = Field(
+        default=OUTCOME_SCHEMA, alias="schema"
+    )
+    verdict: Literal["confirmed", "different", "partial", "unknown"]
+    actual_diagnosis: Optional[StrictStr] = None
+    verification_method: Optional[
+        Literal["field", "dissection", "lab", "agronomist", "other"]
+    ] = None
+    comment: Optional[StrictStr] = None
+    responder_user_id: StrictInt
+    responded_at: StrictStr
+    leading_version: Optional[StrictStr] = None
+    leading_version_probability: Optional[
+        Annotated[StrictInt, Field(ge=0, le=100)]
+    ] = None
 
 
 class Case(Strict):

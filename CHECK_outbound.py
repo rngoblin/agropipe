@@ -48,9 +48,10 @@ REAL_CASES = ["2026-09-04_001", "bairamgulovo", "buguruslan_corn", "buguruslan_s
               "kurgan_sunflower", "nut_saratov", "test_01", "test_02"]
 SYNTHETIC_CASES = ["_synthetic_exif", "_synthetic_exif_mismatch", "_synthetic_privacy_redact"]
 
-ALLOWED_KEYS = {"case_id", "crop", "cultivar", "phase", "sowing_date", "predecessor",
+ALLOWED_KEYS = {"schema", "case_id", "crop", "cultivar", "phase", "sowing_date", "predecessor",
                  "season_treatments", "seeding_rate", "harvest_purpose", "counts",
-                 "region_oblast", "date_survey", "date_intake", "free_text",
+                 "region_oblast", "date_survey_claimed", "date_survey_source", "date_intake", "free_text",
+                 "date_survey_resolved", "date_survey_resolved_source", "date_survey_mismatch",
                  "counts_extraction", "weather", "cropcalc", "photos"}
 
 FORBIDDEN_INTAKE_KEYS = ["хозяйство", "поле", "площадь", "представитель",

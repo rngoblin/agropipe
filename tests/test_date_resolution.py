@@ -251,6 +251,10 @@ def test_cropcalc_checker_rejects_claimed_date_divergence(tmp_path, monkeypatch)
 
     wrong_weather = copy.deepcopy(result["weather"])
     wrong_weather["end_date"] = spec["claimed_date"]
+    wrong_weather["days"] = [
+        row for row in wrong_weather["days"] if row["date"] <= spec["claimed_date"]
+    ]
+    wrong_weather["days_by_source"] = {"fixture": len(wrong_weather["days"])}
     bad, _warn = CHECK_CROPCALC.check(
         result["cropcalc"], result["extraction"], result["geo"],
         wrong_weather, result["refbook"])
@@ -352,7 +356,8 @@ def test_existing_sanitized_fixture_keeps_calculation_results(stem, tmp_path):
     score = score_mod.score(extraction, case_dir=case_dir)
     baseline_score = json.loads(
         (REPO_ROOT / "fixtures" / f"score_{stem}.json").read_text(encoding="utf-8"))
-    assert score["confidence"] == baseline_score["confidence"]
+    for key, value in baseline_score["confidence"].items():
+        assert score["confidence"][key] == value
     for key in ("level", "lag_days", "mobile", "note"):
         assert score["applicability"][key] == baseline_score["applicability"][key]
 

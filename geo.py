@@ -56,6 +56,12 @@ import httpx
 from PIL import Image
 
 import exif_extract
+from artifact_contracts import (
+    ArtifactContractError,
+    GEO_SCHEMA,
+    load_extraction,
+    validate_geo,
+)
 from httpx_body import raise_with_body
 from survey_timing import SurveyTimingV1
 
@@ -257,25 +263,25 @@ def geocode(place_name: str) -> dict | None:
 def resolve(case_dir: Path) -> dict:
     hit = from_photo_exif(case_dir)
     if hit:
-        return hit
+        return {"schema": GEO_SCHEMA, **hit}
     hit = from_exif(case_dir / "photos")
     if hit:
-        return hit
+        return {"schema": GEO_SCHEMA, **hit}
     hit = from_attachment(case_dir)
     if hit:
-        return hit
+        return {"schema": GEO_SCHEMA, **hit}
 
     extraction_path = case_dir / "extraction.json"
     place_name = None
     if extraction_path.is_file():
-        extraction = json.loads(extraction_path.read_text(encoding="utf-8"))
+        extraction = load_extraction(extraction_path)
         place_name = extraction.get("identification", {}).get("region", {}).get("value")
     if place_name:
         hit = geocode(place_name)
         if hit:
-            return hit
+            return {"schema": GEO_SCHEMA, **hit}
 
-    return {"lat": None, "lon": None, "precision": "нет", "source": None,
+    return {"schema": GEO_SCHEMA, "lat": None, "lon": None, "precision": "нет", "source": None,
             "note": "координаты не определены ни одним из источников"}
 
 
@@ -289,7 +295,7 @@ def resolve_date(case_dir: Path) -> dict:
     extraction_path = case_dir / "extraction.json"
     claimed = None
     if extraction_path.is_file():
-        extraction = json.loads(extraction_path.read_text(encoding="utf-8"))
+        extraction = load_extraction(extraction_path)
         claimed = extraction.get("timing", {}).get("date_survey", {}).get("value")
 
     photo_exif_path = case_dir / exif_extract.PHOTO_EXIF_FILENAME
@@ -330,6 +336,10 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("python geo.py cases/<id>")
     case_dir_ = Path(sys.argv[1])
-    result = resolve(case_dir_)
-    result.update(resolve_date(case_dir_))
+    try:
+        result = resolve(case_dir_)
+        result.update(resolve_date(case_dir_))
+        result = validate_geo(result, str(case_dir_ / "geo.json"))
+    except ArtifactContractError as exc:
+        sys.exit(f"geo contract error: {exc}")
     print(json.dumps(result, ensure_ascii=False, indent=2))

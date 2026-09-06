@@ -21,6 +21,16 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from artifact_contracts import (  # noqa: E402
+    ArtifactContractError,
+    load_extraction,
+    load_geo,
+    load_reasoning,
+    load_score,
+    validate_case,
+    validate_reasoning,
+    validate_score,
+)
 from i18n.loader import load_lang
 from survey_timing import survey_timing_from_mapping
 from gaps import ladder
@@ -190,7 +200,7 @@ def _canonical_survey_timing(case_dir: Path, applicability: dict):
     if not geo_path.is_file():
         return score_timing
     geo_timing = survey_timing_from_mapping(
-        json.loads(geo_path.read_text(encoding="utf-8")))
+        load_geo(geo_path))
     if score_timing.as_json_dict() != geo_timing.as_json_dict():
         raise SystemExit(
             f"score.json timing расходится с canonical {geo_path}: перезапустите "
@@ -326,10 +336,12 @@ def _urgency_text(level: str, t: dict, case_dir: Path) -> str:
 
 
 def build(reasoning, score, case_dir, lang="ru"):
+    reasoning = validate_reasoning(reasoning)
+    score = validate_score(score)
     extraction_path = case_dir / "extraction.json"
     if not extraction_path.is_file():
         raise SystemExit(f"нет extraction.json в {case_dir}")
-    extraction = json.loads(extraction_path.read_text(encoding="utf-8"))
+    extraction = load_extraction(extraction_path)
     t = load_lang(lang)
 
     conf = score["confidence"]
@@ -448,19 +460,16 @@ if __name__ == "__main__":
     reasoning_path_ = Path(sys.argv[2]) if len(sys.argv) > 2 else case_dir_ / "reasoning.json"
     score_path_ = Path(sys.argv[3]) if len(sys.argv) > 3 else case_dir_ / "score.json"
     lang_ = sys.argv[4] if len(sys.argv) > 4 else "ru"
-    reasoning_ = json.loads(reasoning_path_.read_text(encoding="utf-8"))
-    score_ = json.loads(score_path_.read_text(encoding="utf-8"))
-    case = build(reasoning_, score_, case_dir_, lang_)
+    try:
+        reasoning_ = load_reasoning(reasoning_path_)
+        score_ = load_score(score_path_)
+        case = build(reasoning_, score_, case_dir_, lang_)
+        validate_case(case, str(case_dir_ / "case.json"))
+    except ArtifactContractError as exc:
+        sys.exit(f"artifact contract error: {exc}")
 
     # TASK_polish_queue.md, блок C4: расхождение с контрактом должно
     # проявиться здесь, ошибкой сборки, а не кривым PDF у клиента.
-    from template.case_schema import Case
-    from pydantic import ValidationError
-    try:
-        Case.model_validate(case)
-    except ValidationError as e:
-        sys.exit(f"case.json не соответствует схеме (template/case_schema.py):\n{e}")
-
     out = case_dir_ / ("case.json" if lang_ == "ru" else f"case_{lang_}.json")
     out.write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"OK -> {out}")

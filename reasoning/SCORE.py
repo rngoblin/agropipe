@@ -13,6 +13,14 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from artifact_contracts import (  # noqa: E402
+    ArtifactContractError,
+    SCORE_SCHEMA,
+    load_extraction,
+    load_geo,
+    validate_extraction,
+    validate_score,
+)
 from survey_timing import survey_timing_from_mapping  # noqa: E402
 
 # ---------------------------------------------------------------- достоверность
@@ -94,14 +102,25 @@ def confidence(flags: dict, geo: dict | None = None) -> dict:
         # без парсинга уже готовой русской строки (i18n, английская версия).
         rows.append({"flag": flag, "name": name, "weight": weight, "got": got, "basis": why})
 
+    caps = []
     if not flags.get("crop_identified"):
+        caps.append({
+            "reason": "crop_not_identified",
+            "max_score": 40,
+            "applied": total > 40,
+        })
         total = min(total, 40)
     elif not flags.get("phase_identified"):
+        caps.append({
+            "reason": "phase_not_identified",
+            "max_score": 55,
+            "applied": total > 55,
+        })
         total = min(total, 55)
 
     band = next(b for lim, b in BANDS if total <= lim)
     return {"score": total, "band": band, "rows": rows,
-            "conditional_only": not flags.get("counts_provided")}
+            "conditional_only": not flags.get("counts_provided"), "caps": caps}
 
 
 # ---------------------------------------------------------------- применимость
@@ -161,20 +180,29 @@ def applicability(extraction: dict, geo: dict | None = None) -> dict:
 
 
 def score(extraction: dict, case_dir: Path | None = None) -> dict:
+    extraction = validate_extraction(extraction)
     geo = None
     if case_dir is not None:
         geo_path = Path(case_dir) / "geo.json"
         if geo_path.is_file():
-            geo = json.loads(geo_path.read_text(encoding="utf-8"))
-    return {"confidence": confidence(extraction.get("evidence_flags", {}), geo),
-            "applicability": applicability(extraction, geo)}
+            geo = load_geo(geo_path)
+    result = {
+        "schema": SCORE_SCHEMA,
+        "confidence": confidence(extraction.get("evidence_flags", {}), geo),
+        "applicability": applicability(extraction, geo),
+        "provenance": {
+            "producer": "reasoning/SCORE.py",
+            "method": "deterministic_weights_v1",
+        },
+    }
+    return validate_score(result)
 
 
 if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "../fixtures/extraction_nut_saratov.json"
     try:
-        res = score(json.loads(Path(src).read_text(encoding="utf-8")), case_dir=Path(src).resolve().parent)
-    except ValueError as e:
+        res = score(load_extraction(src), case_dir=Path(src).resolve().parent)
+    except (ArtifactContractError, ValueError) as e:
         sys.exit(f"SCORE.py: {e}")
     c, a = res["confidence"], res["applicability"]
     # человекочитаемая сводка – в stderr: видна в терминале при любом вызове,

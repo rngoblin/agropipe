@@ -1,0 +1,901 @@
+#!/usr/bin/env python3
+"""Версионированные структурные контракты промежуточных artifacts.
+
+Модуль не содержит агрономической логики. Он проверяет JSON envelope,
+вложенные типы и version до передачи данных существующим semantic checkers
+и domain consumers.
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, datetime
+from pathlib import Path
+from typing import Annotated, Any, Literal, Mapping, TypeVar
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from survey_timing import SURVEY_TIMING_SCHEMA, SurveyTimingV1
+from template.case_schema import Case, Outcome
+
+
+EXTRACTION_SCHEMA = "agro.extraction/v2.0"
+GEO_SCHEMA = "agro.geo/v1.0"
+WEATHER_SCHEMA = "agro.weather/v1.0"
+CROPCALC_SCHEMA = "agro.cropcalc/v1.0"
+VEGETATION_SCHEMA = "agro.vegetation/v1.0"
+SCORE_SCHEMA = "agro.score/v1.0"
+REASONING_SCHEMA = "agro.reasoning/v2.0"
+OUTBOUND_SCHEMA = "agro.outbound/v1.0"
+OUTCOME_SCHEMA = "agro.outcome/v1.0"
+CASE_SCHEMA = "0.1"
+
+
+class ArtifactContractError(ValueError):
+    """Controlled parse or structural validation error at an artifact boundary."""
+
+
+class UnsupportedArtifactVersion(ArtifactContractError):
+    """The document declares a schema version this code does not support."""
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", validate_default=True)
+
+
+Number = StrictInt | StrictFloat
+ConfidenceValue = Annotated[Number, Field(ge=0, le=1)]
+Probability = Annotated[StrictInt, Field(ge=0, le=100)]
+ScoreValue = Annotated[StrictInt, Field(ge=0, le=100)]
+NonNegativeInt = Annotated[StrictInt, Field(ge=0)]
+Source = Literal["photo", "voice", "text", "geo", "exif", "inferred"]
+ComponentSource = Literal[
+    "photo", "voice", "text", "geo", "exif", "inferred", "cropcalc"
+]
+PartialFlag = Literal["full", "partial", "minimal", "none"] | StrictBool | None
+
+
+def _require_iso_date(value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("must be an ISO date in YYYY-MM-DD format") from exc
+    return value
+
+
+def _require_iso_datetime(value: str) -> str:
+    try:
+        datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("must be an ISO datetime") from exc
+    return value
+
+
+class Fact(StrictModel):
+    value: StrictStr | Number | None
+    confidence: ConfidenceValue
+    source: Source | None
+
+    @model_validator(mode="after")
+    def source_matches_value(self):
+        if self.value is None and self.source is not None:
+            raise ValueError("null value requires null source")
+        if self.value is not None and self.source is None:
+            raise ValueError("non-null value requires source")
+        return self
+
+
+class DateFact(Fact):
+    value: StrictStr | None
+
+    _validate_date = field_validator("value")(_require_iso_date)
+
+
+class CropFact(Fact):
+    value: StrictStr | None
+    latin: StrictStr | None
+    basis: StrictStr
+
+
+class PhaseFact(Fact):
+    value: StrictStr | None
+    bbch: StrictStr | None
+    memory: StrictBool
+    basis: StrictStr
+
+
+class BasisFact(Fact):
+    value: StrictStr | None
+    basis: StrictStr
+
+
+class HarvestTargetFact(Fact):
+    value: Literal["зерно", "силос", "семена"] | None
+
+
+class TreatmentFact(Fact):
+    what: StrictStr
+    value: StrictStr | Number | None
+    note: StrictStr | None = None
+
+
+class ExtractionTiming(StrictModel):
+    date_survey: DateFact
+    date_intake: DateFact
+    lag_days: StrictInt | None
+
+
+class Identification(StrictModel):
+    crop: CropFact
+    phase: PhaseFact
+    cultivar: Fact
+    region: Fact
+    stand_state: BasisFact
+
+
+class FieldContext(StrictModel):
+    farm: Fact
+    field: Fact
+    area_ha: Fact
+    sowing_date: DateFact
+    predecessor: Fact
+    harvest_target: HarvestTargetFact | None = None
+    treatments: list[TreatmentFact | StrictStr]
+
+
+class LegacyMediaMeta(StrictModel):
+    photo_count: NonNegativeInt
+    video_count: NonNegativeInt
+    audio_present: StrictBool
+    exif_stripped: StrictBool | None
+    geo_in_exif: StrictBool | None
+    note: StrictStr
+
+
+class ExtractionCount(StrictModel):
+    what: StrictStr
+    value: Number
+    unit: StrictStr | None
+    metric: Literal[
+        "густота",
+        "озернённость",
+        "рядов_зерна",
+        "зёрен_в_ряду",
+        "продуктивных_стеблей",
+        "зёрен_в_колосе",
+        "масса_1000",
+        "диаметр_корзинки",
+        "длина_початка",
+        "иное",
+    ]
+    how: StrictStr
+    source: Source
+
+
+class Frame(StrictModel):
+    slot: Literal[
+        "БУМАЖКА",
+        "ПОЛЕ",
+        "РЯДОК",
+        "РАСТЕНИЕ",
+        "ВПЛОТНУЮ",
+        "ИЗНАНКА",
+        "РАЗЛОМ",
+        "ЛИНЕЙКА",
+        "РАМКА",
+        "без_слота",
+    ]
+    file: StrictStr
+    usable: StrictBool
+    quality_note: StrictStr
+    scale_reference: StrictStr | None
+    persons_in_frame: StrictBool
+    contains: list[StrictStr]
+
+
+class ObservationSize(StrictModel):
+    value: StrictStr | None
+    scale_reference: StrictStr | None
+
+
+class ObservationCount(StrictModel):
+    value: Number | None
+    unit: StrictStr | None
+    note: StrictStr
+
+
+class Observation(StrictModel):
+    id: StrictStr
+    morphotype: Literal[
+        "имаго_чешуекрылого",
+        "гусеница",
+        "яйцекладка_групповая",
+        "яйцо_одиночное",
+        "жук",
+        "личинка_жука",
+        "клоп",
+        "тля",
+        "трипс",
+        "клещ",
+        "муха_комар",
+        "пятно_некроз",
+        "пятно_хлороз",
+        "налёт",
+        "пустула",
+        "объедание",
+        "скелетирование",
+        "минирование",
+        "входное_отверстие",
+        "увядание",
+        "деформация",
+        "полегание",
+        "признак_спелости",
+        "иное",
+    ]
+    what: StrictStr
+    appearance: StrictStr
+    location: StrictStr
+    size: ObservationSize
+    count: ObservationCount
+    freshness: StrictStr | None
+    frames: list[StrictStr]
+    confidence: ConfidenceValue
+    source: Source
+    note: StrictStr
+
+
+class CheckedAbsent(StrictModel):
+    what: StrictStr
+    where: StrictStr
+    note: StrictStr
+
+
+class NotChecked(StrictModel):
+    what: StrictStr
+    why: StrictStr
+
+
+class RawTension(StrictModel):
+    a: StrictStr
+    b: StrictStr
+    fact: StrictStr
+    note: StrictStr
+
+
+class EvidenceFlags(StrictModel):
+    photos_present: StrictBool
+    angles_count: NonNegativeInt
+    closeup_of_affected_organ: StrictBool
+    overview_for_distribution: PartialFlag
+    comment_present: PartialFlag
+    crop_identified: StrictBool
+    phase_identified: StrictBool
+    geo_present: StrictBool
+    farm_field_identified: StrictBool
+    survey_date_known: StrictBool
+    counts_provided: StrictBool
+    field_history_provided: StrictBool
+    underside_examined: StrictBool
+    lab_confirmation: StrictBool
+
+
+class ExtractionV2(StrictModel):
+    schema_id: Literal["agro.extraction/v2.0"] = Field(alias="schema")
+    event_type: Literal[
+        "обращение", "плановый_осмотр", "демоучасток", "оценка_состояния"
+    ]
+    timing: ExtractionTiming
+    identification: Identification
+    field_context: FieldContext
+    counts: list[ExtractionCount] = Field(default_factory=list)
+    frames: list[Frame]
+    observations: list[Observation]
+    checked_absent: list[CheckedAbsent]
+    not_checked: list[NotChecked]
+    raw_tensions: list[RawTension]
+    evidence_flags: EvidenceFlags
+    gaps: list[StrictStr]
+    followup_question: StrictStr
+    media_meta: LegacyMediaMeta | None = None
+
+
+class GeoV1(SurveyTimingV1):
+    schema_id: Literal["agro.geo/v1.0"] = Field(alias="schema")
+    lat: Number | None
+    lon: Number | None
+    precision: Literal["точная", "район", "нет"]
+    source: Literal["photo_exif", "exif", "geo_attachment", "geocode"] | None
+    note: StrictStr
+    matched_name: StrictStr | None = None
+
+    @model_validator(mode="after")
+    def coordinates_match_precision(self):
+        no_coordinates = self.lat is None and self.lon is None
+        if self.precision == "нет":
+            if not no_coordinates or self.source is not None:
+                raise ValueError("precision 'нет' requires null coordinates and source")
+        elif self.lat is None or self.lon is None or self.source is None:
+            raise ValueError("resolved coordinates require lat, lon and source")
+        if self.lat is not None and not -90 <= self.lat <= 90:
+            raise ValueError("lat must be between -90 and 90")
+        if self.lon is not None and not -180 <= self.lon <= 180:
+            raise ValueError("lon must be between -180 and 180")
+        return self
+
+
+class WeatherDay(StrictModel):
+    date: StrictStr
+    tmax_c: Number
+    tmin_c: Number
+    source: StrictStr
+    model: StrictStr
+
+    _validate_date = field_validator("date")(_require_iso_date)
+
+
+class WeatherV1(StrictModel):
+    schema_id: Literal["agro.weather/v1.0"] = Field(alias="schema")
+    lat: Number
+    lon: Number
+    start_date: StrictStr
+    end_date: StrictStr
+    complete: StrictBool
+    days: list[WeatherDay]
+    days_by_source: dict[StrictStr, NonNegativeInt]
+    errors: list[StrictStr]
+    attribution: StrictStr
+    license_note: StrictStr
+    requested_at: StrictStr
+
+    _validate_start = field_validator("start_date")(_require_iso_date)
+    _validate_end = field_validator("end_date")(_require_iso_date)
+    _validate_requested = field_validator("requested_at")(_require_iso_datetime)
+
+    @model_validator(mode="after")
+    def validate_envelope(self):
+        start = date.fromisoformat(self.start_date)
+        end = date.fromisoformat(self.end_date)
+        if end < start:
+            raise ValueError("end_date must not be earlier than start_date")
+        dates = [row.date for row in self.days]
+        if dates != sorted(dates) or len(dates) != len(set(dates)):
+            raise ValueError("days must be unique and sorted by date")
+        if sum(self.days_by_source.values()) != len(self.days):
+            raise ValueError("days_by_source must total the number of daily rows")
+        if self.complete and len(self.days) != (end - start).days + 1:
+            raise ValueError("complete weather must contain every requested day")
+        return self
+
+
+class YieldComponent(StrictModel):
+    metric: StrictStr
+    what: StrictStr
+    value: Number
+    unit: StrictStr | None
+    source: ComponentSource
+
+
+class YieldResult(StrictModel):
+    status: Literal["рассчитан", "протокол", "не_построено"]
+    range_kg_ha: Annotated[list[Number], Field(min_length=2, max_length=2)] | None
+    components: list[YieldComponent]
+    missing: list[StrictStr]
+    assumptions: list[StrictStr]
+    formula: StrictStr | None
+    note: StrictStr
+
+    @model_validator(mode="after")
+    def range_matches_status(self):
+        if self.status == "рассчитан" and self.range_kg_ha is None:
+            raise ValueError("calculated yield requires range_kg_ha")
+        if self.status != "рассчитан" and self.range_kg_ha is not None:
+            raise ValueError("non-calculated yield requires null range_kg_ha")
+        return self
+
+
+class TemperatureLimit(StrictModel):
+    date: StrictStr | None
+    years_used: NonNegativeInt
+    years_requested: NonNegativeInt
+    incomplete_years: list[StrictStr]
+    note: StrictStr
+
+
+class VegetationResult(StrictModel):
+    schema_id: Literal["agro.vegetation/v1.0"] = Field(alias="schema")
+    status: Literal["рассчитан", "протокол"]
+    gdd: Number | None
+    maturity_group: StrictStr | None
+    days_to_maturity_range: Annotated[
+        list[NonNegativeInt], Field(min_length=2, max_length=2)
+    ] | None
+    temperature_limit: TemperatureLimit | None
+    harvest_window: StrictStr | None
+    limited: StrictBool
+    assumptions: list[StrictStr]
+    missing: list[StrictStr]
+    note: StrictStr
+
+
+class CropcalcV1(StrictModel):
+    schema_id: Literal["agro.cropcalc/v1.0"] = Field(alias="schema")
+    crop_family: Literal["подсолнечник", "кукуруза", "колосовые"] | None
+    yield_: YieldResult = Field(alias="yield")
+    vegetation: VegetationResult
+
+
+class ConfidenceFactor(StrictModel):
+    flag: Literal[
+        "photos_present",
+        "angles_count",
+        "closeup_of_affected_organ",
+        "overview_for_distribution",
+        "comment_present",
+        "crop_identified",
+        "phase_identified",
+        "geo_present",
+        "farm_field_identified",
+        "survey_date_known",
+        "counts_provided",
+        "field_history_provided",
+        "underside_examined",
+        "lab_confirmation",
+    ] | None = None
+    name: StrictStr
+    weight: NonNegativeInt
+    got: NonNegativeInt
+    basis: StrictStr
+
+
+class ScoreCap(StrictModel):
+    reason: Literal["crop_not_identified", "phase_not_identified"]
+    max_score: ScoreValue
+    applied: StrictBool
+
+
+class ConfidenceScore(StrictModel):
+    score: ScoreValue
+    band: StrictStr
+    rows: list[ConfidenceFactor]
+    conditional_only: StrictBool
+    caps: list[ScoreCap] = Field(default_factory=list)
+
+
+class ScoreApplicability(SurveyTimingV1):
+    level: Literal["актуально", "справочно", "недействительно", "не определена"]
+    lag_days: StrictInt | None
+    mobile: StrictBool
+    note: StrictStr
+
+
+class ScoreProvenance(StrictModel):
+    producer: Literal["reasoning/SCORE.py"] = "reasoning/SCORE.py"
+    method: Literal["deterministic_weights_v1"] = "deterministic_weights_v1"
+
+
+class ScoreV1(StrictModel):
+    schema_id: Literal["agro.score/v1.0"] = Field(alias="schema")
+    confidence: ConfidenceScore
+    applicability: ScoreApplicability
+    provenance: ScoreProvenance = Field(default_factory=ScoreProvenance)
+
+
+class ReasoningVerdict(StrictModel):
+    diagnosis: StrictStr
+    risk: StrictStr
+    action: StrictStr
+    window: StrictStr
+
+
+class ReasoningCropRow(StrictModel):
+    param: StrictStr
+    value: StrictStr | None
+    basis: StrictStr
+    src: StrictStr | None
+
+
+class ReasoningObserved(StrictModel):
+    left: list[StrictStr]
+    right: list[StrictStr]
+
+
+class Hypothesis(StrictModel):
+    name: StrictStr
+    sub: StrictStr = ""
+    p: Probability
+    pro: StrictStr
+    contra: StrictStr
+    distinguish: StrictStr
+    hold_reason: StrictStr = ""
+    src: Literal["refbook", "memory"]
+    refs: list[StrictStr] = Field(default_factory=list)
+
+
+class ReasoningObject(StrictModel):
+    label: StrictStr
+    note: StrictStr
+    basis_for_split: StrictStr
+    versions: list[Hypothesis]
+
+
+class ReasoningConflict(StrictModel):
+    title: StrictStr
+    text: StrictStr
+    refs: list[StrictStr]
+
+
+class ConsistencyCheck(StrictModel):
+    check: StrictStr
+    result: StrictStr
+    text: StrictStr
+
+
+class SurveyRecommendation(StrictModel):
+    what: StrictStr
+    how: StrictStr
+    threshold: StrictStr
+    check: StrictBool
+
+
+class ProtectionRecommendation(StrictModel):
+    ai: StrictStr | None
+    cls: StrictStr | None
+    why: StrictStr
+    limit: StrictStr
+
+
+class ReasoningGaps(StrictModel):
+    lead: StrictStr
+    items: list[StrictStr]
+
+
+class EconomicsRow(StrictModel):
+    name: StrictStr
+    value: StrictStr
+    basis: StrictStr = ""
+
+
+class ReasoningEconomics(StrictModel):
+    rows: list[EconomicsRow]
+    note: StrictStr
+
+
+class NotDamage(StrictModel):
+    found: StrictBool
+    text: StrictStr
+
+
+class QualityProtocolRow(StrictModel):
+    param: StrictStr
+    how: StrictStr
+    samples: StrictStr
+    term: StrictStr
+    decides: StrictStr
+
+
+class ReasoningYieldPotential(StrictModel):
+    status: Literal["рассчитан", "протокол"]
+    range: StrictStr
+    note: StrictStr
+
+
+class ReasoningVegetation(StrictModel):
+    status: Literal["рассчитан", "протокол"]
+    gdd: Number | None
+    maturity_group: StrictStr | None
+    days_to_maturity_range: Annotated[
+        list[NonNegativeInt], Field(min_length=2, max_length=2)
+    ] | None
+    temperature_limit_date: StrictStr | None
+    limited: StrictBool
+    harvest_window: StrictStr | None
+    assumptions: list[StrictStr]
+    note: StrictStr
+
+
+class HarvestReadiness(StrictModel):
+    target: Literal["силос", "зерно", "семена"] | None
+    ready: StrictBool | None
+    window: StrictStr | None
+    basis: StrictStr | None
+
+
+class ReasoningV2(StrictModel):
+    schema_id: Literal["agro.reasoning/v2.0"] = Field(alias="schema")
+    verdict: ReasoningVerdict
+    crop: list[ReasoningCropRow]
+    observed: ReasoningObserved
+    objects: list[ReasoningObject]
+    conflicts: list[ReasoningConflict]
+    consistency: list[ConsistencyCheck]
+    survey: list[SurveyRecommendation]
+    protection: list[ProtectionRecommendation]
+    protection_note: StrictStr
+    technology: list[StrictStr]
+    donts: list[StrictStr]
+    gaps: ReasoningGaps
+    economics: ReasoningEconomics
+    client_note: list[StrictStr]
+    not_damage: NotDamage
+    quality_protocol: list[QualityProtocolRow] = Field(default_factory=list)
+    yield_potential: ReasoningYieldPotential | None = None
+    vegetation: ReasoningVegetation | None = None
+    harvest_readiness: HarvestReadiness | None = None
+
+
+class OutboundWeatherSummary(StrictModel):
+    schema_id: Literal["agro.weather/v1.0"] = Field(alias="schema")
+    start_date: StrictStr
+    end_date: StrictStr
+    complete: StrictBool
+    days: list[WeatherDay]
+    days_by_source: dict[StrictStr, NonNegativeInt]
+    sums: dict[StrictStr, Number] | None = None
+
+    _validate_start = field_validator("start_date")(_require_iso_date)
+    _validate_end = field_validator("end_date")(_require_iso_date)
+
+
+class OutboundCount(StrictModel):
+    value: Number
+    unit: StrictStr | None
+    note: StrictStr | None
+
+
+class OutboundPhoto(StrictModel):
+    id: StrictStr
+    filename: StrictStr
+
+
+class OutboundV1(StrictModel):
+    schema_id: Literal["agro.outbound/v1.0"] = Field(alias="schema")
+    case_id: StrictStr
+    crop: StrictStr | None
+    cultivar: StrictStr | None
+    phase: StrictStr | None
+    sowing_date: StrictStr | None
+    predecessor: StrictStr | None
+    season_treatments: StrictStr | None
+    seeding_rate: StrictStr | None
+    harvest_purpose: StrictStr | None
+    counts: StrictStr | None
+    region_oblast: StrictStr | None
+    date_survey_claimed: StrictStr | None
+    date_survey_source: Literal["intake"] | None
+    date_survey_resolved: StrictStr | None
+    date_survey_resolved_source: Literal["exif", "text"] | None
+    date_survey_mismatch: StrictBool
+    date_intake: StrictStr | None
+    free_text: StrictStr | None
+    counts_extraction: list[OutboundCount] | None
+    weather: OutboundWeatherSummary | None
+    cropcalc: CropcalcV1 | None
+    photos: list[OutboundPhoto]
+
+    @model_validator(mode="after")
+    def validate_claimed_date_source(self):
+        if self.date_survey_claimed is None and self.date_survey_source is not None:
+            raise ValueError("null claimed survey date requires null source")
+        if self.date_survey_claimed is not None and self.date_survey_source != "intake":
+            raise ValueError("claimed survey date requires source 'intake'")
+        if self.date_survey_resolved is None and self.date_survey_resolved_source is not None:
+            raise ValueError("null resolved survey date requires null resolved source")
+        if self.date_survey_resolved is not None and self.date_survey_resolved_source is None:
+            raise ValueError("resolved survey date requires resolved source")
+        if self.date_survey_mismatch and (
+            self.date_survey_claimed is None
+            or self.date_survey_resolved is None
+            or self.date_survey_resolved_source != "exif"
+        ):
+            raise ValueError("survey date mismatch requires claimed and EXIF-resolved dates")
+        if not re.fullmatch(r"case_[0-9A-F]{6}", self.case_id):
+            raise ValueError("case_id must be a pseudonymous case_XXXXXX token")
+        return self
+
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
+
+
+def _validation_message(
+    artifact: str, source: str, schema: str, error: ValidationError
+) -> str:
+    details = []
+    for item in error.errors(include_url=False):
+        location = ".".join(str(part) for part in item["loc"]) or "<root>"
+        details.append(f"{location}: {item['msg']}")
+    return (
+        f"{artifact} {source} does not match {schema}: "
+        + "; ".join(details)
+    )
+
+
+def _read_json_object(path: str | Path, artifact: str) -> tuple[dict[str, Any], str]:
+    source = str(path)
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ArtifactContractError(f"cannot read {artifact} {source}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise ArtifactContractError(
+            f"cannot parse {artifact} {source}: line {exc.lineno}, column {exc.colno}: {exc.msg}"
+        ) from exc
+    if not isinstance(payload, dict):
+        raise ArtifactContractError(f"{artifact} {source} must be a JSON object")
+    return payload, source
+
+
+def _with_version(
+    payload: Mapping[str, Any],
+    artifact: str,
+    supported: str,
+    source: str,
+    allow_missing_legacy: bool = False,
+) -> dict[str, Any]:
+    data = dict(payload)
+    actual = data.get("schema")
+    if actual is None and allow_missing_legacy:
+        data["schema"] = supported
+        return data
+    if actual != supported:
+        raise UnsupportedArtifactVersion(
+            f"unsupported {artifact} schema in {source}: {actual!r}; supported: {supported!r}"
+        )
+    return data
+
+
+def _validate(
+    model: type[ModelT],
+    payload: Mapping[str, Any],
+    artifact: str,
+    schema: str,
+    source: str,
+) -> dict[str, Any]:
+    data = dict(payload)
+    try:
+        model.model_validate(data)
+    except ValidationError as exc:
+        raise ArtifactContractError(
+            _validation_message(artifact, source, schema, exc)
+        ) from exc
+    return data
+
+
+def validate_extraction(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    data = _with_version(payload, "extraction", EXTRACTION_SCHEMA, source)
+    return _validate(ExtractionV2, data, "extraction", EXTRACTION_SCHEMA, source)
+
+
+def load_extraction(path: str | Path) -> dict[str, Any]:
+    payload, source = _read_json_object(path, "extraction")
+    return validate_extraction(payload, source)
+
+
+def validate_geo(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    data = _with_version(payload, "geo", GEO_SCHEMA, source, allow_missing_legacy=True)
+    if "timing_schema" not in data:
+        data["timing_schema"] = SURVEY_TIMING_SCHEMA
+    elif data["timing_schema"] != SURVEY_TIMING_SCHEMA:
+        raise UnsupportedArtifactVersion(
+            f"unsupported survey timing schema in {source}: "
+            f"{data['timing_schema']!r}; supported: {SURVEY_TIMING_SCHEMA!r}"
+        )
+    return _validate(GeoV1, data, "geo", GEO_SCHEMA, source)
+
+
+def load_geo(path: str | Path) -> dict[str, Any]:
+    payload, source = _read_json_object(path, "geo")
+    return validate_geo(payload, source)
+
+
+def validate_weather(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    data = _with_version(payload, "weather", WEATHER_SCHEMA, source)
+    return _validate(WeatherV1, data, "weather", WEATHER_SCHEMA, source)
+
+
+def load_weather(path: str | Path) -> dict[str, Any]:
+    payload, source = _read_json_object(path, "weather")
+    return validate_weather(payload, source)
+
+
+def validate_cropcalc(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    data = _with_version(payload, "cropcalc", CROPCALC_SCHEMA, source)
+    vegetation = data.get("vegetation")
+    vegetation_schema = vegetation.get("schema") if isinstance(vegetation, dict) else None
+    if vegetation_schema != VEGETATION_SCHEMA:
+        raise UnsupportedArtifactVersion(
+            f"unsupported vegetation schema in {source}: {vegetation_schema!r}; "
+            f"supported: {VEGETATION_SCHEMA!r}"
+        )
+    return _validate(CropcalcV1, data, "cropcalc", CROPCALC_SCHEMA, source)
+
+
+def load_cropcalc(path: str | Path) -> dict[str, Any]:
+    payload, source = _read_json_object(path, "cropcalc")
+    return validate_cropcalc(payload, source)
+
+
+def validate_score(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    data = _with_version(payload, "score", SCORE_SCHEMA, source, allow_missing_legacy=True)
+    applicability = data.get("applicability")
+    timing_schema = (
+        applicability.get("timing_schema") if isinstance(applicability, dict) else None
+    )
+    if timing_schema is not None and timing_schema != SURVEY_TIMING_SCHEMA:
+        raise UnsupportedArtifactVersion(
+            f"unsupported survey timing schema in {source}: {timing_schema!r}; "
+            f"supported: {SURVEY_TIMING_SCHEMA!r}"
+        )
+    return _validate(ScoreV1, data, "score", SCORE_SCHEMA, source)
+
+
+def load_score(path: str | Path) -> dict[str, Any]:
+    payload, source = _read_json_object(path, "score")
+    return validate_score(payload, source)
+
+
+def validate_reasoning(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    data = _with_version(payload, "reasoning", REASONING_SCHEMA, source)
+    return _validate(ReasoningV2, data, "reasoning", REASONING_SCHEMA, source)
+
+
+def load_reasoning(path: str | Path) -> dict[str, Any]:
+    payload, source = _read_json_object(path, "reasoning")
+    return validate_reasoning(payload, source)
+
+
+def validate_outbound(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    data = _with_version(payload, "outbound", OUTBOUND_SCHEMA, source)
+    weather = data.get("weather")
+    if isinstance(weather, dict) and weather.get("schema") != WEATHER_SCHEMA:
+        raise UnsupportedArtifactVersion(
+            f"unsupported outbound weather schema in {source}: {weather.get('schema')!r}; "
+            f"supported: {WEATHER_SCHEMA!r}"
+        )
+    cropcalc = data.get("cropcalc")
+    if isinstance(cropcalc, dict):
+        validate_cropcalc(cropcalc, f"{source}.cropcalc")
+    return _validate(OutboundV1, data, "outbound", OUTBOUND_SCHEMA, source)
+
+
+def load_outbound(path: str | Path) -> dict[str, Any]:
+    payload, source = _read_json_object(path, "outbound")
+    return validate_outbound(payload, source)
+
+
+def validate_outcome(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    data = _with_version(payload, "outcome", OUTCOME_SCHEMA, source, allow_missing_legacy=True)
+    return _validate(Outcome, data, "outcome", OUTCOME_SCHEMA, source)
+
+
+def load_outcome(path: str | Path) -> dict[str, Any]:
+    payload, source = _read_json_object(path, "outcome")
+    return validate_outcome(payload, source)
+
+
+def validate_case(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    data = dict(payload)
+    meta = data.get("meta")
+    actual = meta.get("version") if isinstance(meta, dict) else None
+    if actual != CASE_SCHEMA:
+        raise UnsupportedArtifactVersion(
+            f"unsupported case schema in {source}: {actual!r}; supported meta.version: {CASE_SCHEMA!r}"
+        )
+    return _validate(Case, data, "case", CASE_SCHEMA, source)
+
+
+def load_case(path: str | Path) -> dict[str, Any]:
+    payload, source = _read_json_object(path, "case")
+    return validate_case(payload, source)

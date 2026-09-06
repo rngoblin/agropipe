@@ -8,6 +8,20 @@ import re
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from artifact_contracts import (  # noqa: E402
+    ArtifactContractError,
+    load_cropcalc,
+    load_extraction,
+    load_reasoning,
+    load_score,
+    validate_cropcalc,
+    validate_extraction,
+    validate_reasoning,
+    validate_score,
+)
+
 HEDGE = ["вероятно", "скорее всего", "предположительно", "по всей видимости"]
 FORBIDDEN = ["мл/га", "л/га", "г/га", "кг/га", "срок ожидания", "кратность обработок",
              "регистрационный номер", "рег. номер", "№ регламент"]
@@ -85,6 +99,13 @@ def _close(a: float, b: float, rel: float = 0.02, abs_tol: float = 15) -> bool:
 
 def check(reasoning: dict, score: dict | None = None, extraction: dict | None = None,
           cropcalc: dict | None = None) -> list[str]:
+    reasoning = validate_reasoning(reasoning)
+    if score is not None:
+        score = validate_score(score)
+    if extraction is not None:
+        extraction = validate_extraction(extraction)
+    if cropcalc is not None:
+        cropcalc = validate_cropcalc(cropcalc)
     bad: list[str] = []
     blob = json.dumps(reasoning, ensure_ascii=False).lower()
 
@@ -305,11 +326,15 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
 
 
 if __name__ == "__main__":
-    r = json.loads(Path(sys.argv[1] if len(sys.argv) > 1 else "../fixtures/reasoning_nut_saratov.json")
-                   .read_text(encoding="utf-8"))
-    s = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")) if len(sys.argv) > 2 else None
-    e = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")) if len(sys.argv) > 3 else None
-    c = json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")) if len(sys.argv) > 4 else None
+    try:
+        r = load_reasoning(
+            sys.argv[1] if len(sys.argv) > 1 else "../fixtures/reasoning_nut_saratov.json"
+        )
+        s = load_score(sys.argv[2]) if len(sys.argv) > 2 else None
+        e = load_extraction(sys.argv[3]) if len(sys.argv) > 3 else None
+        c = load_cropcalc(sys.argv[4]) if len(sys.argv) > 4 else None
+    except ArtifactContractError as exc:
+        sys.exit(f"structural contract error: {exc}")
 
     # TASK_polish_queue.md, блок C1: аргументы 2 и 3 однажды перепутали
     # местами (extraction.json вместо score.json и наоборот) – проверка

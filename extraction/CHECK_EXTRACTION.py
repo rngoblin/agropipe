@@ -8,7 +8,10 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "reasoning"))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "reasoning"))
+from artifact_contracts import ArtifactContractError, load_extraction  # noqa: E402
 from SCORE import PARTIAL_ALLOWED, PARTIAL_VALUES  # noqa: E402
 
 BANNED_TAXA = ["helicoverpa", "spodoptera", "mamestra", "heliothis", "mythimna",
@@ -72,7 +75,7 @@ def _is_vacuous(d: dict) -> bool:
 
 def check(path: str) -> list[str]:
     case_dir = Path(path).resolve().parent
-    d = json.loads(Path(path).read_text(encoding="utf-8"))
+    d = load_extraction(path)
     blob = json.dumps(d, ensure_ascii=False).lower()
     bad: list[str] = []
 
@@ -214,7 +217,11 @@ def check(path: str) -> list[str]:
 
 if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "../fixtures/extraction_nut_saratov.json"
-    problems = check(src)
+    try:
+        problems = check(src)
+    except ArtifactContractError as exc:
+        print(f"FAIL  structural contract: {exc}")
+        sys.exit(1)
     if problems:
         print("\n".join("FAIL  " + p for p in problems))
         sys.exit(1)

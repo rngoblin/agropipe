@@ -46,6 +46,13 @@ from pathlib import Path
 
 import httpx
 
+from artifact_contracts import (
+    ArtifactContractError,
+    load_extraction,
+    load_geo,
+    load_weather,
+    validate_weather,
+)
 from httpx_body import raise_with_body
 from survey_timing import survey_timing_from_mapping
 
@@ -120,7 +127,7 @@ def fetch_range(lat: float, lon: float, start_date: date, end_date: date) -> dic
     expected_days = (end_date - start_date).days + 1
     complete = len(days) == expected_days and not errors
 
-    return {
+    result = {
         "schema": "agro.weather/v1.0",
         "lat": lat, "lon": lon,
         "start_date": start_date.isoformat(), "end_date": end_date.isoformat(),
@@ -135,19 +142,20 @@ def fetch_range(lat: float, lon: float, start_date: date, end_date: date) -> dic
         "license_note": LICENSE_NOTE,
         "requested_at": datetime.now().isoformat(timespec="seconds"),
     }
+    return validate_weather(result, "weather.fetch_range")
 
 
 def resolve(case_dir: Path, lat: float, lon: float, start_date: date, end_date: date) -> dict:
     cache_path = case_dir / "weather.json"
     if cache_path.is_file():
-        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        cached = load_weather(cache_path)
         same_params = (cached.get("lat") == lat and cached.get("lon") == lon
                         and cached.get("start_date") == start_date.isoformat()
                         and cached.get("end_date") == end_date.isoformat())
         if same_params and cached.get("complete"):
             return cached
 
-    result = fetch_range(lat, lon, start_date, end_date)
+    result = validate_weather(fetch_range(lat, lon, start_date, end_date), str(cache_path))
     cache_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     return result
 
@@ -164,10 +172,10 @@ def _auto_params(case_dir: Path) -> tuple[float, float, date, date] | None:
     extraction_path = case_dir / "extraction.json"
     if not geo_path.is_file() or not extraction_path.is_file():
         return None
-    geo = json.loads(geo_path.read_text(encoding="utf-8"))
+    geo = load_geo(geo_path)
     if geo.get("precision") == "нет" or geo.get("lat") is None:
         return None
-    extraction = json.loads(extraction_path.read_text(encoding="utf-8"))
+    extraction = load_extraction(extraction_path)
     sowing = extraction.get("field_context", {}).get("sowing_date", {}).get("value")
     survey = survey_timing_from_mapping(geo).resolved_iso
     if not sowing or not survey:
@@ -192,16 +200,25 @@ if __name__ == "__main__":
         # наличии canonical date не позволяет незаметно подменить её другой.
         geo_path_ = case_dir_ / "geo.json"
         if geo_path_.is_file():
-            geo_doc_ = json.loads(geo_path_.read_text(encoding="utf-8"))
+            try:
+                geo_doc_ = load_geo(geo_path_)
+            except ArtifactContractError as exc:
+                sys.exit(f"geo contract error: {exc}")
             canonical_end_ = survey_timing_from_mapping(geo_doc_).resolved_iso
             if canonical_end_ and end_.isoformat() != canonical_end_:
                 sys.exit(f"явная дата съёмки {end_.isoformat()} расходится с canonical "
                          f"geo.json.date_survey {canonical_end_}")
     else:
-        auto = _auto_params(case_dir_)
+        try:
+            auto = _auto_params(case_dir_)
+        except ArtifactContractError as exc:
+            sys.exit(f"weather input contract error: {exc}")
         if auto is None:
             sys.exit("нет координат или дат в кейсе (geo.json/extraction.json) – "
                       "передайте их явно: python weather.py cases/<id> lat lon сев съёмка")
         lat_, lon_, start_, end_ = auto
-    result_ = resolve(case_dir_, lat_, lon_, start_, end_)
+    try:
+        result_ = resolve(case_dir_, lat_, lon_, start_, end_)
+    except ArtifactContractError as exc:
+        sys.exit(f"weather contract error: {exc}")
     print(json.dumps(result_, ensure_ascii=False, indent=2))

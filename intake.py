@@ -31,6 +31,7 @@ from PIL import Image
 import backup_cases
 import exif_extract
 import outcome
+from artifact_contracts import validate_outcome
 from httpx_body import raise_with_body
 from resize_photos import resize_one
 
@@ -939,6 +940,7 @@ def finalize_outcome(case_dir: Path, state: dict, responder_user_id) -> dict:
     а не вычислять потом")."""
     leading_version, leading_version_probability = outcome.leading_version_snapshot(case_dir)
     data = {
+        "schema": outcome.OUTCOME_SCHEMA,
         "verdict": state["verdict"],
         "actual_diagnosis": state.get("actual_diagnosis"),
         "verification_method": state.get("verification_method"),
@@ -948,6 +950,7 @@ def finalize_outcome(case_dir: Path, state: dict, responder_user_id) -> dict:
         "leading_version": leading_version,
         "leading_version_probability": leading_version_probability,
     }
+    data = validate_outcome(data, str(outcome.outcome_path(case_dir)))
     outcome.outcome_path(case_dir).write_text(
         json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return data
