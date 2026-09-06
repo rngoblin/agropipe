@@ -1,0 +1,26 @@
+{% extends "base.html.j2" %}
+{% block title %}Обратная связь – Панель конвейера{% endblock %}
+{% block content %}
+<h1>Обратная связь по результату</h1>
+
+<div class="health-grid">
+  <div class="health-tile">
+    <h3>Выпущено</h3>
+    <div class="big">{{ stats.issued }}</div>
+    <div class="muted">заключений отправлено клиенту</div>
+  </div>
+  <div class="health-tile">
+    <h3>Есть ответ</h3>
+    <div class="big">{{ stats.answered }}</div>
+    <div class="muted">из {{ stats.issued }} выпущенных</div>
+  </div>
+  <div class="health-tile">
+    <h3>Подтверждено</h3>
+    <div class="big">{{ stats.confirmed }}</div>
+    <div class="muted">из {{ stats.answered }} ответивших</div>
+  </div>
+</div>
+
+<p class="muted">Только сырые числа – точность разбора рано считать на выборке
+меньше полусотни ответов, ни доли, ни графика здесь нет намеренно.</p>
+{% endblock %}

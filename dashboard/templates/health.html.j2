@@ -16,6 +16,12 @@
     <div class="muted">из {{ (disk.total_bytes / 1024**3)|round(1) }} ГБ{{ ' – ниже порога' if disk.low }}</div>
   </div>
 
+  <div class="health-tile">
+    <h3><span class="dot {{ 'dot-bad' if heartbeat.stale else 'dot-ok' }}"></span>Фоновый цикл доставки</h3>
+    <div class="big">{% if heartbeat.age_hours is none %}нет отметки{% else %}{{ heartbeat.age_hours|humanage }} назад{% endif %}</div>
+    <div class="muted">{{ 'встал' if heartbeat.stale else 'жив' }} – heartbeat.txt</div>
+  </div>
+
   {% for b in backups %}
   <div class="health-tile">
     <h3><span class="dot {{ 'dot-ok' if b.last_success else 'dot-unknown' }}"></span>Бэкап: {{ b.name }}</h3>

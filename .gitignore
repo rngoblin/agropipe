@@ -10,4 +10,7 @@ backup_config.yaml
 .backup_state_*
 max_ca_bundle.pem
 dashboard/.cache/
+heartbeat.txt
+.heartbeat_stale_notified
+.failure_notify_last
 

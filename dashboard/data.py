@@ -16,6 +16,7 @@ from pathlib import Path
 
 import dashboard.config as config
 import outbound
+import outcome
 
 STAGE_ORDER = ["черновик", "принят", "в разборе", "собран", "одобрен", "отправлен", "застрял"]
 # Стадии, на которых кейс может "зависнуть" достаточно надолго, чтобы это
@@ -124,6 +125,10 @@ class CaseSummary:
     privacy_review_reasons: list[str] | None
     stuck_reason: str | None
     awaiting_approval: bool
+    # TASK_outcome_and_health.md, блок A4: только для отправленных – для
+    # остального "нет ответа" было бы шумом (ответ ещё не может появиться),
+    # не находкой.
+    outcome_status: str | None
 
 
 def _client_label(fields: dict) -> str | None:
@@ -152,6 +157,9 @@ def case_summary(case_dir: Path) -> CaseSummary:
     max_user_id_raw = fields.get("max_user_id")
     max_user_id = int(max_user_id_raw) if max_user_id_raw and str(max_user_id_raw).strip().isdigit() else None
 
+    sent = (case_dir / "SENT").is_file()
+    outcome_status = outcome.status_code(outcome.load_outcome(case_dir)) if sent else None
+
     return CaseSummary(
         case_id=case_dir.name,
         stage=stage,
@@ -168,6 +176,7 @@ def case_summary(case_dir: Path) -> CaseSummary:
         privacy_review_reasons=privacy_reasons,
         stuck_reason=stuck_reason,
         awaiting_approval=awaiting,
+        outcome_status=outcome_status,
     )
 
 
@@ -331,6 +340,7 @@ def case_detail(case_id: str) -> dict | None:
         "history": case_history(case_dir),
         "notes": _read_text(case_dir / "NOTES.md"),
         "delivery_attempts": attempts,
+        "outcome": outcome.load_outcome(case_dir),
     }
 
 
@@ -368,3 +378,24 @@ def clients_summary(cases: list[CaseSummary] | None = None) -> list[ClientSummar
         ))
     out.sort(key=lambda cs: cs.last_case_at or datetime.min, reverse=True)
     return out
+
+
+# ---------- обратная связь по результату (TASK_outcome_and_health.md, A4) ----------
+
+@dataclass
+class OutcomeStats:
+    issued: int      # заключений выпущено (SENT)
+    answered: int    # из них есть outcome.json
+    confirmed: int   # из ответивших — "ведущая версия верна"
+
+
+def outcome_stats(cases: list[CaseSummary] | None = None) -> OutcomeStats:
+    """Три сырых числа, без графиков и процентов точности – их рано считать
+    на выборке меньше полусотни (TASK_outcome_and_health.md, "Чего не
+    делать"). outcome_status уже посчитан в case_summary(), только для
+    отправленных кейсов (None у остальных)."""
+    cases = list_cases() if cases is None else cases
+    issued = [c for c in cases if c.outcome_status is not None]
+    answered = [c for c in issued if c.outcome_status != outcome.NO_ANSWER]
+    confirmed = [c for c in answered if c.outcome_status == "confirmed"]
+    return OutcomeStats(issued=len(issued), answered=len(answered), confirmed=len(confirmed))

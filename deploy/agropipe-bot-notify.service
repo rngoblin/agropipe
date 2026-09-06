@@ -1,0 +1,10 @@
+[Unit]
+Description=Уведомление владельцу об аварийном завершении agropipe-bot
+# Не Wants/Requires от agropipe-bot.service – этот юнит запускается ЕГО
+# OnFailure=, обратная зависимость создала бы цикл.
+
+[Service]
+Type=oneshot
+User=nikita
+WorkingDirectory=/home/nikita/agropipe
+ExecStart=/home/nikita/agropipe/.venv/bin/python notify_failure.py agropipe-bot.service

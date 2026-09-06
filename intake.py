@@ -22,6 +22,7 @@ import time
 import traceback
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 import yaml
@@ -29,6 +30,7 @@ from PIL import Image
 
 import backup_cases
 import exif_extract
+import outcome
 from httpx_body import raise_with_body
 from resize_photos import resize_one
 
@@ -105,6 +107,17 @@ OWNER_USER_ID = os.environ.get("OWNER_USER_ID")
 POLL_INTERVAL = 45      # секунд, обход cases/*/ на предмет APPROVED
 RETRY_BACKOFF = 180     # секунд, не чаще повторной попытки после ошибки отправки
 HOUSEKEEPING_INTERVAL = 1200    # секунд, реже основного цикла: диск и застрявшие кейсы
+
+# TASK_outcome_and_health.md, блок B3: heartbeat фонового цикла доставки –
+# отметка раз в час, вотчдог проверяет её свежесть независимой задачей (см.
+# run_heartbeat_watchdog: если run_delivery_loop встанет молча, не упав, эта
+# задача всё равно продолжит работать в том же процессе и заметит остывшую
+# отметку). heartbeat_stale_hours – тот же ключ читает и dashboard/config.py,
+# показывая свежесть в разделе здоровья – одно число, не два расходящихся.
+HEARTBEAT_PATH = HERE / "heartbeat.txt"
+HEARTBEAT_INTERVAL = 3600           # секунд – "раз в час" из задачи, буквально
+HEARTBEAT_WATCHDOG_INTERVAL = 600   # секунд между проверками свежести
+HEARTBEAT_STALE_HOURS = _BOT_CONFIG.get("heartbeat_stale_hours", 2)
 # TASK_dashboard.md, п.3: панель показывает "висит слишком долго" тем же
 # порогом, что и здесь – значит порог должен жить в конфигурации, а не
 # только в этой константе, иначе рано или поздно разойдутся.
@@ -120,6 +133,30 @@ DISK_FREE_MIN_BYTES = 1 * 1024 * 1024 * 1024   # 1 ГБ свободного м�
 # уведомление не повторяется, пока в черновик не пришло что-то новое после
 # предыдущего уведомления).
 DRAFT_ABANDONED_HOURS = _BOT_CONFIG.get("draft_abandoned_hours", 6)
+
+# TASK_outcome_and_health.md, блок A5: срок до одного напоминания про
+# результат, если outcome.json так и не появился. В конфигурации по той же
+# причине, что и пороги выше – это не то, что должно требовать правки кода.
+OUTCOME_REMINDER_DAYS = _BOT_CONFIG.get("outcome_reminder_days", 7)
+
+# Разбор с обратной связью (07.09.2026): напоминание, попавшее в выходной
+# или в ночь, будит агронома и получает выключенные уведомления навсегда –
+# один разбуженный в субботу в 7 утра обходится дороже, чем неделя без
+# напоминания. Явно Europe/Moscow (zoneinfo), не серверное локальное время –
+# сервер не обязан быть настроен на московский пояс. Часовое окно – не
+# конфигурация: это не порог вроде "сколько дней ждать", а правило приличия,
+# трогать которое от кейса к кейсу не нужно.
+OUTCOME_REMINDER_TZ = ZoneInfo("Europe/Moscow")
+OUTCOME_REMINDER_HOUR_FROM = 9    # включительно
+OUTCOME_REMINDER_HOUR_TO = 19     # исключительно
+
+
+def _within_outcome_reminder_hours(now_ts: float | None = None) -> bool:
+    moment = (datetime.now(OUTCOME_REMINDER_TZ) if now_ts is None
+              else datetime.fromtimestamp(now_ts, OUTCOME_REMINDER_TZ))
+    if moment.weekday() >= 5:  # 5 = суббота, 6 = воскресенье
+        return False
+    return OUTCOME_REMINDER_HOUR_FROM <= moment.hour < OUTCOME_REMINDER_HOUR_TO
 
 # TASK_bot_ux.md
 MIN_CASE_PHOTOS = 3             # меньше — кейс не собирается, человек видит счёт
@@ -801,6 +838,245 @@ def retry_stuck_case(case_id: str, log=None) -> str:
     return f"Кейс {case_id}: возвращён в очередь, следующая попытка в течение {POLL_INTERVAL} с."
 
 
+# ---------- обратная связь по результату (TASK_outcome_and_health.md, блок A) ----------
+#
+# Схема данных и чистые справочники (VERDICT_LABELS, METHOD_LABELS,
+# leading_version_snapshot) – в outcome.py, у него нет своей зависимости от
+# intake.py специально, чтобы dashboard/ мог читать outcome.json, не
+# затягивая асинхронный клиент MAX через импорт (тот же принцип, что и у
+# dashboard/config.py про intake.py целиком). Всё, что говорит с MAX
+# (кнопки, состояние трёхшагового опроса, payload) – здесь, рядом с
+# остальной логикой bot.py.
+#
+# Состояние опроса – на диске, не в памяти процесса: перезапуск службы
+# между шагами (отвечает не сразу, редкий, но реальный случай) не должен
+# обрывать уже начатый ответ. cases/_outcome_pending/<user_id>.json – та же
+# идея, что и cases/_draft/_last_case, cases/_draft/_stale: имя с "_"
+# исключает эту служебную папку и из списка кейсов, и из списка черновиков
+# панели (dashboard/data.py.list_case_dirs/list_drafts).
+
+OUTCOME_START_PREFIX = "outcome_start:"
+OUTCOME_REPLACE_PREFIX = "outcome_replace:"
+OUTCOME_KEEP_PREFIX = "outcome_keep:"
+OUTCOME_VERDICT_PREFIX = "outcome_v:"
+OUTCOME_SKIP_DETAIL_PREFIX = "outcome_skip_detail:"
+OUTCOME_METHOD_PREFIX = "outcome_m:"
+OUTCOME_SKIP_METHOD_PREFIX = "outcome_skip_method:"
+
+
+def _outcome_pending_dir() -> Path:
+    # Выводится из CASES_DIR заново на каждый вызов, не кешируется – та же
+    # причина, что и у drafts_dir(): тестовый sandbox() подменяет
+    # intake.CASES_DIR целиком, кеш пережил бы подмену и указывал бы на
+    # настоящий cases/.
+    return CASES_DIR / "_outcome_pending"
+
+
+def _outcome_pending_path(user_id) -> Path:
+    return _outcome_pending_dir() / f"{user_id}.json"
+
+
+def load_outcome_pending(user_id) -> dict | None:
+    p = _outcome_pending_path(user_id)
+    if not p.is_file():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def save_outcome_pending(user_id, state: dict) -> None:
+    d = _outcome_pending_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    _outcome_pending_path(user_id).write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+
+def clear_outcome_pending(user_id) -> None:
+    _outcome_pending_path(user_id).unlink(missing_ok=True)
+
+
+def is_case_sender(case_dir: Path, user_id) -> bool:
+    """A1: кнопка доступна отправителю кейса, не только владельцу – результат
+    знает тот, кто был в поле. Тот же max_user_id, что читает доставка."""
+    sender = read_max_user_id(case_dir / "intake.md")
+    return sender is not None and user_id is not None and int(user_id) == int(sender)
+
+
+def outcome_start_button(case_id: str) -> list[list[dict]]:
+    return [[{"type": "callback", "text": outcome.BUTTON_TEXT,
+              "payload": f"{OUTCOME_START_PREFIX}{case_id}"}]]
+
+
+def _outcome_verdict_buttons(case_id: str) -> list[list[dict]]:
+    return [[{"type": "callback", "text": outcome.VERDICT_LABELS[code],
+              "payload": f"{OUTCOME_VERDICT_PREFIX}{case_id}:{code}"}]
+            for code in outcome.VERDICT_ORDER]
+
+
+def _outcome_method_buttons(case_id: str) -> list[list[dict]]:
+    rows = [[{"type": "callback", "text": outcome.METHOD_LABELS[code],
+              "payload": f"{OUTCOME_METHOD_PREFIX}{case_id}:{code}"}]
+            for code in outcome.METHOD_ORDER]
+    rows.append([{"type": "callback", "text": "Пропустить",
+                  "payload": f"{OUTCOME_SKIP_METHOD_PREFIX}{case_id}"}])
+    return rows
+
+
+def _outcome_skip_detail_button(case_id: str) -> list[list[dict]]:
+    return [[{"type": "callback", "text": "Пропустить",
+              "payload": f"{OUTCOME_SKIP_DETAIL_PREFIX}{case_id}"}]]
+
+
+def _outcome_replace_buttons(case_id: str) -> list[list[dict]]:
+    return [[{"type": "callback", "text": "Заменить", "payload": f"{OUTCOME_REPLACE_PREFIX}{case_id}"}],
+            [{"type": "callback", "text": "Оставить как есть", "payload": f"{OUTCOME_KEEP_PREFIX}{case_id}"}]]
+
+
+def finalize_outcome(case_dir: Path, state: dict, responder_user_id) -> dict:
+    """Пишет outcome.json – ведущая версия и её процент снимаются из
+    case.json СЕЙЧАС, в момент ответа (A3: "скопировать в момент ответа,
+    а не вычислять потом")."""
+    leading_version, leading_version_probability = outcome.leading_version_snapshot(case_dir)
+    data = {
+        "verdict": state["verdict"],
+        "actual_diagnosis": state.get("actual_diagnosis"),
+        "verification_method": state.get("verification_method"),
+        "comment": state.get("comment"),
+        "responder_user_id": int(responder_user_id),
+        "responded_at": datetime.now().isoformat(),
+        "leading_version": leading_version,
+        "leading_version_probability": leading_version_probability,
+    }
+    outcome.outcome_path(case_dir).write_text(
+        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    return data
+
+
+async def handle_outcome_callback(payload: str, user_id, api: MaxAPI, callback_id: str, log=None) -> bool:
+    """True – payload распознан как часть опроса о результате и обработан,
+    bot.py дальше не идёт. Каждый шаг: короткий ответ на нажатие
+    (answer_callback, снимает "зависшую" кнопку) плюс полный вопрос со
+    свежей клавиатурой отдельным сообщением – тот же приём, что и у
+    переспроса обязательных полей (bot.py.handle_message_callback,
+    SUBMIT_PAYLOAD)."""
+    log = log or (lambda kind, fields: None)
+
+    if payload.startswith(OUTCOME_START_PREFIX):
+        case_id = payload[len(OUTCOME_START_PREFIX):]
+        case_dir = CASES_DIR / case_id
+        if not case_dir.is_dir() or not is_case_sender(case_dir, user_id):
+            await api.answer_callback(callback_id, "Кейс не найден.")
+            return True
+        existing = outcome.load_outcome(case_dir)
+        if existing is not None:
+            await api.answer_callback(callback_id, "Уже есть ответ — смотрите чат.")
+            await api.send_text(
+                user_id, f"Уже записано: {outcome.describe(existing)}.\n\nЗаменить?",
+                buttons=_outcome_replace_buttons(case_id))
+            return True
+        save_outcome_pending(user_id, {"case_id": case_id, "step": "verdict"})
+        await api.answer_callback(callback_id, "Хорошо, вопрос — в чате.")
+        await api.send_text(user_id, "Что подтвердилось?", buttons=_outcome_verdict_buttons(case_id))
+        return True
+
+    if payload.startswith(OUTCOME_KEEP_PREFIX):
+        await api.answer_callback(callback_id, "Хорошо, оставил как есть.")
+        return True
+
+    if payload.startswith(OUTCOME_REPLACE_PREFIX):
+        case_id = payload[len(OUTCOME_REPLACE_PREFIX):]
+        case_dir = CASES_DIR / case_id
+        if not case_dir.is_dir() or not is_case_sender(case_dir, user_id):
+            await api.answer_callback(callback_id, "Кейс не найден.")
+            return True
+        save_outcome_pending(user_id, {"case_id": case_id, "step": "verdict"})
+        await api.answer_callback(callback_id, "Хорошо, вопрос — в чате.")
+        await api.send_text(user_id, "Что подтвердилось?", buttons=_outcome_verdict_buttons(case_id))
+        return True
+
+    if payload.startswith(OUTCOME_VERDICT_PREFIX):
+        case_id, _, code = payload[len(OUTCOME_VERDICT_PREFIX):].rpartition(":")
+        pending = load_outcome_pending(user_id)
+        if not pending or pending.get("case_id") != case_id or pending.get("step") != "verdict" \
+                or code not in outcome.VERDICT_LABELS:
+            await api.answer_callback(callback_id, "Опрос уже не активен.")
+            return True
+        pending["verdict"] = code
+        await api.answer_callback(callback_id, "Записал.")
+        if code in outcome.DETAIL_VERDICTS:
+            pending["step"] = "detail"
+            save_outcome_pending(user_id, pending)
+            await api.send_text(
+                user_id, "Что именно оказалось? Можно свободным текстом, или пропустить.",
+                buttons=_outcome_skip_detail_button(case_id))
+        else:
+            pending["step"] = "method"
+            save_outcome_pending(user_id, pending)
+            await api.send_text(user_id, "Как проверяли?", buttons=_outcome_method_buttons(case_id))
+        return True
+
+    if payload.startswith(OUTCOME_SKIP_DETAIL_PREFIX):
+        case_id = payload[len(OUTCOME_SKIP_DETAIL_PREFIX):]
+        pending = load_outcome_pending(user_id)
+        if not pending or pending.get("case_id") != case_id or pending.get("step") != "detail":
+            await api.answer_callback(callback_id, "Опрос уже не активен.")
+            return True
+        pending["step"] = "method"
+        save_outcome_pending(user_id, pending)
+        await api.answer_callback(callback_id, "Пропущено.")
+        await api.send_text(user_id, "Как проверяли?", buttons=_outcome_method_buttons(case_id))
+        return True
+
+    if payload.startswith(OUTCOME_METHOD_PREFIX):
+        case_id, _, code = payload[len(OUTCOME_METHOD_PREFIX):].rpartition(":")
+        pending = load_outcome_pending(user_id)
+        if not pending or pending.get("case_id") != case_id or pending.get("step") != "method" \
+                or code not in outcome.METHOD_LABELS:
+            await api.answer_callback(callback_id, "Опрос уже не активен.")
+            return True
+        pending["verification_method"] = code
+        finalize_outcome(CASES_DIR / case_id, pending, user_id)
+        clear_outcome_pending(user_id)
+        log("outcome_recorded", {"case_id": case_id, "user_id": user_id, "verdict": pending["verdict"]})
+        await api.answer_callback(callback_id, "Спасибо, записано.")
+        return True
+
+    if payload.startswith(OUTCOME_SKIP_METHOD_PREFIX):
+        case_id = payload[len(OUTCOME_SKIP_METHOD_PREFIX):]
+        pending = load_outcome_pending(user_id)
+        if not pending or pending.get("case_id") != case_id or pending.get("step") != "method":
+            await api.answer_callback(callback_id, "Опрос уже не активен.")
+            return True
+        finalize_outcome(CASES_DIR / case_id, pending, user_id)
+        clear_outcome_pending(user_id)
+        log("outcome_recorded", {"case_id": case_id, "user_id": user_id, "verdict": pending["verdict"]})
+        await api.answer_callback(callback_id, "Спасибо, записано.")
+        return True
+
+    return False
+
+
+async def handle_outcome_text_reply(user_id, text: str, api: MaxAPI, log=None) -> bool:
+    """Свободный текст шага 2 ("что именно оказалось"). True – это был ответ
+    на опрос, bot.py дальше не идёт (не в приём материала обычным
+    комментарием). Один и тот же текст закрывает оба поля A3
+    (фактический диагноз/свободный комментарий) – опрос задаёт про это
+    ровно один свободный вопрос, делить нечего."""
+    log = log or (lambda kind, fields: None)
+    pending = load_outcome_pending(user_id)
+    if not pending or pending.get("step") != "detail":
+        return False
+    value = text.strip() or None
+    pending["actual_diagnosis"] = value
+    pending["comment"] = value
+    pending["step"] = "method"
+    save_outcome_pending(user_id, pending)
+    await api.send_text(user_id, "Записал. Как проверяли?",
+                         buttons=_outcome_method_buttons(pending["case_id"]))
+    return True
+
+
 async def _give_up_if_exhausted(case_dir: Path, attempts: int, api: MaxAPI, log) -> None:
     if attempts < MAX_DELIVERY_ATTEMPTS:
         return
@@ -917,6 +1193,46 @@ async def _housekeeping_once(api: MaxAPI, log):
             api, f"Кейс {case_dir.name}: материал принят более {STALE_CASE_HOURS} ч. "
                  f"назад, а APPROVED так и нет – проверить, не забыт ли.", log)
 
+    # A5 (TASK_outcome_and_health.md): напоминание про результат – ровно
+    # один раз, через OUTCOME_REMINDER_DAYS после доставки (SENT), если
+    # outcome.json так и не появился. Уходит отправителю кейса, не
+    # владельцу – в отличие от остальных событий housekeeping выше, это не
+    # про то, что владельцу нужно вмешаться, а про то, что нужно человеку,
+    # который был в поле. До проверки черновиков (drafts_root) намеренно –
+    # та ветка ниже завершает функцию досрочно (return), если cases/_draft/
+    # ещё ни разу не создавался, и это не должно гасить напоминание.
+    for case_dir in CASES_DIR.iterdir():
+        if not case_dir.is_dir() or case_dir.name.startswith("_"):
+            continue
+        sent_marker = case_dir / "SENT"
+        if not sent_marker.is_file() or outcome.load_outcome(case_dir) is not None:
+            continue
+        marker = case_dir / ".outcome_reminder_sent"
+        if marker.is_file():
+            continue
+        age_hours = (now - sent_marker.stat().st_mtime) / 3600
+        if age_hours < OUTCOME_REMINDER_DAYS * 24:
+            continue
+        sender_id = read_max_user_id(case_dir / "intake.md")
+        if not sender_id:
+            continue
+        if not _within_outcome_reminder_hours(now):
+            # Срок настал, но сейчас ночь или выходной – ждём, маркер не
+            # ставится: следующий обход housekeeping (через POLL_INTERVAL*
+            # число тактов до HOUSEKEEPING_INTERVAL, не раз в сутки) снова
+            # проверит и отправит, как только окно откроется.
+            continue
+        marker.write_text(datetime.now().isoformat(), encoding="utf-8")
+        log("outcome_reminder_sent", {"case_id": case_dir.name, "age_hours": round(age_hours, 1)})
+        try:
+            await api.send_text(
+                sender_id,
+                "Если уже известно, чем закончилось — пара кнопок, это помогает "
+                "точности следующих разборов.",
+                buttons=outcome_start_button(case_dir.name))
+        except Exception:
+            log("outcome_reminder_error", {"case_id": case_dir.name, "trace": traceback.format_exc()})
+
     # TASK_owner_notifications.md, событие 3: черновик, который начали и не
     # довели до кнопки «Отправить». "Момент последнего файла" – самый свежий
     # mtime среди всех файлов черновика (не только meta.json – он пишется на
@@ -991,11 +1307,16 @@ async def _check_awaiting_approval(api: MaxAPI, log):
                              "payload": f"{APPROVE_PAYLOAD_PREFIX}{case_dir.name}"}]])
 
 
+def write_heartbeat() -> None:
+    HEARTBEAT_PATH.write_text(datetime.now().isoformat(), encoding="utf-8")
+
+
 async def run_delivery_loop(api: MaxAPI, log=None):
     log = log or (lambda kind, payload: None)
     log_owner_status_once(log)
     log_ca_bundle_status_once(log)
     last_housekeeping = 0.0
+    last_heartbeat = 0.0
     while True:
         try:
             await _deliver_once(api, log)
@@ -1011,7 +1332,55 @@ async def run_delivery_loop(api: MaxAPI, log=None):
             except Exception:
                 log("housekeeping_error", {"trace": traceback.format_exc()})
             last_housekeeping = time.monotonic()
+        if time.monotonic() - last_heartbeat >= HEARTBEAT_INTERVAL:
+            try:
+                write_heartbeat()
+            except OSError:
+                log("heartbeat_write_error", {"trace": traceback.format_exc()})
+            last_heartbeat = time.monotonic()
         await asyncio.sleep(POLL_INTERVAL)
+
+
+def _heartbeat_age_hours() -> float | None:
+    if not HEARTBEAT_PATH.is_file():
+        return None
+    return (time.time() - HEARTBEAT_PATH.stat().st_mtime) / 3600
+
+
+_HEARTBEAT_STALE_MARKER = HERE / ".heartbeat_stale_notified"
+
+
+async def _heartbeat_watchdog_once(api: MaxAPI, log) -> None:
+    """Один проход вотчдога – вынесен из run_heartbeat_watchdog() тем же
+    приёмом, что и _housekeeping_once()/_deliver_once(): вызывающий цикл
+    бесконечен и непроверяем напрямую, один проход – да."""
+    age = _heartbeat_age_hours()
+    stale = age is None or age >= HEARTBEAT_STALE_HOURS
+    if stale:
+        if not _HEARTBEAT_STALE_MARKER.is_file():
+            _HEARTBEAT_STALE_MARKER.write_text(datetime.now().isoformat(), encoding="utf-8")
+            log("heartbeat_stale", {"age_hours": round(age, 1) if age is not None else None})
+            await notify_owner(
+                api, f"Фоновый цикл доставки не подавал признаков жизни больше "
+                     f"{HEARTBEAT_STALE_HOURS} ч. – проверить службу (systemctl status "
+                     f"agropipe-bot).", log)
+    else:
+        _HEARTBEAT_STALE_MARKER.unlink(missing_ok=True)
+
+
+async def run_heartbeat_watchdog(api: MaxAPI, log=None):
+    """B3 (TASK_outcome_and_health.md): задача, отдельная от
+    run_delivery_loop, – если тот встанет молча (не упав, просто перестав
+    продвигаться), эта продолжает жить в том же event loop и заметит, что
+    heartbeat.txt перестал обновляться. Уведомление – один раз, до
+    восстановления (маркер снимается, как только отметка снова свежая)."""
+    log = log or (lambda kind, payload: None)
+    while True:
+        await asyncio.sleep(HEARTBEAT_WATCHDOG_INTERVAL)
+        try:
+            await _heartbeat_watchdog_once(api, log)
+        except Exception:
+            log("heartbeat_watchdog_error", {"trace": traceback.format_exc()})
 
 
 async def _deliver_once(api: MaxAPI, log):
@@ -1094,6 +1463,25 @@ async def _deliver_once(api: MaxAPI, log):
             _attempts_path(case_dir).unlink(missing_ok=True)
             log("delivery_sent", {"case_id": case_dir.name, "mid": mid})
             _last_attempt.pop(case_dir.name, None)
+            # A1 (TASK_outcome_and_health.md): кнопка "Сообщить результат" –
+            # отдельным сообщением сразу следом, не в одном вложении с
+            # файлом. MAX API не документирует, держит ли одно сообщение
+            # одновременно attachment=file и attachment=inline_keyboard –
+            # рисковать молчаливой потерей одной из двух частей на кейсе,
+            # который и так уже ушёл клиенту, не стоит; два сообщения подряд
+            # (ack + результат) – тот же приём уже есть в bot.py
+            # (handle_message_callback: answer_callback, потом send_text).
+            # Отказ отправки кнопки не должен выглядеть как отказ доставки:
+            # SENT уже записан, документ уже ушёл.
+            try:
+                await api.send_text(
+                    user_id,
+                    "Если станет известен результат (вскрытие, обработка, дальнейшее "
+                    "развитие) — сообщите, пожалуйста, это повышает точность разбора.",
+                    buttons=outcome_start_button(case_dir.name))
+            except Exception:
+                log("outcome_button_send_error",
+                    {"case_id": case_dir.name, "trace": traceback.format_exc()})
             # Бэкап вне очереди (TASK_polish_queue.md, 04.09.2026): заявка,
             # дошедшая до клиента, должна пережить что угодно – снапшот
             # сразу же, не дожидаясь часового crontab. to_thread – tar и
