@@ -9,7 +9,7 @@
 тот же case.json, другая вёрстка (template/list.html.j2). Лист не выпускается
 без полного, поэтому render.py всегда делает оба за один вызов.
 
-Лимит страниц мягкий: цель 3, ориентир SOFT_CEIL_V2=6 для v2 (SOFT_CEIL_V1=5
+Лимит страниц мягкий: цель 6, ориентир SOFT_CEIL_V2=6 для v2 (SOFT_CEIL_V1=5
 для v1, без изменений – BRIEF_v3_2_clean_service_text.md ограничен v2, см.
 ниже). Порог – не потолок, а граница, после которой включается
 детерминированное усечение вёрстки (см. ниже). Если содержание не
@@ -62,7 +62,8 @@ from template.case_schema import Case  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
 HERE = Path(__file__).parent
-TARGET_PAGES = 3    # к чему стремимся
+TARGET_PAGES = 6    # к чему стремимся – поднято с 3 после блока D (TASK_v3_1_close_executor_deploy.md),
+                    # вровень с SOFT_CEIL_V2: "норма, но цель 3" не должна нагонять на каждом v2-прогоне
 # BRIEF_v3_2_clean_service_text.md §7.1 – только v2 (весь бриф ограничен
 # v2, TEMPLATE_VERSION=v1 обязан остаться прежним): порог поднят с 5 до 6
 # вместе с исключением «Расчёта достоверности» из списка опускаемых

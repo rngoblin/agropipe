@@ -52,11 +52,22 @@ def check_no_case_writes() -> list[str]:
 
 
 def check_thumb_does_not_touch_cases(tmp_dir: Path) -> list[str]:
+    """Синтетический кейс с кадром во временной папке, не живой кейс из
+    cases/ – проверка не должна зависеть от того, что сейчас в работе
+    (пустая cases/ или без единого кадра тоже обязана проходить этот тест)."""
     import os
-
-    os.environ["AGROPIPE_CASES_DIR"] = str(HERE / "cases")
     import importlib
 
+    from PIL import Image
+
+    bad: list[str] = []
+    cases_root = tmp_dir / "cases_root_thumb"
+    case_dir = cases_root / "synthetic_thumb_case"
+    photos_dir = case_dir / "photos"
+    photos_dir.mkdir(parents=True)
+    Image.new("RGB", (8, 8), color="green").save(photos_dir / "photo1.jpg", format="JPEG")
+
+    os.environ["AGROPIPE_CASES_DIR"] = str(cases_root)
     import dashboard.config as config
     importlib.reload(config)
     import dashboard.data as data
@@ -65,27 +76,25 @@ def check_thumb_does_not_touch_cases(tmp_dir: Path) -> list[str]:
     importlib.reload(appmod)
     from fastapi.testclient import TestClient
 
-    bad = []
-    case_dirs = data.list_case_dirs()
-    target = next((d for d in case_dirs if data.case_photos(d)), None)
-    if target is None:
-        return ["ни один настоящий кейс не нашёлся с кадрами – превью не на чем проверить"]
+    try:
+        filename = data.case_photos(case_dir)[0]
+        before = {p: p.stat().st_mtime for p in photos_dir.iterdir()}
 
-    photos_dir = target / "photos"
-    before = {p: p.stat().st_mtime for p in photos_dir.iterdir()}
-    filename = data.case_photos(target)[0]
+        client = TestClient(appmod.app)
+        r = client.get(f"/cases/{case_dir.name}/thumb/{filename}")
+        if r.status_code != 200:
+            bad.append(f"запрос превью вернул {r.status_code}, ожидался 200")
 
-    client = TestClient(appmod.app)
-    r = client.get(f"/cases/{target.name}/thumb/{filename}")
-    if r.status_code != 200:
-        bad.append(f"запрос превью вернул {r.status_code}, ожидался 200")
+        after = {p: p.stat().st_mtime for p in photos_dir.iterdir()}
+        if before != after or set(before) != set(after):
+            bad.append(f"{photos_dir}: содержимое изменилось после запроса превью – "
+                        "панель не должна писать в cases/")
+    finally:
+        del os.environ["AGROPIPE_CASES_DIR"]
+        importlib.reload(config)
+        importlib.reload(data)
+        importlib.reload(appmod)
 
-    after = {p: p.stat().st_mtime for p in photos_dir.iterdir()}
-    if before != after or set(before) != set(after):
-        bad.append(f"{photos_dir}: содержимое изменилось после запроса превью – "
-                    "панель не должна писать в cases/")
-
-    del os.environ["AGROPIPE_CASES_DIR"]
     return bad
 
 
