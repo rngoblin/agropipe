@@ -1,0 +1,2 @@
+# Server A deployment profile. Provider SDKs belong only to Server B.
+-r requirements.txt

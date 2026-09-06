@@ -8,7 +8,13 @@ from pathlib import Path
 from llm_execution.contracts import LLMRequest
 from llm_execution.storage import StorageConflict, write_json_exclusive
 
-from .contracts import AJobEventV1, AJobMappingV1, RemoteJobStatus, RemoteLLMResultV1
+from .contracts import (
+    AJobEventV1,
+    AJobMappingV1,
+    RemoteJobStatus,
+    RemoteLLMJobV1,
+    RemoteLLMResultV1,
+)
 from .errors import CorrelationError, ProtocolError
 
 
@@ -20,11 +26,18 @@ class AJobStore:
     def job_dir(self, job_id: str) -> Path:
         return self.root / job_id
 
-    def create(self, mapping: AJobMappingV1, request: LLMRequest) -> None:
+    def create(
+        self,
+        mapping: AJobMappingV1,
+        request: LLMRequest,
+        remote_job: RemoteLLMJobV1 | None = None,
+    ) -> None:
         directory = self.job_dir(mapping.job_id)
         directory.mkdir(parents=True, exist_ok=False)
         write_json_exclusive(directory / "mapping.json", mapping)
         write_json_exclusive(directory / "local_request.json", request)
+        if remote_job is not None:
+            write_json_exclusive(directory / "remote_job.json", remote_job)
         self.append_event(mapping.job_id, RemoteJobStatus.CREATED, now=mapping.created_at)
 
     def load_mapping(self, job_id: str) -> AJobMappingV1:
@@ -38,6 +51,12 @@ class AJobStore:
         if not path.is_file():
             raise CorrelationError("local request snapshot is missing")
         return LLMRequest.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def load_remote_job(self, job_id: str) -> RemoteLLMJobV1:
+        path = self.job_dir(job_id) / "remote_job.json"
+        if not path.is_file():
+            raise CorrelationError("persisted remote job snapshot is missing")
+        return RemoteLLMJobV1.model_validate_json(path.read_text(encoding="utf-8"))
 
     def events(self, job_id: str) -> tuple[AJobEventV1, ...]:
         directory = self.job_dir(job_id) / "events"

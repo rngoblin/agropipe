@@ -658,7 +658,7 @@ def test_server_a_dependency_boundary_has_no_provider_or_network_runtime():
         "server_boundary/store.py",
         "server_boundary/transport.py",
     )
-    forbidden_imports = {"openai", "httpx", "requests", "urllib", "socket"}
+    forbidden_imports = {"openai", "anthropic", "httpx", "requests", "urllib", "socket"}
     for relative in a_files:
         source = (REPOSITORY_ROOT / relative).read_text(encoding="utf-8")
         tree = ast.parse(source)
@@ -670,7 +670,9 @@ def test_server_a_dependency_boundary_has_no_provider_or_network_runtime():
                 imported.add(node.module.split(".", 1)[0])
         assert not imported.intersection(forbidden_imports), relative
         assert "api.openai.com" not in source
+        assert "api.anthropic.com" not in source
         assert "OPENAI_API_KEY" not in source
+        assert "ANTHROPIC_API_KEY" not in source
 
     runtime_requirements = (REPOSITORY_ROOT / "requirements.txt").read_text(encoding="utf-8")
     package_names = {
@@ -679,3 +681,4 @@ def test_server_a_dependency_boundary_has_no_provider_or_network_runtime():
         if line.strip() and not line.lstrip().startswith("#")
     }
     assert "openai" not in package_names
+    assert "anthropic" not in package_names

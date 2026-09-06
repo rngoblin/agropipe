@@ -33,23 +33,22 @@ SERVER B – normalized response and validation
 SERVER A – correlation, fresh-revision validation and publication
 ```
 
-P0.5 stops at `A → serialized job → B → MockLLMProvider → serialized result → A`.
+P0.6 stops at `A → mTLS → B → MockLLMProvider → mTLS → A`.
 There is no external provider SDK, key, endpoint or network call in this stage.
 
 ## Runtime separation
 
-Server A imports `server_boundary.server_a`, privacy, contracts, security,
-storage and the existing domain validators. The package root deliberately does
-not import either deployment plane. A has no provider adapter or network client
-in the P0.5 boundary.
+Server A imports `server_boundary.server_a`, the byte-only mTLS network client,
+privacy, contracts, security, storage and the existing domain validators. It
+has no provider adapter, provider SDK or provider credential.
 
 Server B imports `server_boundary.server_b`, the same versioned contracts and
 the existing P0.4 execution layer. A future provider adapter belongs only in the
 B deployment profile.
 
-The static regression test parses every A-boundary module, rejects provider or
-general network imports, rejects a provider endpoint or key-variable reference,
-and proves that the A runtime requirements do not require the provider SDK.
+The regression gate rejects provider imports, endpoints and key-variable
+references on A. It also imports the A runtime while provider SDK imports are
+blocked and inspects the separate deployment profiles.
 
 ## Machine authentication and integrity
 
@@ -91,36 +90,36 @@ Deployment must publish matching A and B application releases before new jobs
 use a new prompt revision. A mismatch is a non-retryable protocol rejection
 until releases are aligned.
 
-## Server B temporary retention
+## Server B durable and temporary state
 
 During one request B stores decoded text, images, P0.4 attempts and provider
 response only inside an isolated temporary directory. The directory is deleted
 on success or failure when request handling exits.
 
-P0.5 keeps only these items in process memory:
+P0.6 keeps these durable items in SQLite:
 
 * idempotency key;
 * request checksum;
 * exact signed result bytes;
 * metadata-only logs.
 
-The cache disappears on process restart. Before production, replace it with a
-durable short-retention idempotency store that encrypts stored results, expires
-them no later than the approved retry window and deletes payloads after A
-acknowledgement or retention expiry. B must never become the authoritative case
-archive.
+SQLite uses WAL and full synchronous commits. A restart preserves a terminal
+result, while a `running` row becomes `ambiguous` and is not automatically
+executed again. B remains a temporary execution plane, not the authoritative
+case archive. Production retention and backup access must follow the approved
+short retry and audit window.
 
 Longer-lived operational records may contain job ID, stage, status, timing,
 schema IDs, hashes and normalized failure category. They must not contain
 images, intake, transcript, prompt body, structured client content, PII,
 temporary paths, raw provider response or secrets.
 
-## Network contract when transport is added
+## Network contract
 
-The network adapter must accept and return the exact signed JSON bytes used by
-the hermetic transport. It may add HTTP or queue delivery, timeouts and bounded
-retry, but it may not expose local case metadata or bypass application
-authentication, integrity, expiry, privacy, correlation or idempotency checks.
+The network adapter accepts and returns the exact signed JSON bytes used by the
+hermetic transport. It adds mTLS HTTPS, separate timeouts and bounded retry but
+does not expose local case metadata or bypass application authentication,
+integrity, expiry, privacy, correlation or idempotency checks.
 
 No public unauthenticated endpoint is acceptable. A transport acknowledgement
 is not an LLM result and must not cause A to publish an artifact.

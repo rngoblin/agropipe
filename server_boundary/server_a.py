@@ -42,6 +42,11 @@ class ByteTransport(Protocol):
     def send(self, serialized: bytes) -> bytes: ...
 
 
+class ReconciliationTransport(ByteTransport, Protocol):
+    def reconcile(self, serialized: bytes) -> bytes: ...
+    def cancel(self, serialized: bytes) -> str: ...
+
+
 class ServerAClient:
     """The only component allowed to correlate a remote job to a local case."""
 
@@ -126,8 +131,12 @@ class ServerAClient:
             created_at=job.created_at,
             expires_at=job.expires_at,
         )
-        AJobStore(case_dir).create(mapping, request)
+        AJobStore(case_dir).create(mapping, request, job)
         return job
+
+    def resume_job(self, case_dir: Path | str, job_id: str) -> RemoteLLMJobV1:
+        """Load the exact remote job after an A process restart."""
+        return AJobStore(case_dir).load_remote_job(job_id)
 
     def serialize_job(self, job: RemoteLLMJobV1, *, now: datetime | None = None) -> bytes:
         return sign_payload(
@@ -163,6 +172,30 @@ class ServerAClient:
         store.append_event(job.job_id, RemoteJobStatus.ACCEPTED_BY_B, now=now)
         store.append_event(job.job_id, RemoteJobStatus.RUNNING, now=now)
         return self.accept_result(response, case_dir, now=now)
+
+    def reconcile_remote(
+        self,
+        job: RemoteLLMJobV1,
+        case_dir: Path | str,
+        transport: ReconciliationTransport,
+        *,
+        now: datetime | None = None,
+    ) -> Path | None:
+        """Resolve an ambiguous delivery without creating a new logical job."""
+        serialized = self.serialize_job(job, now=now)
+        response = transport.reconcile(serialized)
+        return self.accept_result(response, case_dir, now=now)
+
+    def cancel_remote(
+        self,
+        job: RemoteLLMJobV1,
+        case_dir: Path | str,
+        transport: ReconciliationTransport,
+        *,
+        now: datetime | None = None,
+    ) -> str:
+        self.cancel_job(case_dir, job.job_id, now=now)
+        return transport.cancel(self.serialize_job(job, now=now))
 
     def accept_result(
         self,

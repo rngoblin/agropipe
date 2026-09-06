@@ -28,7 +28,8 @@ The following data must never appear in a remote job, result or B log:
 Server A persists that mapping under its local case in `remote_jobs/<job_id>`.
 The immutable `mapping.json` contains the local case ID, exact P0.4 request ID,
 case revision, input manifest hash, remote checksum, expiry and idempotency key.
-Server B never receives this file.
+`local_request.json` and the exact resumable `remote_job.json` remain beside it.
+Server B never receives these A-only files as files or paths.
 
 ## Conditionally transferable data
 

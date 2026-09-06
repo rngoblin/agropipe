@@ -1,143 +1,72 @@
-# Server boundary failure matrix
+# P0.6 server boundary failure matrix
 
-The A-side state history is append-only. A duplicate identical delivery does
-not create a second logical result. A retry with uncertain delivery reuses the
-same signed job and `idempotency_key`.
+The A state history is append-only. B state is durable SQLite. Every transport
+retry reuses the identical signed job and can claim at most one logical B
+execution.
 
-## A. Server A stops before send
+Each entry states the durable observation, automatic action and publication
+rule.
 
-Observable state – `created`; no B log exists.
+* A stops before send – A has `created` and B has no row. Reload and send the
+  persisted job. Nothing is published before an authenticated result.
+* Connection is refused before B receives – A records `unknown_ambiguous` and
+  B has no row. Use bounded retry, then reconcile or resend the same job.
+* A sends but loses the response – B may be `accepted`, `running` or terminal.
+  Reconcile with the same signed job and publish only a correlated signed
+  terminal result.
+* B stops after durable acceptance – B remains `accepted`. Restart and allow
+  one claim. Nothing is published until completion.
+* B stops during execution – startup changes `running` to `ambiguous`. Do not
+  retry execution automatically or publish.
+* Provider completes before result commit and B stops – B is `running`, then
+  `ambiguous`. Operator or future provider policy is required.
+* Result commits before B stops – B is terminal with a signed result.
+  Reconciliation or a duplicate delivery returns the exact bytes, and A
+  accepts the checksum once.
+* Identical duplicate reaches B – the key, job ID and checksum match. Return
+  pending state or the exact cached result without duplicate publication.
+* Conflicting duplicate reaches B – the key or job ID conflicts with the
+  checksum. Reject it as an integrity failure.
+* A stops before accepting a response – B has a terminal result and A may be
+  ambiguous. Restart A, reload the job and reconcile. Accept once.
+* Duplicate result reaches A – the accepted result checksum already exists.
+  Return the existing artifact without a second publication.
+* Different result follows acceptance – reject the checksum conflict and keep
+  the existing artifact.
+* Local case revision changes – A freshness check fails. Create a new request
+  and job after review; reject the old result.
+* A cancels before B claim – A is `cancelled`, and B becomes `cancelled` if it
+  knows the job. Do not execute or publish.
+* A cancels while B runs – B may finish, but A never publishes the late result.
+* Job expires before claim – B becomes `expired`. Create a fresh job if still
+  needed and reject any expired result.
+* Request exceeds a limit – reject before execution with HTTP 413 or a protocol
+  failure. Reduce or split only an approved input.
+* Response is oversized, truncated or malformed – A raises a normalized
+  transport or protocol failure. Reconcile exact bytes and do not repair them.
+* mTLS peer is untrusted – the TLS connection fails before application data is
+  accepted. Repair certificates or the trust bundle.
+* HMAC is invalid or its key ID is unknown – B returns HTTP 401 and creates no
+  durable job. Repair key deployment.
+* B capacity is full – B returns HTTP 503. A may use bounded retry, and B
+  creates no extra worker.
+* B execution deadline expires – the job becomes `ambiguous` and B returns
+  HTTP 504. Reconcile, then use operator policy. A late worker cannot commit.
+* B worker fails after claim – the job becomes `ambiguous` and B returns HTTP
+  500. Reconcile and investigate, with no silent rerun.
+* Durable store is unavailable – readiness fails or the request returns a
+  failure. Restart or restore storage; B must not report ready.
 
-Safe retry – send the same persisted job.
+## Retry ceiling
 
-Idempotency – the same job and key identify one logical execution.
+The default transport ceiling is two deliveries of one signed job. The default
+P0.4 executor ceiling is one provider attempt. Durable claim prevents transport
+delivery from multiplying execution, so one logical job causes at most one
+Mock provider execution in P0.6. A future provider SDK retry count must be
+disabled or included in the application-owned P0.4 policy.
 
-Operator action – retry automatically or inspect a job that remains `created`
-beyond its local scheduling threshold.
+## Ambiguous state
 
-## B. A sent but did not receive acknowledgement
-
-Observable state – `sent` or `unknown_ambiguous`; B may have no record, a
-running record or a cached result.
-
-Safe retry – resend the identical signed job while it is not expired.
-
-Idempotency – B compares key and request checksum. An identical job returns the
-cached result. Reusing the key with different content is rejected.
-
-Operator action – retry with bounded backoff. Investigate only after expiry or
-repeated transport failure.
-
-## C. B receives a job twice
-
-Observable state – first receipt shows `accepted_by_b`, `running` and a terminal
-status. Duplicate receipt adds a metadata-only `duplicate_delivery` log.
-
-Safe retry – yes, with exactly the same serialized job.
-
-Idempotency – provider execution occurs once in the P0.5 service lifetime and
-the exact cached signed result is returned.
-
-Operator action – none unless the same key arrives with another checksum.
-
-## D. B stops before execution
-
-Observable state – A remains `sent` or `unknown_ambiguous`. B may have only an
-accepted metadata event.
-
-Safe retry – resend the same job. A future production B must use a durable
-short-retention idempotency record to survive a process restart.
-
-Idempotency – current P0.5 cache is process-local. Durable crash recovery is a
-blocker before production networking.
-
-Operator action – restart B, then retry unexpired jobs.
-
-## E. B stops after LLM success but before response
-
-Observable state – A is `unknown_ambiguous`; B may have a completed temporary
-attempt but A has no authenticated result.
-
-Safe retry – resend the same job.
-
-Idempotency – a production B must persist the result checksum and signed result
-before acknowledging success. P0.5 proves the in-process duplicate behavior but
-does not claim restart durability.
-
-Operator action – retry after B recovery. Never reconstruct success from logs.
-
-## F. A receives a result twice
-
-Observable state – one `succeeded` event and one accepted immutable result.
-
-Safe retry – duplicate delivery is safe.
-
-Idempotency – the same result checksum returns the existing authoritative
-artifact. A different result for an accepted job is rejected.
-
-Operator action – none for an identical duplicate. Investigate a checksum
-conflict.
-
-## G. Local revision changes while B works
-
-Observable state – A appends `rejected`; no new artifact is published.
-
-Safe retry – build a new P0.4 request and a new remote job from the new revision.
-
-Idempotency – the old result remains bound to the old request checksum and may
-not be rebound.
-
-Operator action – review the local change and submit the current revision.
-
-## H. Result is damaged or altered
-
-Observable state – envelope authentication, payload hash, result checksum or
-output hash fails. No publication occurs.
-
-Safe retry – fetch or resend the exact original signed result. Do not repair the
-payload in transit.
-
-Idempotency – acceptance is keyed by exact result checksum.
-
-Operator action – investigate transport, storage and signing-key handling.
-
-## I. Job is damaged or altered
-
-Observable state – B records only a normalized rejection when a trustworthy job
-identity can be parsed. The provider is not called.
-
-Safe retry – resend the original authenticated bytes.
-
-Idempotency – damaged content never creates a cache entry or execution.
-
-Operator action – investigate transport or serialization integrity.
-
-## J. Protocol or schema version is unsupported
-
-Observable state – `rejected`; no provider call and no A publication.
-
-Safe retry – not with the unsupported version. Negotiate or deploy a supported
-application release first.
-
-Idempotency – unsupported content does not consume a valid execution key.
-
-Operator action – align A and B protocol, prompt registry and output schema
-releases.
-
-## K. Job expires
-
-Observable state – B logs `expired`, or A appends `expired` if a late result
-arrives. No provider call after B-side expiry and no publication after A-side
-expiry.
-
-Safe retry – create a new job from a freshly verified local revision.
-
-Idempotency – an expired key is not revived.
-
-Operator action – inspect queue latency and create a new job when appropriate.
-
-## Cancellation
-
-A cancellation is authoritative. A rejects a later result even if B completed
-successfully. Production transport should add an authenticated cancellation
-message, but A-side refusal to publish is already mandatory and tested.
+`ambiguous` means execution might have reached the provider but no durable
+result exists. It is an intentional stop state, not a retryable failure. This
+prevents a restart from silently billing or publishing a second execution.

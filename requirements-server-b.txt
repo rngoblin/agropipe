@@ -1,0 +1,4 @@
+# Server B P0.6 profile. Provider SDKs are intentionally absent until P0.7.
+pillow==12.3.0
+pydantic==2.13.5
+PyYAML==6.0.3

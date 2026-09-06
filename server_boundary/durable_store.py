@@ -1,0 +1,604 @@
+"""Crash-safe Server B idempotency state with memory and SQLite backends."""
+from __future__ import annotations
+
+import sqlite3
+import threading
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+from enum import Enum
+from pathlib import Path
+from typing import Protocol
+
+from .contracts import RemoteLLMJobV1
+from .errors import IdempotencyConflict, ProtocolError, UnknownRemoteJob
+
+
+class BJobState(str, Enum):
+    ACCEPTED = "accepted"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    AMBIGUOUS = "ambiguous"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+
+
+TERMINAL_RESULT_STATES = {BJobState.SUCCEEDED, BJobState.FAILED}
+
+
+@dataclass(frozen=True)
+class BJobRecord:
+    job_id: str
+    idempotency_key: str
+    request_checksum: str
+    stage: str
+    state: BJobState
+    attempt_reference: str | None
+    result_checksum: str | None
+    signed_result: bytes | None
+    created_at: datetime
+    updated_at: datetime
+    expires_at: datetime
+    execution_owner: str | None
+    failure_category: str | None
+
+
+class BJobStateStore(Protocol):
+    def initialize(self) -> None: ...
+    def ready(self) -> bool: ...
+    def register(self, job: RemoteLLMJobV1, now: datetime) -> tuple[BJobRecord, bool]: ...
+    def get(self, job_id: str) -> BJobRecord | None: ...
+    def claim(
+        self,
+        job_id: str,
+        request_checksum: str,
+        attempt_reference: str,
+        execution_owner: str,
+        now: datetime,
+    ) -> tuple[BJobRecord, bool]: ...
+    def complete(
+        self,
+        job_id: str,
+        request_checksum: str,
+        execution_owner: str,
+        state: BJobState,
+        result_checksum: str,
+        signed_result: bytes,
+        failure_category: str | None,
+        now: datetime,
+    ) -> BJobRecord: ...
+    def recover_running(self, now: datetime) -> int: ...
+    def mark_owner_ambiguous(self, execution_owner: str, now: datetime) -> int: ...
+    def cancel_pending(self, job_id: str, request_checksum: str, now: datetime) -> BJobRecord: ...
+    def expire_pending(self, job_id: str, request_checksum: str, now: datetime) -> BJobRecord: ...
+
+
+def _check_same_job(record: BJobRecord, job: RemoteLLMJobV1) -> None:
+    if (
+        record.job_id != job.job_id
+        or record.idempotency_key != job.idempotency_key
+        or record.request_checksum != job.request_checksum
+    ):
+        raise IdempotencyConflict("idempotency key conflicts with durable job content")
+
+
+class MemoryBJobStore:
+    """Thread-safe volatile backend retained for hermetic P0.5 unit tests."""
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._by_job: dict[str, BJobRecord] = {}
+        self._by_key: dict[str, str] = {}
+
+    def initialize(self) -> None:
+        return None
+
+    def ready(self) -> bool:
+        return True
+
+    def register(self, job: RemoteLLMJobV1, now: datetime) -> tuple[BJobRecord, bool]:
+        with self._lock:
+            existing_job_id = self._by_key.get(job.idempotency_key)
+            record = self._by_job.get(job.job_id)
+            if existing_job_id is not None:
+                record = self._by_job[existing_job_id]
+                _check_same_job(record, job)
+                return record, False
+            if record is not None:
+                _check_same_job(record, job)
+                return record, False
+            record = BJobRecord(
+                job_id=job.job_id,
+                idempotency_key=job.idempotency_key,
+                request_checksum=job.request_checksum,
+                stage=job.stage.value,
+                state=BJobState.ACCEPTED,
+                attempt_reference=None,
+                result_checksum=None,
+                signed_result=None,
+                created_at=now,
+                updated_at=now,
+                expires_at=job.expires_at,
+                execution_owner=None,
+                failure_category=None,
+            )
+            self._by_job[job.job_id] = record
+            self._by_key[job.idempotency_key] = job.job_id
+            return record, True
+
+    def get(self, job_id: str) -> BJobRecord | None:
+        with self._lock:
+            return self._by_job.get(job_id)
+
+    def claim(
+        self,
+        job_id: str,
+        request_checksum: str,
+        attempt_reference: str,
+        execution_owner: str,
+        now: datetime,
+    ) -> tuple[BJobRecord, bool]:
+        with self._lock:
+            record = self._by_job.get(job_id)
+            if record is None:
+                raise UnknownRemoteJob("cannot claim an unknown remote job")
+            if record.request_checksum != request_checksum:
+                raise IdempotencyConflict("request checksum changed before execution claim")
+            if record.state != BJobState.ACCEPTED:
+                return record, False
+            record = replace(
+                record,
+                state=BJobState.RUNNING,
+                attempt_reference=attempt_reference,
+                execution_owner=execution_owner,
+                updated_at=now,
+            )
+            self._by_job[job_id] = record
+            return record, True
+
+    def complete(
+        self,
+        job_id: str,
+        request_checksum: str,
+        execution_owner: str,
+        state: BJobState,
+        result_checksum: str,
+        signed_result: bytes,
+        failure_category: str | None,
+        now: datetime,
+    ) -> BJobRecord:
+        if state not in TERMINAL_RESULT_STATES:
+            raise ValueError("completed record requires a result state")
+        with self._lock:
+            record = self._by_job.get(job_id)
+            if record is None:
+                raise UnknownRemoteJob("cannot complete an unknown remote job")
+            if record.request_checksum != request_checksum:
+                raise IdempotencyConflict("request checksum changed before durable completion")
+            if record.state in TERMINAL_RESULT_STATES:
+                if record.result_checksum != result_checksum or record.signed_result != signed_result:
+                    raise IdempotencyConflict("durable result conflicts with completed job")
+                return record
+            if record.state != BJobState.RUNNING or record.execution_owner != execution_owner:
+                raise ProtocolError("only the active execution owner may complete a job")
+            record = replace(
+                record,
+                state=state,
+                result_checksum=result_checksum,
+                signed_result=bytes(signed_result),
+                failure_category=failure_category,
+                execution_owner=None,
+                updated_at=now,
+            )
+            self._by_job[job_id] = record
+            return record
+
+    def recover_running(self, now: datetime) -> int:
+        with self._lock:
+            count = 0
+            for job_id, record in tuple(self._by_job.items()):
+                if record.state == BJobState.RUNNING:
+                    self._by_job[job_id] = replace(
+                        record,
+                        state=BJobState.AMBIGUOUS,
+                        execution_owner=None,
+                        failure_category="restart_during_execution",
+                        updated_at=now,
+                    )
+                    count += 1
+            return count
+
+    def mark_owner_ambiguous(self, execution_owner: str, now: datetime) -> int:
+        with self._lock:
+            count = 0
+            for job_id, record in tuple(self._by_job.items()):
+                if record.state == BJobState.RUNNING and record.execution_owner == execution_owner:
+                    self._by_job[job_id] = replace(
+                        record,
+                        state=BJobState.AMBIGUOUS,
+                        execution_owner=None,
+                        failure_category="execution_timeout",
+                        updated_at=now,
+                    )
+                    count += 1
+            return count
+
+    def cancel_pending(self, job_id: str, request_checksum: str, now: datetime) -> BJobRecord:
+        with self._lock:
+            record = self._by_job.get(job_id)
+            if record is None:
+                raise UnknownRemoteJob("cannot cancel an unknown remote job")
+            if record.request_checksum != request_checksum:
+                raise IdempotencyConflict("request checksum changed before cancellation")
+            if record.state == BJobState.ACCEPTED:
+                record = replace(
+                    record,
+                    state=BJobState.CANCELLED,
+                    updated_at=now,
+                    failure_category="cancelled_before_execution",
+                )
+                self._by_job[job_id] = record
+            return record
+
+    def expire_pending(self, job_id: str, request_checksum: str, now: datetime) -> BJobRecord:
+        with self._lock:
+            record = self._by_job.get(job_id)
+            if record is None:
+                raise UnknownRemoteJob("cannot expire an unknown remote job")
+            if record.request_checksum != request_checksum:
+                raise IdempotencyConflict("request checksum changed before expiry")
+            if record.state == BJobState.ACCEPTED:
+                record = replace(
+                    record,
+                    state=BJobState.EXPIRED,
+                    updated_at=now,
+                    failure_category="job_expired",
+                )
+                self._by_job[job_id] = record
+            return record
+
+
+class SQLiteBJobStore:
+    """SQLite backend with one transaction per critical state transition."""
+
+    def __init__(self, path: Path | str):
+        self.path = Path(path).resolve()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path, timeout=10.0)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA synchronous=FULL")
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("PRAGMA busy_timeout=10000")
+        return connection
+
+    def initialize(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS jobs (
+                    job_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT NOT NULL UNIQUE,
+                    request_checksum TEXT NOT NULL,
+                    stage TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    attempt_reference TEXT,
+                    result_checksum TEXT,
+                    signed_result BLOB,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    execution_owner TEXT,
+                    failure_category TEXT
+                );
+                CREATE TABLE IF NOT EXISTS attempts (
+                    attempt_reference TEXT PRIMARY KEY,
+                    job_id TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    result_checksum TEXT,
+                    FOREIGN KEY(job_id) REFERENCES jobs(job_id)
+                );
+                """
+            )
+
+    def ready(self) -> bool:
+        try:
+            with self._connect() as connection:
+                return connection.execute("SELECT 1").fetchone()[0] == 1
+        except sqlite3.Error:
+            return False
+
+    @staticmethod
+    def _record(row: sqlite3.Row) -> BJobRecord:
+        return BJobRecord(
+            job_id=row["job_id"],
+            idempotency_key=row["idempotency_key"],
+            request_checksum=row["request_checksum"],
+            stage=row["stage"],
+            state=BJobState(row["state"]),
+            attempt_reference=row["attempt_reference"],
+            result_checksum=row["result_checksum"],
+            signed_result=bytes(row["signed_result"]) if row["signed_result"] is not None else None,
+            created_at=datetime.fromisoformat(row["created_at"]),
+            updated_at=datetime.fromisoformat(row["updated_at"]),
+            expires_at=datetime.fromisoformat(row["expires_at"]),
+            execution_owner=row["execution_owner"],
+            failure_category=row["failure_category"],
+        )
+
+    @staticmethod
+    def _select_job(connection: sqlite3.Connection, job_id: str) -> BJobRecord | None:
+        row = connection.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
+        return SQLiteBJobStore._record(row) if row is not None else None
+
+    def register(self, job: RemoteLLMJobV1, now: datetime) -> tuple[BJobRecord, bool]:
+        self.initialize()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM jobs WHERE idempotency_key = ? OR job_id = ?",
+                (job.idempotency_key, job.job_id),
+            ).fetchone()
+            if row is not None:
+                record = self._record(row)
+                _check_same_job(record, job)
+                connection.commit()
+                return record, False
+            timestamp = now.isoformat()
+            connection.execute(
+                """
+                INSERT INTO jobs (
+                    job_id, idempotency_key, request_checksum, stage, state,
+                    created_at, updated_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    job.job_id,
+                    job.idempotency_key,
+                    job.request_checksum,
+                    job.stage.value,
+                    BJobState.ACCEPTED.value,
+                    timestamp,
+                    timestamp,
+                    job.expires_at.isoformat(),
+                ),
+            )
+            record = self._select_job(connection, job.job_id)
+            connection.commit()
+            if record is None:
+                raise ProtocolError("durable job insert was not observable")
+            return record, True
+
+    def get(self, job_id: str) -> BJobRecord | None:
+        if not self.path.is_file():
+            return None
+        with self._connect() as connection:
+            return self._select_job(connection, job_id)
+
+    def claim(
+        self,
+        job_id: str,
+        request_checksum: str,
+        attempt_reference: str,
+        execution_owner: str,
+        now: datetime,
+    ) -> tuple[BJobRecord, bool]:
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            record = self._select_job(connection, job_id)
+            if record is None:
+                raise UnknownRemoteJob("cannot claim an unknown remote job")
+            if record.request_checksum != request_checksum:
+                raise IdempotencyConflict("request checksum changed before execution claim")
+            if record.state != BJobState.ACCEPTED:
+                connection.commit()
+                return record, False
+            timestamp = now.isoformat()
+            changed = connection.execute(
+                """
+                UPDATE jobs
+                SET state = ?, attempt_reference = ?, execution_owner = ?, updated_at = ?
+                WHERE job_id = ? AND state = ?
+                """,
+                (
+                    BJobState.RUNNING.value,
+                    attempt_reference,
+                    execution_owner,
+                    timestamp,
+                    job_id,
+                    BJobState.ACCEPTED.value,
+                ),
+            ).rowcount
+            if changed == 1:
+                connection.execute(
+                    """
+                    INSERT INTO attempts (attempt_reference, job_id, state, started_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (attempt_reference, job_id, BJobState.RUNNING.value, timestamp),
+                )
+            record = self._select_job(connection, job_id)
+            connection.commit()
+            if record is None:
+                raise ProtocolError("claimed job disappeared from durable storage")
+            return record, changed == 1
+
+    def complete(
+        self,
+        job_id: str,
+        request_checksum: str,
+        execution_owner: str,
+        state: BJobState,
+        result_checksum: str,
+        signed_result: bytes,
+        failure_category: str | None,
+        now: datetime,
+    ) -> BJobRecord:
+        if state not in TERMINAL_RESULT_STATES:
+            raise ValueError("completed record requires a result state")
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            record = self._select_job(connection, job_id)
+            if record is None:
+                raise UnknownRemoteJob("cannot complete an unknown remote job")
+            if record.request_checksum != request_checksum:
+                raise IdempotencyConflict("request checksum changed before durable completion")
+            if record.state in TERMINAL_RESULT_STATES:
+                if record.result_checksum != result_checksum or record.signed_result != signed_result:
+                    raise IdempotencyConflict("durable result conflicts with completed job")
+                connection.commit()
+                return record
+            if record.state != BJobState.RUNNING or record.execution_owner != execution_owner:
+                raise ProtocolError("only the active execution owner may complete a job")
+            timestamp = now.isoformat()
+            connection.execute(
+                """
+                UPDATE jobs
+                SET state = ?, result_checksum = ?, signed_result = ?, updated_at = ?,
+                    execution_owner = NULL, failure_category = ?
+                WHERE job_id = ?
+                """,
+                (
+                    state.value,
+                    result_checksum,
+                    sqlite3.Binary(signed_result),
+                    timestamp,
+                    failure_category,
+                    job_id,
+                ),
+            )
+            connection.execute(
+                """
+                UPDATE attempts
+                SET state = ?, finished_at = ?, result_checksum = ?
+                WHERE attempt_reference = ?
+                """,
+                (state.value, timestamp, result_checksum, record.attempt_reference),
+            )
+            completed = self._select_job(connection, job_id)
+            connection.commit()
+            if completed is None:
+                raise ProtocolError("completed job disappeared from durable storage")
+            return completed
+
+    def recover_running(self, now: datetime) -> int:
+        self.initialize()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            timestamp = now.isoformat()
+            rows = connection.execute(
+                "SELECT attempt_reference FROM jobs WHERE state = ?",
+                (BJobState.RUNNING.value,),
+            ).fetchall()
+            connection.execute(
+                """
+                UPDATE jobs
+                SET state = ?, execution_owner = NULL, failure_category = ?, updated_at = ?
+                WHERE state = ?
+                """,
+                (
+                    BJobState.AMBIGUOUS.value,
+                    "restart_during_execution",
+                    timestamp,
+                    BJobState.RUNNING.value,
+                ),
+            )
+            for row in rows:
+                connection.execute(
+                    "UPDATE attempts SET state = ?, finished_at = ? WHERE attempt_reference = ?",
+                    (BJobState.AMBIGUOUS.value, timestamp, row["attempt_reference"]),
+                )
+            connection.commit()
+            return len(rows)
+
+    def mark_owner_ambiguous(self, execution_owner: str, now: datetime) -> int:
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                "SELECT attempt_reference FROM jobs WHERE state = ? AND execution_owner = ?",
+                (BJobState.RUNNING.value, execution_owner),
+            ).fetchall()
+            timestamp = now.isoformat()
+            connection.execute(
+                """
+                UPDATE jobs
+                SET state = ?, execution_owner = NULL, failure_category = ?, updated_at = ?
+                WHERE state = ? AND execution_owner = ?
+                """,
+                (
+                    BJobState.AMBIGUOUS.value,
+                    "execution_timeout",
+                    timestamp,
+                    BJobState.RUNNING.value,
+                    execution_owner,
+                ),
+            )
+            for row in rows:
+                connection.execute(
+                    "UPDATE attempts SET state = ?, finished_at = ? WHERE attempt_reference = ?",
+                    (BJobState.AMBIGUOUS.value, timestamp, row["attempt_reference"]),
+                )
+            connection.commit()
+            return len(rows)
+
+    def cancel_pending(self, job_id: str, request_checksum: str, now: datetime) -> BJobRecord:
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            record = self._select_job(connection, job_id)
+            if record is None:
+                raise UnknownRemoteJob("cannot cancel an unknown remote job")
+            if record.request_checksum != request_checksum:
+                raise IdempotencyConflict("request checksum changed before cancellation")
+            if record.state == BJobState.ACCEPTED:
+                connection.execute(
+                    """
+                    UPDATE jobs
+                    SET state = ?, failure_category = ?, updated_at = ?
+                    WHERE job_id = ? AND state = ?
+                    """,
+                    (
+                        BJobState.CANCELLED.value,
+                        "cancelled_before_execution",
+                        now.isoformat(),
+                        job_id,
+                        BJobState.ACCEPTED.value,
+                    ),
+                )
+            updated = self._select_job(connection, job_id)
+            connection.commit()
+            if updated is None:
+                raise ProtocolError("cancelled job disappeared from durable storage")
+            return updated
+
+    def expire_pending(self, job_id: str, request_checksum: str, now: datetime) -> BJobRecord:
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            record = self._select_job(connection, job_id)
+            if record is None:
+                raise UnknownRemoteJob("cannot expire an unknown remote job")
+            if record.request_checksum != request_checksum:
+                raise IdempotencyConflict("request checksum changed before expiry")
+            if record.state == BJobState.ACCEPTED:
+                connection.execute(
+                    """
+                    UPDATE jobs
+                    SET state = ?, failure_category = ?, updated_at = ?
+                    WHERE job_id = ? AND state = ?
+                    """,
+                    (
+                        BJobState.EXPIRED.value,
+                        "job_expired",
+                        now.isoformat(),
+                        job_id,
+                        BJobState.ACCEPTED.value,
+                    ),
+                )
+            updated = self._select_job(connection, job_id)
+            connection.commit()
+            if updated is None:
+                raise ProtocolError("expired job disappeared from durable storage")
+            return updated
