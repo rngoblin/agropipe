@@ -22,6 +22,7 @@ import time
 import traceback
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 import yaml
@@ -126,6 +127,25 @@ DRAFT_ABANDONED_HOURS = _BOT_CONFIG.get("draft_abandoned_hours", 6)
 # результат, если outcome.json так и не появился. В конфигурации по той же
 # причине, что и пороги выше – это не то, что должно требовать правки кода.
 OUTCOME_REMINDER_DAYS = _BOT_CONFIG.get("outcome_reminder_days", 7)
+
+# Разбор с обратной связью (07.09.2026): напоминание, попавшее в выходной
+# или в ночь, будит агронома и получает выключенные уведомления навсегда –
+# один разбуженный в субботу в 7 утра обходится дороже, чем неделя без
+# напоминания. Явно Europe/Moscow (zoneinfo), не серверное локальное время –
+# сервер не обязан быть настроен на московский пояс. Часовое окно – не
+# конфигурация: это не порог вроде "сколько дней ждать", а правило приличия,
+# трогать которое от кейса к кейсу не нужно.
+OUTCOME_REMINDER_TZ = ZoneInfo("Europe/Moscow")
+OUTCOME_REMINDER_HOUR_FROM = 9    # включительно
+OUTCOME_REMINDER_HOUR_TO = 19     # исключительно
+
+
+def _within_outcome_reminder_hours(now_ts: float | None = None) -> bool:
+    moment = (datetime.now(OUTCOME_REMINDER_TZ) if now_ts is None
+              else datetime.fromtimestamp(now_ts, OUTCOME_REMINDER_TZ))
+    if moment.weekday() >= 5:  # 5 = суббота, 6 = воскресенье
+        return False
+    return OUTCOME_REMINDER_HOUR_FROM <= moment.hour < OUTCOME_REMINDER_HOUR_TO
 
 # TASK_bot_ux.md
 MIN_CASE_PHOTOS = 3             # меньше — кейс не собирается, человек видит счёт
@@ -1184,6 +1204,12 @@ async def _housekeeping_once(api: MaxAPI, log):
             continue
         sender_id = read_max_user_id(case_dir / "intake.md")
         if not sender_id:
+            continue
+        if not _within_outcome_reminder_hours(now):
+            # Срок настал, но сейчас ночь или выходной – ждём, маркер не
+            # ставится: следующий обход housekeeping (через POLL_INTERVAL*
+            # число тактов до HOUSEKEEPING_INTERVAL, не раз в сутки) снова
+            # проверит и отправит, как только окно откроется.
             continue
         marker.write_text(datetime.now().isoformat(), encoding="utf-8")
         log("outcome_reminder_sent", {"case_id": case_dir.name, "age_hours": round(age_hours, 1)})

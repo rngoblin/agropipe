@@ -760,14 +760,43 @@ async def check_outcome_leading_version_snapshot_at_answer_time() -> list[str]:
     return bad
 
 
+def _msk_ts(year, month, day, hour) -> float:
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
+    return _dt(year, month, day, hour, tzinfo=ZoneInfo("Europe/Moscow")).timestamp()
+
+
+@contextlib.contextmanager
+def _frozen_housekeeping_clock(now_ts: float):
+    """_housekeeping_once() читает и время.time() (порог по дням/часам), и
+    shutil.disk_usage() (порог по диску, не про эту проверку вовсе) – оба
+    подменяются вместе на время сравнения с фиксированным "сейчас":
+    настоящее свободное место на машине, где гоняется проверка, не должно
+    решать, пишет ли housekeeping .disk_low_notified вне песочницы (путь
+    вне cases/, sandbox() его не перехватывает)."""
+    orig_time = time.time
+    orig_disk_usage = shutil.disk_usage
+    intake.time.time = lambda: now_ts
+    shutil.disk_usage = lambda path: type("Usage", (), {"free": 10**12, "total": 10**12})()
+    try:
+        yield
+    finally:
+        intake.time.time = orig_time
+        shutil.disk_usage = orig_disk_usage
+
+
 async def check_outcome_reminder_sent_once_and_respects_outcome() -> list[str]:
     """A5: напоминание уходит отправителю ровно один раз, через
     OUTCOME_REMINDER_DAYS после SENT, и не уходит вовсе, если outcome.json
-    уже есть или порог ещё не прошёл."""
+    уже есть или порог ещё не прошёл. "Сейчас" зафиксировано на будний
+    день в рабочие часы (см. отдельно check_outcome_reminder_respects_
+    business_hours) – иначе этот тест сам стал бы то красным, то зелёным
+    в зависимости от того, когда его реально запустили."""
     bad = []
     with sandbox() as cases_dir:
         api = FakeAPI()
-        old_time = time.time() - (intake.OUTCOME_REMINDER_DAYS + 1) * 86400
+        now_ts = _msk_ts(2026, 9, 7, 12)  # понедельник, 12:00 МСК
+        old_time = now_ts - (intake.OUTCOME_REMINDER_DAYS + 1) * 86400
 
         due = cases_dir / "probe_reminder_due"
         due.mkdir()
@@ -786,14 +815,9 @@ async def check_outcome_reminder_sent_once_and_respects_outcome() -> list[str]:
         fresh.mkdir()
         (fresh / "intake.md").write_text(f"max_user_id: {USER_ID + 602}\n", encoding="utf-8")
         (fresh / "SENT").write_text("{}", encoding="utf-8")
+        os.utime(fresh / "SENT", (now_ts, now_ts))
 
-        # disk_usage не должен зависеть от того, сколько реально свободно на
-        # машине, где гоняется проверка – иначе на диске под порогом
-        # _housekeeping_once попытался бы писать .disk_low_notified вне
-        # песочницы (путь вне cases/, sandbox() его не перехватывает).
-        orig_disk_usage = shutil.disk_usage
-        shutil.disk_usage = lambda path: type("Usage", (), {"free": 10**12, "total": 10**12})()
-        try:
+        with _frozen_housekeeping_clock(now_ts):
             await intake._housekeeping_once(api, _log)
             reminded_due = [u for u, _, _ in api.sent if u == USER_ID + 600]
             if not reminded_due:
@@ -809,8 +833,47 @@ async def check_outcome_reminder_sent_once_and_respects_outcome() -> list[str]:
             await intake._housekeeping_once(api, _log)
             if len(api.sent) != sent_before:
                 bad.append("A5: напоминание отправлено повторно при повторном обходе")
-        finally:
-            shutil.disk_usage = orig_disk_usage
+    return bad
+
+
+async def check_outcome_reminder_respects_business_hours() -> list[str]:
+    """Разбор с обратной связью (07.09.2026, TASK_outcome_and_health.md):
+    напоминание не должно будить агронома в выходной или ночью – ждёт
+    ближайшего рабочего окна (пн-пт, 9-19 МСК), не теряется и не ставит
+    маркер преждевременно."""
+    bad = []
+    with sandbox() as cases_dir:
+        api = FakeAPI()
+        saturday_early = _msk_ts(2026, 9, 5, 7)     # суббота, 07:00 МСК
+        weekday_night = _msk_ts(2026, 9, 7, 23)     # понедельник, 23:00 МСК
+        weekday_noon = _msk_ts(2026, 9, 8, 12)      # вторник, 12:00 МСК
+        old_time = saturday_early - (intake.OUTCOME_REMINDER_DAYS + 1) * 86400
+
+        c = cases_dir / "probe_reminder_hours"
+        c.mkdir()
+        (c / "intake.md").write_text(f"max_user_id: {USER_ID + 700}\n", encoding="utf-8")
+        (c / "SENT").write_text("{}", encoding="utf-8")
+        os.utime(c / "SENT", (old_time, old_time))
+
+        with _frozen_housekeeping_clock(saturday_early):
+            await intake._housekeeping_once(api, _log)
+        if any(u == USER_ID + 700 for u, _, _ in api.sent):
+            bad.append("A5: напоминание ушло в выходной день (суббота 07:00 МСК)")
+        if (c / ".outcome_reminder_sent").is_file():
+            bad.append("A5: маркер поставлен в выходной, хотя напоминание не отправлено — "
+                        "напоминание потерялось бы навсегда")
+
+        with _frozen_housekeeping_clock(weekday_night):
+            await intake._housekeeping_once(api, _log)
+        if any(u == USER_ID + 700 for u, _, _ in api.sent):
+            bad.append("A5: напоминание ушло ночью в будний день (23:00 МСК)")
+
+        with _frozen_housekeeping_clock(weekday_noon):
+            await intake._housekeeping_once(api, _log)
+        if not any(u == USER_ID + 700 for u, _, _ in api.sent):
+            bad.append("A5: напоминание так и не ушло в рабочее время буднего дня")
+        if not (c / ".outcome_reminder_sent").is_file():
+            bad.append("A5: маркер не поставлен после отправки в рабочее время")
     return bad
 
 
@@ -959,6 +1022,7 @@ async def _run() -> list[str]:
     bad += await check_outcome_repeat_offers_replace_not_second_file()
     bad += await check_outcome_leading_version_snapshot_at_answer_time()
     bad += await check_outcome_reminder_sent_once_and_respects_outcome()
+    bad += await check_outcome_reminder_respects_business_hours()
     bad += await check_outcome_json_included_in_backup_manifest()
     bad += await check_outcome_schema_rejects_corruption()
     bad += await check_sandbox_guard_blocks_escape()
