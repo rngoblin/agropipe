@@ -1,0 +1,103 @@
+"""A-only immutable correlation storage for remote jobs and state events."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+from llm_execution.contracts import LLMRequest
+from llm_execution.storage import StorageConflict, write_json_exclusive
+
+from .contracts import AJobEventV1, AJobMappingV1, RemoteJobStatus, RemoteLLMResultV1
+from .errors import CorrelationError, ProtocolError
+
+
+class AJobStore:
+    def __init__(self, case_dir: Path | str):
+        self.case_dir = Path(case_dir).resolve()
+        self.root = self.case_dir / "remote_jobs"
+
+    def job_dir(self, job_id: str) -> Path:
+        return self.root / job_id
+
+    def create(self, mapping: AJobMappingV1, request: LLMRequest) -> None:
+        directory = self.job_dir(mapping.job_id)
+        directory.mkdir(parents=True, exist_ok=False)
+        write_json_exclusive(directory / "mapping.json", mapping)
+        write_json_exclusive(directory / "local_request.json", request)
+        self.append_event(mapping.job_id, RemoteJobStatus.CREATED, now=mapping.created_at)
+
+    def load_mapping(self, job_id: str) -> AJobMappingV1:
+        path = self.job_dir(job_id) / "mapping.json"
+        if not path.is_file():
+            raise CorrelationError("remote result refers to an unknown job")
+        return AJobMappingV1.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def load_request(self, job_id: str) -> LLMRequest:
+        path = self.job_dir(job_id) / "local_request.json"
+        if not path.is_file():
+            raise CorrelationError("local request snapshot is missing")
+        return LLMRequest.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def events(self, job_id: str) -> tuple[AJobEventV1, ...]:
+        directory = self.job_dir(job_id) / "events"
+        if not directory.is_dir():
+            return ()
+        return tuple(
+            AJobEventV1.model_validate_json(path.read_text(encoding="utf-8"))
+            for path in sorted(directory.glob("*.json"))
+        )
+
+    def status(self, job_id: str) -> RemoteJobStatus:
+        rows = self.events(job_id)
+        if not rows:
+            raise CorrelationError("job has no state history")
+        return rows[-1].status
+
+    def append_event(
+        self,
+        job_id: str,
+        status: RemoteJobStatus,
+        *,
+        result_checksum: str | None = None,
+        now: datetime | None = None,
+    ) -> AJobEventV1:
+        directory = self.job_dir(job_id) / "events"
+        directory.mkdir(parents=True, exist_ok=True)
+        while True:
+            sequence = len(tuple(directory.glob("*.json"))) + 1
+            event = AJobEventV1(
+                sequence=sequence,
+                job_id=job_id,
+                status=status,
+                occurred_at=now or datetime.now(timezone.utc),
+                result_checksum=result_checksum,
+            )
+            path = directory / f"{sequence:04d}_{status.value}.json"
+            try:
+                write_json_exclusive(path, event)
+            except StorageConflict:
+                continue
+            return event
+
+    def save_accepted_result(self, result: RemoteLLMResultV1) -> None:
+        directory = self.job_dir(result.job_id)
+        write_json_exclusive(directory / "accepted_remote_result.json", result)
+
+    def accepted_result(self, job_id: str) -> RemoteLLMResultV1 | None:
+        path = self.job_dir(job_id) / "accepted_remote_result.json"
+        if not path.is_file():
+            return None
+        return RemoteLLMResultV1.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def publish_output(self, job_id: str, filename: str, value: dict) -> Path:
+        target = self.case_dir / filename
+        try:
+            write_json_exclusive(target, value)
+        except StorageConflict as exc:
+            raise ProtocolError(f"authoritative artifact already exists: {filename}") from exc
+        return target
+
+    def raw_mapping_contains(self, job_id: str, needle: str) -> bool:
+        path = self.job_dir(job_id) / "mapping.json"
+        return needle in json.dumps(json.loads(path.read_text(encoding="utf-8")), ensure_ascii=False)

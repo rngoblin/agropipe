@@ -1,0 +1,681 @@
+from __future__ import annotations
+
+import ast
+import base64
+import io
+import json
+import shutil
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from llm_execution import MockLLMProvider, build_request
+from server_boundary.contracts import RemoteJobStatus
+from server_boundary.errors import (
+    AuthenticationError,
+    CorrelationError,
+    IntegrityError,
+    PrivacyError,
+    ProtocolError,
+)
+from server_boundary.privacy import decode_content
+from server_boundary.security import (
+    calculate_job_checksum,
+    calculate_job_payload_hash,
+    calculate_result_checksum,
+    canonical_json_bytes,
+    sha256_bytes,
+    sign_payload,
+    verify_and_open_envelope,
+)
+from server_boundary.server_a import ServerAClient
+from server_boundary.server_b import ServerBService
+from server_boundary.store import AJobStore
+from server_boundary.transport import SerializedInProcessTransport
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+FIXTURES = REPOSITORY_ROOT / "fixtures"
+A_SECRET = b"a" * 32
+B_SECRET = b"b" * 32
+A_KEY_ID = "a-current"
+B_KEY_ID = "b-current"
+
+
+def _extraction_case(tmp_path: Path, name: str = "local_customer_case") -> Path:
+    case_dir = tmp_path / name
+    photos = case_dir / "photos"
+    photos.mkdir(parents=True)
+    (case_dir / "intake.md").write_text(
+        "съёмка: 10.09.2026\n"
+        "обращение: 10.09.2026\n"
+        "тип: оценка_состояния\n"
+        "культура: кукуруза\n",
+        encoding="utf-8",
+    )
+    (case_dir / "voice.txt").write_text("Цель уборки – зерно.\n", encoding="utf-8")
+    for index, filename in enumerate(
+        ("paper.jpg", "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg"),
+        start=1,
+    ):
+        Image.new("RGB", (24, 24), color=(index * 20, index * 15, index * 10)).save(
+            photos / filename,
+            "JPEG",
+        )
+    return case_dir
+
+
+def _reasoning_case(tmp_path: Path, name: str = "local_reasoning_case") -> Path:
+    case_dir = tmp_path / name
+    case_dir.mkdir(parents=True)
+    for source, target in (
+        ("extraction_kukuruza_zerno.json", "extraction.json"),
+        ("score_kukuruza_zerno.json", "score.json"),
+        ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
+    ):
+        shutil.copy2(FIXTURES / source, case_dir / target)
+    return case_dir
+
+
+def _components(tmp_path: Path, provider=None):
+    client = ServerAClient(
+        signing_key_id=A_KEY_ID,
+        signing_secret=A_SECRET,
+        b_verification_keys={B_KEY_ID: B_SECRET},
+    )
+    service = ServerBService(
+        a_verification_keys={A_KEY_ID: A_SECRET},
+        signing_key_id=B_KEY_ID,
+        signing_secret=B_SECRET,
+        temporary_root=tmp_path / "server_b_temporary",
+        provider=provider or MockLLMProvider(),
+    )
+    return client, service, SerializedInProcessTransport(service)
+
+
+def _job_and_response(tmp_path: Path, stage: str = "extraction"):
+    case_dir = _extraction_case(tmp_path) if stage == "extraction" else _reasoning_case(tmp_path)
+    client, service, transport = _components(tmp_path)
+    request = build_request(stage, case_dir)
+    job = client.create_job(
+        request,
+        case_dir,
+        media_privacy_approved=stage == "extraction",
+    )
+    response = transport.send(client.serialize_job(job))
+    return case_dir, client, service, job, response
+
+
+def _open_result(serialized: bytes) -> dict:
+    return verify_and_open_envelope(
+        serialized,
+        expected_direction="b_to_a",
+        expected_payload_type="remote_result",
+        keyring={B_KEY_ID: B_SECRET},
+    )
+
+
+def _sign_job(payload: dict) -> bytes:
+    payload["payload_sha256"] = calculate_job_payload_hash(payload)
+    payload["request_checksum"] = calculate_job_checksum(payload)
+    return sign_payload(
+        payload,
+        direction="a_to_b",
+        payload_type="remote_job",
+        key_id=A_KEY_ID,
+        secret=A_SECRET,
+    )
+
+
+def _sign_result(payload: dict) -> bytes:
+    payload["result_checksum"] = calculate_result_checksum(payload)
+    return sign_payload(
+        payload,
+        direction="b_to_a",
+        payload_type="remote_result",
+        key_id=B_KEY_ID,
+        secret=B_SECRET,
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("stage", ["extraction", "reasoning"])
+def test_two_boundary_mock_e2e_publishes_authoritative_artifact(stage, tmp_path):
+    case_dir = _extraction_case(tmp_path) if stage == "extraction" else _reasoning_case(tmp_path)
+    client, service, transport = _components(tmp_path)
+    request = build_request(stage, case_dir)
+    job = client.create_job(
+        request,
+        case_dir,
+        media_privacy_approved=stage == "extraction",
+    )
+
+    target = client.run_remote(job, case_dir, transport)
+
+    assert isinstance(transport.last_request, bytes)
+    assert isinstance(transport.last_response, bytes)
+    assert target == case_dir / f"{stage}.json"
+    assert target.is_file()
+    assert json.loads(target.read_text(encoding="utf-8"))["schema"] == (
+        "agro.extraction/v2.0" if stage == "extraction" else "agro.reasoning/v2.0"
+    )
+    assert service.provider.calls == 1
+    assert list(service.temporary_root.iterdir()) == []
+    assert AJobStore(case_dir).status(job.job_id) == RemoteJobStatus.SUCCEEDED
+
+
+@pytest.mark.privacy
+def test_wire_has_opaque_identity_and_no_local_metadata(tmp_path):
+    case_dir = _extraction_case(tmp_path, "client_case_secret_name")
+    (case_dir / "intake.md").write_text(
+        "съёмка: 10.09.2026\n"
+        "обращение: 10.09.2026\n"
+        "тип: оценка_состояния\n"
+        "хозяйство: ООО Рассвет\n"
+        "поле: Северное\n"
+        "регион: Оренбургская область, Бугуруслан\n\n"
+        "Материал ООО Рассвет из Бугуруслан.\n",
+        encoding="utf-8",
+    )
+    (case_dir / "voice.txt").write_text("Осмотрено поле Северное.\n", encoding="utf-8")
+    client, _, _ = _components(tmp_path)
+    request = build_request("extraction", case_dir)
+    job = client.create_job(request, case_dir, media_privacy_approved=True)
+    wire = client.serialize_job(job).decode("utf-8")
+    decoded_text = "\n".join(
+        decode_content(item.content_base64).decode("utf-8")
+        for item in job.input_artifacts
+    )
+
+    assert job.job_id.startswith("job_")
+    assert job.correlation_id.startswith("corr_")
+    for forbidden in (
+        case_dir.name,
+        request.request_id,
+        request.prompt_path,
+        str(case_dir),
+        "ООО Рассвет",
+        "Северное",
+        "Бугуруслан",
+    ):
+        assert forbidden not in wire + decoded_text
+    assert "Оренбургская область" in decoded_text
+    assert AJobStore(case_dir).raw_mapping_contains(job.job_id, case_dir.name)
+
+
+@pytest.mark.privacy
+def test_image_is_reencoded_and_exif_is_removed_before_job_creation(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    source = case_dir / "photos" / "paper.jpg"
+    image = Image.new("RGB", (24, 24), color="red")
+    exif = Image.Exif()
+    exif[0x9003] = "2026:09:10 10:00:00"
+    exif[0x010E] = "GPS: 55.751, 37.617"
+    image.save(source, "JPEG", exif=exif)
+    client, _, _ = _components(tmp_path)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+    )
+    content = decode_content(job.ordered_media[0].content_base64)
+
+    with Image.open(io.BytesIO(content)) as sanitized:
+        assert sanitized.format == "JPEG"
+        assert len(sanitized.getexif()) == 0
+    assert job.ordered_media[0].sanitizer_version == "pillow-reencode-v1"
+    assert job.ordered_media[0].sha256 == sha256_bytes(content)
+
+
+@pytest.mark.integration
+def test_duplicate_job_returns_same_result_without_second_execution(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    provider = MockLLMProvider()
+    client, service, _ = _components(tmp_path, provider)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+    )
+    serialized = client.serialize_job(job)
+
+    first = service.handle(serialized)
+    second = service.handle(serialized)
+
+    assert first == second
+    assert provider.calls == 1
+    assert service.logs[-1]["failure_category"] == "duplicate_delivery"
+
+
+@pytest.mark.integration
+def test_reused_idempotency_key_with_different_request_is_rejected(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    client, service, _ = _components(tmp_path)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+    )
+    service.handle(client.serialize_job(job))
+    payload = job.model_dump(mode="json", by_alias=True)
+    payload["job_id"] = "job_" + "e" * 32
+    payload["correlation_id"] = "corr_" + "e" * 32
+
+    with pytest.raises(IntegrityError, match="idempotency key"):
+        service.handle(_sign_job(payload))
+    assert service.provider.calls == 1
+
+
+@pytest.mark.integration
+def test_duplicate_result_is_accepted_once_and_not_republished(tmp_path):
+    case_dir, client, _, job, response = _job_and_response(tmp_path)
+
+    first = client.accept_result(response, case_dir)
+    before = first.read_bytes()
+    second = client.accept_result(response, case_dir)
+
+    assert first == second
+    assert second.read_bytes() == before
+    succeeded = [
+        event for event in AJobStore(case_dir).events(job.job_id)
+        if event.status == RemoteJobStatus.SUCCEEDED
+    ]
+    assert len(succeeded) == 1
+
+
+@pytest.mark.integration
+def test_tampered_job_is_rejected_before_execution(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    provider = MockLLMProvider()
+    client, service, _ = _components(tmp_path, provider)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+    )
+    envelope = json.loads(client.serialize_job(job))
+    envelope["payload"]["prompt_id"] = "changed"
+
+    with pytest.raises(AuthenticationError):
+        service.handle(canonical_json_bytes(envelope))
+    assert provider.calls == 0
+
+
+@pytest.mark.integration
+def test_tampered_result_is_rejected_without_publication(tmp_path):
+    case_dir, client, _, _, response = _job_and_response(tmp_path)
+    envelope = json.loads(response)
+    envelope["payload"]["output_schema_id"] = "agro.unknown/v9"
+
+    with pytest.raises(AuthenticationError):
+        client.accept_result(canonical_json_bytes(envelope), case_dir)
+    assert not (case_dir / "extraction.json").exists()
+
+
+@pytest.mark.integration
+def test_wrong_machine_auth_is_rejected(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    client, service, _ = _components(tmp_path)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+    )
+    wrong = sign_payload(
+        job.model_dump(mode="json", by_alias=True),
+        direction="a_to_b",
+        payload_type="remote_job",
+        key_id=A_KEY_ID,
+        secret=b"x" * 32,
+    )
+
+    with pytest.raises(AuthenticationError):
+        service.handle(wrong)
+
+
+@pytest.mark.integration
+def test_wrong_result_auth_is_rejected(tmp_path):
+    case_dir, client, _, _, response = _job_and_response(tmp_path)
+    payload = _open_result(response)
+    wrong = sign_payload(
+        payload,
+        direction="b_to_a",
+        payload_type="remote_result",
+        key_id=B_KEY_ID,
+        secret=b"x" * 32,
+    )
+
+    with pytest.raises(AuthenticationError):
+        client.accept_result(wrong, case_dir)
+    assert not (case_dir / "extraction.json").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("target", ["job", "result"])
+def test_valid_signature_does_not_bypass_inner_checksum(target, tmp_path):
+    case_dir, client, service, job, response = _job_and_response(tmp_path)
+    if target == "job":
+        payload = job.model_dump(mode="json", by_alias=True)
+        payload["request_checksum"] = "sha256:" + "f" * 64
+        serialized = sign_payload(
+            payload,
+            direction="a_to_b",
+            payload_type="remote_job",
+            key_id=A_KEY_ID,
+            secret=A_SECRET,
+        )
+        with pytest.raises(IntegrityError, match="job checksum"):
+            service.handle(serialized)
+    else:
+        payload = _open_result(response)
+        payload["result_checksum"] = "sha256:" + "f" * 64
+        serialized = sign_payload(
+            payload,
+            direction="b_to_a",
+            payload_type="remote_result",
+            key_id=B_KEY_ID,
+            secret=B_SECRET,
+        )
+        with pytest.raises(IntegrityError, match="result checksum"):
+            client.accept_result(serialized, case_dir)
+
+
+@pytest.mark.integration
+def test_stale_local_revision_rejects_result(tmp_path):
+    case_dir, client, _, _, response = _job_and_response(tmp_path)
+    with (case_dir / "intake.md").open("a", encoding="utf-8") as stream:
+        stream.write("фаза: изменена после отправки\n")
+
+    with pytest.raises(CorrelationError, match="revision changed"):
+        client.accept_result(response, case_dir)
+    assert not (case_dir / "extraction.json").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("field", ["job_id", "request_checksum"])
+def test_wrong_job_or_request_identity_is_rejected(field, tmp_path):
+    case_dir, client, _, _, response = _job_and_response(tmp_path)
+    payload = _open_result(response)
+    payload[field] = (
+        "job_" + "f" * 32 if field == "job_id" else "sha256:" + "f" * 64
+    )
+    forged = _sign_result(payload)
+
+    with pytest.raises(CorrelationError):
+        client.accept_result(forged, case_dir)
+    assert not (case_dir / "extraction.json").exists()
+
+
+@pytest.mark.integration
+def test_unknown_output_schema_is_rejected(tmp_path):
+    case_dir, client, _, _, response = _job_and_response(tmp_path)
+    payload = _open_result(response)
+    payload["output_schema_id"] = "agro.unknown/v9"
+
+    with pytest.raises(CorrelationError, match="unexpected output schema"):
+        client.accept_result(_sign_result(payload), case_dir)
+
+
+@pytest.mark.integration
+def test_unknown_requested_schema_is_rejected_by_b(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    client, service, _ = _components(tmp_path)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+    )
+    payload = job.model_dump(mode="json", by_alias=True)
+    payload["expected_output_schema"] = "agro.unknown/v9"
+
+    with pytest.raises(ProtocolError, match="unsupported output schema"):
+        service.handle(_sign_job(payload))
+    assert service.provider.calls == 0
+
+
+@pytest.mark.integration
+def test_prompt_revision_mismatch_is_rejected_by_b(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    client, service, _ = _components(tmp_path)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+    )
+    payload = job.model_dump(mode="json", by_alias=True)
+    payload["prompt_hash"] = "sha256:" + "e" * 64
+
+    with pytest.raises(ProtocolError, match="exact declared prompt revision"):
+        service.handle(_sign_job(payload))
+    assert service.provider.calls == 0
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("target", ["job", "result"])
+def test_unsupported_protocol_version_is_rejected(target, tmp_path):
+    case_dir, client, service, job, response = _job_and_response(tmp_path)
+    if target == "job":
+        payload = job.model_dump(mode="json", by_alias=True)
+        payload["protocol_version"] = "9.0"
+        serialized = _sign_job(payload)
+        with pytest.raises(ProtocolError):
+            service.handle(serialized)
+    else:
+        payload = _open_result(response)
+        payload["protocol_version"] = "9.0"
+        serialized = _sign_result(payload)
+        with pytest.raises(ProtocolError):
+            client.accept_result(serialized, case_dir)
+
+
+@pytest.mark.privacy
+def test_validly_signed_media_with_exif_is_rejected_by_b(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    client, service, _ = _components(tmp_path)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+    )
+    payload = job.model_dump(mode="json", by_alias=True)
+    image = Image.new("RGB", (8, 8), color="blue")
+    exif = Image.Exif()
+    exif[0x9003] = "2026:09:10 10:00:00"
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", exif=exif)
+    bad_bytes = buffer.getvalue()
+    media = payload["ordered_media"][0]
+    media["content_base64"] = base64.b64encode(bad_bytes).decode("ascii")
+    media["size_bytes"] = len(bad_bytes)
+    media["sha256"] = sha256_bytes(bad_bytes)
+
+    with pytest.raises(PrivacyError, match="EXIF"):
+        service.handle(_sign_job(payload))
+    assert service.provider.calls == 0
+
+
+@pytest.mark.privacy
+def test_b_rechecks_signed_text_for_private_metadata(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    client, service, _ = _components(tmp_path)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+    )
+    payload = job.model_dump(mode="json", by_alias=True)
+    bad_bytes = b"max_user_id: 900123\n"
+    artifact = payload["input_artifacts"][0]
+    artifact["content_base64"] = base64.b64encode(bad_bytes).decode("ascii")
+    artifact["size_bytes"] = len(bad_bytes)
+    artifact["sha256"] = sha256_bytes(bad_bytes)
+
+    with pytest.raises(PrivacyError):
+        service.handle(_sign_job(payload))
+    assert service.provider.calls == 0
+
+
+@pytest.mark.privacy
+def test_a_rejects_private_identity_in_validly_signed_result(tmp_path):
+    case_dir, client, _, _, response = _job_and_response(tmp_path)
+    payload = _open_result(response)
+    output = payload["validated_structured_output"]
+    output["field_context"]["farm"] = {
+        "value": "ООО Секрет",
+        "confidence": 1.0,
+        "source": "text",
+    }
+    payload["output_sha256"] = sha256_bytes(canonical_json_bytes(output))
+
+    with pytest.raises(PrivacyError, match="farm identity"):
+        client.accept_result(_sign_result(payload), case_dir)
+    assert not (case_dir / "extraction.json").exists()
+
+
+@pytest.mark.privacy
+@pytest.mark.parametrize(
+    "leak",
+    (
+        "max_user_id: 900123",
+        "Напишите agronom@example.org",
+        "GPS: 55.751, 37.617",
+        "/Users/customer/private/case.json",
+        "api_key: secret-value",
+        "local_customer_case",
+    ),
+)
+def test_a_privacy_gate_blocks_job_creation(leak, tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    (case_dir / "voice.txt").write_text(leak + "\n", encoding="utf-8")
+    client, _, _ = _components(tmp_path)
+    request = build_request("extraction", case_dir)
+
+    with pytest.raises(PrivacyError):
+        client.create_job(request, case_dir, media_privacy_approved=True)
+    assert not (case_dir / "remote_jobs").exists()
+
+
+@pytest.mark.privacy
+def test_a_requires_explicit_media_privacy_approval(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    client, _, _ = _components(tmp_path)
+
+    with pytest.raises(PrivacyError, match="explicit A-side privacy approval"):
+        client.create_job(build_request("extraction", case_dir), case_dir)
+    assert not (case_dir / "remote_jobs").exists()
+
+
+@pytest.mark.integration
+def test_result_after_cancellation_is_rejected(tmp_path):
+    case_dir, client, _, job, response = _job_and_response(tmp_path)
+    client.cancel_job(case_dir, job.job_id)
+
+    with pytest.raises(CorrelationError, match="terminal state cancelled"):
+        client.accept_result(response, case_dir)
+
+
+@pytest.mark.integration
+def test_result_after_expiry_is_rejected(tmp_path):
+    moment = datetime.now(timezone.utc)
+    case_dir = _extraction_case(tmp_path)
+    client, service, _ = _components(tmp_path)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+        now=moment,
+        ttl_seconds=30,
+    )
+    response = service.handle(client.serialize_job(job, now=moment), now=moment)
+
+    with pytest.raises(CorrelationError, match="local job expiry"):
+        client.accept_result(response, case_dir, now=moment + timedelta(seconds=31))
+
+
+@pytest.mark.integration
+def test_expired_job_is_rejected_by_b_before_execution(tmp_path):
+    moment = datetime.now(timezone.utc)
+    case_dir = _extraction_case(tmp_path)
+    client, service, _ = _components(tmp_path)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+        now=moment,
+        ttl_seconds=1,
+    )
+    serialized = client.serialize_job(job, now=moment)
+
+    with pytest.raises(ProtocolError, match="expired"):
+        service.handle(serialized, now=moment + timedelta(seconds=2))
+    assert service.provider.calls == 0
+
+
+@pytest.mark.privacy
+def test_b_logs_contain_metadata_only(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    client, service, _ = _components(tmp_path)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+    )
+    service.handle(client.serialize_job(job))
+    logs = json.dumps(service.logs, ensure_ascii=False)
+
+    assert job.job_id in logs
+    for forbidden in ("Цель уборки", "культура", "content_base64", case_dir.name):
+        assert forbidden not in logs
+
+
+@pytest.mark.fast
+def test_remote_status_contract_is_not_boolean():
+    assert {item.value for item in RemoteJobStatus} == {
+        "created",
+        "sent",
+        "accepted_by_b",
+        "running",
+        "succeeded",
+        "failed",
+        "expired",
+        "rejected",
+        "cancelled",
+        "unknown_ambiguous",
+    }
+
+
+@pytest.mark.fast
+def test_server_a_dependency_boundary_has_no_provider_or_network_runtime():
+    a_files = (
+        "server_boundary/__init__.py",
+        "server_boundary/contracts.py",
+        "server_boundary/errors.py",
+        "server_boundary/privacy.py",
+        "server_boundary/security.py",
+        "server_boundary/server_a.py",
+        "server_boundary/store.py",
+        "server_boundary/transport.py",
+    )
+    forbidden_imports = {"openai", "httpx", "requests", "urllib", "socket"}
+    for relative in a_files:
+        source = (REPOSITORY_ROOT / relative).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.split(".", 1)[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".", 1)[0])
+        assert not imported.intersection(forbidden_imports), relative
+        assert "api.openai.com" not in source
+        assert "OPENAI_API_KEY" not in source
+
+    runtime_requirements = (REPOSITORY_ROOT / "requirements.txt").read_text(encoding="utf-8")
+    package_names = {
+        line.split("=", 1)[0].strip().casefold()
+        for line in runtime_requirements.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    assert "openai" not in package_names
