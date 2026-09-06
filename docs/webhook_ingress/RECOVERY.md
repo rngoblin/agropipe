@@ -6,7 +6,7 @@
 
 - каталог, если его создаёт приложение, получает mode `0700`;
 - SQLite database, WAL и shared memory получают mode `0600`;
-- systemd unit запускает процесс с `UMask=0077`;
+- versioned systemd unit содержит `UMask=0077`;
 - `.state/` исключён из Git;
 - status и application log не выводят payload, source ID или secret.
 
@@ -71,3 +71,9 @@ Attachment download использует до трёх локальных поп
 Ledger переживает process restart и reboot при сохранном диске. Он не защищает от потери самого диска Server A. P0.7A уже установил, что текущий production backup находится на том же filesystem. Внешняя копия и machine-level disaster recovery остаются HIGH risk и не выдаются за решённые в P0.7B.
 
 Существующие cases и прежний `webhook.log` не импортируются. Cutover начинает ledger только для новых authenticated webhook после deployment version 1.1.
+
+На фактическом Server A установленный root-owned systemd unit пока не
+обновлён: remote user не имеет noninteractive administrative permission.
+Это не ослабило проверенные права ledger, потому что приложение само создало
+`.state` с mode `0700`, а database с mode `0600`. Установка versioned unit и
+Nginx snippet остаётся частью configuration management hardening.
