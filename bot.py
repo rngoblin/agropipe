@@ -31,6 +31,13 @@ import intake
 TOKEN = os.environ["MAX_BOT_TOKEN"]
 LOG = HERE / "webhook.log"
 
+# TASK_outcome_and_health.md, блок B2: эндпоинт для внешнего мониторинга
+# (UptimeRobot, RUNBOOK.md, раздел «Мониторинг живости») – 200 и версия,
+# ничего о кейсах и клиентах, доступен снаружи в отличие от /webhook GET
+# (то тоже отвечает 200, но существует ради самой платформы MAX, не ради
+# внешнего мониторинга – смысл держать оба, менять поведение старого незачем).
+BOT_VERSION = "1.0"
+
 SUBMIT_PAYLOAD = "intake_submit"
 # TASK_polish_queue.md, блок B3: "Отправить как есть" после переспроса полей –
 # ведёт себя как SUBMIT_PAYLOAD, но помечает fields_asked до сборки, чтобы
@@ -100,8 +107,14 @@ async def lifespan(app: FastAPI):
     api = intake.MaxAPI(TOKEN)
     app.state.api = api
     task = asyncio.create_task(intake.run_delivery_loop(api, log=_log))
+    # B3 (TASK_outcome_and_health.md): задача отдельная от run_delivery_loop
+    # нарочно – если тот молча встанет (не упадёт процесс целиком, просто
+    # перестанет продвигаться), эта продолжает работать в том же event loop
+    # и заметит, что heartbeat.txt перестал обновляться.
+    watchdog_task = asyncio.create_task(intake.run_heartbeat_watchdog(api, log=_log))
     yield
     task.cancel()
+    watchdog_task.cancel()
     await api.aclose()
 
 
@@ -111,6 +124,11 @@ app = FastAPI(lifespan=lifespan)
 @app.get("/webhook")
 def health():
     return {"ok": True}
+
+
+@app.get("/health")
+def health_check():
+    return {"status": "ok", "version": BOT_VERSION}
 
 
 async def handle_bot_started(body, api: intake.MaxAPI):

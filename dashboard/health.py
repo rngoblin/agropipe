@@ -93,3 +93,19 @@ def disk_status() -> DiskStatus:
     usage = shutil.disk_usage(config.CASES_DIR if config.CASES_DIR.exists() else config.REPO_ROOT)
     return DiskStatus(free_bytes=usage.free, total_bytes=usage.total,
                        low=usage.free < config.DISK_FREE_MIN_BYTES)
+
+
+@dataclass
+class HeartbeatStatus:
+    age_hours: float | None   # None – heartbeat.txt ещё ни разу не писался
+    stale: bool
+
+
+def heartbeat_status() -> HeartbeatStatus:
+    """B3 (TASK_outcome_and_health.md): свежесть отметки run_delivery_loop –
+    бот (веб-сервер) может отвечать, а этот фоновый цикл встать молча."""
+    if not config.HEARTBEAT_PATH.is_file():
+        return HeartbeatStatus(age_hours=None, stale=True)
+    age = (datetime.now() - datetime.fromtimestamp(
+        config.HEARTBEAT_PATH.stat().st_mtime)).total_seconds() / 3600
+    return HeartbeatStatus(age_hours=age, stale=age >= config.HEARTBEAT_STALE_HOURS)

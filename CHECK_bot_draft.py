@@ -13,7 +13,15 @@ intake._deliver_once()), доступность только отправите�
 ведущая версия снимается на момент ответа и не пересчитывается после
 перевыпуска case.json, напоминание через OUTCOME_REMINDER_DAYS уходит один
 раз, outcome.json попадает в манифест бэкапа, схема ловит порчу (лишний
-ключ, отсутствие обязательного поля).
+ключ, отсутствие обязательного поля); напоминание уважает рабочее окно
+(пн-пт, 9-19 МСК) – не будит в выходной или ночью, не теряется, ждёт
+следующего обхода.
+
+Плюс мониторинг живости (TASK_outcome_and_health.md, блок B): /health не
+раскрывает ничего сверх status/version, вотчдог heartbeat уведомляет один
+раз при зависании фонового цикла и снимает состояние при восстановлении,
+notify_failure.py (аварийное уведомление systemd OnFailure=) шлёт при
+первом сбое и подавляет дубли в окне дедупликации.
 
     .venv/bin/python CHECK_bot_draft.py
 
@@ -922,6 +930,125 @@ async def check_outcome_schema_rejects_corruption() -> list[str]:
     return bad
 
 
+async def check_health_endpoint_no_case_data() -> list[str]:
+    """B2 (TASK_outcome_and_health.md): /health отвечает 200, версией,
+    ровно этими двумя ключами – ничего о кейсах и клиентах, эндпоинт
+    доступен снаружи."""
+    from fastapi.testclient import TestClient
+
+    bad = []
+    client = TestClient(bot.app)
+    r = client.get("/health")
+    if r.status_code != 200:
+        bad.append(f"B2: /health вернул {r.status_code}, ожидался 200")
+        return bad
+    data = r.json()
+    if data.get("status") != "ok" or "version" not in data:
+        bad.append(f"B2: /health вернул неожиданное тело: {data}")
+    if set(data.keys()) - {"status", "version"}:
+        bad.append(f"B2: /health отдаёт лишние ключи сверх status/version: {data}")
+    return bad
+
+
+async def check_heartbeat_watchdog_notifies_once_and_recovers() -> list[str]:
+    """B3: вотчдог уведомляет один раз, когда отметка устарела (в том
+    числе если её вообще ещё не было), не повторяет, пока не устарела
+    снова, и снимает состояние, как только отметка обновилась."""
+    bad = []
+    with sandbox() as cases_dir:
+        api = FakeAPI()
+        orig_path = intake.HEARTBEAT_PATH
+        orig_marker = intake._HEARTBEAT_STALE_MARKER
+        hb_path = cases_dir / "heartbeat.txt"
+        marker_path = cases_dir / ".heartbeat_stale_notified"
+        intake.HEARTBEAT_PATH = hb_path
+        intake._HEARTBEAT_STALE_MARKER = marker_path
+        try:
+            await intake._heartbeat_watchdog_once(api, _log)
+            if not api.sent:
+                bad.append("B3: отсутствие heartbeat.txt не считается зависанием")
+            if not marker_path.is_file():
+                bad.append("B3: маркер не поставлен при отсутствии отметки")
+
+            sent_before = len(api.sent)
+            await intake._heartbeat_watchdog_once(api, _log)
+            if len(api.sent) != sent_before:
+                bad.append("B3: уведомление о зависании отправлено повторно (маркер не сдержал)")
+
+            hb_path.write_text("x", encoding="utf-8")
+            await intake._heartbeat_watchdog_once(api, _log)
+            if marker_path.is_file():
+                bad.append("B3: маркер не снят после восстановления отметки")
+            if len(api.sent) != sent_before:
+                bad.append("B3: восстановление отметки почему-то прислало уведомление")
+
+            old_time = time.time() - (intake.HEARTBEAT_STALE_HOURS + 1) * 3600
+            os.utime(hb_path, (old_time, old_time))
+            await intake._heartbeat_watchdog_once(api, _log)
+            if len(api.sent) != sent_before + 1:
+                bad.append("B3: повторное зависание после восстановления не дало нового уведомления")
+        finally:
+            intake.HEARTBEAT_PATH = orig_path
+            intake._HEARTBEAT_STALE_MARKER = orig_marker
+    return bad
+
+
+async def check_notify_failure_script() -> list[str]:
+    """B1: notify_failure.notify() шлёт при аварии, подавляет дубли в окне
+    дедупликации (длящийся рестарт-луп не должен засыпать владельца), и
+    аккуратно отказывается без OWNER_USER_ID (не бросает исключение)."""
+    bad = []
+    import notify_failure
+
+    class _FakeMaxAPI:
+        instances = []
+
+        def __init__(self, token):
+            self.token = token
+            self.sent = []
+            _FakeMaxAPI.instances.append(self)
+
+        async def send_text(self, user_id, text, buttons=None):
+            self.sent.append((user_id, text))
+
+        async def aclose(self):
+            pass
+
+    with tempfile.TemporaryDirectory() as tmp:
+        marker = Path(tmp) / ".failure_notify_last"
+        orig_marker = notify_failure.MARKER_PATH
+        orig_api_cls = intake.MaxAPI
+        notify_failure.MARKER_PATH = marker
+        intake.MaxAPI = _FakeMaxAPI
+        try:
+            rc = await notify_failure.notify("agropipe-bot.service")
+            if rc != 0 or not _FakeMaxAPI.instances or not _FakeMaxAPI.instances[-1].sent:
+                bad.append("B1: notify() не отправил уведомление при первом вызове")
+            if not marker.is_file():
+                bad.append("B1: notify() не поставил маркер дедупликации")
+
+            sent_before = len(_FakeMaxAPI.instances)
+            rc2 = await notify_failure.notify("agropipe-bot.service")
+            if rc2 != 0:
+                bad.append(f"B1: notify() вернул код {rc2} при подавленном повторе")
+            if len(_FakeMaxAPI.instances) != sent_before:
+                bad.append("B1: notify() полез в API внутри окна дедупликации — должен был выйти раньше")
+
+            marker.unlink()
+            orig_owner = intake.OWNER_USER_ID
+            intake.OWNER_USER_ID = None
+            try:
+                rc3 = await notify_failure.notify("agropipe-bot.service")
+                if rc3 == 0:
+                    bad.append("B1: notify() без OWNER_USER_ID не должен отчитываться об успехе")
+            finally:
+                intake.OWNER_USER_ID = orig_owner
+        finally:
+            notify_failure.MARKER_PATH = orig_marker
+            intake.MaxAPI = orig_api_cls
+    return bad
+
+
 async def check_sandbox_guard_blocks_escape() -> list[str]:
     """Предохранитель сам по себе – с ВКЛЮЧЁННОЙ, настоящей, ни разу не
     тронутой _guard(), и с целью, которая физически не может задеть
@@ -1025,6 +1152,9 @@ async def _run() -> list[str]:
     bad += await check_outcome_reminder_respects_business_hours()
     bad += await check_outcome_json_included_in_backup_manifest()
     bad += await check_outcome_schema_rejects_corruption()
+    bad += await check_health_endpoint_no_case_data()
+    bad += await check_heartbeat_watchdog_notifies_once_and_recovers()
+    bad += await check_notify_failure_script()
     bad += await check_sandbox_guard_blocks_escape()
     return bad
 

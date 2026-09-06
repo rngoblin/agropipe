@@ -38,3 +38,10 @@ DRAFT_STALE_HOURS = _BOT_CONFIG.get("draft_stale_hours", 24)
 BOT_SERVICE_NAME = os.environ.get("AGROPIPE_BOT_SERVICE", "agropipe-bot")
 WEBHOOK_LOG_PATH = Path(os.environ.get("AGROPIPE_WEBHOOK_LOG", REPO_ROOT / "webhook.log"))
 DISK_FREE_MIN_BYTES = 1 * 1024 * 1024 * 1024  # тот же порог, что DISK_FREE_MIN_BYTES в intake.py
+
+# TASK_outcome_and_health.md, блок B3: heartbeat.txt пишет run_delivery_loop
+# (intake.py) раз в час – тот же путь, переопределяемый той же переменной
+# окружения, что и WEBHOOK_LOG_PATH выше, по той же причине (нагрузочная
+# проверка, запуск не из корня репозитория).
+HEARTBEAT_PATH = Path(os.environ.get("AGROPIPE_HEARTBEAT_PATH", REPO_ROOT / "heartbeat.txt"))
+HEARTBEAT_STALE_HOURS = _BOT_CONFIG.get("heartbeat_stale_hours", 2)

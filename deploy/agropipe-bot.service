@@ -2,6 +2,10 @@
 Description=Agropipe MAX bot
 After=network-online.target
 Wants=network-online.target
+# TASK_outcome_and_health.md, блок B1: уведомление владельцу только при
+# аварийном завершении (Result=failed) – systemd не считает failed штатный
+# `systemctl restart`/`stop` (Result=success), деплой уведомление не шлёт.
+OnFailure=agropipe-bot-notify.service
 
 [Service]
 Type=simple

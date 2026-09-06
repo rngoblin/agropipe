@@ -170,4 +170,5 @@ def health_page(request: Request):
         "stage_counts": health.stage_counts(),
         "stage_order": data.STAGE_ORDER,
         "disk": health.disk_status(),
+        "heartbeat": health.heartbeat_status(),
     })

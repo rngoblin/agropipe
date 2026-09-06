@@ -107,6 +107,17 @@ OWNER_USER_ID = os.environ.get("OWNER_USER_ID")
 POLL_INTERVAL = 45      # секунд, обход cases/*/ на предмет APPROVED
 RETRY_BACKOFF = 180     # секунд, не чаще повторной попытки после ошибки отправки
 HOUSEKEEPING_INTERVAL = 1200    # секунд, реже основного цикла: диск и застрявшие кейсы
+
+# TASK_outcome_and_health.md, блок B3: heartbeat фонового цикла доставки –
+# отметка раз в час, вотчдог проверяет её свежесть независимой задачей (см.
+# run_heartbeat_watchdog: если run_delivery_loop встанет молча, не упав, эта
+# задача всё равно продолжит работать в том же процессе и заметит остывшую
+# отметку). heartbeat_stale_hours – тот же ключ читает и dashboard/config.py,
+# показывая свежесть в разделе здоровья – одно число, не два расходящихся.
+HEARTBEAT_PATH = HERE / "heartbeat.txt"
+HEARTBEAT_INTERVAL = 3600           # секунд – "раз в час" из задачи, буквально
+HEARTBEAT_WATCHDOG_INTERVAL = 600   # секунд между проверками свежести
+HEARTBEAT_STALE_HOURS = _BOT_CONFIG.get("heartbeat_stale_hours", 2)
 # TASK_dashboard.md, п.3: панель показывает "висит слишком долго" тем же
 # порогом, что и здесь – значит порог должен жить в конфигурации, а не
 # только в этой константе, иначе рано или поздно разойдутся.
@@ -1296,11 +1307,16 @@ async def _check_awaiting_approval(api: MaxAPI, log):
                              "payload": f"{APPROVE_PAYLOAD_PREFIX}{case_dir.name}"}]])
 
 
+def write_heartbeat() -> None:
+    HEARTBEAT_PATH.write_text(datetime.now().isoformat(), encoding="utf-8")
+
+
 async def run_delivery_loop(api: MaxAPI, log=None):
     log = log or (lambda kind, payload: None)
     log_owner_status_once(log)
     log_ca_bundle_status_once(log)
     last_housekeeping = 0.0
+    last_heartbeat = 0.0
     while True:
         try:
             await _deliver_once(api, log)
@@ -1316,7 +1332,55 @@ async def run_delivery_loop(api: MaxAPI, log=None):
             except Exception:
                 log("housekeeping_error", {"trace": traceback.format_exc()})
             last_housekeeping = time.monotonic()
+        if time.monotonic() - last_heartbeat >= HEARTBEAT_INTERVAL:
+            try:
+                write_heartbeat()
+            except OSError:
+                log("heartbeat_write_error", {"trace": traceback.format_exc()})
+            last_heartbeat = time.monotonic()
         await asyncio.sleep(POLL_INTERVAL)
+
+
+def _heartbeat_age_hours() -> float | None:
+    if not HEARTBEAT_PATH.is_file():
+        return None
+    return (time.time() - HEARTBEAT_PATH.stat().st_mtime) / 3600
+
+
+_HEARTBEAT_STALE_MARKER = HERE / ".heartbeat_stale_notified"
+
+
+async def _heartbeat_watchdog_once(api: MaxAPI, log) -> None:
+    """Один проход вотчдога – вынесен из run_heartbeat_watchdog() тем же
+    приёмом, что и _housekeeping_once()/_deliver_once(): вызывающий цикл
+    бесконечен и непроверяем напрямую, один проход – да."""
+    age = _heartbeat_age_hours()
+    stale = age is None or age >= HEARTBEAT_STALE_HOURS
+    if stale:
+        if not _HEARTBEAT_STALE_MARKER.is_file():
+            _HEARTBEAT_STALE_MARKER.write_text(datetime.now().isoformat(), encoding="utf-8")
+            log("heartbeat_stale", {"age_hours": round(age, 1) if age is not None else None})
+            await notify_owner(
+                api, f"Фоновый цикл доставки не подавал признаков жизни больше "
+                     f"{HEARTBEAT_STALE_HOURS} ч. – проверить службу (systemctl status "
+                     f"agropipe-bot).", log)
+    else:
+        _HEARTBEAT_STALE_MARKER.unlink(missing_ok=True)
+
+
+async def run_heartbeat_watchdog(api: MaxAPI, log=None):
+    """B3 (TASK_outcome_and_health.md): задача, отдельная от
+    run_delivery_loop, – если тот встанет молча (не упав, просто перестав
+    продвигаться), эта продолжает жить в том же event loop и заметит, что
+    heartbeat.txt перестал обновляться. Уведомление – один раз, до
+    восстановления (маркер снимается, как только отметка снова свежая)."""
+    log = log or (lambda kind, payload: None)
+    while True:
+        await asyncio.sleep(HEARTBEAT_WATCHDOG_INTERVAL)
+        try:
+            await _heartbeat_watchdog_once(api, log)
+        except Exception:
+            log("heartbeat_watchdog_error", {"trace": traceback.format_exc()})
 
 
 async def _deliver_once(api: MaxAPI, log):
