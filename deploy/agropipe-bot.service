@@ -10,6 +10,7 @@ OnFailure=agropipe-bot-notify.service
 [Service]
 Type=simple
 User=nikita
+UMask=0077
 WorkingDirectory=/home/nikita/agropipe
 ExecStart=/home/nikita/agropipe/.venv/bin/uvicorn bot:app --host 127.0.0.1 --port 8000
 Restart=always

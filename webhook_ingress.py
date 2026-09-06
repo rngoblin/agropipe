@@ -347,7 +347,9 @@ class IngressStore:
             if connection is not None:
                 connection.close()
 
-    def recover_interrupted(self) -> dict[str, int]:
+    def recover_interrupted(self, batch_size: int = 1000) -> dict[str, int]:
+        if batch_size < 1:
+            raise ValueError("batch_size must be positive")
         connection: sqlite3.Connection | None = None
         try:
             connection = self._connect()
@@ -358,9 +360,13 @@ class IngressStore:
                 UPDATE ingress_events
                 SET state = 'accepted', processing_started_at = NULL,
                     result_category = 'recovered_pre_mutation', updated_at = ?
-                WHERE state = 'processing' AND mutation_started = 0
+                WHERE event_key IN (
+                    SELECT event_key FROM ingress_events
+                    WHERE state = 'processing' AND mutation_started = 0
+                    ORDER BY processing_started_at, event_key LIMIT ?
+                )
                 """,
-                (now,),
+                (now, batch_size),
             ).rowcount
             ambiguous = connection.execute(
                 """
@@ -368,9 +374,13 @@ class IngressStore:
                 SET state = 'failed_terminal', next_attempt_at = NULL,
                     result_category = 'ambiguous',
                     last_error_category = 'interrupted_after_mutation_start', updated_at = ?
-                WHERE state = 'processing' AND mutation_started = 1
+                WHERE event_key IN (
+                    SELECT event_key FROM ingress_events
+                    WHERE state = 'processing' AND mutation_started = 1
+                    ORDER BY processing_started_at, event_key LIMIT ?
+                )
                 """,
-                (now,),
+                (now, batch_size),
             ).rowcount
             self._commit(connection)
             self._protect_files()

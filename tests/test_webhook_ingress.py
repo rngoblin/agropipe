@@ -5,6 +5,10 @@ import io
 import json
 import os
 import sqlite3
+import stat
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
 
 import httpx
@@ -104,13 +108,16 @@ def _post(client: TestClient, body: dict, secret: str = SECRET):
 
 
 class FakeAPI:
-    def __init__(self, *, fail_download: bool = False):
+    def __init__(self, *, fail_download: bool = False, fail_download_at: int | None = None):
         self.fail_download = fail_download
+        self.fail_download_at = fail_download_at
+        self.downloads = 0
         self.sent = []
         self.answered = []
 
     async def download(self, url):
-        if self.fail_download:
+        self.downloads += 1
+        if self.fail_download or self.downloads == self.fail_download_at:
             raise httpx.ConnectError("synthetic attachment failure")
         if "photo" in url:
             buffer = io.BytesIO()
@@ -157,6 +164,21 @@ def test_missing_and_wrong_auth_write_nothing(tmp_path):
     assert store.status() == before
 
 
+def test_auth_is_checked_before_malformed_body_is_read(tmp_path):
+    store = _store(tmp_path)
+    client = _client(store)
+    try:
+        response = client.post(
+            "/webhook",
+            headers={"Content-Type": "application/json"},
+            content=b"not json",
+        )
+    finally:
+        client.close()
+    assert response.status_code == 401
+    assert store.status()["metrics"]["accepted"] == 0
+
+
 def test_valid_authenticated_event_and_duplicate_ack_after_commit(tmp_path):
     store = _store(tmp_path)
     client = _client(store)
@@ -173,6 +195,19 @@ def test_valid_authenticated_event_and_duplicate_ack_after_commit(tmp_path):
     status = store.status()
     assert status["states"]["accepted"] == 1
     assert status["metrics"]["duplicates"] == 1
+
+
+def test_authenticated_acceptance_does_not_write_raw_request_log(tmp_path, monkeypatch):
+    store = _store(tmp_path)
+    log = tmp_path / "request.log"
+    monkeypatch.setattr(bot, "LOG", log)
+    client = _client(store)
+    try:
+        response = _post(client, _message("no-raw-log-1", text="private body"))
+    finally:
+        client.close()
+    assert response.status_code == 200
+    assert not log.exists()
 
 
 def test_same_identity_with_different_payload_is_quarantined(tmp_path):
@@ -214,6 +249,18 @@ def test_malformed_and_missing_fields_are_controlled_4xx(
     finally:
         client.close()
     assert response.status_code == expected
+    assert store.status()["metrics"]["accepted"] == 0
+
+
+def test_payload_size_limit_is_controlled_413(tmp_path, monkeypatch):
+    store = _store(tmp_path)
+    client = _client(store)
+    monkeypatch.setattr(bot, "MAX_WEBHOOK_BODY_BYTES", 64)
+    try:
+        response = _post(client, _message("large-1", text="x" * 100))
+    finally:
+        client.close()
+    assert response.status_code == 413
     assert store.status()["metrics"]["accepted"] == 0
 
 
@@ -435,6 +482,76 @@ def test_restart_after_mutation_is_terminal_ambiguous_without_duplicate(
     assert state["result_category"] == "ambiguous"
 
 
+def test_real_sigkill_windows_preserve_ledger_contract(tmp_path):
+    database = tmp_path / "sigkill" / "ingress.sqlite3"
+    store = webhook_ingress.IngressStore(database)
+    store.initialize()
+
+    before_commit = textwrap.dedent(
+        f"""
+        import os, signal
+        from pathlib import Path
+        import webhook_ingress as w
+        store = w.IngressStore(Path({str(database)!r}))
+        event = w.normalize_event({repr(_message('kill-precommit', text='uncommitted'))})
+        store._commit = lambda connection: os.kill(os.getpid(), signal.SIGKILL)
+        store.accept(event)
+        """
+    )
+    result = subprocess.run([sys.executable, "-c", before_commit], cwd=Path(__file__).parent.parent)
+    assert result.returncode == -9
+    assert store.status()["states"]["accepted"] == 0
+
+    after_commit = textwrap.dedent(
+        f"""
+        import os, signal
+        from pathlib import Path
+        import webhook_ingress as w
+        store = w.IngressStore(Path({str(database)!r}))
+        event = w.normalize_event({repr(_message('kill-postcommit', text='durable'))})
+        store.accept(event)
+        os.kill(os.getpid(), signal.SIGKILL)
+        """
+    )
+    result = subprocess.run([sys.executable, "-c", after_commit], cwd=Path(__file__).parent.parent)
+    assert result.returncode == -9
+    assert store.status()["states"]["accepted"] == 1
+    committed = store.claim_next()
+    store.mark_mutation_started(committed.event_key)
+    store.mark_processed(committed.event_key)
+
+    mutation_marker = tmp_path / "sigkill" / "mutation.marker"
+    during_processing = textwrap.dedent(
+        f"""
+        import os, signal
+        from pathlib import Path
+        import webhook_ingress as w
+        store = w.IngressStore(Path({str(database)!r}))
+        event = w.normalize_event({repr(_message('kill-processing', text='ambiguous'))})
+        store.accept(event)
+        claimed = store.claim_next()
+        store.mark_mutation_started(claimed.event_key)
+        marker = Path({str(mutation_marker)!r})
+        marker.write_text('one logical mutation', encoding='utf-8')
+        with marker.open('rb') as stream:
+            os.fsync(stream.fileno())
+        os.kill(os.getpid(), signal.SIGKILL)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", during_processing], cwd=Path(__file__).parent.parent
+    )
+    assert result.returncode == -9
+    recovered = store.recover_interrupted()
+    assert recovered == {"requeued": 0, "ambiguous": 1}
+    assert mutation_marker.read_text() == "one logical mutation"
+
+    postcommit = webhook_ingress.normalize_event(_message("kill-postcommit", text="durable"))
+    processing = webhook_ingress.normalize_event(_message("kill-processing", text="ambiguous"))
+    assert store.event_state(postcommit.event_key)["state"] == "processed"
+    assert store.event_state(processing.event_key)["state"] == "failed_terminal"
+
+
 def test_attachment_download_failure_is_persisted_and_retried_without_partial_file(
     tmp_path, monkeypatch
 ):
@@ -450,7 +567,7 @@ def test_attachment_download_failure_is_persisted_and_retried_without_partial_fi
     )
     event = webhook_ingress.normalize_event(body)
     store.accept(event)
-    assert asyncio.run(bot.process_one_ingress_event(store, FakeAPI(fail_download=True))) is True
+    assert asyncio.run(bot.process_one_ingress_event(store, FakeAPI(fail_download_at=2))) is True
     draft = cases / "_draft" / "910000013"
     assert not draft.exists()
     state = store.event_state(event.event_key)
@@ -490,6 +607,28 @@ def test_unsupported_meaningful_attachments_are_deduplicated(
     assert len(api.sent) == 1
 
 
+def test_owner_command_and_bot_started_are_each_executed_once(tmp_path, monkeypatch):
+    _prepare_business_sandbox(monkeypatch, tmp_path)
+    monkeypatch.setattr(intake, "OWNER_USER_ID", "910000030")
+    store = _store(tmp_path)
+    api = FakeAPI()
+
+    command = _message(
+        "owner-command-1",
+        text="повторить absent_case",
+        user_id=910000030,
+    )
+    started = _bot_started()
+    for body in (command, started):
+        event = webhook_ingress.normalize_event(body)
+        assert store.accept(event).outcome == "accepted"
+        assert asyncio.run(bot.process_one_ingress_event(store, api)) is True
+        assert store.accept(event).outcome == "duplicate"
+        assert asyncio.run(bot.process_one_ingress_event(store, api)) is False
+
+    assert len(api.sent) == 2
+
+
 def test_status_and_retained_tombstone_do_not_expose_payload(tmp_path):
     store = _store(tmp_path)
     body = _message("private-mid", text="private payload")
@@ -511,6 +650,27 @@ def test_status_and_retained_tombstone_do_not_expose_payload(tmp_path):
     assert "private-mid" not in rendered
     assert "private payload" not in rendered
     assert store.accept(event).outcome == "duplicate"
+
+    result = subprocess.run(
+        [sys.executable, "webhook_status.py", str(store.path)],
+        cwd=Path(__file__).parent.parent,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "private-mid" not in result.stdout
+    assert "private payload" not in result.stdout
+    assert '"failed_terminal": 0' in result.stdout
+
+
+def test_store_permissions_and_durability_settings(tmp_path):
+    store = _store(tmp_path)
+    status = store.status()
+    assert stat.S_IMODE(store.path.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+    assert str(status["settings"]["journal_mode"]).lower() == "wal"
+    assert status["settings"]["synchronous"] == 2
+    assert status["settings"]["schema_version"] == "1"
 
 
 def test_log_redaction_removes_auth_secrets_and_tokens():

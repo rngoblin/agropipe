@@ -133,12 +133,23 @@ def _log_best_effort(kind, payload):
         pass
 
 
+def _recover_ingress_on_start(store: webhook_ingress.IngressStore) -> dict[str, int]:
+    total = {"requeued": 0, "ambiguous": 0}
+    for _ in range(100):
+        batch = store.recover_interrupted(batch_size=1000)
+        for key in total:
+            total[key] += batch[key]
+        if batch["requeued"] < 1000 and batch["ambiguous"] < 1000:
+            return total
+    raise RuntimeError("ingress recovery exceeded startup safety bound")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     secret = webhook_ingress.validate_secret(os.environ.get("MAX_WEBHOOK_SECRET"))
     store = webhook_ingress.IngressStore(Path(os.environ.get("AGROPIPE_INGRESS_DB", INGRESS_DB)))
     store.initialize()
-    recovery = store.recover_interrupted()
+    recovery = _recover_ingress_on_start(store)
     app.state.webhook_secret = secret
     app.state.ingress_store = store
     app.state.ingress_wakeup = asyncio.Event()
@@ -296,7 +307,7 @@ async def _ingest_attachments(api, sink, attachments, *, fail_on_network=False):
         try:
             content, ctype = await api.download(url)
         except intake.AttachmentTooLarge:
-            _log("download_too_large", {"type": kind})
+            _log_best_effort("download_too_large", {"type": kind})
             failed_too_big += 1
             continue
         except httpx.HTTPError:

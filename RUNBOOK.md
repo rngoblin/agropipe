@@ -853,6 +853,59 @@ ss -tlnp | grep 8080   # должен показать 127.0.0.1:8080, не 0.0.
 
 ---
 
+## Durable webhook ingress
+
+Начиная с bot version 1.1 POST `/webhook` принимает запрос только с общим
+secret MAX, а событие подтверждает только после commit в SQLite. Полный
+контракт и ограничения описаны в `docs/webhook_ingress/`.
+
+В production `.env` обязательны три значения:
+
+- `MAX_BOT_TOKEN` – токен исходящих вызовов MAX API;
+- `OWNER_USER_ID` – ID владельца для уведомлений;
+- `MAX_WEBHOOK_SECRET` – отдельный secret входящего webhook.
+
+Secret webhook нельзя использовать как bot token, печатать в terminal,
+класть в Git или включать в диагностику. После его добавления подписка
+обновляется штатной командой:
+
+```text
+.venv/bin/python subscribe.py
+```
+
+Приложение и MAX должны получить одно значение. Если приложение уже
+перезапущено, а подписка ещё не обновлена, оно временно отвечает 401. MAX
+повторит доставку, поэтому открывать endpoint без auth ради этого окна
+нельзя.
+
+Операционная проверка очереди:
+
+```text
+.venv/bin/python webhook_status.py
+```
+
+Нормальное устойчивое состояние – ноль `accepted`, `processing`,
+`failed_retryable` и `failed_terminal`. Ненулевой `processed` является
+историческим idempotency ledger и не означает очередь. `duplicates` и
+`conflicts` – накопительные счётчики.
+
+При `failed_retryable` worker повторит только безопасный pre-mutation сбой.
+При `failed_terminal` автоматический replay запрещён: сначала нужно сверить
+короткий `event_ref` в `webhook.log` и фактический черновик или кейс. Raw
+payload и event ID status-команда не показывает.
+
+Файл по умолчанию – `.state/webhook_ingress.sqlite3`. SQLite, WAL и shared
+memory должны принадлежать `nikita` и быть недоступны другим пользователям.
+Удалять базу для очистки счётчиков нельзя: вместе с ней исчезнет защита от
+повторной обработки уже подтверждённых событий.
+
+Перед deployment проверить Nginx snippet `deploy/agropipe-nginx-webhook.conf`:
+auth header передаётся явно, upstream 5xx не перехватываются, body ограничен
+1 MiB, proxy timeout короче 30 секунд MAX. Rate limit пока не включён, чтобы
+не ломать легитимные burst retries; это не замена auth.
+
+---
+
 ## Мониторинг живости
 
 Сейчас падение бота тихое: если он упадёт ночью, владелец узнает утром и
