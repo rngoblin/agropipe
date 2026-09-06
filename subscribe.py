@@ -51,4 +51,7 @@ if __name__ == "__main__":
         response = r.json()
     except ValueError:
         response = {}
-    print(r.status_code, {"success": response.get("success")})
+    success = r.status_code == 200 and response.get("success") is True
+    print(r.status_code, {"success": success})
+    if not success:
+        sys.exit(1)
