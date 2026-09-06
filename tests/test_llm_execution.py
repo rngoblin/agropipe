@@ -224,6 +224,10 @@ def test_retry_creates_a_new_attempt_and_preserves_the_old_one(tmp_path):
     assert [first["attempt_number"], second["attempt_number"]] == [1, 2]
     assert second["provider"] == "mock"
     assert second["model"] == "sanitized-fixture-v1"
+    assert second["provenance"]["prompt_hash"] == request.prompt_hash
+    assert second["provenance"]["input_manifest_hash"] == request.input_manifest_hash
+    assert second["provenance"]["case_revision"] == request.case_revision
+    assert second["provenance"]["request_snapshot_reference"].endswith("/request.json")
     assert second["raw_provider_response_reference"]
 
 

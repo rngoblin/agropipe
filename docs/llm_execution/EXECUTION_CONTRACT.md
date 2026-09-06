@@ -33,7 +33,9 @@ Immutable snapshot одного запроса содержит:
 Каждый фактический вызов получает новый `attempt_id` и отдельную immutable
 папку. Attempt сохраняет status, provider, model, начало, завершение, latency,
 нормализованный usage, failure category, ссылку на сохранённый provider
-response, ссылку на output и оба результата validation.
+response, ссылку на output и оба результата validation. Nested provenance
+дублирует prompt ID, version и hash, input manifest hash, case revision и
+ссылку на exact attempt request snapshot.
 
 ### `LLMResult` – `agro.llm.result/v1.0`
 

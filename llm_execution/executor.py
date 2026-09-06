@@ -11,6 +11,7 @@ from typing import Any
 from artifact_contracts import ArtifactContractError
 
 from .contracts import (
+    AttemptProvenance,
     ExecutionStatus,
     HumanCorrection,
     LLMAttempt,
@@ -86,7 +87,15 @@ class LLMExecutor:
             request.attempt_number,
             attempt_id,
         )
-        storage.save_attempt_request(attempt_dir, request)
+        attempt_request_path = storage.save_attempt_request(attempt_dir, request)
+        attempt_provenance = AttemptProvenance(
+            prompt_id=request.prompt_id,
+            prompt_version=request.prompt_version,
+            prompt_hash=request.prompt_hash,
+            input_manifest_hash=request.input_manifest_hash,
+            case_revision=request.case_revision,
+            request_snapshot_reference=relative_reference(attempt_request_path, case_dir),
+        )
         started_at = datetime.now(timezone.utc)
         timer = time.monotonic()
         storage.save_attempt_started(
@@ -100,6 +109,7 @@ class LLMExecutor:
                 model=self.provider.model_name,
                 started_at=started_at,
                 validation=ValidationResult(),
+                provenance=attempt_provenance,
             ),
         )
 
@@ -267,6 +277,7 @@ class LLMExecutor:
             output_artifact_reference=output_reference,
             accepted_artifact_reference=accepted_reference,
             validation=validation,
+            provenance=attempt_provenance,
         )
         storage.save_result(attempt_dir, result)
         storage.save_attempt(attempt_dir, attempt)

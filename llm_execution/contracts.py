@@ -165,6 +165,15 @@ class ValidationResult(FrozenModel):
     errors: tuple[str, ...] = ()
 
 
+class AttemptProvenance(FrozenModel):
+    prompt_id: str
+    prompt_version: str
+    prompt_hash: HashValue
+    input_manifest_hash: HashValue
+    case_revision: HashValue
+    request_snapshot_reference: str
+
+
 class LLMAttempt(FrozenModel):
     schema_id: Literal["agro.llm.attempt/v1.0"] = Field(
         default="agro.llm.attempt/v1.0", alias="schema"
@@ -185,6 +194,7 @@ class LLMAttempt(FrozenModel):
     output_artifact_reference: str | None = None
     accepted_artifact_reference: str | None = None
     validation: ValidationResult
+    provenance: AttemptProvenance
 
     @model_validator(mode="after")
     def lifecycle_fields_match_status(self):
