@@ -29,6 +29,7 @@ CorrelationId = Annotated[str, StringConstraints(pattern=r"^corr_[0-9a-f]{32}$")
 Nonce = Annotated[str, StringConstraints(pattern=r"^nonce_[0-9a-f]{32}$")]
 IdempotencyKey = Annotated[str, StringConstraints(pattern=r"^idem_[0-9a-f]{64}$")]
 Signature = Annotated[str, StringConstraints(pattern=r"^hmac-sha256:[0-9a-f]{64}$")]
+ClearanceId = Annotated[str, StringConstraints(pattern=r"^clearance_[0-9a-f]{32}$")]
 
 
 class FrozenModel(BaseModel):
@@ -84,15 +85,84 @@ class SanitizedMediaV1(FrozenModel):
     content_base64: str = Field(min_length=1)
     size_bytes: int = Field(gt=0)
     sha256: HashValue
+    width: int = Field(gt=0)
+    height: int = Field(gt=0)
+    decoded_pixels: int = Field(gt=0)
+    decoded_memory_bytes: int = Field(gt=0)
     sanitized: Literal[True] = True
-    sanitizer_version: Literal["pillow-reencode-v1"] = "pillow-reencode-v1"
+    sanitizer_version: Literal["pillow-jpeg-reencode-v2"] = "pillow-jpeg-reencode-v2"
+
+
+class OutboundBundleManifestV1(FrozenModel):
+    schema_id: Literal["agro.outbound-bundle/v1.0"] = Field(
+        default="agro.outbound-bundle/v1.0", alias="schema"
+    )
+    stage: StageName
+    source_revision_hash: HashValue
+    privacy_policy_version: Literal["agro.privacy/v1.0"] = "agro.privacy/v1.0"
+    sanitizer_versions: tuple[str, ...] = Field(min_length=1)
+    text_artifact_hashes: tuple[HashValue, ...]
+    media_hashes: tuple[HashValue, ...]
+    created_at: datetime
+    bundle_sha256: HashValue
+
+    @field_validator("created_at")
+    @classmethod
+    def bundle_timestamp_has_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("bundle timestamp must include timezone")
+        return value
+
+
+class PrivacyClearanceProofV1(FrozenModel):
+    schema_id: Literal["agro.privacy-clearance-proof/v1.0"] = Field(
+        default="agro.privacy-clearance-proof/v1.0", alias="schema"
+    )
+    clearance_id: ClearanceId
+    bundle_sha256: HashValue
+    policy_version: Literal["agro.privacy/v1.0"] = "agro.privacy/v1.0"
+    result: Literal["cleared"] = "cleared"
+    review_type: Literal["automated-only", "human-reviewed"]
+    text_artifact_hashes: tuple[HashValue, ...]
+    media_hashes: tuple[HashValue, ...]
+    clearance_sha256: HashValue
+
+
+class OutboundBundleV1(FrozenModel):
+    manifest: OutboundBundleManifestV1
+    input_artifacts: tuple[SanitizedArtifactV1, ...]
+    ordered_media: tuple[SanitizedMediaV1, ...]
+
+
+class PrivacyClearanceRecordV1(FrozenModel):
+    schema_id: Literal["agro.privacy-clearance/v1.0"] = Field(
+        default="agro.privacy-clearance/v1.0", alias="schema"
+    )
+    clearance_id: ClearanceId
+    bundle_sha256: HashValue
+    policy_version: Literal["agro.privacy/v1.0"] = "agro.privacy/v1.0"
+    actor: str = Field(min_length=1, max_length=160)
+    cleared_at: datetime
+    result: Literal["cleared"] = "cleared"
+    review_type: Literal["automated-only", "human-reviewed"]
+    text_artifact_hashes: tuple[HashValue, ...]
+    media_hashes: tuple[HashValue, ...]
+    note: str | None = Field(default=None, max_length=1000)
+    public_proof: PrivacyClearanceProofV1
+
+    @field_validator("cleared_at")
+    @classmethod
+    def clearance_timestamp_has_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("clearance timestamp must include timezone")
+        return value
 
 
 class RemoteLLMJobV1(FrozenModel):
-    schema_id: Literal["agro.remote_llm.job/v1.0"] = Field(
-        default="agro.remote_llm.job/v1.0", alias="schema"
+    schema_id: Literal["agro.remote_llm.job/v1.1"] = Field(
+        default="agro.remote_llm.job/v1.1", alias="schema"
     )
-    protocol_version: Literal["1.0"] = "1.0"
+    protocol_version: Literal["1.1"] = "1.1"
     job_id: JobId
     correlation_id: CorrelationId
     stage: StageName
@@ -100,6 +170,8 @@ class RemoteLLMJobV1(FrozenModel):
     prompt_version: str = Field(min_length=1)
     prompt_hash: HashValue
     expected_output_schema: str = Field(min_length=1)
+    outbound_bundle: OutboundBundleManifestV1
+    privacy_clearance: PrivacyClearanceProofV1
     input_artifacts: tuple[SanitizedArtifactV1, ...]
     ordered_media: tuple[SanitizedMediaV1, ...]
     generation: GenerationRequirements
@@ -128,6 +200,20 @@ class RemoteLLMJobV1(FrozenModel):
         if media_positions != list(range(1, len(media_positions) + 1)):
             raise ValueError("media positions must be contiguous and start at one")
         roles = [item.role for item in self.input_artifacts]
+        if tuple(item.sha256 for item in self.input_artifacts) != self.outbound_bundle.text_artifact_hashes:
+            raise ValueError("bundle text artifact manifest does not match job content")
+        if tuple(item.sha256 for item in self.ordered_media) != self.outbound_bundle.media_hashes:
+            raise ValueError("bundle media manifest does not match job content")
+        if self.privacy_clearance.bundle_sha256 != self.outbound_bundle.bundle_sha256:
+            raise ValueError("privacy clearance does not bind the outbound bundle")
+        if self.privacy_clearance.policy_version != self.outbound_bundle.privacy_policy_version:
+            raise ValueError("privacy clearance policy does not match the outbound bundle")
+        if self.privacy_clearance.text_artifact_hashes != self.outbound_bundle.text_artifact_hashes:
+            raise ValueError("privacy clearance does not bind text artifacts")
+        if self.privacy_clearance.media_hashes != self.outbound_bundle.media_hashes:
+            raise ValueError("privacy clearance does not bind media")
+        if self.ordered_media and self.privacy_clearance.review_type != "human-reviewed":
+            raise ValueError("media requires human-reviewed privacy clearance")
         if self.stage == StageName.EXTRACTION:
             if roles not in (["intake"], ["intake", "transcript"]):
                 raise ValueError("extraction accepts intake and optional transcript only")
@@ -224,6 +310,8 @@ class AJobMappingV1(FrozenModel):
     stage: StageName
     expected_output_schema: str
     remote_request_checksum: HashValue
+    outbound_bundle_sha256: HashValue
+    privacy_clearance_id: ClearanceId
     idempotency_key: IdempotencyKey
     created_at: datetime
     expires_at: datetime

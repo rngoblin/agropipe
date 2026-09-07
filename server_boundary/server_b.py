@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from pydantic import ValidationError
+from safe_errors import safe_error_category, sanitize_log_record
 
 from llm_execution import LLMExecutor, MockLLMProvider
 from llm_execution.contracts import (
@@ -149,11 +150,12 @@ class ServerBService:
         if latency_ms is not None:
             row["latency_ms"] = round(latency_ms, 3)
         if failure_category is not None:
-            row["failure_category"] = failure_category
+            row["failure_category"] = safe_error_category(failure_category)
         if payload_bytes is not None:
             row["payload_bytes"] = payload_bytes
         if attempt_reference is not None:
             row["attempt_reference"] = attempt_reference
+        row = sanitize_log_record(row)
         self.logs.append(row)
         if self.log_sink is not None:
             self.log_sink(dict(row))
@@ -337,10 +339,7 @@ class ServerBService:
             self.limits.validate_job(job)
             self._verify_stage_and_prompt(job)
             if content:
-                artifact_bytes, media_bytes = verify_remote_job_privacy(
-                    job.input_artifacts,
-                    job.ordered_media,
-                )
+                artifact_bytes, media_bytes = verify_remote_job_privacy(job)
             else:
                 artifact_bytes, media_bytes = (), ()
         except BoundaryError as exc:
@@ -527,7 +526,11 @@ class ServerBService:
                 else None
             ),
             "validation": result.validation.model_dump(mode="json"),
-            "error_category": result.error_category,
+            "error_category": (
+                safe_error_category(result.error_category)
+                if result.error_category is not None
+                else None
+            ),
             "provenance": RemoteResultProvenanceV1(
                 provider=result.provenance.provider,
                 model=result.provenance.model,

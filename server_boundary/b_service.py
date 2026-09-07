@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from llm_execution import MockLLMProvider
+from safe_errors import sanitize_log_record
 
 from .durable_store import SQLiteBJobStore
 from .limits import BoundaryLimits, KIB, MIB
@@ -252,7 +253,7 @@ def _safe_config_status(config: RuntimeConfig) -> dict:
 
 
 def _metadata_log(row: dict) -> None:
-    payload = {"event": "server_b_state", **row}
+    payload = sanitize_log_record({"event": "server_b_state", **row})
     sys.stderr.buffer.write(canonical_json_bytes(payload) + b"\n")
     sys.stderr.buffer.flush()
 

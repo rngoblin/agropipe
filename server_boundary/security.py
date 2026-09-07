@@ -53,6 +53,25 @@ def calculate_job_payload_hash(value: Mapping[str, Any]) -> str:
     return sha256_bytes(canonical_json_bytes(payload))
 
 
+def calculate_outbound_bundle_hash(
+    manifest: Mapping[str, Any],
+    artifacts: Any,
+    media: Any,
+) -> str:
+    """Hash the exact immutable material that is eligible for transport."""
+    material = {
+        "manifest": _without(manifest, "bundle_sha256"),
+        "input_artifacts": artifacts,
+        "ordered_media": media,
+    }
+    return sha256_bytes(canonical_json_bytes(material))
+
+
+def calculate_clearance_hash(value: Mapping[str, Any]) -> str:
+    """Hash the public clearance proof carried inside the signed request."""
+    return sha256_bytes(canonical_json_bytes(_without(value, "clearance_sha256")))
+
+
 def calculate_job_checksum(value: Mapping[str, Any]) -> str:
     return sha256_bytes(canonical_json_bytes(_without(value, "request_checksum")))
 
@@ -67,6 +86,17 @@ def verify_job_integrity(job: RemoteLLMJobV1) -> None:
         raise IntegrityError("remote job payload hash mismatch")
     if calculate_job_checksum(payload) != job.request_checksum:
         raise IntegrityError("remote job checksum mismatch")
+    manifest = job.outbound_bundle.model_dump(mode="json", by_alias=True)
+    expected_bundle = calculate_outbound_bundle_hash(
+        manifest,
+        payload["input_artifacts"],
+        payload["ordered_media"],
+    )
+    if expected_bundle != job.outbound_bundle.bundle_sha256:
+        raise IntegrityError("outbound bundle hash mismatch")
+    proof = job.privacy_clearance.model_dump(mode="json", by_alias=True)
+    if calculate_clearance_hash(proof) != job.privacy_clearance.clearance_sha256:
+        raise IntegrityError("privacy clearance proof hash mismatch")
 
 
 def verify_result_integrity(result: RemoteLLMResultV1) -> None:

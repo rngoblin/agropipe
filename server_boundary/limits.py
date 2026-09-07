@@ -17,6 +17,10 @@ class BoundaryLimits:
     max_response_bytes: int = 4 * MIB
     max_images: int = 12
     max_single_image_bytes: int = 512 * KIB
+    max_image_width: int = 4096
+    max_image_height: int = 4096
+    max_image_pixels: int = 16_000_000
+    max_image_decoded_bytes: int = 64 * MIB
     max_text_artifact_bytes: int = 256 * KIB
     max_provider_timeout_seconds: float = 120.0
     execution_timeout_seconds: float = 135.0
@@ -29,6 +33,10 @@ class BoundaryLimits:
             self.max_response_bytes,
             self.max_images,
             self.max_single_image_bytes,
+            self.max_image_width,
+            self.max_image_height,
+            self.max_image_pixels,
+            self.max_image_decoded_bytes,
             self.max_text_artifact_bytes,
             self.max_provider_timeout_seconds,
             self.execution_timeout_seconds,
@@ -56,6 +64,12 @@ class BoundaryLimits:
             maximum_encoded = ((self.max_single_image_bytes + 2) // 3) * 4
             if len(media.content_base64) > maximum_encoded:
                 raise ProtocolError("encoded image exceeds the configured limit")
+            if media.width > self.max_image_width or media.height > self.max_image_height:
+                raise ProtocolError("remote job image dimensions exceed the configured limit")
+            if media.decoded_pixels > self.max_image_pixels:
+                raise ProtocolError("remote job image pixel count exceeds the configured limit")
+            if media.decoded_memory_bytes > self.max_image_decoded_bytes:
+                raise ProtocolError("remote job image decode estimate exceeds the configured limit")
         for artifact in job.input_artifacts:
             if artifact.size_bytes > self.max_text_artifact_bytes:
                 raise ProtocolError("remote text artifact exceeds the configured limit")

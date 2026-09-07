@@ -6,6 +6,9 @@ import copy
 import io
 import json
 import re
+import unicodedata
+import warnings
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -23,13 +26,19 @@ from outbound import (
     region_oblast_only,
 )
 
-from .contracts import MediaSlot, SanitizedArtifactV1, SanitizedMediaV1
+from .contracts import MediaSlot, RemoteLLMJobV1, SanitizedArtifactV1, SanitizedMediaV1
 from .errors import IntegrityError, PrivacyError
 from .security import canonical_json_bytes, sha256_bytes
 
 
-TEXT_SANITIZER_VERSION = "outbound-allowlist-v1"
-JSON_SANITIZER_VERSION = "structured-redaction-v1"
+TEXT_SANITIZER_VERSION = "outbound-allowlist-v2"
+JSON_SANITIZER_VERSION = "structured-redaction-v2"
+IMAGE_SANITIZER_VERSION = "pillow-jpeg-reencode-v2"
+MAX_IMAGE_SOURCE_BYTES = 20 * 1024 * 1024
+MAX_IMAGE_WIDTH = 4096
+MAX_IMAGE_HEIGHT = 4096
+MAX_IMAGE_PIXELS = 16_000_000
+MAX_IMAGE_DECODED_BYTES = 64 * 1024 * 1024
 SAFE_EXTRACTION_FIELDS = ("съёмка", "обращение", "тип")
 SLOT_FILENAMES = {
     MediaSlot.PAPER: "paper.jpg",
@@ -50,6 +59,25 @@ _ABSOLUTE_PATH_RE = re.compile(
 _COORDINATE_RE = re.compile(
     r"\b(?:gps|latitude|longitude|lat|lon|координат[а-я]*|геометк[а-я]*)\b\s*[:=]",
     re.IGNORECASE,
+)
+_URL_RE = re.compile(
+    r"(?:\bhttps?://|\bwww\.|\bfile://)[^\s<>]+",
+    re.IGNORECASE,
+)
+_EMAIL_RE = re.compile(
+    r"\b[\w.+-]{1,64}\s*(?:@|\(\s*at\s*\)|\[\s*at\s*\]|\bat\b)\s*"
+    r"[\w-]{1,63}(?:\s*(?:\.|\(\s*dot\s*\)|\[\s*dot\s*\]|\bdot\b|\bточка\b)\s*"
+    r"[A-Za-zА-Яа-яЁё]{2,24})+\b",
+    re.IGNORECASE,
+)
+_PHONE_CANDIDATE_RE = re.compile(r"(?<!\w)(?:\+?\d[\d\s().-]{8,}\d)(?!\w)")
+_COORDINATE_PAIR_RE = re.compile(
+    r"(?<![\w.])([+-]?(?:\d{1,2}(?:\.\d+)|\d(?:\.\d+)?[eE][+-]?\d+))"
+    r"\s*[,;]\s*([+-]?(?:\d{1,3}(?:\.\d+)|\d(?:\.\d+)?[eE][+-]?\d+))(?![\w.])"
+)
+_OBVIOUS_PERSON_RE = re.compile(
+    r"(?<![\w-])(?:[А-ЯЁ][а-яё]{2,}|[А-ЯЁ][а-яё]+-[А-ЯЁ][а-яё]+)\s+"
+    r"(?:[А-ЯЁ][а-яё]{2,})(?:\s+[А-ЯЁ][а-яё]{2,})?(?![\w-])"
 )
 _IDENTITY_RE = re.compile(
     r"\b(?:max[_\s-]?user[_\s-]?id|username|user[_\s-]?id|client[_\s-]?id|farm[_\s-]?id)\b",
@@ -128,6 +156,140 @@ _FORBIDDEN_VALUE_KEYS = {
 }
 
 
+@dataclass(frozen=True)
+class RedactionContext:
+    """Known A-side identities. This object is never part of a wire model."""
+
+    replacements: tuple[tuple[str, str], ...]
+
+    @classmethod
+    def from_intake_fields(cls, fields: dict[str, str]) -> "RedactionContext":
+        roles = {
+            "отправитель": "[CLIENT]",
+            "клиент": "[CLIENT]",
+            "хозяйство": "[FARM]",
+            "поле": "[FIELD]",
+            "представитель": "[CONTACT]",
+            "контакт": "[CONTACT]",
+            "email": "[CONTACT]",
+            "телефон": "[CONTACT]",
+            "max_user_id": "[CONTACT]",
+            "username": "[CONTACT]",
+        }
+        rows = []
+        for key, placeholder in roles.items():
+            value = _clean_value(fields.get(key))
+            if value and len(value.strip()) >= 2:
+                rows.append((value.strip(), placeholder))
+        rows.sort(key=lambda row: len(row[0]), reverse=True)
+        return cls(tuple(rows))
+
+    def redact(self, text: str) -> str:
+        result = unicodedata.normalize("NFKC", text)
+        for known, placeholder in self.replacements:
+            pattern = _identity_pattern(known)
+            result = pattern.sub(placeholder, result)
+        return result
+
+
+@dataclass(frozen=True)
+class ImageSafetyLimits:
+    max_source_bytes: int = MAX_IMAGE_SOURCE_BYTES
+    max_width: int = MAX_IMAGE_WIDTH
+    max_height: int = MAX_IMAGE_HEIGHT
+    max_pixels: int = MAX_IMAGE_PIXELS
+    max_decoded_bytes: int = MAX_IMAGE_DECODED_BYTES
+
+    def __post_init__(self):
+        if any(value <= 0 for value in (
+            self.max_source_bytes,
+            self.max_width,
+            self.max_height,
+            self.max_pixels,
+            self.max_decoded_bytes,
+        )):
+            raise ValueError("image safety limits must be positive")
+
+
+DEFAULT_IMAGE_LIMITS = ImageSafetyLimits()
+
+
+_CYRILLIC_CONFUSABLES = {
+    "а": "a", "А": "A", "е": "e", "Е": "E", "о": "o", "О": "O",
+    "р": "p", "Р": "P", "с": "c", "С": "C", "х": "x", "Х": "X",
+    "у": "y", "У": "Y", "к": "k", "К": "K", "м": "m", "М": "M",
+    "т": "t", "Т": "T", "в": "b", "В": "B", "н": "h", "Н": "H",
+}
+_LATIN_TO_CYRILLIC = {
+    latin.casefold(): cyrillic.casefold()
+    for cyrillic, latin in _CYRILLIC_CONFUSABLES.items()
+    if cyrillic.islower()
+}
+
+
+def _identity_pattern(value: str) -> re.Pattern[str]:
+    chunks = []
+    for char in unicodedata.normalize("NFKC", value):
+        alternate = _CYRILLIC_CONFUSABLES.get(char)
+        if alternate:
+            chunks.append(f"[{re.escape(char + alternate)}]")
+        elif char.isspace():
+            chunks.append(r"\s+")
+        else:
+            chunks.append(re.escape(char))
+    return re.compile("".join(chunks), re.IGNORECASE)
+
+
+def normalize_privacy_text(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text)
+    return re.sub(r"[\s\u200b\u200c\u200d\ufeff]+", " ", normalized)
+
+
+def _normalize_mixed_script_tokens(text: str) -> str:
+    def convert(match: re.Match[str]) -> str:
+        token = match.group(0)
+        has_cyrillic = bool(re.search(r"[А-Яа-яЁё]", token))
+        has_latin = bool(re.search(r"[A-Za-z]", token))
+        if not (has_cyrillic and has_latin):
+            return token
+        return "".join(_LATIN_TO_CYRILLIC.get(char.casefold(), char) for char in token)
+
+    return re.sub(r"[A-Za-zА-Яа-яЁё-]+", convert, text)
+
+
+def _contains_phone(text: str) -> bool:
+    for match in _PHONE_CANDIDATE_RE.finditer(text):
+        digits = re.sub(r"\D", "", match.group(0))
+        if 10 <= len(digits) <= 15:
+            return True
+    return False
+
+
+def _contains_coordinate_pair(text: str) -> bool:
+    for match in _COORDINATE_PAIR_RE.finditer(text):
+        raw_latitude, raw_longitude = match.group(1), match.group(2)
+        precise_pair = all(
+            "." in raw and len(raw.rsplit(".", 1)[1]) >= 3
+            for raw in (raw_latitude, raw_longitude)
+            if "e" not in raw.casefold()
+        )
+        explicit_numeric_form = (
+            raw_latitude.startswith(("+", "-"))
+            or raw_longitude.startswith(("+", "-"))
+            or "e" in raw_latitude.casefold()
+            or "e" in raw_longitude.casefold()
+        )
+        if not precise_pair and not explicit_numeric_form:
+            continue
+        try:
+            latitude, longitude = float(raw_latitude), float(raw_longitude)
+        except ValueError:
+            continue
+        if -90 <= latitude <= 90 and -180 <= longitude <= 180:
+            return True
+    return False
+
+
 def encode_content(content: bytes) -> str:
     return base64.b64encode(content).decode("ascii")
 
@@ -140,11 +302,14 @@ def decode_content(encoded: str) -> bytes:
 
 
 def _assert_no_direct_private_text(text: str, local_case_id: str | None = None) -> None:
-    if local_case_id and local_case_id in text:
+    text = normalize_privacy_text(text)
+    if local_case_id and normalize_privacy_text(local_case_id).casefold() in text.casefold():
         raise PrivacyError("local case identity is present in transferable content")
+    if _URL_RE.search(text):
+        raise PrivacyError("arbitrary URL is not allowed in transferable content")
     if _ABSOLUTE_PATH_RE.search(text):
         raise PrivacyError("local absolute filesystem path is present")
-    if _COORDINATE_RE.search(text):
+    if _COORDINATE_RE.search(text) or _contains_coordinate_pair(text):
         raise PrivacyError("explicit coordinate metadata is present")
     if _IDENTITY_RE.search(text):
         raise PrivacyError("client or messaging identity metadata is present")
@@ -152,6 +317,10 @@ def _assert_no_direct_private_text(text: str, local_case_id: str | None = None) 
         raise PrivacyError("credential or delivery secret metadata is present")
     if _HANDLE_RE.search(text):
         raise PrivacyError("username-like handle is present")
+    if _EMAIL_RE.search(text):
+        raise PrivacyError("email address is present")
+    if _contains_phone(text):
+        raise PrivacyError("phone number is present")
     contact_reasons = [
         reason for reason in find_review_reasons(text)
         if reason.startswith("похоже на телефон")
@@ -162,15 +331,21 @@ def _assert_no_direct_private_text(text: str, local_case_id: str | None = None) 
 
 
 def _assert_free_text_safe(text: str, local_case_id: str | None = None) -> None:
-    _assert_no_direct_private_text(text, local_case_id)
-    reasons = find_review_reasons(text)
+    normalized = normalize_privacy_text(text)
+    _assert_no_direct_private_text(normalized, local_case_id)
+    if _OBVIOUS_PERSON_RE.search(_normalize_mixed_script_tokens(normalized)):
+        raise PrivacyError("free text contains an obvious natural-language identity")
+    reasons = find_review_reasons(normalized)
     if reasons:
         raise PrivacyError("free text requires privacy review: " + "; ".join(reasons))
 
 
 def _assert_structured_text_safe(text: str, local_case_id: str | None = None) -> None:
-    _assert_no_direct_private_text(text, local_case_id)
-    reasons = find_review_reasons(text)
+    normalized = normalize_privacy_text(text)
+    _assert_no_direct_private_text(normalized, local_case_id)
+    if _OBVIOUS_PERSON_RE.search(_normalize_mixed_script_tokens(normalized)):
+        raise PrivacyError("structured free text contains an obvious identity")
+    reasons = find_review_reasons(normalized)
     if any(
         reason.startswith("похоже на телефон")
         or reason.startswith("похоже на адрес электронной почты")
@@ -178,13 +353,13 @@ def _assert_structured_text_safe(text: str, local_case_id: str | None = None) ->
         for reason in reasons
     ):
         raise PrivacyError("structured free text contains identity-like data")
-    if _STRUCTURED_ORG_RE.search(text) or _NAMED_ORG_RE.search(text):
+    if _STRUCTURED_ORG_RE.search(normalized) or _NAMED_ORG_RE.search(normalized):
         raise PrivacyError("structured free text contains organization identity")
-    if _SECRET_VALUE_RE.search(text):
+    if _SECRET_VALUE_RE.search(normalized):
         raise PrivacyError("structured free text contains secret-like data")
-    if _EXIF_VALUE_RE.search(text):
+    if _EXIF_VALUE_RE.search(normalized):
         raise PrivacyError("structured free text contains EXIF-like metadata")
-    filename = _SOURCE_FILENAME_RE.search(text)
+    filename = _SOURCE_FILENAME_RE.search(normalized)
     if filename and not _SAFE_BOUNDARY_FILENAME_RE.fullmatch(filename.group(0)):
         raise PrivacyError("structured free text contains a source filename")
 
@@ -256,6 +431,7 @@ def sanitize_intake(raw: bytes, local_case_id: str) -> tuple[bytes, dict[str, st
     except UnicodeDecodeError as exc:
         raise PrivacyError("intake is not UTF-8") from exc
     fields, tail = parse_intake_md(text)
+    context = RedactionContext.from_intake_fields(fields)
     rows = []
     for key in SAFE_EXTRACTION_FIELDS:
         value = _clean_value(fields.get(key))
@@ -269,10 +445,11 @@ def sanitize_intake(raw: bytes, local_case_id: str) -> tuple[bytes, dict[str, st
     if coarse_region:
         rows.append(f"регион: {coarse_region}")
     redacted_tail, _ = redact_known_strings(tail, fields)
+    redacted_tail = context.redact(redacted_tail)
     if redacted_tail:
         _assert_free_text_safe(redacted_tail, local_case_id)
         rows.extend(("", redacted_tail))
-    sanitized = ("\n".join(rows).rstrip() + "\n").encode("utf-8")
+    sanitized = (unicodedata.normalize("NFKC", "\n".join(rows)).rstrip() + "\n").encode("utf-8")
     _assert_free_text_safe(sanitized.decode("utf-8"), local_case_id)
     return sanitized, fields
 
@@ -283,6 +460,7 @@ def sanitize_transcript(raw: bytes, intake_fields: dict[str, str], local_case_id
     except UnicodeDecodeError as exc:
         raise PrivacyError("transcript is not UTF-8") from exc
     redacted, _ = redact_known_strings(text, intake_fields)
+    redacted = RedactionContext.from_intake_fields(intake_fields).redact(redacted)
     _assert_free_text_safe(redacted, local_case_id)
     return (redacted.rstrip() + "\n").encode("utf-8")
 
@@ -353,23 +531,67 @@ def sanitize_json_artifact(raw: bytes, role: str, local_case_id: str) -> bytes:
     return canonical_json_bytes(sanitized)
 
 
-def sanitize_image(raw: bytes) -> bytes:
+def _decoded_image_budget(
+    width: int,
+    height: int,
+    limits: ImageSafetyLimits = DEFAULT_IMAGE_LIMITS,
+) -> tuple[int, int]:
+    pixels = width * height
+    decoded_bytes = pixels * 4
+    if width > limits.max_width or height > limits.max_height:
+        raise PrivacyError("image dimensions exceed the configured limit")
+    if pixels > limits.max_pixels or decoded_bytes > limits.max_decoded_bytes:
+        raise PrivacyError("decoded image resource budget exceeded")
+    return pixels, decoded_bytes
+
+
+def sanitize_image_with_info(
+    raw: bytes,
+    limits: ImageSafetyLimits = DEFAULT_IMAGE_LIMITS,
+) -> tuple[bytes, int, int, int, int]:
+    if len(raw) > limits.max_source_bytes:
+        raise PrivacyError("source image exceeds the configured byte limit")
     try:
-        with Image.open(io.BytesIO(raw)) as source:
-            source.load()
-            image = ImageOps.exif_transpose(source).convert("RGB")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(raw)) as source:
+                width, height = source.size
+                pixels, decoded_bytes = _decoded_image_budget(width, height, limits)
+                source.load()
+                image = ImageOps.exif_transpose(source).convert("RGB")
+                image.info.clear()
+                width, height = image.size
+                pixels, decoded_bytes = _decoded_image_budget(width, height, limits)
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise PrivacyError("media cannot be decoded as a supported image") from exc
+    except (Image.DecompressionBombWarning, Image.DecompressionBombError) as exc:
+        raise PrivacyError("image decompression bomb rejected") from exc
     output = io.BytesIO()
-    image.save(output, format="JPEG", quality=90, optimize=True)
+    image.save(output, format="JPEG", quality=90, optimize=True, exif=b"")
     sanitized = output.getvalue()
     try:
         with Image.open(io.BytesIO(sanitized)) as check:
+            check.load()
             if check.format != "JPEG" or len(check.getexif()) != 0:
                 raise PrivacyError("re-encoded image still contains metadata")
+            forbidden = {"exif", "xmp", "icc_profile", "comment", "photoshop"}
+            if any(
+                key.casefold() in forbidden and bool(value)
+                for key, value in check.info.items()
+            ):
+                raise PrivacyError("re-encoded image still contains ancillary metadata")
+            if check.size != (width, height):
+                raise PrivacyError("re-encoded image dimensions changed unexpectedly")
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise PrivacyError("re-encoded image verification failed") from exc
-    return sanitized
+    return sanitized, width, height, pixels, decoded_bytes
+
+
+def sanitize_image(
+    raw: bytes,
+    limits: ImageSafetyLimits = DEFAULT_IMAGE_LIMITS,
+) -> bytes:
+    return sanitize_image_with_info(raw, limits)[0]
 
 
 def _slot_from_path(value: str) -> MediaSlot:
@@ -384,7 +606,7 @@ def sanitize_provider_inputs(
     request: LLMRequest,
     inputs: ProviderInputs,
     *,
-    media_privacy_approved: bool,
+    image_limits: ImageSafetyLimits = DEFAULT_IMAGE_LIMITS,
 ) -> tuple[tuple[SanitizedArtifactV1, ...], tuple[SanitizedMediaV1, ...]]:
     intake_fields: dict[str, str] = {}
     artifact_rows = []
@@ -399,8 +621,9 @@ def sanitize_provider_inputs(
             content = sanitize_json_artifact(artifact.content, artifact.role, request.case_id)
             sanitizer_version = JSON_SANITIZER_VERSION
         else:
-            _assert_no_direct_private_text(artifact.content.decode("utf-8"), request.case_id)
-            content = artifact.content
+            text = artifact.content.decode("utf-8")
+            _assert_free_text_safe(text, request.case_id)
+            content = unicodedata.normalize("NFKC", text).encode("utf-8")
             sanitizer_version = JSON_SANITIZER_VERSION
         artifact_rows.append(SanitizedArtifactV1(
             position=position,
@@ -412,11 +635,11 @@ def sanitize_provider_inputs(
             sanitizer_version=sanitizer_version,
         ))
 
-    if inputs.ordered_media and not media_privacy_approved:
-        raise PrivacyError("media requires explicit A-side privacy approval")
     media_rows = []
     for media in inputs.ordered_media:
-        content = sanitize_image(media.content)
+        content, width, height, pixels, decoded_bytes = sanitize_image_with_info(
+            media.content, image_limits
+        )
         media_rows.append(SanitizedMediaV1(
             position=media.position,
             slot=_slot_from_path(media.relative_path),
@@ -424,6 +647,11 @@ def sanitize_provider_inputs(
             content_base64=encode_content(content),
             size_bytes=len(content),
             sha256=sha256_bytes(content),
+            width=width,
+            height=height,
+            decoded_pixels=pixels,
+            decoded_memory_bytes=decoded_bytes,
+            sanitizer_version=IMAGE_SANITIZER_VERSION,
         ))
     return tuple(artifact_rows), tuple(media_rows)
 
@@ -446,7 +674,7 @@ def verify_sanitized_artifact(artifact: SanitizedArtifactV1) -> bytes:
         if artifact.role in {"intake", "transcript"}:
             _assert_free_text_safe(text)
         else:
-            _assert_no_direct_private_text(text)
+            _assert_free_text_safe(text)
     return content
 
 
@@ -461,15 +689,41 @@ def verify_sanitized_media(media: SanitizedMediaV1) -> bytes:
                 raise PrivacyError("wire media is not normalized JPEG")
             if len(image.getexif()) != 0:
                 raise PrivacyError("wire media contains EXIF metadata")
+            if image.size != (media.width, media.height):
+                raise IntegrityError("wire media dimensions do not match the manifest")
+            pixels, decoded_bytes = _decoded_image_budget(*image.size)
+            if pixels != media.decoded_pixels or decoded_bytes != media.decoded_memory_bytes:
+                raise IntegrityError("wire media decoded resource manifest mismatch")
+            forbidden = {"exif", "xmp", "icc_profile", "comment", "photoshop"}
+            if any(
+                key.casefold() in forbidden and bool(value)
+                for key, value in image.info.items()
+            ):
+                raise PrivacyError("wire media contains forbidden ancillary metadata")
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise PrivacyError("wire media cannot be verified") from exc
     return content
 
 
 def verify_remote_job_privacy(
-    artifacts: tuple[SanitizedArtifactV1, ...],
-    media: tuple[SanitizedMediaV1, ...],
+    job: RemoteLLMJobV1,
 ) -> tuple[tuple[bytes, ...], tuple[bytes, ...]]:
-    artifact_bytes = tuple(verify_sanitized_artifact(item) for item in artifacts)
-    media_bytes = tuple(verify_sanitized_media(item) for item in media)
+    if job.outbound_bundle.privacy_policy_version != "agro.privacy/v1.0":
+        raise PrivacyError("Server B does not support the bundle privacy policy")
+    for artifact in job.input_artifacts:
+        expected = (
+            TEXT_SANITIZER_VERSION
+            if artifact.role in {"intake", "transcript"}
+            else JSON_SANITIZER_VERSION
+        )
+        if artifact.sanitizer_version != expected:
+            raise PrivacyError("Server B does not support the artifact sanitizer version")
+    if any(item.sanitizer_version != IMAGE_SANITIZER_VERSION for item in job.ordered_media):
+        raise PrivacyError("Server B does not support the media sanitizer version")
+    if job.ordered_media and job.privacy_clearance.review_type != "human-reviewed":
+        raise PrivacyError("Server B requires human-reviewed clearance for media")
+    artifact_bytes = tuple(
+        verify_sanitized_artifact(item) for item in job.input_artifacts
+    )
+    media_bytes = tuple(verify_sanitized_media(item) for item in job.ordered_media)
     return artifact_bytes, media_bytes

@@ -9,6 +9,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from safe_errors import safe_error_category
+
 from .errors import (
     CapacityError,
     MalformedNetworkResponse,
@@ -159,7 +161,7 @@ class HTTPSRemoteTransport:
             try:
                 parsed = json.loads(body)
                 if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
-                    category = parsed["error"]
+                    category = safe_error_category(parsed["error"], "remote_failure")
             except (UnicodeDecodeError, json.JSONDecodeError):
                 category = "malformed_error_response"
             raise RemoteServiceError(response.status, category)

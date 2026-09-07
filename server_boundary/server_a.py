@@ -20,13 +20,21 @@ from llm_execution.stages import (
 
 from .contracts import (
     AJobMappingV1,
+    OutboundBundleV1,
+    PrivacyClearanceRecordV1,
     RemoteJobStatus,
     RemoteLLMJobV1,
     RemoteLLMResultV1,
 )
-from .errors import CorrelationError, ProtocolError, ReplayAmbiguous
+from .errors import CorrelationError, PrivacyError, ProtocolError, ReplayAmbiguous
+from .bundle import OutboundBundleStore, build_outbound_bundle, verify_clearance
 from .replay import ReplayDisposition, SQLiteReplayStore
-from .privacy import assert_result_privacy, sanitize_provider_inputs
+from .privacy import (
+    DEFAULT_IMAGE_LIMITS,
+    ImageSafetyLimits,
+    assert_result_privacy,
+    sanitize_provider_inputs,
+)
 from .security import (
     calculate_job_checksum,
     calculate_job_payload_hash,
@@ -57,10 +65,65 @@ class ServerAClient:
         signing_key_id: str,
         signing_secret: bytes,
         b_verification_keys: Mapping[str, bytes],
+        image_limits: ImageSafetyLimits = DEFAULT_IMAGE_LIMITS,
     ):
         self.signing_key_id = signing_key_id
         self.signing_secret = signing_secret
         self.b_verification_keys = dict(b_verification_keys)
+        self.image_limits = image_limits
+
+    def _bundle_for_request(
+        self,
+        request: LLMRequest,
+        case_dir: Path | str,
+    ) -> tuple[Path, OutboundBundleV1]:
+        case_dir = Path(case_dir).resolve()
+        if request.case_id != case_dir.name:
+            raise CorrelationError("local request case identity does not match its directory")
+        assert_request_fresh(request, case_dir)
+        inputs = hydrate_request(request, case_dir)
+        artifacts, media = sanitize_provider_inputs(
+            request, inputs, image_limits=self.image_limits
+        )
+        bundle = build_outbound_bundle(
+            stage=request.stage,
+            source_revision_hash=request.case_revision,
+            artifacts=artifacts,
+            media=media,
+            created_at=request.created_at,
+        )
+        return case_dir, bundle
+
+    def prepare_privacy_preview(
+        self,
+        request: LLMRequest,
+        case_dir: Path | str,
+    ) -> dict:
+        """Materialize and return the minimal operator review payload."""
+        resolved, bundle = self._bundle_for_request(request, case_dir)
+        persisted = OutboundBundleStore(resolved).materialize(bundle)
+        return OutboundBundleStore(resolved).preview(persisted)
+
+    def approve_privacy_clearance(
+        self,
+        request: LLMRequest,
+        case_dir: Path | str,
+        *,
+        actor: str,
+        note: str | None = None,
+        now: datetime | None = None,
+    ) -> PrivacyClearanceRecordV1:
+        """Human clearance for the exact bytes shown in a privacy preview."""
+        resolved, bundle = self._bundle_for_request(request, case_dir)
+        store = OutboundBundleStore(resolved)
+        persisted = store.materialize(bundle)
+        return store.approve(
+            persisted,
+            actor=actor,
+            review_type="human-reviewed",
+            note=note,
+            now=now,
+        )
 
     def create_job(
         self,
@@ -68,19 +131,50 @@ class ServerAClient:
         case_dir: Path | str,
         *,
         media_privacy_approved: bool = False,
+        privacy_clearance_id: str | None = None,
+        privacy_actor: str | None = None,
         now: datetime | None = None,
         ttl_seconds: int = 600,
     ) -> RemoteLLMJobV1:
-        case_dir = Path(case_dir).resolve()
-        if request.case_id != case_dir.name:
-            raise CorrelationError("local request case identity does not match its directory")
-        assert_request_fresh(request, case_dir)
-        inputs = hydrate_request(request, case_dir)
-        artifacts, media = sanitize_provider_inputs(
-            request,
-            inputs,
-            media_privacy_approved=media_privacy_approved,
-        )
+        case_dir, bundle = self._bundle_for_request(request, case_dir)
+        artifacts = bundle.input_artifacts
+        media = bundle.ordered_media
+        if media and not media_privacy_approved and privacy_clearance_id is None:
+            raise PrivacyError("media requires explicit A-side privacy approval")
+        bundle_store = OutboundBundleStore(case_dir)
+        bundle = bundle_store.materialize(bundle)
+        if privacy_clearance_id is not None:
+            clearance = bundle_store.load_clearance(bundle.manifest.bundle_sha256)
+            if clearance.clearance_id != privacy_clearance_id:
+                raise PrivacyError("privacy clearance does not identify the current bundle")
+        elif media:
+            metadata_path = case_dir / "operator_metadata.json"
+            if metadata_path.is_file():
+                try:
+                    classification = json.loads(
+                        metadata_path.read_text(encoding="utf-8")
+                    ).get("classification")
+                except (OSError, json.JSONDecodeError, AttributeError) as exc:
+                    raise PrivacyError("case classification is unavailable for clearance") from exc
+                if classification == "client":
+                    raise PrivacyError(
+                        "CLIENT media requires a pre-existing exact human clearance"
+                    )
+            clearance = bundle_store.approve(
+                bundle,
+                actor=privacy_actor or "explicit-a-side-operator",
+                review_type="human-reviewed",
+                now=now,
+                note="compatibility approval converted to exact bundle clearance",
+            )
+        else:
+            clearance = bundle_store.approve(
+                bundle,
+                actor="automated-privacy-gate",
+                review_type="automated-only",
+                now=now,
+            )
+        verify_clearance(bundle, clearance)
         store = AJobStore(case_dir)
         case_operation_identity = store.case_operation_identity()
         created_at = now or datetime.now(timezone.utc)
@@ -90,6 +184,7 @@ class ServerAClient:
             "stage": request.stage.value,
             "opaque_case_operation_identity": case_operation_identity,
             "case_revision": request.case_revision,
+            "outbound_bundle_sha256": bundle.manifest.bundle_sha256,
             "prompt_id": request.prompt_id,
             "prompt_version": request.prompt_version,
             "prompt_hash": request.prompt_hash,
@@ -123,8 +218,8 @@ class ServerAClient:
         ).split(":", 1)[1]
         correlation_id = "corr_" + correlation_digest[:32]
         payload = {
-            "schema": "agro.remote_llm.job/v1.0",
-            "protocol_version": "1.0",
+            "schema": "agro.remote_llm.job/v1.1",
+            "protocol_version": "1.1",
             "job_id": job_id,
             "correlation_id": correlation_id,
             "stage": request.stage.value,
@@ -132,6 +227,10 @@ class ServerAClient:
             "prompt_version": request.prompt_version,
             "prompt_hash": request.prompt_hash,
             "expected_output_schema": request.expected_output_schema,
+            "outbound_bundle": bundle.manifest.model_dump(mode="json", by_alias=True),
+            "privacy_clearance": clearance.public_proof.model_dump(
+                mode="json", by_alias=True
+            ),
             "input_artifacts": [item.model_dump(mode="json") for item in artifacts],
             "ordered_media": [item.model_dump(mode="json") for item in media],
             "generation": request.generation.model_dump(mode="json"),
@@ -155,6 +254,8 @@ class ServerAClient:
             stage=request.stage,
             expected_output_schema=request.expected_output_schema,
             remote_request_checksum=job.request_checksum,
+            outbound_bundle_sha256=bundle.manifest.bundle_sha256,
+            privacy_clearance_id=clearance.clearance_id,
             idempotency_key=job.idempotency_key,
             created_at=job.created_at,
             expires_at=job.expires_at,
@@ -266,6 +367,26 @@ class ServerAClient:
         now: datetime | None = None,
     ) -> Path | None:
         store = AJobStore(case_dir)
+        mapping = store.load_mapping(job.job_id)
+        request = store.load_request(job.job_id)
+        if (
+            mapping.outbound_bundle_sha256 != job.outbound_bundle.bundle_sha256
+            or mapping.privacy_clearance_id != job.privacy_clearance.clearance_id
+        ):
+            raise CorrelationError("durable bundle clearance binding differs from the job")
+        try:
+            assert_request_fresh(request, case_dir)
+        except StaleCaseRevision as exc:
+            raise CorrelationError("local case changed after bundle clearance") from exc
+        bundle_store = OutboundBundleStore(case_dir)
+        bundle = bundle_store.load(mapping.outbound_bundle_sha256)
+        clearance = bundle_store.load_clearance(mapping.outbound_bundle_sha256)
+        verify_clearance(bundle, clearance)
+        if (
+            bundle.manifest != job.outbound_bundle
+            or clearance.public_proof != job.privacy_clearance
+        ):
+            raise CorrelationError("job does not match its immutable bundle clearance")
         if store.status(job.job_id) == RemoteJobStatus.SUCCEEDED:
             accepted = store.accepted_result(job.job_id)
             if accepted is None:
