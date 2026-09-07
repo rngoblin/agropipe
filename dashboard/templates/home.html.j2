@@ -59,8 +59,8 @@
     </div>
     <h2>Хранилище</h2>
     <p><strong>{{ (disk.free_bytes / 1073741824)|round(1) }} GB свободно</strong> из {{ (disk.total_bytes / 1073741824)|round(1) }} GB</p>
-    <div class="alert alert-warn"><strong>Backup: LOCAL ONLY / NOT DISASTER SAFE</strong>
-      {% for backup in backups %}<span>{{ backup.name }} · {{ backup.last_success|dt }} · возраст {{ backup.age_hours|humanage }}</span>{% else %}<span>Успешных локальных снимков не найдено.</span>{% endfor %}
+    <div class="alert {{ 'alert-ok' if offhost_backup.safe else 'alert-warn' }}"><strong>Backup: {{ 'OFF-HOST VERIFIED' if offhost_backup.safe else 'LOCAL ONLY / NOT DISASTER SAFE' }}</strong>
+      {% if offhost_backup.safe %}<span>{{ offhost_backup.backup_id }} · {{ offhost_backup.destination_class }} · возраст {{ offhost_backup.age_hours|humanage }}</span>{% else %}<span>{{ offhost_backup.warning }}</span>{% endif %}
     </div>
   </div>
 </section>

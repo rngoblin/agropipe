@@ -25,6 +25,10 @@ INGRESS_DB_PATH = Path(os.environ.get(
     "AGROPIPE_INGRESS_DB", STATE_DIR / "webhook_ingress.sqlite3"))
 AUDIT_LOG_PATH = Path(os.environ.get(
     "DASHBOARD_AUDIT_LOG", STATE_DIR / "dashboard_audit.jsonl"))
+OFFHOST_BACKUP_STATUS_PATH = Path(os.environ.get(
+    "AGROPIPE_OFFHOST_BACKUP_STATUS", STATE_DIR / "offhost_backup_status.json"))
+OFFHOST_BACKUP_STALE_HOURS = int(os.environ.get(
+    "AGROPIPE_OFFHOST_BACKUP_STALE_HOURS", "26"))
 
 _BOT_CONFIG_PATH = REPO_ROOT / "bot_config.yaml"
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from PIL import Image
 import case_state
 import dashboard.config as dashboard_config
 import dashboard.data as dashboard_data
+import dashboard.health as dashboard_health
 import intake
 import webhook_ingress
 from dashboard.app import _safe_case_dir, _safe_filename, create_app
@@ -45,6 +47,11 @@ def dashboard_env(tmp_path, monkeypatch):
     monkeypatch.setattr(dashboard_config, "STATE_DIR", state)
     monkeypatch.setattr(dashboard_config, "INGRESS_DB_PATH", state / "ingress.sqlite3")
     monkeypatch.setattr(dashboard_config, "AUDIT_LOG_PATH", state / "dashboard_audit.jsonl")
+    monkeypatch.setattr(
+        dashboard_config,
+        "OFFHOST_BACKUP_STATUS_PATH",
+        state / "offhost_backup_status.json",
+    )
     monkeypatch.setattr(dashboard_config, "THUMB_CACHE_DIR", cache)
     password_hash = PasswordHasher(
         time_cost=1, memory_cost=8192, parallelism=1
@@ -433,6 +440,7 @@ def test_ingress_scanner_system_and_audit_are_safe(dashboard_env):
     assert "must-not-render" not in inbox.text
     system = client.get("/system")
     assert system.status_code == 200
+    assert "LOCAL ONLY / NOT DISASTER SAFE" in system.text
     csrf = _csrf(client)
     scan = client.post(
         "/system/scan",
@@ -449,3 +457,35 @@ def test_ingress_scanner_system_and_audit_are_safe(dashboard_env):
     assert "must-not-render" not in audit_text
     rows = [json.loads(line) for line in audit_text.splitlines()]
     assert all(row.get("action_id") and row.get("entry_hash") for row in rows)
+
+
+def test_verified_offhost_backup_is_visible_and_staleness_fails_safe(dashboard_env):
+    now = datetime.now(timezone.utc)
+    status_path = dashboard_config.OFFHOST_BACKUP_STATUS_PATH
+    status = {
+        "schema": "agro.offhost-backup-status/v1.0",
+        "last_attempt_at": now.isoformat(),
+        "last_attempt_result": "success",
+        "last_error_code": None,
+        "last_verified": {
+            "backup_id": "agropipe_20260907T070000Z_12345678",
+            "created_at": (now - timedelta(hours=1)).isoformat(),
+            "verified_at": now.isoformat(),
+            "destination_class": "operator_mac_off_host",
+            "encrypted_size": 1234,
+        },
+    }
+    atomic_write_json(status_path, status)
+    current = dashboard_health.offhost_backup_status(now=now)
+    assert current.safe is True
+    assert current.state == "verified"
+
+    client = dashboard_env["client"]
+    _login(client)
+    assert "OFF-HOST VERIFIED" in client.get("/system").text
+
+    stale = dashboard_health.offhost_backup_status(
+        now=now + timedelta(hours=27)
+    )
+    assert stale.safe is False
+    assert stale.state == "stale"

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
+import json
 import shutil
 import subprocess
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import backup_cases
@@ -189,6 +190,97 @@ def backup_status() -> list[BackupStatus]:
         age = (datetime.now() - when).total_seconds() / 3600 if when else None
         out.append(BackupStatus(name=label, last_success=when, age_hours=age))
     return out
+
+
+@dataclass
+class OffHostBackupStatus:
+    state: str
+    safe: bool
+    backup_id: str | None
+    created_at: datetime | None
+    verified_at: datetime | None
+    age_hours: float | None
+    destination_class: str | None
+    encrypted_size: int | None
+    warning: str | None
+
+
+def _aware_datetime(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def offhost_backup_status(now: datetime | None = None) -> OffHostBackupStatus:
+    now = now or datetime.now(timezone.utc)
+    path = config.OFFHOST_BACKUP_STATUS_PATH
+    if not path.is_file():
+        return OffHostBackupStatus(
+            "missing", False, None, None, None, None, None, None,
+            "verified off-host backup отсутствует",
+        )
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return OffHostBackupStatus(
+            "invalid", False, None, None, None, None, None, None,
+            "off-host status повреждён",
+        )
+    if not isinstance(payload, dict) or payload.get("schema") != "agro.offhost-backup-status/v1.0":
+        return OffHostBackupStatus(
+            "invalid", False, None, None, None, None, None, None,
+            "off-host status имеет неизвестную schema",
+        )
+    verified = payload.get("last_verified")
+    if not isinstance(verified, dict):
+        warning = payload.get("last_error_code") or "verified backup отсутствует"
+        return OffHostBackupStatus(
+            "failed", False, None, None, None, None, None, None, str(warning),
+        )
+    created_at = _aware_datetime(verified.get("created_at"))
+    verified_at = _aware_datetime(verified.get("verified_at"))
+    if created_at is None or verified_at is None:
+        return OffHostBackupStatus(
+            "invalid", False, None, None, None, None, None, None,
+            "off-host timestamps невалидны",
+        )
+    if (
+        (created_at - now).total_seconds() > 300
+        or (verified_at - now).total_seconds() > 300
+        or (created_at - verified_at).total_seconds() > 300
+    ):
+        return OffHostBackupStatus(
+            "invalid", False, None, None, None, None, None, None,
+            "off-host timestamps несовместимы с текущим временем",
+        )
+    age = max(0.0, (now - created_at).total_seconds() / 3600)
+    stale = age >= config.OFFHOST_BACKUP_STALE_HOURS
+    last_failed = payload.get("last_attempt_result") == "failure"
+    warning = str(payload.get("last_error_code")) if last_failed else None
+    state = "stale" if stale else ("verified_with_warning" if last_failed else "verified")
+    return OffHostBackupStatus(
+        state=state,
+        safe=not stale,
+        backup_id=str(verified.get("backup_id")) if verified.get("backup_id") else None,
+        created_at=created_at,
+        verified_at=verified_at,
+        age_hours=age,
+        destination_class=(
+            str(verified.get("destination_class"))
+            if verified.get("destination_class") else None
+        ),
+        encrypted_size=(
+            int(verified["encrypted_size"])
+            if isinstance(verified.get("encrypted_size"), int) else None
+        ),
+        warning=warning,
+    )
 
 
 def stage_counts(cases: list[CaseSummary] | None = None) -> dict[str, int]:

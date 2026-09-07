@@ -336,6 +336,7 @@ def create_app(
             "version": health.version_status(),
             "scan": scan,
             "backups": health.backup_status(),
+            "offhost_backup": health.offhost_backup_status(),
         })
 
     @application.get("/cases")
@@ -537,6 +538,7 @@ def create_app(
             "disk": health.disk_status(),
             "heartbeat": health.heartbeat_status(),
             "backups": health.backup_status(),
+            "offhost_backup": health.offhost_backup_status(),
             "scan": health.scanner_status(),
             "ingress": ingress.snapshot(limit=10),
             "scan_action": scan_action,
