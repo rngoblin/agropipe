@@ -817,6 +817,28 @@ class IngressStore:
         connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                """
+                SELECT content_sha256, size_bytes, extension
+                FROM ingress_attachment_items
+                WHERE event_key = ? AND position = ?
+                """,
+                (event_key, position),
+            ).fetchone()
+            if existing is None:
+                raise IngressStorageError("PARTIAL_ATTACHMENT")
+            comparisons = (
+                (content_sha256, existing["content_sha256"]),
+                (size_bytes, existing["size_bytes"]),
+                (extension, existing["extension"]),
+            )
+            if any(
+                supplied is not None
+                and durable is not None
+                and supplied != durable
+                for supplied, durable in comparisons
+            ):
+                raise IngressStorageError("PARTIAL_ATTACHMENT")
             changed = connection.execute(
                 """
                 UPDATE ingress_attachment_items
@@ -850,6 +872,9 @@ class IngressStore:
                 (utc_now(), event_key),
             )
             connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
         finally:
             connection.close()
         self._protect_files()

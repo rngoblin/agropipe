@@ -555,6 +555,25 @@ def create_app(
             f"/cases/{case_id}?notice={result.code}", status_code=303
         )
 
+    @application.post("/cases/{case_id}/reconcile-audit")
+    async def reconcile_audit_action(request: Request, case_id: str):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "reconcile_audit":
+            raise HTTPException(422, "Требуется явное подтверждение reconciliation.")
+        try:
+            result = commands.reconcile_audit_action(
+                operator=request.state.session.operator,
+                target_action_id=values.get("target_action_id", ""),
+                case_id=case_id,
+                expected_state_token=values.get("expected_state_token", ""),
+            )
+        except CommandError as exc:
+            return command_error(request, case_id, exc)
+        return RedirectResponse(
+            f"/cases/{case_id}?notice={result.code}", status_code=303
+        )
+
     @application.get("/inbox")
     def inbox_page(request: Request):
         return render(request, "inbox.html.j2", {"ingress": ingress.snapshot(limit=200)})

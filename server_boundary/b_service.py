@@ -307,7 +307,12 @@ def main(argv: list[str] | None = None) -> int:
         state_store=state_store,
         limits=config.limits,
         log_sink=_metadata_log,
+        terminal_retention_days=_positive_int("AGROPIPE_B_TERMINAL_RETENTION_DAYS", 30),
+        tombstone_retention_days=_positive_int("AGROPIPE_B_TOMBSTONE_RETENTION_DAYS", 90),
     )
+    maintenance = service.maintenance()
+    if any(maintenance.values()):
+        _metadata_log({"status": "maintenance", **maintenance})
     application = BoundaryApplication(service, config.limits)
     server = create_mtls_server(
         host=config.host,

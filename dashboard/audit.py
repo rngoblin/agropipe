@@ -51,6 +51,7 @@ class AuditLog:
         *,
         warning_bytes: int = 50 * 1024 * 1024,
         fault_hook: Callable[[str, Path], None] | None = None,
+        sync_checkpoint_on_init: bool = True,
     ):
         self.path = Path(path)
         self.checkpoint_path = self.path.with_name(self.path.name + ".checkpoint.json")
@@ -63,7 +64,9 @@ class AuditLog:
         self._log_signature: tuple[int, int, int, int] | None = None
         self._startup_error: RuntimeError | None = None
         try:
-            self._refresh_verified_tail(sync_checkpoint=self.path.exists())
+            self._refresh_verified_tail(
+                sync_checkpoint=self.path.exists() and sync_checkpoint_on_init
+            )
         except (AuditIntegrityError, AuditWriteError) as exc:
             self._startup_error = exc
 
@@ -335,10 +338,40 @@ class AuditLog:
                 return [], str(exc)
         return list(reversed(rows[-max(1, min(limit, 500)):])), None
 
+    def unresolved_actions(self) -> tuple[list[dict[str, Any]], str | None]:
+        """Return started mutations with neither completion nor reconciliation."""
+        with self._lock:
+            try:
+                rows = self._refresh_verified_tail(sync_checkpoint=False)
+            except (AuditIntegrityError, AuditWriteError) as exc:
+                self._startup_error = exc
+                return [], str(exc)
+        terminal = {
+            row.get("action_id")
+            for row in rows
+            if row.get("result") in {"completed", "failed_before_mutation"}
+        }
+        reconciled = {
+            row.get("details", {}).get("reconciles_action_id")
+            for row in rows
+            if row.get("action") == "reconcile_audit_action"
+            and row.get("result") == "completed"
+            and isinstance(row.get("details"), dict)
+        }
+        unresolved = [
+            row
+            for row in rows
+            if row.get("result") == "started"
+            and row.get("action_id") not in terminal
+            and row.get("action_id") not in reconciled
+        ]
+        return unresolved, None
+
     def diagnostics(self) -> dict[str, Any]:
         size = self._signature()[1] if self._signature() is not None else 0
         return {
             "entry_count": self._entry_count,
+            "last_hash": self._tail_hash,
             "byte_size": size,
             "warning_threshold_bytes": self.warning_bytes,
             "size_warning": size >= self.warning_bytes,

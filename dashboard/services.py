@@ -1,6 +1,8 @@
 """Validated operator commands over the existing filesystem contracts."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +18,7 @@ from state_atomicity import (
     AtomicWriteConflict,
     atomic_write_json,
     canonical_json_bytes,
+    recovery_snapshot_lock,
     sha256_bytes,
     sha256_file,
 )
@@ -214,6 +217,26 @@ class CaseCommandService:
         operation: Callable[[Path, CaseObservation, str], tuple[str, bool]],
         audit_details: dict[str, Any] | None = None,
     ) -> CommandResult:
+        with recovery_snapshot_lock(self.cases_root.parent, exclusive=False):
+            return self._run_case_action_locked(
+                operator=operator,
+                action=action,
+                case_id=case_id,
+                expected_state_token=expected_state_token,
+                operation=operation,
+                audit_details=audit_details,
+            )
+
+    def _run_case_action_locked(
+        self,
+        *,
+        operator: str,
+        action: str,
+        case_id: str,
+        expected_state_token: str,
+        operation: Callable[[Path, CaseObservation, str], tuple[str, bool]],
+        audit_details: dict[str, Any] | None = None,
+    ) -> CommandResult:
         case_dir = self.case_dir(case_id)
         before = observe_case(case_dir)
         try:
@@ -348,6 +371,123 @@ class CaseCommandService:
                 else "Действие отклонено проверкой состояния."
             )
             raise CommandError(code, message, status) from exc
+
+    @staticmethod
+    def _action_evidence(case_dir: Path, action_id: str) -> list[str]:
+        evidence = []
+        for path in sorted(case_dir.rglob("*.json")):
+            if path.is_symlink() or path.stat().st_size > 10 * 1024 * 1024:
+                continue
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+
+            def contains(value: Any) -> bool:
+                if isinstance(value, dict):
+                    if value.get("operation_action_id") == action_id:
+                        return True
+                    return any(contains(item) for item in value.values())
+                if isinstance(value, list):
+                    return any(contains(item) for item in value)
+                return False
+
+            if contains(payload):
+                evidence.append(path.relative_to(case_dir).as_posix())
+        return evidence
+
+    def reconcile_audit_action(
+        self,
+        *,
+        operator: str,
+        target_action_id: str,
+        case_id: str,
+        expected_state_token: str,
+    ) -> CommandResult:
+        """Close an audit gap from authoritative evidence without rerunning mutation."""
+        with recovery_snapshot_lock(self.cases_root.parent, exclusive=False):
+            rows, error = self.audit.recent(500)
+            if error is not None:
+                raise CommandError(
+                    "audit_unavailable",
+                    "Reconciliation заблокирован: audit trail повреждён.",
+                    503,
+                )
+            existing = next(
+                (
+                    row
+                    for row in rows
+                    if row.get("action") == "reconcile_audit_action"
+                    and row.get("result") == "completed"
+                    and row.get("details", {}).get("reconciles_action_id")
+                    == target_action_id
+                ),
+                None,
+            )
+            case_dir = self.case_dir(case_id)
+            observation = observe_case(case_dir)
+            if existing is not None:
+                return CommandResult(
+                    action_id=existing["action_id"],
+                    code="audit_already_reconciled",
+                    state=observation.state,
+                    revision=observation.revision,
+                    idempotent=True,
+                )
+            unresolved, unresolved_error = self.audit.unresolved_actions()
+            if unresolved_error is not None:
+                raise CommandError("audit_unavailable", "Audit trail недоступен.", 503)
+            started = next(
+                (row for row in unresolved if row.get("action_id") == target_action_id),
+                None,
+            )
+            if started is None or started.get("case_id") != case_id:
+                raise CommandError(
+                    "AUDIT_RECONCILIATION_REQUIRED",
+                    "Исходное незавершённое действие не найдено.",
+                    409,
+                )
+            if observation.state_token != expected_state_token:
+                raise CommandError(
+                    "STATE_CONFLICT",
+                    "Состояние кейса изменилось. Reconciliation отменён.",
+                    409,
+                )
+            evidence = self._action_evidence(case_dir, target_action_id)
+            if not evidence:
+                raise CommandError(
+                    "STATE_CONFLICT",
+                    "Authoritative state не доказывает результат действия.",
+                    409,
+                )
+            reconciliation_id = "reconcile_" + hashlib.sha256(
+                f"{target_action_id}\0{case_id}".encode("utf-8")
+            ).hexdigest()[:32]
+            self.audit.append(
+                action_id=reconciliation_id,
+                operator=operator,
+                action="reconcile_audit_action",
+                result="completed",
+                case_id=case_id,
+                old_revision=started.get("old_revision"),
+                old_state=started.get("old_state"),
+                new_revision=observation.revision,
+                new_state=observation.state,
+                artifact_hash=observation.artifact_sha256,
+                message_code="audit_action_reconciled",
+                details={
+                    "reconciles_action_id": target_action_id,
+                    "original_action": started.get("action"),
+                    "authoritative_evidence": evidence,
+                    "verified_state_token": expected_state_token,
+                },
+            )
+            return CommandResult(
+                action_id=reconciliation_id,
+                code="audit_action_reconciled",
+                state=observation.state,
+                revision=observation.revision,
+            )
 
     def classify(
         self,

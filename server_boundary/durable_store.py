@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Protocol
@@ -24,6 +24,12 @@ class BJobState(str, Enum):
 
 
 TERMINAL_RESULT_STATES = {BJobState.SUCCEEDED, BJobState.FAILED}
+RETAINABLE_TERMINAL_STATES = {
+    BJobState.SUCCEEDED,
+    BJobState.FAILED,
+    BJobState.EXPIRED,
+    BJobState.CANCELLED,
+}
 
 
 @dataclass(frozen=True)
@@ -71,6 +77,15 @@ class BJobStateStore(Protocol):
     def mark_owner_ambiguous(self, execution_owner: str, now: datetime) -> int: ...
     def cancel_pending(self, job_id: str, request_checksum: str, now: datetime) -> BJobRecord: ...
     def expire_pending(self, job_id: str, request_checksum: str, now: datetime) -> BJobRecord: ...
+    def expire_due_jobs(self, now: datetime) -> int: ...
+    def cleanup_terminal(
+        self,
+        now: datetime,
+        *,
+        terminal_retention_days: int,
+        tombstone_retention_days: int,
+    ) -> dict[str, int]: ...
+    def diagnostics(self) -> dict[str, int | str | None]: ...
 
 
 def _check_same_job(record: BJobRecord, job: RemoteLLMJobV1) -> None:
@@ -89,6 +104,7 @@ class MemoryBJobStore:
         self._lock = threading.RLock()
         self._by_job: dict[str, BJobRecord] = {}
         self._by_key: dict[str, str] = {}
+        self._tombstones: dict[str, tuple[str, str, BJobState, datetime]] = {}
 
     def initialize(self) -> None:
         return None
@@ -98,6 +114,27 @@ class MemoryBJobStore:
 
     def register(self, job: RemoteLLMJobV1, now: datetime) -> tuple[BJobRecord, bool]:
         with self._lock:
+            tombstone = self._tombstones.get(job.job_id)
+            if tombstone is None:
+                tombstone = next(
+                    (
+                        row
+                        for row in self._tombstones.values()
+                        if row[0] == job.idempotency_key
+                    ),
+                    None,
+                )
+            if tombstone is not None:
+                if (
+                    tombstone[0] != job.idempotency_key
+                    or tombstone[1] != job.request_checksum
+                ):
+                    raise IdempotencyConflict(
+                        "idempotency key conflicts with retained tombstone"
+                    )
+                raise ProtocolError(
+                    "remote job result was retired but its tombstone remains"
+                )
             existing_job_id = self._by_key.get(job.idempotency_key)
             record = self._by_job.get(job.job_id)
             if existing_job_id is not None:
@@ -257,6 +294,61 @@ class MemoryBJobStore:
                 self._by_job[job_id] = record
             return record
 
+    def expire_due_jobs(self, now: datetime) -> int:
+        with self._lock:
+            changed = 0
+            for job_id, record in tuple(self._by_job.items()):
+                if record.state == BJobState.ACCEPTED and record.expires_at <= now:
+                    self._by_job[job_id] = replace(
+                        record,
+                        state=BJobState.EXPIRED,
+                        updated_at=now,
+                        failure_category="job_expired_maintenance",
+                    )
+                    changed += 1
+            return changed
+
+    def cleanup_terminal(
+        self,
+        now: datetime,
+        *,
+        terminal_retention_days: int,
+        tombstone_retention_days: int,
+    ) -> dict[str, int]:
+        terminal_cutoff = now - timedelta(days=max(1, terminal_retention_days))
+        tombstone_cutoff = now - timedelta(days=max(1, tombstone_retention_days))
+        with self._lock:
+            removed = 0
+            for job_id, record in tuple(self._by_job.items()):
+                if record.state in RETAINABLE_TERMINAL_STATES and record.updated_at < terminal_cutoff:
+                    self._tombstones[job_id] = (
+                        record.idempotency_key,
+                        record.request_checksum,
+                        record.state,
+                        now,
+                    )
+                    self._by_key.pop(record.idempotency_key, None)
+                    del self._by_job[job_id]
+                    removed += 1
+            expired_tombstones = [
+                key for key, value in self._tombstones.items() if value[3] < tombstone_cutoff
+            ]
+            for key in expired_tombstones:
+                del self._tombstones[key]
+            return {"jobs_removed": removed, "tombstones_removed": len(expired_tombstones)}
+
+    def diagnostics(self) -> dict[str, int | str | None]:
+        with self._lock:
+            return {
+                "backend": "memory",
+                "jobs": len(self._by_job),
+                "tombstones": len(self._tombstones),
+                "oldest_updated_at": min(
+                    (row.updated_at.isoformat() for row in self._by_job.values()),
+                    default=None,
+                ),
+            }
+
 
 class SQLiteBJobStore:
     """SQLite backend with one transaction per critical state transition."""
@@ -301,6 +393,14 @@ class SQLiteBJobStore:
                     finished_at TEXT,
                     result_checksum TEXT,
                     FOREIGN KEY(job_id) REFERENCES jobs(job_id)
+                );
+                CREATE TABLE IF NOT EXISTS job_tombstones (
+                    job_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT NOT NULL UNIQUE,
+                    request_checksum TEXT NOT NULL,
+                    result_checksum TEXT,
+                    terminal_state TEXT NOT NULL,
+                    removed_at TEXT NOT NULL
                 );
                 """
             )
@@ -348,6 +448,23 @@ class SQLiteBJobStore:
                 _check_same_job(record, job)
                 connection.commit()
                 return record, False
+            tombstone = connection.execute(
+                """
+                SELECT * FROM job_tombstones
+                WHERE idempotency_key = ? OR job_id = ?
+                """,
+                (job.idempotency_key, job.job_id),
+            ).fetchone()
+            if tombstone is not None:
+                if (
+                    tombstone["job_id"] != job.job_id
+                    or tombstone["idempotency_key"] != job.idempotency_key
+                    or tombstone["request_checksum"] != job.request_checksum
+                ):
+                    raise IdempotencyConflict(
+                        "idempotency key conflicts with retained tombstone"
+                    )
+                raise ProtocolError("remote job result was retired but its tombstone remains")
             timestamp = now.isoformat()
             connection.execute(
                 """
@@ -602,3 +719,91 @@ class SQLiteBJobStore:
             if updated is None:
                 raise ProtocolError("expired job disappeared from durable storage")
             return updated
+
+    def expire_due_jobs(self, now: datetime) -> int:
+        self.initialize()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            changed = connection.execute(
+                """
+                UPDATE jobs
+                SET state = ?, failure_category = ?, updated_at = ?
+                WHERE state = ? AND expires_at <= ?
+                """,
+                (
+                    BJobState.EXPIRED.value,
+                    "job_expired_maintenance",
+                    now.isoformat(),
+                    BJobState.ACCEPTED.value,
+                    now.isoformat(),
+                ),
+            ).rowcount
+            connection.commit()
+            return changed
+
+    def cleanup_terminal(
+        self,
+        now: datetime,
+        *,
+        terminal_retention_days: int,
+        tombstone_retention_days: int,
+    ) -> dict[str, int]:
+        self.initialize()
+        terminal_cutoff = (
+            now - timedelta(days=max(1, terminal_retention_days))
+        ).isoformat()
+        tombstone_cutoff = (
+            now - timedelta(days=max(1, tombstone_retention_days))
+        ).isoformat()
+        states = tuple(state.value for state in RETAINABLE_TERMINAL_STATES)
+        placeholders = ",".join("?" for _ in states)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                f"SELECT * FROM jobs WHERE state IN ({placeholders}) AND updated_at < ?",
+                (*states, terminal_cutoff),
+            ).fetchall()
+            for row in rows:
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO job_tombstones(
+                        job_id, idempotency_key, request_checksum, result_checksum,
+                        terminal_state, removed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["job_id"],
+                        row["idempotency_key"],
+                        row["request_checksum"],
+                        row["result_checksum"],
+                        row["state"],
+                        now.isoformat(),
+                    ),
+                )
+                connection.execute("DELETE FROM attempts WHERE job_id = ?", (row["job_id"],))
+                connection.execute("DELETE FROM jobs WHERE job_id = ?", (row["job_id"],))
+            removed_tombstones = connection.execute(
+                "DELETE FROM job_tombstones WHERE removed_at < ?",
+                (tombstone_cutoff,),
+            ).rowcount
+            connection.commit()
+            return {
+                "jobs_removed": len(rows),
+                "tombstones_removed": removed_tombstones,
+            }
+
+    def diagnostics(self) -> dict[str, int | str | None]:
+        self.initialize()
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS count, MIN(updated_at) AS oldest FROM jobs"
+            ).fetchone()
+            tombstones = connection.execute(
+                "SELECT COUNT(*) FROM job_tombstones"
+            ).fetchone()[0]
+            return {
+                "backend": "sqlite",
+                "jobs": int(row["count"]),
+                "tombstones": int(tombstones),
+                "oldest_updated_at": row["oldest"],
+            }

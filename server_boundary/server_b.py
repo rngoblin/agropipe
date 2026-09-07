@@ -81,6 +81,8 @@ class ServerBService:
         retry_policy: RetryPolicy | None = None,
         replay_store: ReplayStore | None = None,
         log_sink: Callable[[dict[str, Any]], None] | None = None,
+        terminal_retention_days: int = 30,
+        tombstone_retention_days: int = 90,
     ):
         self.a_verification_keys = dict(a_verification_keys)
         self.signing_key_id = signing_key_id
@@ -102,6 +104,28 @@ class ServerBService:
         self.retry_policy = retry_policy or RetryPolicy()
         self.log_sink = log_sink
         self.logs: list[dict[str, Any]] = []
+        self.terminal_retention_days = max(1, int(terminal_retention_days))
+        self.tombstone_retention_days = max(
+            self.terminal_retention_days,
+            int(tombstone_retention_days),
+        )
+
+    def maintenance(self, *, now: datetime | None = None) -> dict[str, int]:
+        """Deterministic startup/request hook for expiry and bounded retention."""
+        current = now or datetime.now(timezone.utc)
+        expired = self.state_store.expire_due_jobs(current)
+        cleanup = self.state_store.cleanup_terminal(
+            current,
+            terminal_retention_days=self.terminal_retention_days,
+            tombstone_retention_days=self.tombstone_retention_days,
+        )
+        replay_removed = self.replay_store.cleanup(current, skew_seconds=60)
+        return {
+            "expired": expired,
+            "jobs_removed": cleanup["jobs_removed"],
+            "tombstones_removed": cleanup["tombstones_removed"],
+            "replay_removed": replay_removed,
+        }
 
     def _log(
         self,
@@ -141,11 +165,12 @@ class ServerBService:
         now: datetime | None = None,
         execution_owner: str | None = None,
     ) -> bytes:
+        current = now or datetime.now(timezone.utc)
+        self.maintenance(now=current)
         self.limits.validate_request_bytes(serialized)
         job, artifact_bytes, media_bytes, envelope = self._open_job(
             serialized, now=now, content=True
         )
-        current = now or datetime.now(timezone.utc)
         replay_disposition = self._begin_replay(envelope, current)
         if replay_disposition != ReplayDisposition.NEW:
             existing = self.state_store.get(job.job_id)
@@ -377,9 +402,10 @@ class ServerBService:
         return record
 
     def reconcile(self, serialized: bytes, *, now: datetime | None = None) -> bytes:
+        current = now or datetime.now(timezone.utc)
+        self.maintenance(now=current)
         self.limits.validate_request_bytes(serialized)
         job, _, _, envelope = self._open_job(serialized, now=now, content=False)
-        current = now or datetime.now(timezone.utc)
         record = self._accept_existing_envelope(job, envelope, current)
         if record.state in TERMINAL_RESULT_STATES and record.signed_result is not None:
             self.limits.validate_response_bytes(record.signed_result)
@@ -387,9 +413,10 @@ class ServerBService:
         raise RemoteJobPending(record.state.value)
 
     def cancel_pending(self, serialized: bytes, *, now: datetime | None = None) -> str:
+        current = now or datetime.now(timezone.utc)
+        self.maintenance(now=current)
         self.limits.validate_request_bytes(serialized)
         job, _, _, envelope = self._open_job(serialized, now=now, content=False)
-        current = now or datetime.now(timezone.utc)
         self._accept_existing_envelope(job, envelope, current)
         record = self.state_store.cancel_pending(
             job.job_id,
