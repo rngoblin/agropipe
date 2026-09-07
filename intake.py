@@ -1589,9 +1589,43 @@ async def _deliver_once(api: MaxAPI, log):
             resp = await _send_file_when_ready(
                 api, user_id, token, text="Готовое агрономическое заключение по вашему обращению.", log=log)
             mid = resp.get("message", {}).get("body", {}).get("mid")
-            write_sent(case_dir, sending, mid)
-            atomic_unlink(case_dir / "SENDING")
-            atomic_unlink(_attempts_path(case_dir))
+            try:
+                write_sent(case_dir, sending, mid)
+            except Exception as state_exc:
+                try:
+                    write_stuck(
+                        case_dir,
+                        f"MAX подтвердил отправку, но SENT не удалось надёжно зафиксировать: "
+                        f"{state_exc}. Повтор запрещён до ручной сверки",
+                        binding=sending,
+                        category="sent_commit_failed",
+                    )
+                except Exception as stuck_exc:
+                    log("delivery_stuck_commit_error", {
+                        "case_id": case_dir.name,
+                        "error": str(stuck_exc),
+                    })
+                log("delivery_sent_commit_error", {
+                    "case_id": case_dir.name,
+                    "mid": mid,
+                    "error": str(state_exc),
+                })
+                await notify_owner(
+                    api,
+                    f"Кейс {case_dir.name}: MAX подтвердил отправку, но локальный SENT "
+                    f"не зафиксирован. Автоповтор остановлен, нужна ручная сверка.",
+                    log,
+                )
+                _last_attempt[case_dir.name] = time.monotonic()
+                continue
+            try:
+                atomic_unlink(case_dir / "SENDING")
+                atomic_unlink(_attempts_path(case_dir))
+            except Exception:
+                log("delivery_cleanup_error", {
+                    "case_id": case_dir.name,
+                    "trace": traceback.format_exc(),
+                })
             log("delivery_sent", {"case_id": case_dir.name, "mid": mid})
             _last_attempt.pop(case_dir.name, None)
             # A1 (TASK_outcome_and_health.md): кнопка "Сообщить результат" –

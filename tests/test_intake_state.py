@@ -89,3 +89,35 @@ def test_delivery_never_uses_artifact_changed_after_approval(tmp_path, monkeypat
     codes = {issue.code for issue in case_state.validate_case_state(case_dir)}
     assert "publication_incomplete" in codes
     assert "approval_binding_mismatch" in codes
+
+
+def test_sent_commit_failure_preserves_ambiguous_sending_state(tmp_path, monkeypatch):
+    cases_root = tmp_path / "cases"
+    case_dir = _published_case(cases_root)
+    case_state.write_approval(case_dir)
+    monkeypatch.setattr(intake, "CASES_DIR", cases_root)
+    monkeypatch.setattr(intake, "write_sent", lambda *args, **kwargs: (_ for _ in ()).throw(
+        OSError("injected SENT failure")
+    ))
+
+    class API:
+        def __init__(self):
+            self.files_sent = 0
+
+        async def upload_file(self, path):
+            return "token"
+
+        async def send_file(self, user_id, token, text=""):
+            self.files_sent += 1
+            return {"message": {"body": {"mid": "mid-1"}}}
+
+        async def send_text(self, user_id, text, buttons=None):
+            return None
+
+    api = API()
+    asyncio.run(intake._deliver_once(api, lambda kind, payload: None))
+
+    assert api.files_sent == 1
+    assert (case_dir / "SENDING").is_file()
+    assert (case_dir / "STUCK").is_file()
+    assert not (case_dir / "SENT").exists()
