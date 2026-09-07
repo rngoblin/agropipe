@@ -80,7 +80,9 @@ import intake  # noqa: E402
 import bot  # noqa: E402
 import outcome  # noqa: E402
 import backup_cases  # noqa: E402
+import case_state  # noqa: E402
 from template.case_schema import Outcome  # noqa: E402
+from state_atomicity import atomic_write_bytes, atomic_write_json, atomic_write_text  # noqa: E402
 
 USER_ID = 900000001
 OWNER_ID = int(os.environ["OWNER_USER_ID"])
@@ -88,6 +90,30 @@ OWNER_ID = int(os.environ["OWNER_USER_ID"])
 # Захвачено один раз, до какой-либо подмены – это и есть "реальный cases/",
 # запись в который предохранитель ниже блокирует, пока активен sandbox().
 REAL_CASES_DIR = intake.CASES_DIR.resolve()
+
+
+def _prepare_publishable_case(case_dir: Path, user_id: int | None = None) -> None:
+    payload = json.loads(
+        (HERE / "experiments/visual-v2/fixtures/buguruslan_corn.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    payload["meta"]["case_id"] = case_dir.name
+    payload["photos"] = []
+    atomic_write_json(case_dir / "case.json", payload)
+    conclusion = case_dir / f"{case_dir.name}_zakluchenie.pdf"
+    decision = case_dir / f"{case_dir.name}_list.pdf"
+    atomic_write_bytes(conclusion, b"%PDF-1.4 fake conclusion")
+    atomic_write_bytes(decision, b"%PDF-1.4 fake list")
+    case_state.write_publication_manifest(
+        case_dir,
+        case_dir / "case.json",
+        [("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
+    )
+    if user_id is not None:
+        atomic_write_text(case_dir / "intake.md",
+            f"съёмка: 01.09.2026\nобращение: 01.09.2026\nmax_user_id: {user_id}\n",
+        )
 
 
 class SandboxEscapeError(RuntimeError):
@@ -385,6 +411,7 @@ async def check_approve_button() -> list[str]:
     with sandbox() as cases_dir:
         case_dir = cases_dir / "probe_case"
         case_dir.mkdir()
+        _prepare_publishable_case(case_dir)
         api = FakeAPI()
         payload = f"{intake.APPROVE_PAYLOAD_PREFIX}probe_case"
 
@@ -551,10 +578,8 @@ async def _deliver_case(cases_dir: Path, case_id: str, user_id: int, api: "FakeA
     перехватывает, это не выдумка, а реальная запись за пределами песочницы."""
     case_dir = cases_dir / case_id
     case_dir.mkdir()
-    (case_dir / "intake.md").write_text(
-        f"съёмка: 01.09.2026\nобращение: 01.09.2026\nmax_user_id: {user_id}\n", encoding="utf-8")
-    (case_dir / "APPROVED").write_text("x", encoding="utf-8")
-    (case_dir / f"{case_id}_zakluchenie.pdf").write_bytes(b"%PDF-1.4 fake")
+    _prepare_publishable_case(case_dir, user_id)
+    case_state.write_approval(case_dir)
 
     orig_run_once = backup_cases.run_once
     backup_cases.run_once = lambda: None
@@ -747,9 +772,12 @@ async def check_outcome_leading_version_snapshot_at_answer_time() -> list[str]:
         uid = USER_ID + 500
         case_id = "probe_leading"
         case_dir = await _deliver_case(cases_dir, case_id, uid, api)
-        (case_dir / "case.json").write_text(json.dumps({
-            "objects": [{"versions": [{"name": "Версия A", "p": 60}, {"name": "Версия B", "p": 30}]}]
-        }, ensure_ascii=False), encoding="utf-8")
+        case_payload = json.loads((case_dir / "case.json").read_text(encoding="utf-8"))
+        case_payload["objects"][0]["versions"][0]["name"] = "Версия A"
+        case_payload["objects"][0]["versions"][0]["p"] = 60
+        case_payload["objects"][0]["versions"][1]["name"] = "Версия B"
+        case_payload["objects"][0]["versions"][1]["p"] = 30
+        atomic_write_json(case_dir / "case.json", case_payload)
 
         await bot.handle_message_callback(_cb(f"{intake.OUTCOME_START_PREFIX}{case_id}", user_id=uid), api)
         await bot.handle_message_callback(
@@ -761,9 +789,9 @@ async def check_outcome_leading_version_snapshot_at_answer_time() -> list[str]:
             bad.append(f"A3: ведущая версия на момент ответа снята неверно: "
                        f"{data.get('leading_version')!r}, {data.get('leading_version_probability')!r}")
 
-        (case_dir / "case.json").write_text(json.dumps({
-            "objects": [{"versions": [{"name": "Версия C", "p": 90}]}]
-        }, ensure_ascii=False), encoding="utf-8")
+        case_payload["objects"][0]["versions"][0]["name"] = "Версия C"
+        case_payload["objects"][0]["versions"][0]["p"] = 90
+        atomic_write_json(case_dir / "case.json", case_payload)
         data_after = json.loads((case_dir / "outcome.json").read_text(encoding="utf-8"))
         if data_after.get("leading_version") != "Версия A":
             bad.append("A3: outcome.json задним числом унаследовал версию из перевыпущенного case.json")

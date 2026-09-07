@@ -479,6 +479,34 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
     return issues
 
 
+def validate_draft_state(draft_dir: Path) -> list[StateIssue]:
+    issues = validate_case_state(draft_dir)
+    meta_path = draft_dir / "meta.json"
+    hashes_path = draft_dir / "photo_hashes.json"
+    try:
+        meta = read_json_strict(meta_path) if meta_path.is_file() else {}
+        photos_dir = draft_dir / "photos"
+        photo_count = sum(1 for path in photos_dir.iterdir() if path.is_file()) \
+            if photos_dir.is_dir() else 0
+        if isinstance(meta, dict) and meta.get("photos", 0) != photo_count:
+            issues.append(_issue(
+                draft_dir, "HIGH", "draft_count_mismatch", meta_path,
+                f"meta photos={meta.get('photos', 0)}, files={photo_count}",
+                "inspect the interrupted intake and reconcile without deleting evidence",
+            ))
+        if hashes_path.is_file():
+            hashes = read_json_strict(hashes_path)
+            if not isinstance(hashes, list) or len(hashes) != photo_count:
+                issues.append(_issue(
+                    draft_dir, "HIGH", "draft_hash_mismatch", hashes_path,
+                    f"photo hashes do not match {photo_count} stored photos",
+                    "inspect files and rebuild the hash index explicitly",
+                ))
+    except Exception:
+        pass
+    return issues
+
+
 def scan_cases(cases_root: Path) -> dict[str, Any]:
     cases_root = Path(cases_root)
     issues: list[StateIssue] = []
@@ -492,13 +520,30 @@ def scan_cases(cases_root: Path) -> dict[str, Any]:
                 if not draft.is_dir() or draft.name.startswith("_"):
                     continue
                 draft_count += 1
-                issues.extend(validate_case_state(draft))
+                issues.extend(validate_draft_state(draft))
             for temp in sorted(item.rglob("*")):
                 if temp.is_file() and is_atomic_temporary(temp):
                     issues.append(_issue(
                         temp.parent, "HIGH", "abandoned_temp", temp,
                         "atomic temporary artifact remained after interruption",
                         "keep as evidence, compare with final and quarantine explicitly",
+                    ))
+            continue
+        if item.is_dir() and item.name.endswith(".casebuild"):
+            issues.append(_issue(
+                item, "CRITICAL", "interrupted_case_assembly", item.name,
+                "a fully hidden case assembly did not reach directory commit",
+                "inspect against the source draft, then quarantine or resume explicitly",
+            ))
+            continue
+        if item.name == "_outcome_pending" and item.is_dir():
+            for pending in sorted(item.glob("*.json")):
+                try:
+                    read_json_strict(pending)
+                except Exception as exc:
+                    issues.append(_issue(
+                        item, "CRITICAL", "corrupt_pending_outcome", pending,
+                        str(exc), "quarantine explicitly and restart the respondent flow",
                     ))
             continue
         if not item.is_dir() or item.name.startswith(("_", ".")):

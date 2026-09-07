@@ -42,6 +42,7 @@
         {% if c.needs_review_reason is not none %}<span class="badge badge-review">разбор</span>{% endif %}
         {% if c.privacy_review_reasons is not none %}<span class="badge badge-review">приватность</span>{% endif %}
         {% if c.stuck_reason is not none %}<span class="badge badge-stuck">застрял</span>{% endif %}
+        {% if c.state_issues %}<span class="badge badge-stuck">целостность</span>{% endif %}
       </td>
     </tr>
     {% endfor %}
@@ -59,7 +60,9 @@
       <td>{{ d.photos }}</td>
       <td>{{ d.voice }}</td>
       <td>{{ d.texts }}</td>
-      <td class="age {{ 'stale' if d.abandoned }}">{{ d.idle_hours|humanage }} назад{{ ' – брошен' if d.abandoned }}</td>
+      <td class="age {{ 'stale' if d.abandoned }}">{{ d.idle_hours|humanage }} назад{{ ' – брошен' if d.abandoned }}
+        {% if d.state_issues %}<span class="badge badge-stuck">целостность</span>{% endif %}
+      </td>
     </tr>
     {% endfor %}
   </tbody>

@@ -12,6 +12,17 @@
   <dt>На стадии</dt><dd class="age {{ 'stale' if detail.summary.stale }}">{{ detail.summary.stage_age_hours|humanage }}</dd>
 </dl>
 
+{% if detail.summary.state_issues %}
+<div class="attn-group">
+  <h2>Проверка целостности</h2>
+  {% for issue in detail.summary.state_issues %}
+  <div class="attn-row"><div><span class="badge badge-stuck">{{ issue.severity }}</span>
+    <span class="reason">{{ issue.artifact }}: {{ issue.detail }}. Действие: {{ issue.operator_action }}</span>
+  </div></div>
+  {% endfor %}
+</div>
+{% endif %}
+
 {% if detail.summary.needs_review_reason %}
 <div class="attn-row"><div><span class="badge badge-review">NEEDS_REVIEW</span> <span class="reason">{{ detail.summary.needs_review_reason }}</span></div></div>
 {% endif %}

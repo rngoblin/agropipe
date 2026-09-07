@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import stat
+import tempfile
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -104,7 +105,14 @@ def _lock_path(path: Path, cases_root: Path | None = None) -> Path:
         except OSError:
             pass
         return state_dir / "cases_state.lock"
-    return path.parent / f".{path.name}.lock"
+    lock_root = Path(tempfile.gettempdir()) / "agropipe-state-locks"
+    lock_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        lock_root.chmod(0o700)
+    except OSError:
+        pass
+    token = hashlib.sha256(str(path.resolve(strict=False)).encode("utf-8")).hexdigest()
+    return lock_root / f"{token}.lock"
 
 
 @contextmanager

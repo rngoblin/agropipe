@@ -11,12 +11,11 @@
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from artifact_contracts import (
-    ArtifactContractError,
     OUTCOME_SCHEMA,
+    load_case,
     load_outcome as load_outcome_contract,
 )
 
@@ -53,10 +52,7 @@ def load_outcome(case_dir: Path) -> dict | None:
     p = outcome_path(case_dir)
     if not p.is_file():
         return None
-    try:
-        return load_outcome_contract(p)
-    except ArtifactContractError:
-        return None
+    return load_outcome_contract(p)
 
 
 def leading_version_snapshot(case_dir: Path) -> tuple[str | None, int | None]:
@@ -66,12 +62,7 @@ def leading_version_snapshot(case_dir: Path) -> tuple[str | None, int | None]:
     панель позже отрисовывает карточку (заключение может быть перевыпущено,
     старый ответ не должен внезапно унаследовать новую версию)."""
     case_path = case_dir / "case.json"
-    if not case_path.is_file():
-        return None, None
-    try:
-        case = json.loads(case_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return None, None
+    case = load_case(case_path)
     objects = case.get("objects") or []
     if not objects:
         return None, None

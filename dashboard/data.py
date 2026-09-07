@@ -17,8 +17,12 @@ from pathlib import Path
 import dashboard.config as config
 import outbound
 import outcome
+import case_state
 
-STAGE_ORDER = ["черновик", "принят", "в разборе", "собран", "одобрен", "отправлен", "застрял"]
+STAGE_ORDER = [
+    "черновик", "принят", "в разборе", "собран", "одобрен", "отправлен",
+    "застрял", "повреждён",
+]
 # Стадии, на которых кейс может "зависнуть" достаточно надолго, чтобы это
 # было находкой – "отправлен" уже финал, "застрял" и так виден отдельно.
 STALE_STAGES = {"принят", "в разборе", "собран", "одобрен"}
@@ -129,6 +133,7 @@ class CaseSummary:
     # остального "нет ответа" было бы шумом (ответ ещё не может появиться),
     # не находкой.
     outcome_status: str | None
+    state_issues: list[dict]
 
 
 def _client_label(fields: dict) -> str | None:
@@ -137,6 +142,9 @@ def _client_label(fields: dict) -> str | None:
 
 def case_summary(case_dir: Path) -> CaseSummary:
     stage, since = case_stage(case_dir)
+    state_issues = [issue.as_dict() for issue in case_state.validate_case_state(case_dir)]
+    if any(issue["severity"] == "CRITICAL" for issue in state_issues):
+        stage, since = "повреждён", _mtime(case_dir)
     hours = age_hours(since)
     fields = intake_fields(case_dir)
 
@@ -150,7 +158,13 @@ def case_summary(case_dir: Path) -> CaseSummary:
         privacy_reasons = data.get("reasons", [])
 
     stuck = case_dir / "STUCK"
-    stuck_reason = _read_text(stuck).strip() if stuck.is_file() else None
+    stuck_reason = None
+    if stuck.is_file():
+        stuck_data = _read_json(stuck)
+        if isinstance(stuck_data, dict) and not stuck_data.get("_parse_error"):
+            stuck_reason = stuck_data.get("reason") or "причина не указана"
+        else:
+            stuck_reason = (_read_text(stuck) or "").strip()
 
     awaiting = (case_dir / "NOTIFIED_AWAITING_APPROVAL").is_file() and not (case_dir / "APPROVED").is_file()
 
@@ -158,7 +172,12 @@ def case_summary(case_dir: Path) -> CaseSummary:
     max_user_id = int(max_user_id_raw) if max_user_id_raw and str(max_user_id_raw).strip().isdigit() else None
 
     sent = (case_dir / "SENT").is_file()
-    outcome_status = outcome.status_code(outcome.load_outcome(case_dir)) if sent else None
+    outcome_status = None
+    if sent:
+        try:
+            outcome_status = outcome.status_code(outcome.load_outcome(case_dir))
+        except Exception:
+            outcome_status = None
 
     return CaseSummary(
         case_id=case_dir.name,
@@ -177,6 +196,7 @@ def case_summary(case_dir: Path) -> CaseSummary:
         stuck_reason=stuck_reason,
         awaiting_approval=awaiting,
         outcome_status=outcome_status,
+        state_issues=state_issues,
     )
 
 
@@ -188,7 +208,10 @@ def list_case_dirs() -> list[Path]:
     в list_drafts для _stale/_last_case)."""
     if not config.CASES_DIR.is_dir():
         return []
-    return sorted(p for p in config.CASES_DIR.iterdir() if p.is_dir() and not p.name.startswith("_"))
+    return sorted(
+        p for p in config.CASES_DIR.iterdir()
+        if p.is_dir() and not p.name.startswith(("_", "."))
+    )
 
 
 def list_cases() -> list[CaseSummary]:
@@ -205,6 +228,7 @@ class DraftSummary:
     last_activity: datetime | None
     idle_hours: float | None
     abandoned: bool
+    state_issues: list[dict]
 
 
 def _dir_last_activity(d: Path) -> datetime | None:
@@ -230,6 +254,7 @@ def list_drafts() -> list[DraftSummary]:
         meta = _read_json(d / "meta.json") or {}
         last = _dir_last_activity(d)
         hours = age_hours(last)
+        state_issues = [issue.as_dict() for issue in case_state.validate_draft_state(d)]
         out.append(DraftSummary(
             user_id=d.name,
             name=meta.get("name"),
@@ -239,23 +264,27 @@ def list_drafts() -> list[DraftSummary]:
             last_activity=last,
             idle_hours=hours,
             abandoned=hours is not None and hours >= config.DRAFT_ABANDONED_HOURS,
+            state_issues=state_issues,
         ))
     return out
 
 
 @dataclass
 class AttentionBoard:
+    corrupt: list[CaseSummary] = field(default_factory=list)
     needs_review: list[CaseSummary] = field(default_factory=list)
     privacy_review: list[CaseSummary] = field(default_factory=list)
     stuck: list[CaseSummary] = field(default_factory=list)
     awaiting_approval: list[CaseSummary] = field(default_factory=list)
     stale: list[CaseSummary] = field(default_factory=list)
     abandoned_drafts: list[DraftSummary] = field(default_factory=list)
+    corrupt_drafts: list[DraftSummary] = field(default_factory=list)
 
     @property
     def is_empty(self) -> bool:
-        return not any([self.needs_review, self.privacy_review, self.stuck,
-                        self.awaiting_approval, self.stale, self.abandoned_drafts])
+        return not any([self.corrupt, self.needs_review, self.privacy_review, self.stuck,
+                        self.awaiting_approval, self.stale, self.abandoned_drafts,
+                        self.corrupt_drafts])
 
 
 def attention_board(cases: list[CaseSummary] | None = None,
@@ -264,6 +293,8 @@ def attention_board(cases: list[CaseSummary] | None = None,
     drafts = list_drafts() if drafts is None else drafts
     board = AttentionBoard()
     for c in cases:
+        if any(issue["severity"] == "CRITICAL" for issue in c.state_issues):
+            board.corrupt.append(c)
         if c.needs_review_reason is not None:
             board.needs_review.append(c)
         if c.privacy_review_reasons is not None:
@@ -275,6 +306,7 @@ def attention_board(cases: list[CaseSummary] | None = None,
         if c.stale:
             board.stale.append(c)
     board.abandoned_drafts = [d for d in drafts if d.abandoned]
+    board.corrupt_drafts = [d for d in drafts if d.state_issues]
     return board
 
 
@@ -329,6 +361,10 @@ def case_detail(case_id: str) -> dict | None:
     zakl = _pdf_path(case_dir)
     lst = _list_pdf_path(case_dir)
     attempts = _read_json(case_dir / "delivery_attempts.json")
+    try:
+        outcome_data = outcome.load_outcome(case_dir)
+    except Exception:
+        outcome_data = None
     return {
         "summary": summary,
         "intake_md": _read_text(case_dir / "intake.md"),
@@ -340,7 +376,7 @@ def case_detail(case_id: str) -> dict | None:
         "history": case_history(case_dir),
         "notes": _read_text(case_dir / "NOTES.md"),
         "delivery_attempts": attempts,
-        "outcome": outcome.load_outcome(case_dir),
+        "outcome": outcome_data,
     }
 
 

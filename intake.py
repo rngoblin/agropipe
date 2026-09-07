@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import time
 import traceback
+import uuid
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -34,6 +35,30 @@ import outcome
 from artifact_contracts import validate_outcome
 from httpx_body import raise_with_body
 from resize_photos import resize_one
+from case_state import (
+    begin_case_mutation,
+    current_case_binding,
+    finish_case_mutation,
+    load_workflow_marker,
+    marker_matches_current,
+    write_approval,
+    write_sending,
+    write_sent,
+    write_stuck,
+)
+from state_atomicity import (
+    AtomicWriteConflict,
+    CorruptStateError,
+    atomic_append_text,
+    atomic_publish_generated,
+    atomic_unlink,
+    atomic_update_json,
+    atomic_write_bytes,
+    atomic_write_json,
+    atomic_write_text,
+    case_tree_lock,
+    fsync_directory,
+)
 
 HERE = Path(__file__).parent
 API = "https://platform-api2.max.ru"
@@ -332,22 +357,40 @@ def load_meta(user_id) -> dict:
     if p.is_file():
         meta = json.loads(p.read_text(encoding="utf-8"))
         meta.setdefault("bytes", 0)  # черновики, начатые до подсчёта размера
+        meta.setdefault("_revision", 0)
         return meta
     return {"user_id": user_id, "name": None, "photos": 0, "voice": 0, "texts": 0,
-            "bytes": 0, "greeted": False}
+            "bytes": 0, "greeted": False, "_revision": 0}
 
 
 def save_meta(user_id, meta: dict):
     d = draft_dir(user_id)
     d.mkdir(parents=True, exist_ok=True)
-    (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    caller_revision = meta.get("_revision", 0)
+
+    def update(current):
+        if current is not None:
+            if not isinstance(current, dict):
+                raise TypeError("meta.json должен содержать JSON object")
+            disk_revision = current.get("_revision", 0)
+            if disk_revision != caller_revision:
+                raise AtomicWriteConflict(
+                    f"черновик изменён параллельно: ожидалась версия {caller_revision}, "
+                    f"на диске {disk_revision}"
+                )
+        elif caller_revision != 0:
+            raise AtomicWriteConflict("черновик исчез после чтения")
+        return {**meta, "_revision": caller_revision + 1}
+
+    saved = atomic_update_json(d / "meta.json", update, default=None)
+    meta.clear()
+    meta.update(saved)
 
 
 def append_text(user_id, text: str):
     d = draft_dir(user_id)
     d.mkdir(parents=True, exist_ok=True)
-    with (d / "text.txt").open("a", encoding="utf-8") as f:
-        f.write(text.strip() + "\n")
+    atomic_append_text(d / "text.txt", text.strip() + "\n")
 
 
 def _photo_is_duplicate(hashes_path: Path, content: bytes) -> bool:
@@ -359,12 +402,19 @@ def _photo_is_duplicate(hashes_path: Path, content: bytes) -> bool:
     повторно на неудачном ретрае клиента – наблюдалось живьём (user_id
     130068606: 4 уникальных кадра пришли по три раза каждый)."""
     digest = hashlib.sha256(content).hexdigest()
-    seen = set(json.loads(hashes_path.read_text(encoding="utf-8"))) if hashes_path.is_file() else set()
-    if digest in seen:
-        return True
-    seen.add(digest)
-    hashes_path.write_text(json.dumps(sorted(seen)), encoding="utf-8")
-    return False
+    duplicate = False
+
+    def add(current):
+        nonlocal duplicate
+        if not isinstance(current, list) or not all(isinstance(item, str) for item in current):
+            raise TypeError("photo_hashes.json должен содержать JSON array строк")
+        seen = set(current)
+        duplicate = digest in seen
+        seen.add(digest)
+        return sorted(seen)
+
+    atomic_update_json(hashes_path, add, default=[])
+    return duplicate
 
 
 def save_photo(user_id, content: bytes, ext: str) -> Path | None:
@@ -376,7 +426,7 @@ def save_photo(user_id, content: bytes, ext: str) -> Path | None:
         return None
     n = len(list(d.glob("*"))) + 1
     p = d / f"{n:03d}.{ext}"
-    p.write_bytes(content)
+    atomic_write_bytes(p, content, expected_sha256=None)
     return p
 
 
@@ -386,7 +436,7 @@ def save_voice_raw(user_id, content: bytes, ext: str) -> Path:
     existing = sorted(d.glob("voice*.*"))
     stem = "voice" if not existing else f"voice_{len(existing) + 1}"
     p = d / f"{stem}.{ext}"
-    p.write_bytes(content)
+    atomic_write_bytes(p, content, expected_sha256=None)
     return p
 
 
@@ -417,8 +467,10 @@ def reset_draft_if_stale(user_id, log=None) -> bool:
     d = draft_dir(user_id)
     stale_root = drafts_dir() / "_stale"
     stale_root.mkdir(parents=True, exist_ok=True)
-    dest = stale_root / f"{user_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-    shutil.move(str(d), str(dest))
+    dest = stale_root / f"{user_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+    os.rename(d, dest)
+    fsync_directory(d.parent)
+    fsync_directory(stale_root)
     log("draft_reset_stale", {"user_id": user_id, "age_hours": round(age_hours, 1), "archived_to": str(dest)})
     return True
 
@@ -453,8 +505,10 @@ def _last_case_marker_path(user_id) -> Path:
 def record_last_case(user_id, case_id: str) -> None:
     p = _last_case_marker_path(user_id)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"case_id": case_id, "assembled_at": datetime.now().isoformat()},
-                             ensure_ascii=False), encoding="utf-8")
+    atomic_write_json(
+        p,
+        {"case_id": case_id, "assembled_at": datetime.now().isoformat()},
+    )
 
 
 def recent_case_dir(user_id) -> Path | None:
@@ -468,8 +522,8 @@ def recent_case_dir(user_id) -> Path | None:
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
         assembled_at = datetime.fromisoformat(data["assembled_at"])
-    except (json.JSONDecodeError, OSError, KeyError, ValueError):
-        return None
+    except (json.JSONDecodeError, OSError, KeyError, ValueError) as exc:
+        raise CorruptStateError(p, str(exc)) from exc
     if (datetime.now() - assembled_at).total_seconds() > LAST_CASE_WINDOW_MINUTES * 60:
         return None
     case_dir = CASES_DIR / data["case_id"]
@@ -496,7 +550,7 @@ def append_photo_to_case(case_dir: Path, content: bytes, ext: str) -> Path | Non
         return None
     n = len(list(d.glob("*"))) + 1
     p = d / f"{n:03d}.{ext}"
-    p.write_bytes(content)
+    atomic_write_bytes(p, content, expected_sha256=None)
     extracted = exif_extract.read_one(p)
     if extracted["date"] is None and extracted["lat"] is None:
         print(f"! кадр {p.name}: EXIF пуст или нечитаем")
@@ -512,16 +566,18 @@ def append_voice_to_case(case_dir: Path, content: bytes, ext: str) -> Path:
     existing = sorted(case_dir.glob("voice*.mp3"))
     stem = "voice" if not existing else f"voice_{len(existing) + 1}"
     raw = case_dir / f"_raw_{stem}.{ext}"
-    raw.write_bytes(content)
+    atomic_write_bytes(raw, content, expected_sha256=None)
     dst = case_dir / f"{stem}.mp3"
     _ensure_mp3(raw, dst)
-    raw.unlink(missing_ok=True)
+    atomic_unlink(raw)
     return dst
 
 
 def append_text_to_case(case_dir: Path, text: str) -> None:
-    with (case_dir / "intake.md").open("a", encoding="utf-8") as f:
-        f.write(f"\n--- дополнено {datetime.now().strftime('%d.%m.%Y %H:%M')} ---\n{text.strip()}\n")
+    atomic_append_text(
+        case_dir / "intake.md",
+        f"\n– дополнено {datetime.now().strftime('%d.%m.%Y %H:%M')} –\n{text.strip()}\n",
+    )
 
 
 def bump_intake_counts(case_dir: Path, added_photos: int, added_voice: int, added_text: bool) -> None:
@@ -549,7 +605,7 @@ def bump_intake_counts(case_dir: Path, added_photos: int, added_voice: int, adde
         if m and m.group(2).strip() == "нет":
             text = text[:m.start()] + m.group(1) + "текстом ниже (дополнено)" + text[m.end():]
 
-    p.write_text(text, encoding="utf-8")
+    atomic_write_text(p, text)
 
 
 # TASK_polish_queue.md, блок B3: кейс 2026-09-04_001 приехал с комментарием
@@ -590,10 +646,17 @@ def parse_fields_reply(text: str) -> tuple[dict, str]:
 
 def _ensure_mp3(src: Path, dst: Path):
     if src.suffix.lower() == ".mp3":
-        shutil.copy(src, dst)
+        atomic_write_bytes(dst, src.read_bytes(), expected_sha256=None)
         return
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), str(dst)],
-                    check=True, capture_output=True)
+
+    def generate(temporary: Path) -> None:
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-f", "mp3", str(temporary)],
+            check=True,
+            capture_output=True,
+        )
+
+    atomic_publish_generated(dst, generate, expected_sha256=None)
 
 
 def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
@@ -614,7 +677,7 @@ def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
         content = src.read_bytes()
         hashes.append(hashlib.sha256(content).hexdigest())
         dst = dst_dir / src.name
-        shutil.copy(src, dst)
+        atomic_write_bytes(dst, content, expected_sha256=None)
         with Image.open(dst) as im:
             if im.info.get("exif"):
                 exif_present = True
@@ -624,7 +687,7 @@ def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
             print(f"! кадр {dst.name}: EXIF пуст или нечитаем")
         resize_one(dst)
         n += 1
-    (dst_dir.parent / "photo_hashes.json").write_text(json.dumps(hashes), encoding="utf-8")
+    atomic_write_json(dst_dir.parent / "photo_hashes.json", hashes, expected_sha256=None)
     if new_entries:
         exif_extract.update_case_file(dst_dir.parent, new_entries)
     return n, exif_present
@@ -699,22 +762,35 @@ async def assemble_case(user_id, meta: dict, api: MaxAPI = None, log=None) -> tu
     log = log or (lambda kind, payload: None)
     d = draft_dir(user_id)
 
-    async with _id_lock:
-        case_id = next_case_id()
-        case_dir = CASES_DIR / case_id
-        case_dir.mkdir(parents=True)
+    CASES_DIR.mkdir(parents=True, exist_ok=True)
+    staging_dir = CASES_DIR / f".{uuid.uuid4().hex}.casebuild"
+    staging_dir.mkdir(mode=0o700)
 
     try:
-        photos_n, exif_present = await asyncio.to_thread(_collect_photos, d / "photos", case_dir / "photos")
-        voice_n = await asyncio.to_thread(_collect_voice, d, case_dir)
+        photos_n, exif_present = await asyncio.to_thread(
+            _collect_photos, d / "photos", staging_dir / "photos"
+        )
+        voice_n = await asyncio.to_thread(_collect_voice, d, staging_dir)
         text_path = d / "text.txt"
         comment_text = text_path.read_text(encoding="utf-8").strip() if text_path.is_file() else ""
 
-        (case_dir / "intake.md").write_text(
-            _render_intake_md(meta, exif_present, photos_n, voice_n, comment_text), encoding="utf-8")
+        atomic_write_text(
+            staging_dir / "intake.md",
+            _render_intake_md(meta, exif_present, photos_n, voice_n, comment_text),
+            expected_sha256=None,
+        )
     except Exception:
-        shutil.rmtree(case_dir, ignore_errors=True)
+        shutil.rmtree(staging_dir, ignore_errors=True)
         raise
+
+    async with _id_lock:
+        with case_tree_lock(CASES_DIR):
+            case_id = next_case_id()
+            case_dir = CASES_DIR / case_id
+            if case_dir.exists():
+                raise AtomicWriteConflict(f"case id already exists: {case_dir}")
+            os.rename(staging_dir, case_dir)
+            fsync_directory(CASES_DIR)
 
     shutil.rmtree(d, ignore_errors=True)
     record_last_case(user_id, case_id)
@@ -727,7 +803,7 @@ async def assemble_case(user_id, meta: dict, api: MaxAPI = None, log=None) -> tu
     # тот же приём, что и у остальных событий этого задания, хотя сборка
     # кейса и так происходит ровно один раз на нажатие кнопки.
     if api is not None:
-        (case_dir / "NOTIFIED_ASSEMBLED").write_text(datetime.now().isoformat(), encoding="utf-8")
+        atomic_write_text(case_dir / "NOTIFIED_ASSEMBLED", datetime.now().isoformat())
         await notify_owner(
             api,
             f"Кейс собран: {case_id}\n"
@@ -776,9 +852,12 @@ def _read_attempts(case_dir: Path) -> int:
     if not p.is_file():
         return 0
     try:
-        return json.loads(p.read_text(encoding="utf-8")).get("count", 0)
-    except (json.JSONDecodeError, OSError):
-        return 0
+        payload = json.loads(p.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        raise CorruptStateError(p, str(exc)) from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("count"), int):
+        raise CorruptStateError(p, "count должен быть integer")
+    return payload["count"]
 
 
 def _bump_attempts(case_dir: Path, stage: str, error: str) -> int:
@@ -788,12 +867,17 @@ def _bump_attempts(case_dir: Path, stage: str, error: str) -> int:
     попыток нечем было назвать причину, только "смотри webhook.log". Первая
     строка достаточна: с A3 (raise_with_body) она уже содержит код ответа
     и тело – причину, ради которой это вообще писалось."""
-    n = _read_attempts(case_dir) + 1
-    _attempts_path(case_dir).write_text(
-        json.dumps({"count": n, "stage": stage, "last_at": datetime.now().isoformat(),
-                    "last_error": error.splitlines()[0] if error else ""},
-                   ensure_ascii=False, indent=2), encoding="utf-8")
-    return n
+    def bump(current):
+        if not isinstance(current, dict) or not isinstance(current.get("count", 0), int):
+            raise TypeError("delivery_attempts.json.count должен быть integer")
+        return {
+            "count": current.get("count", 0) + 1,
+            "stage": stage,
+            "last_at": datetime.now().isoformat(),
+            "last_error": error.splitlines()[0] if error else "",
+        }
+
+    return atomic_update_json(_attempts_path(case_dir), bump, default={})["count"]
 
 
 APPROVE_PAYLOAD_PREFIX = "approve:"
@@ -812,7 +896,11 @@ def approve_case(case_id: str, log=None) -> str:
         return f"Кейс {case_id!r} не найден."
     if (case_dir / "SENT").is_file():
         return f"Кейс {case_id}: уже отправлено."
-    (case_dir / "APPROVED").write_text(datetime.now().isoformat(), encoding="utf-8")
+    try:
+        write_approval(case_dir)
+    except Exception as exc:
+        log("approval_rejected", {"case_id": case_id, "error": str(exc)})
+        return f"Кейс {case_id}: нельзя одобрить – {exc}"
     log("approved_via_button", {"case_id": case_id})
     return f"Кейс {case_id}: одобрен, отправка начнётся в течение {POLL_INTERVAL} с."
 
@@ -831,9 +919,9 @@ def retry_stuck_case(case_id: str, log=None) -> str:
         return f"Кейс {case_id!r} не найден."
     if not (case_dir / "STUCK").is_file():
         return f"Кейс {case_id}: не помечен как застрявший, повторять нечего."
-    (case_dir / "STUCK").unlink(missing_ok=True)
-    (case_dir / "SENDING").unlink(missing_ok=True)
-    _attempts_path(case_dir).unlink(missing_ok=True)
+    atomic_unlink(case_dir / "STUCK")
+    atomic_unlink(case_dir / "SENDING")
+    atomic_unlink(_attempts_path(case_dir))
     _last_attempt.pop(case_id, None)
     log("delivery_retry_requested", {"case_id": case_id})
     return f"Кейс {case_id}: возвращён в очередь, следующая попытка в течение {POLL_INTERVAL} с."
@@ -890,11 +978,11 @@ def load_outcome_pending(user_id) -> dict | None:
 def save_outcome_pending(user_id, state: dict) -> None:
     d = _outcome_pending_dir()
     d.mkdir(parents=True, exist_ok=True)
-    _outcome_pending_path(user_id).write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    atomic_write_json(_outcome_pending_path(user_id), state)
 
 
 def clear_outcome_pending(user_id) -> None:
-    _outcome_pending_path(user_id).unlink(missing_ok=True)
+    atomic_unlink(_outcome_pending_path(user_id))
 
 
 def is_case_sender(case_dir: Path, user_id) -> bool:
@@ -951,8 +1039,9 @@ def finalize_outcome(case_dir: Path, state: dict, responder_user_id) -> dict:
         "leading_version_probability": leading_version_probability,
     }
     data = validate_outcome(data, str(outcome.outcome_path(case_dir)))
-    outcome.outcome_path(case_dir).write_text(
-        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(
+        outcome.outcome_path(case_dir), data, payload_validator=validate_outcome
+    )
     return data
 
 
@@ -1083,16 +1172,16 @@ async def handle_outcome_text_reply(user_id, text: str, api: MaxAPI, log=None) -
 async def _give_up_if_exhausted(case_dir: Path, attempts: int, api: MaxAPI, log) -> None:
     if attempts < MAX_DELIVERY_ATTEMPTS:
         return
-    last_error = ""
-    try:
-        last_error = json.loads(_attempts_path(case_dir).read_text(encoding="utf-8")).get("last_error", "")
-    except (json.JSONDecodeError, OSError):
-        pass
+    payload = json.loads(_attempts_path(case_dir).read_text(encoding="utf-8"))
+    last_error = payload.get("last_error", "") if isinstance(payload, dict) else ""
     reason_line = f"\nПричина последней ошибки: {last_error}" if last_error else ""
-    (case_dir / "STUCK").write_text(
+    write_stuck(
+        case_dir,
         f"отправка не удалась {attempts} раз подряд, дальше не повторяется "
         f"автоматически – нужен разбор вручную (причины по попыткам в "
-        f"webhook.log и delivery_attempts.json){reason_line}\n", encoding="utf-8")
+        f"webhook.log и delivery_attempts.json){reason_line}",
+        category="delivery_attempts_exhausted",
+    )
     log("delivery_gave_up", {"case_id": case_dir.name, "attempts": attempts})
     await notify_owner(
         api, f"Кейс {case_dir.name}: отправка не удалась {attempts} раз подряд, "
@@ -1162,13 +1251,13 @@ async def _housekeeping_once(api: MaxAPI, log):
         marker = HERE / ".disk_low_notified"
         if usage.free < DISK_FREE_MIN_BYTES:
             if not marker.is_file():
-                marker.write_text(datetime.now().isoformat(), encoding="utf-8")
+                atomic_write_text(marker, datetime.now().isoformat(), expected_sha256=None)
                 gb_free, gb_min = usage.free / 1024**3, DISK_FREE_MIN_BYTES / 1024**3
                 await notify_owner(
                     api, f"Свободного места на диске {gb_free:.1f} ГБ – ниже порога "
                          f"{gb_min:.0f} ГБ.", log)
         else:
-            marker.unlink(missing_ok=True)
+            atomic_unlink(marker)
     except OSError:
         log("housekeeping_disk_error", {"trace": traceback.format_exc()})
 
@@ -1190,7 +1279,7 @@ async def _housekeeping_once(api: MaxAPI, log):
         marker = case_dir / ".stale_notified"
         if marker.is_file():
             continue
-        marker.write_text(datetime.now().isoformat(), encoding="utf-8")
+        atomic_write_text(marker, datetime.now().isoformat(), expected_sha256=None)
         log("stale_case", {"case_id": case_dir.name, "age_hours": round(age_hours, 1)})
         await notify_owner(
             api, f"Кейс {case_dir.name}: материал принят более {STALE_CASE_HOURS} ч. "
@@ -1225,7 +1314,7 @@ async def _housekeeping_once(api: MaxAPI, log):
             # число тактов до HOUSEKEEPING_INTERVAL, не раз в сутки) снова
             # проверит и отправит, как только окно откроется.
             continue
-        marker.write_text(datetime.now().isoformat(), encoding="utf-8")
+        atomic_write_text(marker, datetime.now().isoformat(), expected_sha256=None)
         log("outcome_reminder_sent", {"case_id": case_dir.name, "age_hours": round(age_hours, 1)})
         try:
             await api.send_text(
@@ -1267,7 +1356,7 @@ async def _housekeeping_once(api: MaxAPI, log):
         age_hours = (now - latest_file_mtime) / 3600
         if age_hours < DRAFT_ABANDONED_HOURS:
             continue
-        marker.write_text(datetime.now().isoformat(), encoding="utf-8")
+        atomic_write_text(marker, datetime.now().isoformat())
         meta = load_meta(draft_dir.name)
         log("abandoned_draft", {"user_id": draft_dir.name, "age_hours": round(age_hours, 1)})
         await notify_owner(
@@ -1288,30 +1377,36 @@ async def _check_awaiting_approval(api: MaxAPI, log):
     if not CASES_DIR.is_dir():
         return
     for case_dir in CASES_DIR.iterdir():
-        if not case_dir.is_dir() or case_dir.name == "_draft":
+        if not case_dir.is_dir() or case_dir.name.startswith(("_", ".")):
             continue
         if (case_dir / "APPROVED").is_file():
             continue
         marker = case_dir / "NOTIFIED_AWAITING_APPROVAL"
         if marker.is_file():
             continue
-        pdfs = sorted(case_dir.glob("*_zakluchenie.pdf"))
-        if not pdfs:
+        try:
+            binding = current_case_binding(case_dir)
+            pdf = case_dir / binding["artifact"]
+        except Exception as exc:
+            log("notify_awaiting_approval_skipped", {
+                "case_id": case_dir.name,
+                "reason": str(exc),
+            })
             continue
-        marker.write_text(datetime.now().isoformat(), encoding="utf-8")
+        atomic_write_text(marker, datetime.now().isoformat(), expected_sha256=None)
         log("notify_awaiting_approval", {"case_id": case_dir.name})
         # TASK_polish_queue.md, блок B1: кнопка ставит тот же файл-маркер
         # APPROVED, что и `touch` сейчас – механика не меняется, добавляется
         # способ её включить с телефона. bot.py.handle_message_callback
         # проверяет is_owner() и SENT перед тем, как что-то делать.
         await notify_owner(
-            api, f"Кейс {case_dir.name}: документ собран, ждёт одобрения.\n{pdfs[0].resolve()}",
+            api, f"Кейс {case_dir.name}: документ собран, ждёт одобрения.\n{pdf.resolve()}",
             log, buttons=[[{"type": "callback", "text": "Одобрить и отправить",
                              "payload": f"{APPROVE_PAYLOAD_PREFIX}{case_dir.name}"}]])
 
 
 def write_heartbeat() -> None:
-    HEARTBEAT_PATH.write_text(datetime.now().isoformat(), encoding="utf-8")
+    atomic_write_text(HEARTBEAT_PATH, datetime.now().isoformat())
 
 
 async def run_delivery_loop(api: MaxAPI, log=None):
@@ -1361,14 +1456,18 @@ async def _heartbeat_watchdog_once(api: MaxAPI, log) -> None:
     stale = age is None or age >= HEARTBEAT_STALE_HOURS
     if stale:
         if not _HEARTBEAT_STALE_MARKER.is_file():
-            _HEARTBEAT_STALE_MARKER.write_text(datetime.now().isoformat(), encoding="utf-8")
+            atomic_write_text(
+                _HEARTBEAT_STALE_MARKER,
+                datetime.now().isoformat(),
+                expected_sha256=None,
+            )
             log("heartbeat_stale", {"age_hours": round(age, 1) if age is not None else None})
             await notify_owner(
                 api, f"Фоновый цикл доставки не подавал признаков жизни больше "
                      f"{HEARTBEAT_STALE_HOURS} ч. – проверить службу (systemctl status "
                      f"agropipe-bot).", log)
     else:
-        _HEARTBEAT_STALE_MARKER.unlink(missing_ok=True)
+        atomic_unlink(_HEARTBEAT_STALE_MARKER)
 
 
 async def run_heartbeat_watchdog(api: MaxAPI, log=None):
@@ -1390,7 +1489,7 @@ async def _deliver_once(api: MaxAPI, log):
     if not CASES_DIR.is_dir():
         return
     for case_dir in sorted(p for p in CASES_DIR.iterdir() if p.is_dir()):
-        if case_dir.name == "_draft":
+        if case_dir.name.startswith(("_", ".")):
             continue
         if not (case_dir / "APPROVED").is_file() or (case_dir / "SENT").is_file():
             continue
@@ -1406,6 +1505,32 @@ async def _deliver_once(api: MaxAPI, log):
             log("delivery_needs_review", {"case_id": case_dir.name})
             continue
 
+        try:
+            approval = load_workflow_marker(case_dir / "APPROVED", "approved")
+            if not marker_matches_current(case_dir, approval):
+                write_stuck(
+                    case_dir,
+                    "одобрение относится к другой версии кейса или PDF – требуется "
+                    "проверить текущую публикацию и одобрить её заново",
+                    binding=approval,
+                    category="approval_binding_mismatch",
+                )
+                log("delivery_approval_mismatch", {"case_id": case_dir.name})
+                continue
+        except Exception as exc:
+            try:
+                binding = current_case_binding(case_dir)
+                write_stuck(
+                    case_dir,
+                    f"метка APPROVED повреждена или не привязана к версии: {exc}",
+                    binding=binding,
+                    category="approval_corrupt",
+                )
+            except Exception:
+                pass
+            log("delivery_approval_corrupt", {"case_id": case_dir.name, "error": str(exc)})
+            continue
+
         # AUDIT4, дефект 6: SENDING – метка "отправка начата, чем закончилась –
         # неизвестно", ставится перед send_file и снимается сразу после успеха.
         # Если она уже стоит на входе сюда – прошлая попытка прервалась между
@@ -1415,12 +1540,17 @@ async def _deliver_once(api: MaxAPI, log):
         # ручная сверка с получателем снимает эту метку.
         if (case_dir / "SENDING").is_file():
             if not (case_dir / "STUCK").is_file():
-                (case_dir / "STUCK").write_text(
-                    "отправка была начата и прервана в неизвестной точке (перезапуск "
-                    "службы или таймаут ответа MAX) – неизвестно, ушёл ли документ. "
-                    "Спросить получателя. Дошёл – создать файл SENT. Не дошёл – удалить "
-                    "SENDING и этот файл, отправка повторится в следующем цикле.\n",
-                    encoding="utf-8")
+                try:
+                    sending = load_workflow_marker(case_dir / "SENDING", "sending")
+                except Exception:
+                    sending = approval
+                write_stuck(
+                    case_dir,
+                    "отправка была начата и прервана в неизвестной точке – неизвестно, "
+                    "ушёл ли документ. Спросить получателя и решить вручную",
+                    binding=sending,
+                    category="delivery_ambiguous",
+                )
                 log("delivery_interrupted", {"case_id": case_dir.name})
                 await notify_owner(
                     api, f"Кейс {case_dir.name}: отправка прервана в неизвестной точке, "
@@ -1432,8 +1562,8 @@ async def _deliver_once(api: MaxAPI, log):
         if last is not None and (time.monotonic() - last) < RETRY_BACKOFF:
             continue
 
-        pdfs = sorted(case_dir.glob("*_zakluchenie.pdf"))
-        if not pdfs:
+        pdf_path = case_dir / approval["artifact"]
+        if not pdf_path.is_file():
             log("delivery_no_pdf", {"case_id": case_dir.name})
             _last_attempt[case_dir.name] = time.monotonic()
             continue
@@ -1445,7 +1575,7 @@ async def _deliver_once(api: MaxAPI, log):
             continue
 
         try:
-            token = await api.upload_file(pdfs[0])
+            token = await api.upload_file(pdf_path)
         except Exception as e:
             n = _bump_attempts(case_dir, "upload", str(e))
             log("delivery_error", {"case_id": case_dir.name, "stage": "upload",
@@ -1454,16 +1584,14 @@ async def _deliver_once(api: MaxAPI, log):
             _last_attempt[case_dir.name] = time.monotonic()
             continue
 
-        (case_dir / "SENDING").write_text(datetime.now().isoformat(), encoding="utf-8")
+        sending = write_sending(case_dir, approval)
         try:
             resp = await _send_file_when_ready(
                 api, user_id, token, text="Готовое агрономическое заключение по вашему обращению.", log=log)
             mid = resp.get("message", {}).get("body", {}).get("mid")
-            (case_dir / "SENT").write_text(
-                json.dumps({"sent_at": datetime.now().isoformat(), "mid": mid}, ensure_ascii=False, indent=2),
-                encoding="utf-8")
-            (case_dir / "SENDING").unlink(missing_ok=True)
-            _attempts_path(case_dir).unlink(missing_ok=True)
+            write_sent(case_dir, sending, mid)
+            atomic_unlink(case_dir / "SENDING")
+            atomic_unlink(_attempts_path(case_dir))
             log("delivery_sent", {"case_id": case_dir.name, "mid": mid})
             _last_attempt.pop(case_dir.name, None)
             # A1 (TASK_outcome_and_health.md): кнопка "Сообщить результат" –
@@ -1496,10 +1624,13 @@ async def _deliver_once(api: MaxAPI, log):
             except Exception:
                 log("backup_after_sent_error", {"case_id": case_dir.name, "trace": traceback.format_exc()})
         except httpx.TimeoutException:
-            (case_dir / "STUCK").write_text(
+            write_stuck(
+                case_dir,
                 "таймаут при ожидании ответа на отправку – запрос мог дойти до MAX и "
-                "быть обработан, неизвестно. Сверить с получателем вручную (см. выше).\n",
-                encoding="utf-8")
+                "быть обработан. Сверить с получателем вручную",
+                binding=sending,
+                category="delivery_timeout_ambiguous",
+            )
             log("delivery_timeout_ambiguous", {"case_id": case_dir.name})
             await notify_owner(
                 api, f"Кейс {case_dir.name}: таймаут при отправке, неясно, дошёл ли "
@@ -1507,7 +1638,7 @@ async def _deliver_once(api: MaxAPI, log):
                      f"cases/{case_dir.name}/STUCK", log)
             _last_attempt[case_dir.name] = time.monotonic()
         except Exception as e:
-            (case_dir / "SENDING").unlink(missing_ok=True)
+            atomic_unlink(case_dir / "SENDING")
             n = _bump_attempts(case_dir, "send", str(e))
             log("delivery_error", {"case_id": case_dir.name, "stage": "send",
                                     "trace": traceback.format_exc(), "attempt": n})

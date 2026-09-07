@@ -32,6 +32,8 @@ load_dotenv(HERE / ".env")
 # None, потому что import intake стоял раньше load_dotenv – подтверждено
 # прогоном, не только чтением).
 import intake
+from case_state import startup_recovery_scan
+from state_atomicity import atomic_append_text
 
 TOKEN = os.environ["MAX_BOT_TOKEN"]
 LOG = Path(os.environ.get("AGROPIPE_WEBHOOK_LOG", HERE / "webhook.log"))
@@ -48,7 +50,7 @@ INGRESS_PAYLOAD_RETENTION_DAYS = int(
 # ничего о кейсах и клиентах, доступен снаружи в отличие от /webhook GET
 # (то тоже отвечает 200, но существует ради самой платформы MAX, не ради
 # внешнего мониторинга – смысл держать оба, менять поведение старого незачем).
-BOT_VERSION = "1.1"
+BOT_VERSION = "1.2"
 
 SUBMIT_PAYLOAD = "intake_submit"
 # TASK_polish_queue.md, блок B3: "Отправить как есть" после переспроса полей –
@@ -121,9 +123,11 @@ def _redact_log_payload(value, key=""):
 
 
 def _log(kind, payload):
-    with LOG.open("a", encoding="utf-8") as f:
-        safe_payload = _redact_log_payload(payload)
-        f.write(f"--- {kind}\n{json.dumps(safe_payload, ensure_ascii=False, indent=2)}\n")
+    safe_payload = _redact_log_payload(payload)
+    atomic_append_text(
+        LOG,
+        f"– {kind}\n{json.dumps(safe_payload, ensure_ascii=False, indent=2)}\n",
+    )
 
 
 def _log_best_effort(kind, payload):
@@ -150,6 +154,7 @@ async def lifespan(app: FastAPI):
     store = webhook_ingress.IngressStore(Path(os.environ.get("AGROPIPE_INGRESS_DB", INGRESS_DB)))
     store.initialize()
     recovery = _recover_ingress_on_start(store)
+    state_recovery = startup_recovery_scan(intake.CASES_DIR)
     app.state.webhook_secret = secret
     app.state.ingress_store = store
     app.state.ingress_wakeup = asyncio.Event()
@@ -164,6 +169,7 @@ async def lifespan(app: FastAPI):
     watchdog_task = asyncio.create_task(intake.run_heartbeat_watchdog(api, log=_log))
     ingress_task = asyncio.create_task(_run_ingress_worker(app))
     _log_best_effort("ingress_recovery", recovery)
+    _log_best_effort("case_state_recovery", state_recovery)
     try:
         yield
     finally:
@@ -457,6 +463,7 @@ async def handle_message_created(body, api: intake.MaxAPI, *, retry_attachment_d
         # близнец (наблюдалось живьём: два кейса с разницей в минуту).
         recent_case = intake.recent_case_dir(user_id)
         if recent_case is not None:
+            intake.begin_case_mutation(recent_case, "append_material")
             sink = _CaseSink(recent_case)
             got_content, fn, ftb, fl, fu = await _ingest_attachments(
                 api, sink, attachments, fail_on_network=retry_attachment_downloads)
@@ -469,6 +476,10 @@ async def handle_message_created(body, api: intake.MaxAPI, *, retry_attachment_d
 
             if sink.added_photos or sink.added_voice or added_text:
                 intake.bump_intake_counts(recent_case, sink.added_photos, sink.added_voice, added_text)
+
+            intake.finish_case_mutation(recent_case)
+
+            if sink.added_photos or sink.added_voice or added_text:
                 parts = []
                 if sink.added_photos:
                     parts.append(f"+{sink.added_photos} фото")

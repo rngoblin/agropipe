@@ -49,6 +49,13 @@ from artifact_contracts import (
     load_weather,
     validate_outbound,
 )
+from state_atomicity import (
+    AtomicWriteConflict,
+    CorruptStateError,
+    atomic_unlink,
+    atomic_write_json,
+    atomic_write_text,
+)
 
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "outbound_config.yaml"
@@ -85,11 +92,24 @@ def get_or_create_token(case_dir: Path) -> str:
     никогда не входит в пакет."""
     path = case_dir / TOKEN_FILENAME
     if path.is_file():
-        return json.loads(path.read_text(encoding="utf-8"))["token"]
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            token = payload["token"]
+        except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+            raise CorruptStateError(path, str(exc)) from exc
+        if not isinstance(token, str) or not re.fullmatch(r"case_[0-9A-F]{6}", token):
+            raise CorruptStateError(path, "token имеет неверный формат")
+        return token
     token = "case_" + secrets.token_hex(3).upper()
-    path.write_text(json.dumps({"token": token, "created_at": datetime.now().isoformat()},
-                                ensure_ascii=False, indent=2), encoding="utf-8")
-    return token
+    try:
+        atomic_write_json(
+            path,
+            {"token": token, "created_at": datetime.now().isoformat()},
+            expected_sha256=None,
+        )
+        return token
+    except AtomicWriteConflict:
+        return get_or_create_token(case_dir)
 
 
 # ---------- intake.md: поля + свободный хвост ----------
@@ -288,10 +308,11 @@ def clear_review(case_dir: Path) -> None:
     if not marker.is_file():
         return
     data = json.loads(marker.read_text(encoding="utf-8"))
-    (case_dir / PRIVACY_REVIEWED_FILENAME).write_text(
-        json.dumps({"signature": data["signature"], "cleared_at": datetime.now().isoformat()},
-                    ensure_ascii=False), encoding="utf-8")
-    marker.unlink()
+    atomic_write_json(
+        case_dir / PRIVACY_REVIEWED_FILENAME,
+        {"signature": data["signature"], "cleared_at": datetime.now().isoformat()},
+    )
+    atomic_unlink(marker)
 
 
 def _check_privacy_review(case_dir: Path, free_text_after_autoredact: str) -> None:
@@ -304,13 +325,18 @@ def _check_privacy_review(case_dir: Path, free_text_after_autoredact: str) -> No
     if reviewed_path.is_file():
         reviewed = json.loads(reviewed_path.read_text(encoding="utf-8"))
         if reviewed.get("signature") == signature:
+            atomic_unlink(marker)
             return  # этот же текст уже смотрели и сняли метку
-    marker.write_text(json.dumps({
-        "reasons": reasons, "signature": signature,
-        "created_at": datetime.now().isoformat(),
-        "note": "исходящий пакет не собирается, пока человек не проверит свободный текст "
-                "кейса и не снимет метку через outbound.clear_review()",
-    }, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(
+        marker,
+        {
+            "reasons": reasons,
+            "signature": signature,
+            "created_at": datetime.now().isoformat(),
+            "note": "исходящий пакет не собирается, пока человек не проверит свободный "
+                    "текст кейса и не снимет метку через outbound.clear_review()",
+        },
+    )
     raise PrivacyReviewRequired(
         f"{case_dir.name}: свободный текст требует ручного просмотра ({'; '.join(reasons)}), "
         f"пакет не собран, метка {marker} создана")
@@ -322,11 +348,13 @@ def _flag_face_check_once(case_dir: Path, photo_paths: list[Path]) -> None:
     marker = case_dir / FACE_CHECK_MARKER
     if marker.is_file() or not photo_paths:
         return
-    marker.write_text(
+    atomic_write_text(
+        marker,
         "первая сборка исходящего пакета для этого кейса – проверить, нет ли в кадре лиц "
         "(автоматически не распознаём, TASK_outbound_package.md п.4). Не блокирует сборку, "
         "кейс идёт как обычно.\n" + "\n".join(p.name for p in photo_paths) + "\n",
-        encoding="utf-8")
+        expected_sha256=None,
+    )
 
 
 # ---------- погода / агропараметры без координат ----------

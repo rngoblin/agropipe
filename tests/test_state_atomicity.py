@@ -148,7 +148,9 @@ def test_same_revision_concurrent_write_is_idempotent(tmp_path):
 @pytest.mark.parametrize(
     ("checkpoint", "expected_revision"),
     [
+        ("before_temp_open", 1),
         ("during_temp_write", 1),
+        ("after_file_fsync", 1),
         ("before_replace", 1),
         ("after_replace", 2),
         ("after_directory_fsync", 2),
@@ -176,8 +178,49 @@ def test_real_sigkill_around_replace_never_truncates_final(
     )
     assert completed.returncode == -signal.SIGKILL
     assert _json(path)["revision"] == expected_revision
-    if expected_revision == 1:
+    if expected_revision == 1 and checkpoint != "before_temp_open":
         assert any(atomic.is_atomic_temporary(item) for item in tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("checkpoint", [
+    "during_temp_write",
+    "after_file_fsync",
+    "before_replace",
+])
+def test_real_sigkill_during_initial_create_never_creates_partial_final(
+    tmp_path, checkpoint
+):
+    path = tmp_path / "initial.json"
+    code = (
+        "import os, signal\n"
+        "from pathlib import Path\n"
+        "from state_atomicity import atomic_write_json\n"
+        f"p = Path({str(path)!r})\n"
+        f"point = {checkpoint!r}\n"
+        "def hook(name,target):\n"
+        "  if name == point: os.kill(os.getpid(), signal.SIGKILL)\n"
+        "atomic_write_json(p, {'revision': 1, 'padding': 'x' * 200000}, fault_hook=hook)\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+    )
+    assert completed.returncode == -signal.SIGKILL
+    assert not path.exists()
+
+
+def test_real_replace_permission_failure_preserves_previous_file(tmp_path, monkeypatch):
+    path = tmp_path / "meta.json"
+    atomic.atomic_write_json(path, {"revision": 1})
+
+    def deny(source, destination):
+        raise PermissionError(errno.EACCES, "replace denied")
+
+    monkeypatch.setattr(atomic.os, "replace", deny)
+    with pytest.raises(PermissionError):
+        atomic.atomic_write_json(path, {"revision": 2})
+    assert _json(path) == {"revision": 1}
 
 
 def test_atomic_update_json_serializes_lost_update(tmp_path):

@@ -7,6 +7,18 @@
 <div class="empty-ok">Пусто – всё в порядке, ничего не ждёт вмешательства.</div>
 {% else %}
 
+{% if board.corrupt %}
+<div class="attn-group">
+  <h2>Повреждённое или незавершённое состояние</h2>
+  {% for c in board.corrupt %}
+  <div class="attn-row">
+    <div><a href="/cases/{{ c.case_id }}">{{ c.case_id }}</a> <span class="badge badge-stuck">повреждён</span>
+      <div class="reason">{% for issue in c.state_issues if issue.severity == 'CRITICAL' %}{{ issue.artifact }}: {{ issue.detail }}{% if not loop.last %}; {% endif %}{% endfor %}</div></div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
 {% if board.needs_review %}
 <div class="attn-group">
   <h2>Требуют ручной сверки (NEEDS_REVIEW)</h2>
@@ -75,6 +87,17 @@
     <div>{{ d.name or ('user_id ' + d.user_id) }} <span class="muted">({{ d.photos }} фото, {{ d.voice }} голосовых)</span></div>
     <div class="age stale">{{ d.idle_hours|humanage }} назад</div>
   </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if board.corrupt_drafts %}
+<div class="attn-group">
+  <h2>Черновики с несогласованным состоянием</h2>
+  {% for d in board.corrupt_drafts %}
+  <div class="attn-row"><div>{{ d.name or ('user_id ' + d.user_id) }}
+    <div class="reason">{% for issue in d.state_issues %}{{ issue.artifact }}: {{ issue.detail }}{% if not loop.last %}; {% endif %}{% endfor %}</div>
+  </div></div>
   {% endfor %}
 </div>
 {% endif %}

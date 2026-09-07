@@ -30,6 +30,7 @@ HERE = Path(__file__).parent
 load_dotenv(HERE / ".env")
 
 import intake  # noqa: E402 (после load_dotenv – OWNER_USER_ID/CA_BUNDLE читаются при импорте)
+from state_atomicity import atomic_write_text  # noqa: E402
 
 DEBOUNCE_SECONDS = 15 * 60   # не чаще одного уведомления за это окно
 MARKER_PATH = HERE / ".failure_notify_last"
@@ -62,7 +63,7 @@ async def notify(unit: str) -> int:
         await api.send_text(
             int(intake.OWNER_USER_ID),
             f"{unit}: аварийное завершение. journalctl -u {unit} -n 50")
-        MARKER_PATH.write_text(str(time.time()), encoding="utf-8")
+        atomic_write_text(MARKER_PATH, str(time.time()))
     finally:
         await api.aclose()
     return 0

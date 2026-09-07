@@ -143,3 +143,15 @@ def test_same_marker_cannot_be_created_for_two_concurrent_attempts(tmp_path):
     with pytest.raises(Exception) as caught:
         case_state.write_sending(case_dir, approval)
     assert "conflicting" in str(caught.value)
+
+
+def test_legacy_case_without_publication_remains_readable_and_bindable(tmp_path):
+    case_dir = _case(tmp_path)
+    (case_dir / "publication.json").unlink(missing_ok=True)
+
+    binding = case_state.current_case_binding(case_dir)
+    approval = case_state.write_approval(case_dir)
+
+    assert binding["case_revision"] == binding["case_sha256"]
+    assert approval["case_revision"] == binding["case_revision"]
+    assert case_state.marker_matches_current(case_dir, approval)

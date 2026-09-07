@@ -17,6 +17,7 @@ from pathlib import Path
 from PIL import Image
 
 import dashboard.config as config
+from state_atomicity import atomic_publish_generated
 
 THUMB_MAX_PX = 480
 
@@ -38,10 +39,13 @@ def get_or_create_thumb(photo_path: Path) -> Path | None:
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with Image.open(photo_path) as im:
-            im = im.convert("RGB")
-            im.thumbnail((THUMB_MAX_PX, THUMB_MAX_PX))
-            im.save(out, format="JPEG", quality=82)
+        def generate(temporary: Path) -> None:
+            with Image.open(photo_path) as im:
+                im = im.convert("RGB")
+                im.thumbnail((THUMB_MAX_PX, THUMB_MAX_PX))
+                im.save(temporary, format="JPEG", quality=82)
+
+        atomic_publish_generated(out, generate, expected_sha256=None)
     except Exception:
         return None
     return out

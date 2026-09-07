@@ -86,6 +86,15 @@ from pathlib import Path
 
 import yaml
 
+from case_state import MUTATION_FILENAME
+from state_atomicity import (
+    atomic_publish_generated,
+    atomic_unlink,
+    atomic_write_text,
+    case_tree_lock,
+    is_atomic_temporary,
+)
+
 HERE = Path(__file__).resolve().parent
 CASES_DIR = HERE / "cases"
 DEFAULT_DEST = Path.home() / "backups" / "agropipe_cases"
@@ -155,28 +164,45 @@ def _excluded(rel_parts: tuple[str, ...], patterns: list[str]) -> bool:
     return any(fnmatch.fnmatch(part, pat) for part in rel_parts for pat in patterns)
 
 
-def _tar_filter(patterns: list[str]):
+def _automatically_excluded(rel_parts: tuple[str, ...], incomplete_cases: set[str]) -> bool:
+    if not rel_parts:
+        return False
+    if rel_parts[0] in incomplete_cases or rel_parts[0].endswith(".casebuild"):
+        return True
+    return any(is_atomic_temporary(Path(part)) for part in rel_parts)
+
+
+def _tar_filter(patterns: list[str], incomplete_cases: set[str]):
     def _filt(ti: tarfile.TarInfo) -> tarfile.TarInfo | None:
         # ti.name начинается с "cases/..." (arcname="cases")
         parts = Path(ti.name).parts[1:]
-        if parts and _excluded(parts, patterns):
+        if parts and (
+            _excluded(parts, patterns) or _automatically_excluded(parts, incomplete_cases)
+        ):
             return None
         return ti
     return _filt
 
 
-def manifest_text(cases_dir: Path, exclude: list[str] | None = None) -> str:
+def manifest_text(
+    cases_dir: Path,
+    exclude: list[str] | None = None,
+    incomplete_cases: set[str] | None = None,
+) -> str:
     """sha256 каждого файла, путь – относительно родителя cases_dir (не
     самого cases_dir), чтобы формат совпадал что для оригинала (HERE/cases),
     что для распакованного архива (tmp/cases) – сравнение текстом, без
     знания об абсолютных путях по обе стороны."""
     exclude = exclude or []
+    incomplete_cases = incomplete_cases or set()
     lines = []
     for p in sorted(cases_dir.rglob("*")):
         if not p.is_file():
             continue
         rel = p.relative_to(cases_dir)
-        if _excluded(rel.parts, exclude):
+        if _excluded(rel.parts, exclude) or _automatically_excluded(
+            rel.parts, incomplete_cases
+        ):
             continue
         digest = hashlib.sha256(p.read_bytes()).hexdigest()
         lines.append(f"{digest}  {p.relative_to(cases_dir.parent).as_posix()}")
@@ -200,14 +226,52 @@ def make_snapshot(dest: Path, exclude: list[str] | None = None,
     now = now or datetime.now()
     if not CASES_DIR.is_dir():
         sys.exit(f"нет {CASES_DIR}, снимать нечего")
+    try:
+        dest.resolve().relative_to(CASES_DIR.resolve())
+    except ValueError:
+        pass
+    else:
+        raise ValueError("назначение бэкапа должно быть вне cases/")
     dest.mkdir(parents=True, exist_ok=True)
     stamp = now.strftime(_TS_FORMAT)
     archive = dest / f"cases_{stamp}.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(CASES_DIR, arcname="cases", filter=_tar_filter(exclude))
-    _manifest_path(archive).write_text(manifest_text(CASES_DIR, exclude), encoding="utf-8")
-    _excluded_sidecar_path(archive).write_text(
-        "\n".join(exclude) + ("\n" if exclude else ""), encoding="utf-8")
+    with case_tree_lock(CASES_DIR):
+        incomplete_cases = {
+            marker.parent.relative_to(CASES_DIR).parts[0]
+            for marker in CASES_DIR.rglob(MUTATION_FILENAME)
+            if marker.parent != CASES_DIR
+        }
+
+        def write_archive(temporary: Path) -> None:
+            with tarfile.open(temporary, "w:gz") as tar:
+                tar.add(
+                    CASES_DIR,
+                    arcname="cases",
+                    filter=_tar_filter(exclude, incomplete_cases),
+                )
+
+        def validate_archive(candidate: Path) -> None:
+            with tarfile.open(candidate, "r:gz") as tar:
+                for member in tar:
+                    if not member.name.startswith("cases"):
+                        raise ValueError(f"неожиданный путь в архиве: {member.name}")
+
+        atomic_publish_generated(
+            archive,
+            write_archive,
+            validator=validate_archive,
+            expected_sha256=None,
+        )
+        atomic_write_text(
+            _manifest_path(archive),
+            manifest_text(CASES_DIR, exclude, incomplete_cases),
+            expected_sha256=None,
+        )
+        atomic_write_text(
+            _excluded_sidecar_path(archive),
+            "\n".join(exclude) + ("\n" if exclude else ""),
+            expected_sha256=None,
+        )
     return archive
 
 
@@ -220,9 +284,9 @@ def _archive_time(archive: Path) -> datetime | None:
 
 
 def _delete_snapshot(archive: Path) -> None:
-    archive.unlink(missing_ok=True)
-    _manifest_path(archive).unlink(missing_ok=True)
-    _excluded_sidecar_path(archive).unlink(missing_ok=True)
+    atomic_unlink(archive)
+    atomic_unlink(_manifest_path(archive))
+    atomic_unlink(_excluded_sidecar_path(archive))
 
 
 def rotate(dest: Path, now: datetime | None = None) -> None:
@@ -257,7 +321,11 @@ def rotate(dest: Path, now: datetime | None = None) -> None:
 def push_local(archive: Path, dest: Destination) -> None:
     dest.path.mkdir(parents=True, exist_ok=True)
     for f in (archive, _manifest_path(archive), _excluded_sidecar_path(archive)):
-        shutil.copy2(f, dest.path / f.name)
+        atomic_publish_generated(
+            dest.path / f.name,
+            lambda temporary, source=f: shutil.copy2(source, temporary),
+            expected_sha256=None,
+        )
     rotate(dest.path)
 
 
@@ -265,7 +333,11 @@ def push_rsync(archive: Path, dest: Destination) -> None:
     mirror = dest.mirror_dir()
     mirror.mkdir(parents=True, exist_ok=True)
     for f in (archive, _manifest_path(archive), _excluded_sidecar_path(archive)):
-        shutil.copy2(f, mirror / f.name)
+        atomic_publish_generated(
+            mirror / f.name,
+            lambda temporary, source=f: shutil.copy2(source, temporary),
+            expected_sha256=None,
+        )
     rotate(mirror)
     subprocess.run(["ssh", dest.ssh_host, f"mkdir -p {dest.path}"],
                     check=True, timeout=30, capture_output=True, text=True)
@@ -368,8 +440,8 @@ def run_once(destinations: list[Destination] | None = None,
             if not verified:
                 raise RuntimeError(f"манифест не сошёлся после записи в {staging_dir}")
             ok[dest.name] = True
-            _last_success_marker(dest.name).write_text(now.isoformat(), encoding="utf-8")
-            _stale_notified_marker(dest.name).unlink(missing_ok=True)
+            atomic_write_text(_last_success_marker(dest.name), now.isoformat())
+            atomic_unlink(_stale_notified_marker(dest.name))
             _log("backup_ok", destination=dest.name)
         except Exception as e:
             ok[dest.name] = False
@@ -393,7 +465,7 @@ def run_once(destinations: list[Destination] | None = None,
             _log("backup_stale", destination=dest.name, last_success=since)
             notified = _stale_notified_marker(dest.name)
             if not notified.is_file():
-                notified.write_text(now.isoformat(), encoding="utf-8")
+                atomic_write_text(notified, now.isoformat(), expected_sha256=None)
                 _notify_owner(
                     f"Бэкап cases/: назначение «{dest.name}» не проходит дольше "
                     f"{STALE_AFTER_HOURS} ч. (последний успех: {since}).")
@@ -402,10 +474,10 @@ def run_once(destinations: list[Destination] | None = None,
     if not any(ok.values()):
         _log("backup_all_destinations_failed")
         if not alldown_marker.is_file():
-            alldown_marker.write_text(now.isoformat(), encoding="utf-8")
+            atomic_write_text(alldown_marker, now.isoformat(), expected_sha256=None)
             _notify_owner("Бэкап cases/: ни одно назначение не сработало в этом прогоне.")
     else:
-        alldown_marker.unlink(missing_ok=True)
+        atomic_unlink(alldown_marker)
 
     return (0 if all(ok.values()) else 1), ok
 
