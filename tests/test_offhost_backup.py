@@ -137,6 +137,8 @@ def test_create_decrypt_and_verify_full_recovery_set(
     assert (restore_root / "restored/payload/state/dashboard_audit.jsonl").is_file()
     assert not (restore_root / "restored/payload/.env").exists()
     assert not list((restore_root / "restored").rglob("*private*.pem"))
+    assert created.cipher_path.stat().st_mode & 0o777 == 0o600
+    assert created.receipt_path.stat().st_mode & 0o777 == 0o600
     assert created.receipt["encryption"] == {
         "format": "CMS",
         "mode": "AES-256-GCM",

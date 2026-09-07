@@ -190,9 +190,7 @@ def pull_once(
             raise BackupError("remote_cipher_filename_invalid")
         receipt_name = f"{backup_id}.receipt.json"
 
-        destination_parent = destination.parent
-        destination_parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with tempfile.TemporaryDirectory(prefix=".offhost-pull-", dir=destination_parent) as temporary:
+        with tempfile.TemporaryDirectory(prefix=".offhost-pull-", dir=destination) as temporary:
             temporary_path = Path(temporary)
             transfer_started = time.monotonic()
             for filename in (cipher_name, receipt_name):
@@ -327,7 +325,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         return 0
     except (BackupError, OSError, subprocess.SubprocessError) as exc:
-        code = exc.code if isinstance(exc, BackupError) else "offhost_backup_failed"
+        if isinstance(exc, BackupError):
+            code = exc.code
+        elif isinstance(exc, subprocess.TimeoutExpired):
+            code = "offhost_backup_timeout"
+        else:
+            code = "offhost_io_failed"
         status = failure_status(code, status_path=args.status)
         try:
             _sync_status(status, ssh_alias=args.ssh_alias, remote_repo=args.remote_repo)

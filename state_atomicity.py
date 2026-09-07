@@ -431,6 +431,7 @@ def atomic_publish_generated(
             _checkpoint(fault_hook, "after_temp_write", path)
             descriptor = os.open(temporary, os.O_RDONLY)
             try:
+                os.fchmod(descriptor, mode)
                 os.fsync(descriptor)
             finally:
                 os.close(descriptor)

@@ -28,6 +28,18 @@ def test_atomic_initial_create_and_overwrite(tmp_path):
     assert atomic.file_mode(path) == 0o600
 
 
+def test_generated_publication_enforces_requested_mode(tmp_path):
+    path = tmp_path / "ciphertext.bin"
+
+    def permissive_writer(temporary):
+        temporary.write_bytes(b"ciphertext")
+        temporary.chmod(0o666)
+
+    atomic.atomic_publish_generated(path, permissive_writer, mode=0o600)
+    assert path.read_bytes() == b"ciphertext"
+    assert atomic.file_mode(path) == 0o600
+
+
 @pytest.mark.parametrize("checkpoint", [
     "before_temp_open",
     "during_temp_write",
