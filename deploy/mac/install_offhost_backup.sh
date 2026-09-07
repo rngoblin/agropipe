@@ -104,7 +104,7 @@ chmod 600 "${launch_agent_target}"
 
 launchctl bootout "${launch_domain}" "${launch_agent_target}" 2>/dev/null || true
 launchctl bootstrap "${launch_domain}" "${launch_agent_target}"
-launchctl kickstart -k "${launch_domain}/${launch_label}"
+launchctl print "${launch_domain}/${launch_label}" >/dev/null
 
 print "PASS: encrypted recovery key verified, release bundle saved, hourly backup enabled."
 print "Recovery directory: ${recovery_dir}"

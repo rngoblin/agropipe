@@ -101,6 +101,28 @@ def _run(
     )
 
 
+def _openssl_binary() -> str:
+    configured = os.environ.get("AGROPIPE_OPENSSL")
+    candidates: list[str] = []
+    if configured:
+        candidates.append(configured)
+    if sys.platform == "darwin":
+        candidates.extend(
+            [
+                "/opt/homebrew/bin/openssl",
+                "/usr/local/bin/openssl",
+            ]
+        )
+    discovered = shutil.which("openssl")
+    if discovered:
+        candidates.append(discovered)
+    for candidate in dict.fromkeys(candidates):
+        candidate_path = Path(candidate)
+        if candidate_path.is_file() and os.access(candidate_path, os.X_OK):
+            return str(candidate_path)
+    raise BackupError("openssl_unavailable")
+
+
 @contextmanager
 def exclusive_job_lock(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -348,7 +370,7 @@ def build_plain_bundle(
 def _recipient_fingerprint(recipient_certificate: Path) -> str:
     result = _run(
         [
-            "openssl",
+            _openssl_binary(),
             "x509",
             "-in",
             str(recipient_certificate),
@@ -379,7 +401,7 @@ def _encrypt_bundle(
     def writer(temporary: Path) -> None:
         result = _run(
             [
-                "openssl",
+                _openssl_binary(),
                 "cms",
                 "-encrypt",
                 "-binary",
@@ -402,7 +424,7 @@ def _encrypt_bundle(
             raise BackupError("ciphertext_empty")
         packet = _run(
             [
-                "openssl",
+                _openssl_binary(),
                 "cms",
                 "-cmsout",
                 "-inform",
@@ -683,7 +705,7 @@ def verify_encrypted_backup(
         bundle = root / f"{receipt['backup_id']}.tar.gz"
         result = _run(
             [
-                "openssl",
+                _openssl_binary(),
                 "cms",
                 "-decrypt",
                 "-binary",

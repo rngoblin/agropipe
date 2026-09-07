@@ -59,3 +59,5 @@ Plaintext bundle удаляется после проверки. Server A хра
 ```
 
 Команды выводят только machine-readable результат и коды ошибок. Содержимое кейсов, ключи и SSH diagnostics в штатный лог не выводятся.
+
+На Apple Silicon subprocess выбирает `/opt/homebrew/bin/openssl` до системного `/usr/bin/openssl`: встроенный LibreSSL не поддерживает необходимый CMS AES-256-GCM restore path. Путь можно явно задать через `AGROPIPE_OPENSSL`; на Linux используется доступный OpenSSL из `PATH`.

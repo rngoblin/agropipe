@@ -71,3 +71,7 @@ Isolated restore выполнен из этого off-host ciphertext в disposa
 ## Оставшийся обязательный шаг
 
 Hourly LaunchAgent и encrypted iCloud key recovery export подготовлены установщиком `deploy/mac/install_offhost_backup.sh`. Их установка требует интерактивного запуска оператором, поскольку macOS не разрешила текущему автоматизированному процессу запись в `~/Library/LaunchAgents` и iCloud directory. До фактической установки schedule и independent key recovery path считаются pending, а P0.7D полностью не закрыт.
+
+Первый интерактивный install создал и проверил encrypted recovery key, но остановился на Git bundle: raw commit не является export ref для `git bundle create`. Resumable installer сохраняет существующий key, проверяет его повторно и создаёт bundle из `refs/heads/main`. Второй install подтвердил bundle `b899175ec9dd325958e30b12dba086c467d793d7`, public certificate и encrypted key в iCloud, все файлы `0600`, plist valid и hourly LaunchAgent зарегистрирован.
+
+Первый `RunAtLoad` получил SIGTERM из-за немедленного повторного `kickstart -k`. Установщик исправлен: `RunAtLoad` остаётся единственным стартом после bootstrap. Следующая принудительная попытка честно сохранила прежний `last_verified`, но завершилась `decrypt_failed`: минимальное launchd environment выбрало системный LibreSSL 3.3.6 вместо Homebrew OpenSSL 3.6.3. Backup runtime теперь выбирает поддерживаемый Homebrew OpenSSL на macOS независимо от `PATH`. Успешный automatic run после этого исправления является последней проверкой P0.7D.

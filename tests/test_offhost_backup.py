@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -294,3 +295,12 @@ def test_retention_keeps_recent_and_removes_expired(tmp_path: Path):
     assert result == {"kept": 1, "deleted": 1}
     assert (destination / f"{recent}.tar.gz.cms").is_file()
     assert not (destination / f"{expired}.tar.gz.cms").exists()
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or not Path("/opt/homebrew/bin/openssl").is_file(),
+    reason="Apple Silicon Homebrew OpenSSL is not installed",
+)
+def test_macos_prefers_aead_capable_homebrew_openssl(monkeypatch):
+    monkeypatch.delenv("AGROPIPE_OPENSSL", raising=False)
+    assert offhost_backup._openssl_binary() == "/opt/homebrew/bin/openssl"
