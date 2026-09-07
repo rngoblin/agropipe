@@ -101,6 +101,8 @@ def test_corrupt_json_and_legacy_marker_are_distinguished(tmp_path):
 def test_interrupted_mutation_and_abandoned_temp_are_visible(tmp_path):
     case_dir = _case(tmp_path)
     case_state.begin_case_mutation(case_dir, "append_material")
+    with pytest.raises(Exception, match="uncommitted mutation"):
+        case_state.write_approval(case_dir)
     temp = temporary_path_for(case_dir / "meta.json")
     temp.write_text("partial", encoding="utf-8")
     report = case_state.scan_cases(case_dir.parent)

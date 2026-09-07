@@ -48,6 +48,7 @@ import json
 import os
 import re
 import sys
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -60,6 +61,12 @@ from i18n.loader import load_lang  # noqa: E402
 from template.artifacts import clean_case  # noqa: E402
 from template.case_schema import Case  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
+from case_state import (  # noqa: E402
+    begin_case_mutation,
+    finish_case_mutation,
+    write_publication_manifest,
+)
+from state_atomicity import atomic_unlink, atomic_write_bytes, atomic_write_text  # noqa: E402
 
 HERE = Path(__file__).parent
 TARGET_PAGES = 6    # к чему стремимся – поднято с 3 после блока D (TASK_v3_1_close_executor_deploy.md),
@@ -125,7 +132,9 @@ def _print_photo_uri(src_uri: str, missing: list) -> str:
         if img.mode not in ("RGB", "L"):
             img = img.convert("RGB")
         img.thumbnail((PRINT_MAX_SIDE, PRINT_MAX_SIDE), Image.LANCZOS)
-        img.save(dst, "JPEG", quality=PRINT_JPEG_QUALITY, optimize=True)
+        output = BytesIO()
+        img.save(output, "JPEG", quality=PRINT_JPEG_QUALITY, optimize=True)
+        atomic_write_bytes(dst, output.getvalue())
     return dst.resolve().as_uri()
 
 
@@ -142,11 +151,10 @@ def _with_print_photos(data: dict, case_dir: Path) -> dict:
         # директории (см. build_case.py._flag_needs_review, тот же приём).
         print(f"! {len(missing)} кадр(ов) из case.json отсутствуют на диске: {', '.join(missing)} "
               f"– {case_dir / 'NEEDS_REVIEW'} создан, на доставку клиенту кейс не уйдёт")
-        (case_dir / "NEEDS_REVIEW").write_text(
+        atomic_write_text(case_dir / "NEEDS_REVIEW",
             "case.json ссылается на кадры, которых нет на диске: " + ", ".join(missing) + "\n"
             "PDF собран с пустыми местами вместо этих фото – на доставку клиенту не уходит, "
-            "пока кто-то не разберётся руками (template/render.py)\n",
-            encoding="utf-8")
+            "пока кто-то не разберётся руками (template/render.py)\n")
     return {**data, "photos": new_photos}
 
 
@@ -154,13 +162,23 @@ def _clear_analysis_started(case_dir: Path) -> None:
     """Метка `ANALYSIS_STARTED` (mark_analysis_started.py, ставится вручную
     первой командой шага 3 РУНБУКА) существует, чтобы панель кейсов отличала
     "разбор идёт" от "собрали материал и забыли". Снимается появлением PDF –
-    как только `render()` дописал <...>_zakluchenie.pdf, разбор закончен,
-    держать метку дальше означало бы врать панели. Та же марка-в-папке-кейса
-    схема, что и NEEDS_REVIEW выше, только в обратную сторону (снимает, не
-    ставит). Молчит на фикстурах/tmp-каталогах, где метки и не было."""
+    Снимается CLI только после публикации полного заключения и листа решения
+    как одной зафиксированной версии. Та же марка-в-папке-кейса схема, что
+    и NEEDS_REVIEW выше, только в обратную сторону. Молчит на фикстурах и
+    временных каталогах, где метки и не было."""
     marker = case_dir / "ANALYSIS_STARTED"
-    if marker.is_file():
-        marker.unlink()
+    atomic_unlink(marker)
+
+
+def _validate_pdf(path: Path) -> None:
+    if not path.read_bytes().startswith(b"%PDF"):
+        raise ValueError(f"рендер не создал PDF: {path}")
+
+
+def _publish_rendered(html: str, doc, out_pdf: str) -> None:
+    pdf_path = Path(out_pdf)
+    atomic_write_text(pdf_path.with_suffix(".html"), html)
+    atomic_write_bytes(pdf_path, doc.write_pdf(), validator=_validate_pdf)
 
 
 # TASK_polish_queue.md, блок C4: расхождение с контрактом (RECON.md §4)
@@ -403,9 +421,7 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
         html, doc = attempt(overrides)
         pages = len(doc.pages)
 
-    Path(out_pdf).with_suffix(".html").write_text(html, encoding="utf-8")
-    doc.write_pdf(out_pdf)
-    _clear_analysis_started(Path(case_path).resolve().parent)
+    _publish_rendered(html, doc, out_pdf)
 
     if pages > soft_ceil:
         print(f"{pages} стр., усечение исчерпано, содержание сохранено")
@@ -568,8 +584,7 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
         html, doc = attempt(font)
         pages = len(doc.pages)
 
-    Path(out_pdf).with_suffix(".html").write_text(html, encoding="utf-8")
-    doc.write_pdf(out_pdf)
+    _publish_rendered(html, doc, out_pdf)
 
     if pages > 1:
         print(f"! лист решения {pages} стр. даже при кегле {font}pt – сокращать формулировки "
@@ -622,8 +637,7 @@ def render_screening(data: dict, out_pdf: str, lang: str = "ru") -> int:
         html, doc = attempt(font)
         pages = len(doc.pages)
 
-    Path(out_pdf).with_suffix(".html").write_text(html, encoding="utf-8")
-    doc.write_pdf(out_pdf)
+    _publish_rendered(html, doc, out_pdf)
 
     if pages > 1:
         print(f"! скрининг {pages} стр. даже при кегле {font}pt – сокращать "
@@ -644,8 +658,26 @@ if __name__ == "__main__":
     zakl_pdf = out_dir / f"{slug}_zakluchenie.pdf"
     list_pdf = out_dir / f"{slug}_list.pdf"
 
+    case_path = Path(src).resolve()
+    case_dir = case_path.parent
+    publish_case = out_dir.resolve() == case_dir
+    if publish_case:
+        begin_case_mutation(case_dir, "render_publication")
     full_pages = render(src, str(zakl_pdf))
     list_pages = render_list(src, str(list_pdf), full_pages)
+    if publish_case and list_pages <= 1:
+        write_publication_manifest(
+            case_dir,
+            case_path,
+            [
+                ("zakluchenie_pdf", zakl_pdf),
+                ("zakluchenie_html", zakl_pdf.with_suffix(".html")),
+                ("list_pdf", list_pdf),
+                ("list_html", list_pdf.with_suffix(".html")),
+            ],
+        )
+        finish_case_mutation(case_dir)
+        _clear_analysis_started(case_dir)
     # у полного заключения потолок мягкий (см. render выше), у листа – жёсткий:
     # перелив листа даже при минимальном кегле означает, что формулировки не
     # сократили, и это должно останавливать пайплайн, а не проходить молча

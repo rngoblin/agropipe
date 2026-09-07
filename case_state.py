@@ -185,6 +185,10 @@ def load_publication(case_dir: Path, *, verify_files: bool = True) -> dict[str, 
 
 
 def current_case_binding(case_dir: Path) -> dict[str, str]:
+    if (case_dir / MUTATION_FILENAME).is_file():
+        raise ArtifactContractError(
+            f"case has an uncommitted mutation: {case_dir / MUTATION_FILENAME}"
+        )
     case_path = case_dir / "case.json"
     load_case(case_path)
     publication = load_publication(case_dir)
