@@ -2,17 +2,26 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>{% block title %}Панель конвейера{% endblock %}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Agropipe{% endblock %}</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <nav>
-  <span class="brand">Панель конвейера</span>
-  <a href="/" class="{{ 'active' if request.url.path == '/' }}">Требует внимания</a>
-  <a href="/cases" class="{{ 'active' if request.url.path == '/cases' }}">Кейсы</a>
-  <a href="/clients" class="{{ 'active' if request.url.path == '/clients' }}">Клиенты</a>
-  <a href="/outcomes" class="{{ 'active' if request.url.path == '/outcomes' }}">Обратная связь</a>
-  <a href="/health" class="{{ 'active' if request.url.path == '/health' }}">Здоровье системы</a>
+  <a class="brand" href="/">Agropipe · Server A</a>
+  <a href="/" class="{{ 'active' if request.url.path == '/' }}">Обзор</a>
+  <a href="/cases" class="{{ 'active' if request.url.path.startswith('/cases') }}">Кейсы</a>
+  <a href="/inbox" class="{{ 'active' if request.url.path == '/inbox' }}">Входящие</a>
+  <a href="/system" class="{{ 'active' if request.url.path == '/system' }}">Система</a>
+  <a href="/audit" class="{{ 'active' if request.url.path == '/audit' }}">Аудит</a>
+  {% if operator %}
+  <span class="nav-spacer"></span>
+  <span class="operator">{{ operator }}</span>
+  <form method="post" action="/logout" class="inline-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="link-button">Выйти</button>
+  </form>
+  {% endif %}
 </nav>
 <main>
 {% block content %}{% endblock %}

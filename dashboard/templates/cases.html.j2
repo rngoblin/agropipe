@@ -1,71 +1,39 @@
 {% extends "base.html.j2" %}
-{% block title %}Кейсы – Панель конвейера{% endblock %}
+{% block title %}Кейсы · Agropipe{% endblock %}
 {% block content %}
-<h1>Кейсы</h1>
-
-<div class="filters">
-  <a href="/cases" class="{{ 'active' if not active_stage }}">все ({{ total_count }})</a>
-  {% for s in stage_order %}
-  <a href="/cases?stage={{ s }}" class="{{ 'active' if active_stage == s }}">{{ s }} ({{ stage_counts.get(s, 0) }})</a>
-  {% endfor %}
+<div class="page-heading"><div><p class="eyebrow">CASES</p><h1>Кейсы</h1></div><span>{{ cases|length }} из {{ total_count }}</span></div>
+<form method="get" action="/cases" class="filter-bar">
+  <label>Поиск<input type="search" name="q" value="{{ query }}" placeholder="ID, культура, регион"></label>
+  <label>Стадия<select name="stage"><option value="">Все</option>
+    {% for code in stage_counts %}<option value="{{ code }}" {{ 'selected' if active_stage == code }}>{{ code }} · {{ stage_counts[code] }}</option>{% endfor %}
+  </select></label>
+  <label>Тип<select name="classification"><option value="">Все</option><option value="test" {{ 'selected' if active_classification == 'test' }}>TEST</option><option value="client" {{ 'selected' if active_classification == 'client' }}>CLIENT</option><option value="unclassified" {{ 'selected' if active_classification == 'unclassified' }}>UNCLASSIFIED</option></select></label>
+  <label>Сортировка<select name="sort"><option value="updated" {{ 'selected' if sort == 'updated' }}>Обновлён</option><option value="created" {{ 'selected' if sort == 'created' }}>Создан</option><option value="id" {{ 'selected' if sort == 'id' }}>ID</option></select></label>
+  <button class="button" type="submit">Применить</button>
+</form>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Кейс</th><th>Тип</th><th>Культура / регион</th><th>Стадия</th><th>Revision</th><th>Confidence</th><th>Обновлён</th><th>Сигнал</th></tr></thead>
+  <tbody>
+  {% for c in cases %}
+  <tr>
+    <td><a href="/cases/{{ c.case_id|urlencode }}"><strong>{{ c.case_id }}</strong></a><small>{{ c.client or 'Отправитель не указан' }}</small></td>
+    <td><span class="badge badge-{{ c.classification }}">{{ c.classification|upper }}</span></td>
+    <td>{{ c.culture or '–' }}<small>{{ c.region or 'Регион не указан' }}</small></td>
+    <td><span class="status-text">{{ c.stage_code }}</span><small>{{ c.stage }}</small></td>
+    <td class="mono">{{ c.revision|short_hash }}</td>
+    <td>{% if c.confidence is not none %}{{ c.confidence }}%{% else %}–{% endif %}</td>
+    <td>{{ c.updated_at|dt }}</td>
+    <td>{% if c.state_issues %}<span class="badge badge-corrupt">CORRUPT</span>{% elif c.stuck_reason %}<span class="badge badge-stuck">STUCK</span>{% elif c.awaiting_approval %}<span class="badge badge-wait">WAITING</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="8" class="muted">Ничего не найдено.</td></tr>{% endfor %}
+  </tbody>
+</table>
 </div>
-
-<table>
-  <thead>
-    <tr>
-      <th>Кейс</th><th>Отправитель</th>
-      {% if show_culture %}<th>Культура</th>{% endif %}
-      {% if show_region %}<th>Регион</th>{% endif %}
-      <th>Стадия</th><th>Возраст на стадии</th><th>Обращение</th><th>Результат</th><th></th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for c in cases %}
-    <tr>
-      <td><a href="/cases/{{ c.case_id }}">{{ c.case_id }}</a></td>
-      <td>{{ c.client or '—' }}</td>
-      {% if show_culture %}<td>{{ c.culture or '' }}</td>{% endif %}
-      {% if show_region %}<td>{{ c.region or '' }}</td>{% endif %}
-      <td><span class="badge badge-stage">{{ c.stage }}</span></td>
-      <td class="age {{ 'stale' if c.stale }}">{{ c.stage_age_hours|humanage }}</td>
-      <td>{{ c.date_intake or '—' }}</td>
-      <td>
-        {% if c.outcome_status is none %}
-        <span class="muted">—</span>
-        {% elif c.outcome_status == 'no_answer' %}
-        <span class="muted">нет ответа</span>
-        {% else %}
-        <span class="badge badge-outcome-{{ c.outcome_status }}">{{ c.outcome_status|outcome_status_label }}</span>
-        {% endif %}
-      </td>
-      <td>
-        {% if c.needs_review_reason is not none %}<span class="badge badge-review">разбор</span>{% endif %}
-        {% if c.privacy_review_reasons is not none %}<span class="badge badge-review">приватность</span>{% endif %}
-        {% if c.stuck_reason is not none %}<span class="badge badge-stuck">застрял</span>{% endif %}
-        {% if c.state_issues %}<span class="badge badge-stuck">целостность</span>{% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-
-{% if not active_stage and drafts %}
-<h2>Черновики</h2>
-<table>
-  <thead><tr><th>Отправитель</th><th>Фото</th><th>Голосовые</th><th>Тексты</th><th>Активность</th></tr></thead>
-  <tbody>
-    {% for d in drafts %}
-    <tr>
-      <td>{{ d.name or ('user_id ' + d.user_id) }}</td>
-      <td>{{ d.photos }}</td>
-      <td>{{ d.voice }}</td>
-      <td>{{ d.texts }}</td>
-      <td class="age {{ 'stale' if d.abandoned }}">{{ d.idle_hours|humanage }} назад{{ ' – брошен' if d.abandoned }}
-        {% if d.state_issues %}<span class="badge badge-stuck">целостность</span>{% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+{% if drafts %}
+<h2>Черновики intake</h2>
+<div class="table-wrap"><table><thead><tr><th>Отправитель</th><th>Фото</th><th>Голос</th><th>Тексты</th><th>Последняя активность</th></tr></thead><tbody>
+{% for d in drafts %}<tr><td>{{ d.name or ('user_id ' + d.user_id) }}</td><td>{{ d.photos }}</td><td>{{ d.voice }}</td><td>{{ d.texts }}</td><td>{{ d.last_activity|dt }}{% if d.abandoned %} <span class="badge badge-warn">БРОШЕН</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
 {% endif %}
 {% endblock %}

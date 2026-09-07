@@ -1,0 +1,11 @@
+{% extends "base.html.j2" %}
+{% block title %}Входящие · Agropipe{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">DURABLE INGRESS LEDGER</p><h1>Входящие события</h1></div><span class="badge badge-{{ 'ok' if ingress.available and ingress.quick_check == 'ok' else 'corrupt' }}">{{ ingress.quick_check }}</span></div>
+<section class="compact-stats wide"><div><span>Accepted total</span><strong>{{ ingress.metrics.accepted }}</strong></div><div><span>Pending</span><strong>{{ ingress.states.accepted }}</strong></div><div><span>Processing</span><strong>{{ ingress.states.processing }}</strong></div><div><span>Retryable</span><strong>{{ ingress.states.failed_retryable }}</strong></div><div><span>Terminal</span><strong>{{ ingress.states.failed_terminal }}</strong></div><div><span>Duplicates</span><strong>{{ ingress.metrics.duplicates }}</strong></div><div><span>Conflicts</span><strong>{{ ingress.metrics.conflicts }}</strong></div></section>
+{% if not ingress.available %}<div class="alert alert-error">Ingress ledger недоступен. Raw payload и заголовки здесь никогда не показываются.</div>{% else %}
+<div class="table-wrap"><table><thead><tr><th>Opaque ID</th><th>Тип</th><th>Получено</th><th>Состояние</th><th>Попытка</th><th>Duration</th><th>Результат / ошибка</th></tr></thead><tbody>
+{% for event in ingress.events %}<tr><td class="mono">{{ event.opaque_id }}</td><td>{{ event.event_type }}</td><td>{{ event.received_at }}</td><td><span class="badge badge-{{ 'ok' if event.state == 'processed' else ('corrupt' if event.state == 'failed_terminal' else 'wait') }}">{{ event.state }}</span></td><td>{{ event.attempt }}</td><td>{% if event.duration_ms is not none %}{{ event.duration_ms }} ms{% else %}–{% endif %}</td><td>{{ event.result_category or '–' }}{% if event.error_category %}<small>{{ event.error_category }}</small>{% endif %}</td></tr>{% else %}<tr><td colspan="7">Событий нет.</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+{% if ingress.conflicts %}<h2>Конфликты identity</h2>{% for conflict in ingress.conflicts %}<div class="alert alert-error"><strong>{{ conflict.opaque_id }}</strong><span>{{ conflict.occurrences }} конфликтов · последний {{ conflict.last_received_at }}</span></div>{% endfor %}{% endif %}
+{% endblock %}

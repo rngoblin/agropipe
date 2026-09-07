@@ -18,10 +18,11 @@ import dashboard.config as config
 import outbound
 import outcome
 import case_state
+from dashboard import services
 
 STAGE_ORDER = [
-    "черновик", "принят", "в разборе", "собран", "одобрен", "отправлен",
-    "застрял", "повреждён",
+    "черновик", "принят", "в разборе", "собран", "одобрен",
+    "готов к отправке", "отправляется", "отправлен", "застрял", "повреждён",
 ]
 # Стадии, на которых кейс может "зависнуть" достаточно надолго, чтобы это
 # было находкой – "отправлен" уже финал, "застрял" и так виден отдельно.
@@ -93,6 +94,12 @@ def case_stage(case_dir: Path) -> tuple[str, datetime | None]:
     stuck = case_dir / "STUCK"
     if stuck.is_file():
         return "застрял", _mtime(stuck)
+    sending = case_dir / "SENDING"
+    if sending.is_file():
+        return "отправляется", _mtime(sending)
+    send_requested = case_dir / "SEND_REQUESTED"
+    if send_requested.is_file():
+        return "готов к отправке", _mtime(send_requested)
     approved = case_dir / "APPROVED"
     if approved.is_file():
         return "одобрен", _mtime(approved)
@@ -110,6 +117,32 @@ def case_stage(case_dir: Path) -> tuple[str, datetime | None]:
     # (intake.py). Запасное время для "принят": intake.md, иначе сама папка.
     fallback = _mtime(case_dir / "intake.md") or _mtime(case_dir)
     return "принят", fallback
+
+
+def workflow_stage_code(case_dir: Path) -> str:
+    if (case_dir / "SENT").is_file():
+        return "sent"
+    if (case_dir / "STUCK").is_file():
+        return "stuck"
+    if (case_dir / "SENDING").is_file():
+        return "sending"
+    if (case_dir / "SEND_REQUESTED").is_file():
+        return "send_requested"
+    if (case_dir / "APPROVED").is_file():
+        return "approved"
+    if (case_dir / "publication.json").is_file():
+        if (case_dir / "NOTIFIED_AWAITING_APPROVAL").is_file():
+            return "awaiting_approval"
+        return "report_ready"
+    if _pdf_path(case_dir) is not None:
+        return "report_ready_legacy"
+    if (case_dir / "reasoning.json").is_file():
+        return "reasoning_ready"
+    if (case_dir / "extraction.json").is_file():
+        return "extraction_ready"
+    if (case_dir / "ANALYSIS_STARTED").is_file():
+        return "extraction_pending"
+    return "ready_for_analysis"
 
 
 @dataclass
@@ -134,6 +167,12 @@ class CaseSummary:
     # не находкой.
     outcome_status: str | None
     state_issues: list[dict]
+    stage_code: str
+    classification: str
+    created_at: datetime | None
+    updated_at: datetime | None
+    revision: str | None
+    confidence: int | None
 
 
 def _client_label(fields: dict) -> str | None:
@@ -143,6 +182,21 @@ def _client_label(fields: dict) -> str | None:
 def case_summary(case_dir: Path) -> CaseSummary:
     stage, since = case_stage(case_dir)
     state_issues = [issue.as_dict() for issue in case_state.validate_case_state(case_dir)]
+    try:
+        operator_metadata = services.load_operator_metadata(case_dir)
+        classification = (
+            operator_metadata["classification"] if operator_metadata else "unclassified"
+        )
+    except Exception as exc:
+        classification = "corrupt"
+        state_issues.append({
+            "severity": "CRITICAL",
+            "code": "operator_metadata_invalid",
+            "case": case_dir.name,
+            "artifact": services.OPERATOR_METADATA_FILENAME,
+            "detail": str(exc),
+            "operator_action": "restore or reclassify only after inspecting the evidence",
+        })
     if any(issue["severity"] == "CRITICAL" for issue in state_issues):
         stage, since = "повреждён", _mtime(case_dir)
     hours = age_hours(since)
@@ -179,6 +233,23 @@ def case_summary(case_dir: Path) -> CaseSummary:
         except Exception:
             outcome_status = None
 
+    publication = _read_json(case_dir / "publication.json") or {}
+    revision = publication.get("revision") if isinstance(publication, dict) else None
+    score = _read_json(case_dir / "score.json") or {}
+    confidence = None
+    if isinstance(score, dict) and isinstance(score.get("confidence"), dict):
+        value = score["confidence"].get("score")
+        confidence = value if isinstance(value, int) else None
+    tracked_times = [
+        _mtime(case_dir / name)
+        for name in (
+            "intake.md", "extraction.json", "reasoning.json", "publication.json",
+            "APPROVED", "SEND_REQUESTED", "SENDING", "SENT", "STUCK",
+            services.OPERATOR_METADATA_FILENAME,
+        )
+        if (case_dir / name).is_file()
+    ]
+
     return CaseSummary(
         case_id=case_dir.name,
         stage=stage,
@@ -197,6 +268,12 @@ def case_summary(case_dir: Path) -> CaseSummary:
         awaiting_approval=awaiting,
         outcome_status=outcome_status,
         state_issues=state_issues,
+        stage_code="corrupt" if stage == "повреждён" else workflow_stage_code(case_dir),
+        classification=classification,
+        created_at=_mtime(case_dir / "intake.md") or _mtime(case_dir),
+        updated_at=max((value for value in tracked_times if value), default=since),
+        revision=revision,
+        confidence=confidence,
     )
 
 
@@ -317,25 +394,58 @@ ARTIFACT_FILES = ["extraction.json", "score.json", "cropcalc.json", "geo.json",
 
 # (метка на диске, подпись в истории)
 HISTORY_MARKERS = [
-    ("NOTIFIED_ASSEMBLED", "принят"),
-    ("ANALYSIS_STARTED", "разбор начат"),
-    (None, "собран"),  # особый случай – время PDF, не отдельный файл-метка
-    ("APPROVED", "одобрен"),
-    ("SENT", "отправлен"),
+    ("NOTIFIED_ASSEMBLED", "принят", None),
+    ("ANALYSIS_STARTED", "разбор начат", None),
+    ("publication.json", "публикация собрана", "committed_at"),
+    ("NOTIFIED_AWAITING_APPROVAL", "запрошено одобрение", None),
+    ("APPROVED", "точная публикация одобрена", "approved_at"),
+    ("SEND_REQUESTED", "отправка запрошена оператором", "requested_at"),
+    ("SENDING", "отправка начата", "started_at"),
+    ("SENT", "доставка подтверждена", "sent_at"),
+    ("STUCK", "доставка остановлена как неоднозначная", "detected_at"),
+    (".CASE_MUTATION.json", "изменение кейса начато", "started_at"),
 ]
+
+
+def _parse_event_time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone().replace(tzinfo=None)
+    return parsed
 
 
 def case_history(case_dir: Path) -> list[dict]:
     out = []
-    for marker_name, label in HISTORY_MARKERS:
-        if marker_name is None:
-            pdf = _pdf_path(case_dir)
-            when = _mtime(pdf) if pdf else None
+    intake = case_dir / "intake.md"
+    if intake.is_file():
+        out.append({
+            "label": "intake зафиксирован",
+            "when": _mtime(intake),
+            "authoritative": False,
+        })
+    for marker_name, label, timestamp_key in HISTORY_MARKERS:
+        path = case_dir / marker_name
+        if not path.is_file():
+            continue
+        when = None
+        authoritative = False
+        if timestamp_key:
+            payload = _read_json(path)
+            if isinstance(payload, dict):
+                when = _parse_event_time(payload.get(timestamp_key))
+                authoritative = when is not None
         else:
-            p = case_dir / marker_name
-            when = _mtime(p) if p.is_file() else None
+            when = _parse_event_time(_read_text(path))
+            authoritative = when is not None
+        if when is None:
+            when = _mtime(path)
         if when is not None:
-            out.append({"label": label, "when": when})
+            out.append({"label": label, "when": when, "authoritative": authoritative})
     out.sort(key=lambda row: row["when"])
     return out
 
@@ -353,26 +463,97 @@ def case_photos(case_dir: Path) -> list[str]:
     return [p.name for p in sorted(photos_dir.iterdir()) if p.suffix.lower() in exts]
 
 
+def case_audio(case_dir: Path) -> list[dict]:
+    exts = {".mp3", ".ogg", ".wav", ".m4a", ".webm"}
+    candidates = [
+        path for path in case_dir.iterdir()
+        if path.is_file() and path.suffix.lower() in exts
+    ]
+    voice_dir = case_dir / "voice"
+    if voice_dir.is_dir():
+        candidates.extend(
+            path for path in voice_dir.iterdir()
+            if path.is_file() and path.suffix.lower() in exts
+        )
+    return [
+        {
+            "index": index,
+            "name": path.name,
+            "relative": str(path.relative_to(case_dir)),
+            "size_bytes": path.stat().st_size,
+        }
+        for index, path in enumerate(sorted(candidates), start=1)
+    ]
+
+
+def _safe_workflow_marker(case_dir: Path, name: str, kind: str) -> dict | None:
+    path = case_dir / name
+    if not path.is_file():
+        return None
+    try:
+        return case_state.load_workflow_marker(path, kind)
+    except Exception:
+        return None
+
+
 def case_detail(case_id: str) -> dict | None:
     case_dir = config.CASES_DIR / case_id
-    if not case_dir.is_dir() or case_id == "_draft":
+    if not case_dir.is_dir() or case_id.startswith(("_", ".")):
         return None
     summary = case_summary(case_dir)
-    zakl = _pdf_path(case_dir)
-    lst = _list_pdf_path(case_dir)
+    publication = None
+    publication_error = None
+    try:
+        publication = case_state.load_publication(case_dir)
+        if publication is not None:
+            case_state.current_case_binding(case_dir)
+    except Exception:
+        publication_error = "publication_invalid"
+        publication = None
+    artifact_by_role = {
+        item["role"]: item for item in (publication or {}).get("artifacts", [])
+    }
+    zakl = artifact_by_role.get("zakluchenie_pdf")
+    lst = artifact_by_role.get("list_pdf")
+    if publication is None:
+        legacy_zakl = _pdf_path(case_dir)
+        legacy_lst = _list_pdf_path(case_dir)
+        zakl = {"filename": legacy_zakl.name, "sha256": None} if legacy_zakl else None
+        lst = {"filename": legacy_lst.name, "sha256": None} if legacy_lst else None
     attempts = _read_json(case_dir / "delivery_attempts.json")
     try:
         outcome_data = outcome.load_outcome(case_dir)
     except Exception:
         outcome_data = None
+    observation = services.observe_case(case_dir)
+    audio = case_audio(case_dir)
+    workflow = {
+        "approval": _safe_workflow_marker(case_dir, "APPROVED", "approved"),
+        "send_request": _safe_workflow_marker(
+            case_dir, "SEND_REQUESTED", "send_requested"
+        ),
+        "sending": _safe_workflow_marker(case_dir, "SENDING", "sending"),
+        "sent": _safe_workflow_marker(case_dir, "SENT", "sent"),
+        "stuck": _safe_workflow_marker(case_dir, "STUCK", "stuck"),
+    }
     return {
         "summary": summary,
         "intake_md": _read_text(case_dir / "intake.md"),
         "photos": case_photos(case_dir),
+        "photo_metadata": [
+            {"name": name, "size_bytes": (case_dir / "photos" / name).stat().st_size}
+            for name in case_photos(case_dir)
+        ],
+        "audio": audio,
+        "voice_transcript": _read_text(case_dir / "voice.txt"),
         "artifacts": case_artifacts(case_dir),
         "artifact_names": [n for n in ARTIFACT_FILES if (case_dir / n).is_file()],
-        "zakluchenie_pdf": zakl.name if zakl else None,
-        "list_pdf": lst.name if lst else None,
+        "zakluchenie_pdf": zakl,
+        "list_pdf": lst,
+        "publication": publication,
+        "publication_error": publication_error,
+        "observation": observation,
+        "workflow": workflow,
         "history": case_history(case_dir),
         "notes": _read_text(case_dir / "NOTES.md"),
         "delivery_attempts": attempts,

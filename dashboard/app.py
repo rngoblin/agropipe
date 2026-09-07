@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
-"""Панель просмотра конвейера – только чтение (TASK_dashboard.md).
+"""Authenticated loopback operator control plane for Server A."""
+from __future__ import annotations
 
-    .venv/bin/uvicorn dashboard.app:app --host 127.0.0.1 --port 8080
-
-Отдельный процесс от bot.py (п.1 задачи: падение одного не должно ронять
-другой), слушает только 127.0.0.1 – аутентификации нет вообще, её роль
-играет ssh-туннель (RUNBOOK.md, раздел "Панель просмотра"). Ни одного POST,
-ни одной записи в cases/ – только Path.read_text/glob/stat в dashboard/data.py
-и dashboard/health.py, единственная запись панели – кеш превью в
-dashboard/.cache/ (thumbs.py), вне cases/.
-"""
 import re
+import time
+import uuid
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
@@ -23,152 +18,549 @@ import dashboard.config as config
 import dashboard.data as data
 import dashboard.health as health
 import outcome
+from dashboard.audit import AuditLog
+from dashboard.auth import (
+    LOGIN_COOKIE,
+    SESSION_COOKIE,
+    AuthManager,
+    AuthSettings,
+    load_auth_settings,
+)
+from dashboard.ingress import IngressReader
+from dashboard.services import CaseCommandService, CommandError
 from dashboard.thumbs import get_or_create_thumb
 
+
 HERE = Path(__file__).resolve().parent
+_SAFE_NAME_RE = re.compile(r"^[^/\\]+$")
+_PUBLIC_PATHS = {"/login", "/favicon.ico"}
+_MAX_FORM_BYTES = 16 * 1024
+
 
 def _humanage(hours: float | None) -> str:
-    """Единый формат на весь экран (не по одному на шаблон): до суток –
-    часы и минуты (0 ч не пишется, это тот же формат при h=0, не третий
-    отдельный случай), от суток – дни с одним знаком после запятой."""
     if hours is None:
-        return "—"
+        return "–"
     if hours < 24:
         h = int(hours)
         m = round((hours - h) * 60)
-        if m == 60:  # округление минут не должно перепрыгивать в 60
+        if m == 60:
             h, m = h + 1, 0
         return f"{h} ч {m} мин" if h else f"{m} мин"
     return f"{hours / 24:.1f} дн"
 
 
 def _dt(value) -> str:
-    return value.strftime("%d.%m %H:%M") if value else "—"
+    return value.strftime("%d.%m.%Y %H:%M:%S") if value else "–"
 
 
-app = FastAPI(title="Панель конвейера")
-templates = Jinja2Templates(directory=str(HERE / "templates"))
-templates.env.filters["humanage"] = _humanage
-templates.env.filters["dt"] = _dt
-templates.env.filters["outcome_method"] = lambda code: outcome.METHOD_LABELS.get(code, code)
-templates.env.filters["outcome_status_label"] = lambda code: outcome.STATUS_LABELS.get(code, code)
-app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
-if config.TEMPLATE_FONTS_DIR.is_dir():
-    app.mount("/fonts", StaticFiles(directory=str(config.TEMPLATE_FONTS_DIR)), name="fonts")
-
-_SAFE_NAME_RE = re.compile(r"^[^/\\]+$")
+def _short_hash(value: str | None) -> str:
+    return value[:12] if value else "–"
 
 
 def _safe_case_dir(case_id: str) -> Path:
-    """Ни один сегмент имени не должен позволять выйти из cases/ – case_id
-    приходит из URL. Тот же принцип, что и с filename ниже: разрешено
-    только "простое имя", без разделителей пути и без "..".."""
-    if not _SAFE_NAME_RE.match(case_id) or case_id in ("..", ".") or case_id == "_draft":
-        raise HTTPException(404, "кейс не найден")
+    if (
+        not _SAFE_NAME_RE.fullmatch(case_id)
+        or case_id in {"..", "."}
+        or case_id.startswith(("_", "."))
+    ):
+        raise HTTPException(404, "Кейс не найден.")
     case_dir = config.CASES_DIR / case_id
     if not case_dir.is_dir():
-        raise HTTPException(404, "кейс не найден")
+        raise HTTPException(404, "Кейс не найден.")
     return case_dir
 
 
 def _safe_filename(name: str) -> str:
-    if not _SAFE_NAME_RE.match(name) or name in ("..", "."):
-        raise HTTPException(404, "файл не найден")
+    if not _SAFE_NAME_RE.fullmatch(name) or name in {"..", "."}:
+        raise HTTPException(404, "Файл не найден.")
     return name
 
 
-@app.get("/")
-def home(request: Request):
-    board = data.attention_board()
-    return templates.TemplateResponse(request, "home.html.j2", {"board": board})
+async def _form(request: Request) -> dict[str, str]:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip()
+    if content_type != "application/x-www-form-urlencoded":
+        raise HTTPException(415, "Поддерживается только обычная HTML-форма.")
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > _MAX_FORM_BYTES:
+        raise HTTPException(413, "Форма слишком большая.")
+    body = await request.body()
+    if len(body) > _MAX_FORM_BYTES:
+        raise HTTPException(413, "Форма слишком большая.")
+    try:
+        parsed = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+    except UnicodeDecodeError as exc:
+        raise HTTPException(400, "Некорректная форма.") from exc
+    return {key: values[-1] for key, values in parsed.items() if values}
 
 
-@app.get("/cases")
-def cases_list(request: Request, stage: str | None = None, sort: str = "age"):
-    all_cases = data.list_cases()
-    stage_counts = {s: sum(1 for c in all_cases if c.stage == s) for s in data.STAGE_ORDER}
-    cases = [c for c in all_cases if c.stage == stage] if stage else all_cases
-    if sort == "age":
-        cases.sort(key=lambda c: c.stage_age_hours if c.stage_age_hours is not None else -1, reverse=True)
-    elif sort == "id":
-        cases.sort(key=lambda c: c.case_id)
-    drafts = data.list_drafts()
-    return templates.TemplateResponse(request, "cases.html.j2", {
-        "cases": cases, "drafts": drafts,
-        "stage_order": data.STAGE_ORDER, "active_stage": stage, "sort": sort,
-        "stage_counts": stage_counts, "total_count": len(all_cases),
-        "show_culture": any(c.culture for c in cases),
-        "show_region": any(c.region for c in cases),
-    })
+def _source(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
 
-@app.get("/cases/{case_id}")
-def case_card(request: Request, case_id: str):
-    _safe_case_dir(case_id)
-    detail = data.case_detail(case_id)
-    if detail is None:
-        raise HTTPException(404, "кейс не найден")
-    return templates.TemplateResponse(request, "case_detail.html.j2", {
-        "case_id": case_id, "detail": detail,
-    })
+def create_app(
+    auth_settings: AuthSettings | None = None,
+    *,
+    now=time.time,
+) -> FastAPI:
+    application = FastAPI(title="Agropipe Operator Control Plane", docs_url=None, redoc_url=None)
+    templates = Jinja2Templates(directory=str(HERE / "templates"))
+    templates.env.filters["humanage"] = _humanage
+    templates.env.filters["dt"] = _dt
+    templates.env.filters["short_hash"] = _short_hash
+    templates.env.filters["outcome_method"] = lambda code: outcome.METHOD_LABELS.get(code, code)
+    templates.env.filters["outcome_status_label"] = lambda code: outcome.STATUS_LABELS.get(code, code)
+    settings = auth_settings or load_auth_settings()
+    auth = AuthManager(settings, now=now)
+    audit = AuditLog(config.AUDIT_LOG_PATH)
+    commands = CaseCommandService(config.CASES_DIR, audit)
+    ingress = IngressReader(config.INGRESS_DB_PATH)
+    application.state.auth = auth
+    application.state.audit = audit
+    application.state.commands = commands
+    application.state.ingress = ingress
+    application.state.templates = templates
+    application.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
+    if config.TEMPLATE_FONTS_DIR.is_dir():
+        application.mount("/fonts", StaticFiles(directory=str(config.TEMPLATE_FONTS_DIR)), name="fonts")
+
+    def render(
+        request: Request,
+        template: str,
+        context: dict | None = None,
+        *,
+        status_code: int = 200,
+    ):
+        session = getattr(request.state, "session", None)
+        values = {
+            "operator": session.operator if session else None,
+            "csrf_token": session.csrf_token if session else None,
+            "auth_configured": settings.configured,
+            **(context or {}),
+        }
+        return templates.TemplateResponse(
+            request, template, values, status_code=status_code
+        )
+
+    def audit_auth(operator: str, action: str, result: str, code: str) -> None:
+        try:
+            audit.append(
+                action_id="action_" + uuid.uuid4().hex,
+                operator=operator,
+                action=action,
+                result=result,
+                message_code=code,
+            )
+        except Exception:
+            pass
+
+    def csrf_or_error(request: Request, supplied: str) -> None:
+        session = request.state.session
+        if not auth.sessions.csrf_valid(session, supplied):
+            raise HTTPException(403, "Проверка CSRF не пройдена.")
+
+    @application.middleware("http")
+    async def security_boundary(request: Request, call_next):
+        path = request.url.path
+        public = path in _PUBLIC_PATHS or path.startswith(("/static/", "/fonts/"))
+        session = auth.sessions.get(request.cookies.get(SESSION_COOKIE))
+        if not public and session is None:
+            response = RedirectResponse("/login", status_code=303)
+        else:
+            if session is not None:
+                request.state.session = session
+            response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data:; media-src 'self'; "
+            "style-src 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
+        )
+        return response
+
+    @application.exception_handler(HTTPException)
+    async def http_error(request: Request, exc: HTTPException):
+        if request.url.path == "/login":
+            return Response(str(exc.detail), status_code=exc.status_code, media_type="text/plain")
+        return render(
+            request,
+            "error.html.j2",
+            {"error_code": f"http_{exc.status_code}", "message": str(exc.detail)},
+            status_code=exc.status_code,
+        )
+
+    @application.exception_handler(Exception)
+    async def internal_error(request: Request, exc: Exception):
+        return render(
+            request,
+            "error.html.j2",
+            {
+                "error_code": "temporary_operational_error",
+                "message": "Операция временно недоступна. Внутренние детали скрыты.",
+            },
+            status_code=500,
+        )
+
+    @application.get("/login")
+    def login_page(request: Request):
+        if auth.sessions.get(request.cookies.get(SESSION_COOKIE)) is not None:
+            return RedirectResponse("/", status_code=303)
+        challenge_id = request.cookies.get(LOGIN_COOKIE)
+        login_csrf = auth.sessions.existing_login_challenge(challenge_id)
+        if login_csrf is None:
+            challenge_id, login_csrf = auth.sessions.new_login_challenge()
+        response = render(request, "login.html.j2", {"login_csrf": login_csrf})
+        response.set_cookie(
+            LOGIN_COOKIE,
+            challenge_id,
+            max_age=600,
+            httponly=True,
+            secure=settings.cookie_secure,
+            samesite="strict",
+            path="/",
+        )
+        return response
+
+    @application.get("/favicon.ico")
+    def favicon():
+        return Response(status_code=204)
+
+    @application.post("/login")
+    async def login_submit(request: Request):
+        values = await _form(request)
+        supplied_csrf = values.get("csrf_token", "")
+        challenge_id = request.cookies.get(LOGIN_COOKIE)
+        if not auth.sessions.consume_login_challenge(challenge_id, supplied_csrf):
+            raise HTTPException(403, "Проверка формы не пройдена. Откройте страницу входа заново.")
+        if not settings.configured:
+            return render(
+                request,
+                "login.html.j2",
+                {"login_csrf": "", "login_error": "Аутентификация ещё не настроена."},
+                status_code=503,
+            )
+        username = values.get("username", "")[:80]
+        password = values.get("password", "")[:1024]
+        ok, retry_after = auth.authenticate(_source(request), username, password)
+        if not ok:
+            audit_auth(username or "unknown", "login", "failure", "invalid_credentials")
+            challenge_id, login_csrf = auth.sessions.new_login_challenge()
+            status = 429 if retry_after else 401
+            response = render(
+                request,
+                "login.html.j2",
+                {
+                    "login_csrf": login_csrf,
+                    "login_error": (
+                        "Слишком много попыток. Вход временно заблокирован."
+                        if retry_after
+                        else "Неверные учётные данные."
+                    ),
+                },
+                status_code=status,
+            )
+            if retry_after:
+                response.headers["Retry-After"] = str(retry_after)
+            response.set_cookie(
+                LOGIN_COOKIE,
+                challenge_id,
+                max_age=600,
+                httponly=True,
+                secure=settings.cookie_secure,
+                samesite="strict",
+                path="/",
+            )
+            return response
+        session = auth.sessions.create(settings.username or username)
+        audit_auth(session.operator, "login", "success", "authenticated")
+        response = RedirectResponse("/", status_code=303)
+        response.set_cookie(
+            SESSION_COOKIE,
+            session.token,
+            max_age=settings.session_ttl_seconds,
+            httponly=True,
+            secure=settings.cookie_secure,
+            samesite="strict",
+            path="/",
+        )
+        response.delete_cookie(LOGIN_COOKIE, path="/")
+        return response
+
+    @application.post("/logout")
+    async def logout(request: Request):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        operator = request.state.session.operator
+        auth.sessions.revoke(request.cookies.get(SESSION_COOKIE))
+        audit_auth(operator, "logout", "success", "session_revoked")
+        response = RedirectResponse("/login", status_code=303)
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return response
+
+    @application.get("/")
+    def overview(request: Request):
+        cases = data.list_cases()
+        drafts = data.list_drafts()
+        case_counts = {
+            "drafts": len(drafts),
+            "active": sum(case.stage_code in {
+                "ready_for_analysis", "extraction_pending", "extraction_ready",
+                "reasoning_ready", "report_ready", "report_ready_legacy",
+            } for case in cases),
+            "waiting_operator": sum(
+                case.stage_code == "awaiting_approval" for case in cases
+            ),
+            "approved": sum(case.stage_code == "approved" for case in cases),
+            "sending": sum(
+                case.stage_code in {"send_requested", "sending"} for case in cases
+            ),
+            "sent": sum(case.stage_code == "sent" for case in cases),
+            "error": sum(
+                case.stage_code in {"stuck", "corrupt"} for case in cases
+            ),
+        }
+        ingress_snapshot = ingress.snapshot(limit=10)
+        scan = health.scanner_status()
+        return render(request, "home.html.j2", {
+            "board": data.attention_board(cases, drafts),
+            "cases": cases,
+            "drafts": drafts,
+            "stage_counts": health.stage_counts(cases),
+            "case_counts": case_counts,
+            "services": health.services_status(),
+            "ingress": ingress_snapshot,
+            "disk": health.disk_status(),
+            "version": health.version_status(),
+            "scan": scan,
+            "backups": health.backup_status(),
+        })
+
+    @application.get("/cases")
+    def cases_list(
+        request: Request,
+        stage: str | None = None,
+        classification: str | None = None,
+        q: str = "",
+        sort: str = "updated",
+    ):
+        all_cases = data.list_cases()
+        stage_counts = {s: sum(1 for case in all_cases if case.stage_code == s) for s in {
+            case.stage_code for case in all_cases
+        }}
+        cases = all_cases
+        if stage:
+            cases = [case for case in cases if case.stage_code == stage]
+        if classification:
+            cases = [case for case in cases if case.classification == classification]
+        query = q.strip().casefold()[:100]
+        if query:
+            cases = [
+                case for case in cases
+                if query in " ".join(filter(None, [case.case_id, case.client, case.culture, case.region])).casefold()
+            ]
+        if sort == "id":
+            cases.sort(key=lambda case: case.case_id)
+        elif sort == "created":
+            cases.sort(key=lambda case: case.created_at or data.datetime.min, reverse=True)
+        else:
+            sort = "updated"
+            cases.sort(key=lambda case: case.updated_at or data.datetime.min, reverse=True)
+        return render(request, "cases.html.j2", {
+            "cases": cases,
+            "drafts": data.list_drafts(),
+            "stage_counts": stage_counts,
+            "active_stage": stage,
+            "active_classification": classification,
+            "query": q[:100],
+            "sort": sort,
+            "total_count": len(all_cases),
+        })
+
+    @application.get("/cases/{case_id}")
+    def case_card(request: Request, case_id: str, notice: str | None = None):
+        _safe_case_dir(case_id)
+        detail = data.case_detail(case_id)
+        if detail is None:
+            raise HTTPException(404, "Кейс не найден.")
+        return render(request, "case_detail.html.j2", {
+            "case_id": case_id,
+            "detail": detail,
+            "notice": notice,
+        })
+
+    @application.get("/cases/{case_id}/photo/{filename}")
+    def case_photo(case_id: str, filename: str):
+        case_dir = _safe_case_dir(case_id)
+        filename = _safe_filename(filename)
+        path = case_dir / "photos" / filename
+        if not path.is_file() or filename not in data.case_photos(case_dir):
+            raise HTTPException(404, "Кадр не найден.")
+        return FileResponse(path)
+
+    @application.get("/cases/{case_id}/thumb/{filename}")
+    def case_thumb(case_id: str, filename: str):
+        case_dir = _safe_case_dir(case_id)
+        filename = _safe_filename(filename)
+        path = case_dir / "photos" / filename
+        if not path.is_file() or filename not in data.case_photos(case_dir):
+            raise HTTPException(404, "Кадр не найден.")
+        thumb = get_or_create_thumb(path)
+        if thumb is None:
+            raise HTTPException(404, "Превью не собрано.")
+        return FileResponse(thumb, media_type="image/jpeg")
+
+    @application.get("/cases/{case_id}/audio/{index}")
+    def case_audio(case_id: str, index: int):
+        case_dir = _safe_case_dir(case_id)
+        rows = data.case_audio(case_dir)
+        selected = next((row for row in rows if row["index"] == index), None)
+        if selected is None:
+            raise HTTPException(404, "Аудиозапись не найдена.")
+        path = case_dir / selected["relative"]
+        if not path.is_file() or case_dir.resolve() not in path.resolve().parents:
+            raise HTTPException(404, "Аудиозапись не найдена.")
+        return FileResponse(path)
+
+    @application.get("/cases/{case_id}/artifact/{filename}")
+    def case_artifact(case_id: str, filename: str, revision: str):
+        case_dir = _safe_case_dir(case_id)
+        filename = _safe_filename(filename)
+        try:
+            publication = data.case_state.load_publication(case_dir)
+        except Exception as exc:
+            raise HTTPException(409, "Текущая публикация не прошла проверку.") from exc
+        if publication is None or publication["revision"] != revision:
+            raise HTTPException(409, "Публикация изменилась. Обновите страницу.")
+        row = next(
+            (item for item in publication["artifacts"] if item["filename"] == filename),
+            None,
+        )
+        path = case_dir / filename
+        if row is None or not path.is_file():
+            raise HTTPException(404, "Артефакт не найден.")
+        return FileResponse(path, media_type="application/pdf", filename=filename)
+
+    def command_error(request: Request, case_id: str, exc: CommandError):
+        return render(request, "error.html.j2", {
+            "error_code": exc.code,
+            "message": exc.message,
+            "case_id": case_id,
+        }, status_code=exc.status_code)
+
+    @application.post("/cases/{case_id}/classify")
+    async def classify_case(request: Request, case_id: str):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "classify":
+            raise HTTPException(422, "Требуется явное подтверждение.")
+        try:
+            result = commands.classify(
+                operator=request.state.session.operator,
+                case_id=case_id,
+                classification=values.get("classification", ""),
+                expected_state_token=values.get("expected_state_token", ""),
+            )
+        except CommandError as exc:
+            return command_error(request, case_id, exc)
+        return RedirectResponse(
+            f"/cases/{case_id}?notice={result.code}", status_code=303
+        )
+
+    @application.post("/cases/{case_id}/approve")
+    async def approve_case(request: Request, case_id: str):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "approve":
+            raise HTTPException(422, "Требуется явное подтверждение одобрения.")
+        try:
+            result = commands.approve(
+                operator=request.state.session.operator,
+                case_id=case_id,
+                expected_state_token=values.get("expected_state_token", ""),
+                expected_revision=values.get("expected_revision", ""),
+                expected_artifact_sha256=values.get("expected_artifact_sha256", ""),
+            )
+        except CommandError as exc:
+            return command_error(request, case_id, exc)
+        return RedirectResponse(
+            f"/cases/{case_id}?notice={result.code}", status_code=303
+        )
+
+    @application.post("/cases/{case_id}/send")
+    async def send_case(request: Request, case_id: str):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "send":
+            raise HTTPException(422, "Требуется явное подтверждение отправки.")
+        try:
+            result = commands.request_send(
+                operator=request.state.session.operator,
+                case_id=case_id,
+                expected_state_token=values.get("expected_state_token", ""),
+                expected_revision=values.get("expected_revision", ""),
+                expected_artifact_sha256=values.get("expected_artifact_sha256", ""),
+            )
+        except CommandError as exc:
+            return command_error(request, case_id, exc)
+        return RedirectResponse(
+            f"/cases/{case_id}?notice={result.code}", status_code=303
+        )
+
+    @application.get("/inbox")
+    def inbox_page(request: Request):
+        return render(request, "inbox.html.j2", {"ingress": ingress.snapshot(limit=200)})
+
+    @application.post("/system/scan")
+    async def run_scan(request: Request):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "scan":
+            raise HTTPException(422, "Требуется явное подтверждение запуска проверки.")
+        try:
+            action_id, _ = commands.run_scan(operator=request.state.session.operator)
+        except CommandError as exc:
+            return render(request, "error.html.j2", {
+                "error_code": exc.code,
+                "message": exc.message,
+            }, status_code=exc.status_code)
+        return RedirectResponse(f"/system?scan_action={action_id}", status_code=303)
+
+    @application.get("/system")
+    def system_page(request: Request, scan_action: str | None = None):
+        return render(request, "system.html.j2", {
+            "services": health.services_status(),
+            "dashboard_process": health.dashboard_process_status(),
+            "version": health.version_status(),
+            "disk": health.disk_status(),
+            "heartbeat": health.heartbeat_status(),
+            "backups": health.backup_status(),
+            "scan": health.scanner_status(),
+            "ingress": ingress.snapshot(limit=10),
+            "scan_action": scan_action,
+            "workflow_counts": health.workflow_health_counts(),
+        })
+
+    @application.get("/health")
+    def health_alias():
+        return RedirectResponse("/system", status_code=303)
+
+    @application.get("/audit")
+    def audit_page(request: Request):
+        rows, error = audit.recent(300)
+        return render(request, "audit.html.j2", {"rows": rows, "audit_error": error})
+
+    @application.get("/clients")
+    def clients(request: Request):
+        return render(request, "clients.html.j2", {"clients": data.clients_summary()})
+
+    @application.get("/outcomes")
+    def outcomes(request: Request):
+        return render(request, "outcomes.html.j2", {"stats": data.outcome_stats()})
+
+    return application
 
 
-@app.get("/cases/{case_id}/photo/{filename}")
-def case_photo(case_id: str, filename: str):
-    case_dir = _safe_case_dir(case_id)
-    filename = _safe_filename(filename)
-    path = case_dir / "photos" / filename
-    if not path.is_file():
-        raise HTTPException(404, "кадр не найден")
-    return FileResponse(path)
-
-
-@app.get("/cases/{case_id}/thumb/{filename}")
-def case_thumb(case_id: str, filename: str):
-    case_dir = _safe_case_dir(case_id)
-    filename = _safe_filename(filename)
-    path = case_dir / "photos" / filename
-    thumb = get_or_create_thumb(path)
-    if thumb is None:
-        raise HTTPException(404, "превью не собралось")
-    return FileResponse(thumb, media_type="image/jpeg")
-
-
-@app.get("/cases/{case_id}/pdf/{which}")
-def case_pdf(case_id: str, which: str):
-    case_dir = _safe_case_dir(case_id)
-    if which == "zakluchenie":
-        pdfs = sorted(case_dir.glob("*_zakluchenie.pdf"))
-    elif which == "list":
-        pdfs = sorted(case_dir.glob("*_list.pdf"))
-    else:
-        raise HTTPException(404, "нет такого PDF")
-    if not pdfs:
-        raise HTTPException(404, "PDF ещё не собран")
-    return FileResponse(pdfs[0], media_type="application/pdf")
-
-
-@app.get("/clients")
-def clients(request: Request):
-    return templates.TemplateResponse(request, "clients.html.j2", {
-        "clients": data.clients_summary(),
-    })
-
-
-@app.get("/outcomes")
-def outcomes(request: Request):
-    return templates.TemplateResponse(request, "outcomes.html.j2", {
-        "stats": data.outcome_stats(),
-    })
-
-
-@app.get("/health")
-def health_page(request: Request):
-    return templates.TemplateResponse(request, "health.html.j2", {
-        "bot": health.bot_status(),
-        "backups": health.backup_status(),
-        "stage_counts": health.stage_counts(),
-        "stage_order": data.STAGE_ORDER,
-        "disk": health.disk_status(),
-        "heartbeat": health.heartbeat_status(),
-    })
+app = create_app()

@@ -20,6 +20,11 @@ DRAFTS_DIR = CASES_DIR / "_draft"
 TEMPLATE_FONTS_DIR = REPO_ROOT / "template" / "fonts"
 THUMB_CACHE_DIR = Path(os.environ.get(
     "AGROPIPE_THUMB_CACHE_DIR", REPO_ROOT / "dashboard" / ".cache" / "thumbs"))
+STATE_DIR = Path(os.environ.get("AGROPIPE_STATE_DIR", REPO_ROOT / ".state"))
+INGRESS_DB_PATH = Path(os.environ.get(
+    "AGROPIPE_INGRESS_DB", STATE_DIR / "webhook_ingress.sqlite3"))
+AUDIT_LOG_PATH = Path(os.environ.get(
+    "DASHBOARD_AUDIT_LOG", STATE_DIR / "dashboard_audit.jsonl"))
 
 _BOT_CONFIG_PATH = REPO_ROOT / "bot_config.yaml"
 
@@ -37,6 +42,9 @@ DRAFT_ABANDONED_HOURS = _BOT_CONFIG.get("draft_abandoned_hours", 6)
 DRAFT_STALE_HOURS = _BOT_CONFIG.get("draft_stale_hours", 24)
 
 BOT_SERVICE_NAME = os.environ.get("AGROPIPE_BOT_SERVICE", "agropipe-bot")
+DASHBOARD_SERVICE_NAME = os.environ.get(
+    "AGROPIPE_DASHBOARD_SERVICE", "agropipe-dashboard"
+)
 WEBHOOK_LOG_PATH = Path(os.environ.get("AGROPIPE_WEBHOOK_LOG", REPO_ROOT / "webhook.log"))
 DISK_FREE_MIN_BYTES = 1 * 1024 * 1024 * 1024  # тот же порог, что DISK_FREE_MIN_BYTES в intake.py
 

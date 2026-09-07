@@ -1,0 +1,9 @@
+{% extends "base.html.j2" %}
+{% block title %}Действие отклонено · Agropipe{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">{{ error_code }}</p><h1>Действие не выполнено</h1></div>
+</div>
+<div class="alert alert-error">{{ message }}</div>
+<p><a href="{{ '/cases/' + case_id if case_id else '/system' }}">Вернуться и обновить состояние</a></p>
+{% endblock %}

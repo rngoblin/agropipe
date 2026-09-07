@@ -2,15 +2,21 @@
 процесса, свежесть бэкапа, счёт кейсов по стадиям, свободное место."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 import backup_cases
 import dashboard.config as config
+import case_state
 from dashboard.data import CaseSummary, STAGE_ORDER, list_cases
+
+
+PROCESS_STARTED_MONOTONIC = time.monotonic()
 
 
 @dataclass
@@ -42,9 +48,119 @@ def bot_status() -> BotStatus:
 
 
 @dataclass
+class ServiceStatus:
+    name: str
+    active: bool | None
+    state: str
+    pid: int | None
+    started_at: str | None
+
+
+def service_status(name: str) -> ServiceStatus:
+    try:
+        result = subprocess.run(
+            [
+                "systemctl", "show", name,
+                "-p", "ActiveState",
+                "-p", "SubState",
+                "-p", "MainPID",
+                "-p", "ActiveEnterTimestamp",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        values = {}
+        for line in result.stdout.splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                values[key] = value
+        if values.get("ActiveState"):
+            pid_raw = values.get("MainPID", "0")
+            return ServiceStatus(
+                name=name,
+                active=values["ActiveState"] == "active",
+                state=f"{values['ActiveState']} / {values.get('SubState', 'unknown')}",
+                pid=int(pid_raw) if pid_raw.isdigit() and pid_raw != "0" else None,
+                started_at=values.get("ActiveEnterTimestamp") or None,
+            )
+    except (FileNotFoundError, subprocess.SubprocessError, ValueError):
+        pass
+    return ServiceStatus(name=name, active=None, state="unknown", pid=None, started_at=None)
+
+
+def services_status() -> list[ServiceStatus]:
+    bot = service_status(config.BOT_SERVICE_NAME)
+    dashboard = service_status(config.DASHBOARD_SERVICE_NAME)
+    if dashboard.active is None:
+        dashboard = ServiceStatus(
+            name=config.DASHBOARD_SERVICE_NAME,
+            active=True,
+            state="active / current process",
+            pid=os.getpid(),
+            started_at=None,
+        )
+    return [bot, dashboard]
+
+
+@dataclass
+class VersionStatus:
+    commit: str | None
+    dirty: bool | None
+
+
+def version_status() -> VersionStatus:
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=config.REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        status = subprocess.run(
+            ["git", "status", "-s", "-uno"],
+            cwd=config.REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        if commit.returncode == 0 and status.returncode == 0:
+            return VersionStatus(commit.stdout.strip(), bool(status.stdout.strip()))
+    except (FileNotFoundError, subprocess.SubprocessError):
+        pass
+    return VersionStatus(None, None)
+
+
+def dashboard_process_status() -> dict:
+    return {
+        "pid": os.getpid(),
+        "uptime_seconds": max(0, int(time.monotonic() - PROCESS_STARTED_MONOTONIC)),
+    }
+
+
+def scanner_status() -> dict:
+    return case_state.scan_cases(config.CASES_DIR)
+
+
+def workflow_health_counts() -> dict[str, int]:
+    counts = {"pending_mutations": 0, "sending": 0, "stuck": 0}
+    if not config.CASES_DIR.is_dir():
+        return counts
+    for case_dir in config.CASES_DIR.iterdir():
+        if not case_dir.is_dir() or case_dir.name.startswith(("_", ".")):
+            continue
+        counts["pending_mutations"] += int((case_dir / ".CASE_MUTATION.json").is_file())
+        counts["sending"] += int((case_dir / "SENDING").is_file())
+        counts["stuck"] += int((case_dir / "STUCK").is_file())
+    return counts
+
+
+@dataclass
 class BackupStatus:
     name: str
     last_success: datetime | None
+    age_hours: float | None
 
 
 def backup_status() -> list[BackupStatus]:
@@ -70,7 +186,8 @@ def backup_status() -> list[BackupStatus]:
             except (OSError, ValueError):
                 when = None
         label = dest.name if dest.name != "default" else str(dest.path)
-        out.append(BackupStatus(name=label, last_success=when))
+        age = (datetime.now() - when).total_seconds() / 3600 if when else None
+        out.append(BackupStatus(name=label, last_success=when, age_hours=age))
     return out
 
 

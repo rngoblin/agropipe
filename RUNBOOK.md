@@ -795,28 +795,36 @@ pull), снова сверка, `_pre_*` возвращены из ручной 
 
 ---
 
-## Панель просмотра
+## Операторская консоль
 
-Витрина над состоянием, которое уже есть на диске (TASK_dashboard.md) – только
-чтение, ничего не меняет. Отдельная служба, отдельный порт от бота: падение
-одной не роняет другую.
+Authenticated Operator Control Plane над authoritative state в `cases/`.
+Отдельная служба и отдельный порт от бота: падение одной не роняет другую.
+Консоль читает workflow, ingress и health, а разрешённые действия выполняет
+через validated service layer и atomic state contracts.
 
-Слушает только `127.0.0.1`, наружу не публикуется, аутентификации нет вообще –
-её роль играет ssh-ключ. Доступ с мака:
+Слушает только `127.0.0.1`, наружу не публикуется. Доступ с мака:
 
 ```bash
-ssh -L 8080:127.0.0.1:8080 agropipe
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18080:127.0.0.1:8080 agropipe
 ```
 
-Дальше `http://localhost:8080` в браузере. Закрыть туннель – `Ctrl+C` в том
-терминале, где выполнялась команда `ssh -L`.
+Дальше `http://127.0.0.1:18080/login` в браузере. Закрыть туннель – `Ctrl+C`
+в терминале с SSH.
+
+Перед первым запуском создать Argon2id password hash вне репозитория:
+
+```bash
+cd /home/nikita/agropipe
+.venv/bin/python -m dashboard.manage_auth
+```
 
 **Установка на сервере** (один раз, руками, как и служба бота):
 
 ```bash
-sudo cp deploy/agropipe-dashboard.service /etc/systemd/system/
+sudo install -m 0644 deploy/agropipe-dashboard.service /etc/systemd/system/agropipe-dashboard.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now agropipe-dashboard
+sudo systemctl enable agropipe-dashboard
+sudo systemctl restart agropipe-dashboard
 ```
 
 **Перезапуск после правки кода панели:**
@@ -832,10 +840,13 @@ sudo systemctl status agropipe-dashboard   # active (running)?
 ss -tlnp | grep 8080   # должен показать 127.0.0.1:8080, не 0.0.0.0:8080
 ```
 
-**Локальный запуск без systemd** (разработка, проверка перед пушем):
+Полное развёртывание, auth, rollback и операторские действия описаны в
+`docs/dashboard_v2/DEPLOYMENT.md` и `docs/dashboard_v2/OPERATOR_GUIDE.md`.
+
+**Локальный запуск без systemd** требует явных тестовых auth-переменных и
+перенаправления state в sandbox. Для обычной проверки использовать:
 
 ```bash
-.venv/bin/python -m uvicorn dashboard.app:app --host 127.0.0.1 --port 8080 --reload
 .venv/bin/python CHECK_dashboard.py
 ```
 

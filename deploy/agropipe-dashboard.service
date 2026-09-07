@@ -1,14 +1,18 @@
 [Unit]
-Description=Agropipe dashboard (read-only)
+Description=Agropipe authenticated operator control plane
 After=network.target
 
 [Service]
 Type=simple
 User=nikita
+UMask=0077
 WorkingDirectory=/home/nikita/agropipe
 ExecStart=/home/nikita/agropipe/.venv/bin/uvicorn dashboard.app:app --host 127.0.0.1 --port 8080
 Restart=always
 RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
 
 [Install]
 WantedBy=multi-user.target

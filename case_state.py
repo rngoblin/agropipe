@@ -51,7 +51,9 @@ TYPED_LOADERS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "case.json": load_case,
     "outcome.json": load_outcome,
 }
-WORKFLOW_MARKERS = ("APPROVED", "SENDING", "SENT", "STUCK")
+WORKFLOW_MARKERS = ("APPROVED", "SEND_REQUESTED", "SENDING", "SENT", "STUCK")
+OPERATOR_METADATA_SCHEMA = "agro.operator-metadata/v1.0"
+OPERATOR_METADATA_FILENAME = "operator_metadata.json"
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,27 @@ def read_json_strict(path: Path) -> Any:
         raise ArtifactContractError(
             f"cannot parse {path}: line {exc.lineno}, column {exc.colno}: {exc.msg}"
         ) from exc
+
+
+def validate_operator_metadata_payload(
+    payload: dict[str, Any], source: str = "<memory>"
+) -> dict[str, Any]:
+    if payload.get("schema") != OPERATOR_METADATA_SCHEMA:
+        raise ArtifactContractError(f"unsupported operator metadata schema in {source}")
+    if payload.get("classification") not in {"test", "client"}:
+        raise ArtifactContractError(f"invalid case classification in {source}")
+    if not isinstance(payload.get("classified_at"), str):
+        raise ArtifactContractError(f"classification timestamp missing in {source}")
+    if not isinstance(payload.get("classified_by"), str):
+        raise ArtifactContractError(f"classification operator missing in {source}")
+    return payload
+
+
+def load_operator_metadata(path: Path) -> dict[str, Any]:
+    payload = read_json_strict(path)
+    if not isinstance(payload, dict):
+        raise ArtifactContractError(f"operator metadata must be an object: {path}")
+    return validate_operator_metadata_payload(payload, str(path))
 
 
 def load_case_from_payload(payload: dict[str, Any], source: str) -> dict[str, Any]:
@@ -220,7 +243,7 @@ def validate_workflow_marker(
     if payload.get("schema") != WORKFLOW_SCHEMA:
         raise ArtifactContractError(f"unsupported workflow marker schema in {source}")
     kind = payload.get("kind")
-    if kind not in {"approved", "sending", "sent", "stuck"}:
+    if kind not in {"approved", "send_requested", "sending", "sent", "stuck"}:
         raise ArtifactContractError(f"invalid workflow marker kind in {source}")
     if expected_kind is not None and kind != expected_kind:
         raise ArtifactContractError(f"workflow marker kind mismatch in {source}")
@@ -244,19 +267,93 @@ def marker_matches_current(case_dir: Path, marker: dict[str, Any]) -> bool:
     return all(marker.get(key) == value for key, value in current.items())
 
 
-def write_approval(case_dir: Path) -> dict[str, Any]:
+def write_approval(
+    case_dir: Path,
+    *,
+    expected_revision: str | None = None,
+    expected_artifact_sha256: str | None = None,
+    approved_by: str | None = None,
+    delivery_mode: str = "automatic",
+) -> dict[str, Any]:
+    if delivery_mode not in {"automatic", "operator_hold"}:
+        raise AtomicValidationError("unsupported approval delivery mode")
+    current = current_case_binding(case_dir)
+    if expected_revision is not None and current["case_revision"] != expected_revision:
+        raise AtomicWriteConflict("case revision changed before approval")
+    if (
+        expected_artifact_sha256 is not None
+        and current["artifact_sha256"] != expected_artifact_sha256
+    ):
+        raise AtomicWriteConflict("approved PDF changed before approval")
+    approval_path = case_dir / "APPROVED"
+    if approval_path.is_file():
+        existing = load_workflow_marker(approval_path, "approved")
+        same_binding = all(
+            existing.get(key) == current[key]
+            for key in ("case_revision", "case_sha256", "artifact", "artifact_sha256")
+        )
+        if same_binding and existing.get("delivery_mode", "automatic") == delivery_mode:
+            return existing
+        raise AtomicWriteConflict("a different approval already exists")
     payload = {
         "schema": WORKFLOW_SCHEMA,
         "kind": "approved",
-        **current_case_binding(case_dir),
+        **current,
         "approved_at": utc_now(),
+        "approved_by": approved_by,
+        "delivery_mode": delivery_mode,
     }
     atomic_write_json(
-        case_dir / "APPROVED",
+        approval_path,
         payload,
         payload_validator=lambda value, source: validate_workflow_marker(
             value, source, "approved"
         ),
+        expected_sha256=None,
+    )
+    return payload
+
+
+def write_send_request(
+    case_dir: Path,
+    approval: dict[str, Any],
+    *,
+    requested_by: str,
+    expected_revision: str,
+) -> dict[str, Any]:
+    if approval.get("delivery_mode") != "operator_hold":
+        raise AtomicValidationError("approval is not waiting for an operator send request")
+    if approval.get("case_revision") != expected_revision:
+        raise AtomicWriteConflict("approval revision differs from the expected revision")
+    if not marker_matches_current(case_dir, approval):
+        raise AtomicWriteConflict("approval no longer matches the committed publication")
+    path = case_dir / "SEND_REQUESTED"
+    if path.is_file():
+        existing = load_workflow_marker(path, "send_requested")
+        if all(
+            existing.get(key) == approval.get(key)
+            for key in ("case_revision", "case_sha256", "artifact", "artifact_sha256")
+        ):
+            return existing
+        raise AtomicWriteConflict("a send request for another revision already exists")
+    payload = {
+        "schema": WORKFLOW_SCHEMA,
+        "kind": "send_requested",
+        **{
+            key: approval[key]
+            for key in ("case_revision", "case_sha256", "artifact", "artifact_sha256")
+        },
+        "request_id": "send_request_" + uuid.uuid4().hex,
+        "requested_at": utc_now(),
+        "requested_by": requested_by,
+    }
+    atomic_write_json(
+        path,
+        payload,
+        payload_validator=lambda value, source: validate_workflow_marker(
+            value, source, "send_requested"
+        ),
+        expected_sha256=None,
     )
     return payload
 
@@ -388,6 +485,8 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
             if path.name in WORKFLOW_MARKERS:
                 expected = path.name.lower()
                 load_workflow_marker(path, expected)
+            elif path.name == OPERATOR_METADATA_FILENAME:
+                load_operator_metadata(path)
             elif loader is not None:
                 loader(path)
             else:
@@ -426,7 +525,7 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
                     str(exc), "block delivery and approve the exact current publication again",
                 ))
 
-    for marker_name in ("SENDING", "SENT", "STUCK"):
+    for marker_name in ("SEND_REQUESTED", "SENDING", "SENT", "STUCK"):
         path = case_dir / marker_name
         if not path.is_file():
             continue

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход · Agropipe</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-body">
+<main class="login-shell">
+  <section class="login-card">
+    <p class="eyebrow">SERVER A · OPERATOR CONTROL PLANE</p>
+    <h1>Вход в Agropipe</h1>
+    <p class="muted">Консоль доступна только через защищённый SSH-туннель и локальную учётную запись.</p>
+    {% if not auth_configured %}
+    <div class="alert alert-error"><strong>Вход закрыт.</strong> Сначала настройте password hash вне репозитория.</div>
+    {% endif %}
+    {% if login_error %}<div class="alert alert-error">{{ login_error }}</div>{% endif %}
+    {% if login_csrf %}
+    <form method="post" action="/login" class="stack-form">
+      <input type="hidden" name="csrf_token" value="{{ login_csrf }}">
+      <label>Логин<input name="username" autocomplete="username" maxlength="80" required autofocus></label>
+      <label>Пароль<input type="password" name="password" autocomplete="current-password" maxlength="1024" required></label>
+      <button type="submit" class="button button-primary">Войти</button>
+    </form>
+    {% endif %}
+  </section>
+</main>
+</body>
+</html>

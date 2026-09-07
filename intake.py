@@ -1531,6 +1531,34 @@ async def _deliver_once(api: MaxAPI, log):
             log("delivery_approval_corrupt", {"case_id": case_dir.name, "error": str(exc)})
             continue
 
+        if approval.get("delivery_mode") == "operator_hold":
+            request_path = case_dir / "SEND_REQUESTED"
+            if not request_path.is_file():
+                continue
+            try:
+                send_request = load_workflow_marker(request_path, "send_requested")
+                if not marker_matches_current(case_dir, send_request) or any(
+                    send_request.get(key) != approval.get(key)
+                    for key in (
+                        "case_revision", "case_sha256", "artifact", "artifact_sha256"
+                    )
+                ):
+                    raise AtomicWriteConflict(
+                        "send request differs from the approved publication"
+                    )
+            except Exception as exc:
+                write_stuck(
+                    case_dir,
+                    f"запрос отправки повреждён или относится к другой версии: {exc}",
+                    binding=approval,
+                    category="send_request_invalid",
+                )
+                log(
+                    "delivery_send_request_invalid",
+                    {"case_id": case_dir.name, "error": str(exc)},
+                )
+                continue
+
         # AUDIT4, дефект 6: SENDING – метка "отправка начата, чем закончилась –
         # неизвестно", ставится перед send_file и снимается сразу после успеха.
         # Если она уже стоит на входе сюда – прошлая попытка прервалась между

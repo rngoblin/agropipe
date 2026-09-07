@@ -200,6 +200,11 @@ def hermetic_env(sandbox_root: Path) -> dict[str, str]:
         "AGROPIPE_HEARTBEAT_PATH": str(state_root / "heartbeat.txt"),
         "AGROPIPE_WEBHOOK_LOG": str(state_root / "webhook.log"),
         "AGROPIPE_INGRESS_DB": str(state_root / "webhook-ingress.sqlite3"),
+        "AGROPIPE_STATE_DIR": str(state_root),
+        "DASHBOARD_AUDIT_LOG": str(state_root / "dashboard-audit.jsonl"),
+        "DASHBOARD_OPERATOR_USERNAME": "test-operator",
+        "DASHBOARD_PASSWORD_HASH": "$argon2id$v=19$m=65536,t=3,p=4$VmESAfccAlo4PCrvjbIAhg$dgR0n4uKvv81TNOJo7fzlS9Tk86qRWzh+6i+KNcdUhE",
+        "DASHBOARD_COOKIE_SECURE": "0",
     })
     return env
 
