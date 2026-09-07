@@ -45,6 +45,7 @@ class HTTPSRemoteTransport:
         ca_certificate: Path | str,
         client_certificate: Path | str,
         client_private_key: Path | str,
+        server_name: str | None = None,
         timeouts: NetworkTimeouts | None = None,
         limits: BoundaryLimits | None = None,
         max_delivery_attempts: int = 2,
@@ -55,6 +56,7 @@ class HTTPSRemoteTransport:
         if not 1 <= max_delivery_attempts <= 3:
             raise ValueError("transport delivery attempts must be between one and three")
         self.host = host
+        self.server_name = server_name or host
         self.port = port
         self.timeouts = timeouts or NetworkTimeouts()
         self.limits = limits or BoundaryLimits()
@@ -81,15 +83,22 @@ class HTTPSRemoteTransport:
         return state
 
     def liveness(self) -> bool:
-        body, _ = self._request_once("GET", "/health/live", None)
-        return json.loads(body)["status"] == "live"
+        return self.health_status("live")["status"] == "live"
 
     def readiness(self) -> bool:
         try:
-            body, _ = self._request_once("GET", "/health/ready", None)
+            return self.health_status("ready")["status"] == "ready"
         except RemoteServiceError:
             return False
-        return json.loads(body)["status"] == "ready"
+
+    def health_status(self, kind: str = "ready") -> dict:
+        if kind not in {"live", "ready"}:
+            raise ValueError("health kind must be live or ready")
+        body, _ = self._request_once("GET", f"/health/{kind}", None)
+        value = json.loads(body)
+        if not isinstance(value, dict):
+            raise MalformedNetworkResponse("health response is not an object")
+        return value
 
     def _post_with_retry(self, path: str, serialized: bytes) -> bytes:
         last_error: Exception | None = None
@@ -118,11 +127,15 @@ class HTTPSRemoteTransport:
         serialized: bytes | None,
     ) -> tuple[bytes, str | None]:
         connection = http.client.HTTPSConnection(
-            self.host,
+            self.server_name,
             self.port,
             context=self._context,
             timeout=self.timeouts.connect_seconds,
         )
+        if self.host != self.server_name:
+            connection._create_connection = lambda address, timeout, source_address: (  # type: ignore[attr-defined]
+                socket.create_connection((self.host, self.port), timeout, source_address)
+            )
         headers = {"Accept": "application/agro+json"}
         if serialized is not None:
             headers["Content-Type"] = "application/agro+json"

@@ -41,6 +41,7 @@ from server_boundary.network_server import (
     BoundaryApplication,
     create_mtls_server,
 )
+from server_boundary.release import PROTOCOL_VERSIONS
 from server_boundary.server_a import ServerAClient
 from server_boundary.server_b import ServerBService
 from server_boundary.store import AJobStore
@@ -530,18 +531,48 @@ def _start_b_process(
     environment_file = tmp_path / "server-b.env"
     environment_file.write_text("# hermetic process test\n", encoding="utf-8")
     environment_file.chmod(0o600)
+    hmac_file = tmp_path / "hmac.env"
+    hmac_file.write_text("# hermetic HMAC test\n", encoding="utf-8")
+    hmac_file.chmod(0o600)
+    release_sha = "a" * 40
+    release_manifest = tmp_path / "release-manifest.json"
+    release_manifest.write_text(
+        json.dumps({
+            "schema": "agro.server-b.release/v1.0",
+            "release_id": "hermetic-network-test",
+            "commit_sha": release_sha,
+            "built_at": "2026-09-08T00:00:00+00:00",
+            "archive_sha256": "sha256:" + "b" * 64,
+            "requirements_profile": "requirements-server-b.txt",
+            "requirements_sha256": "sha256:" + "c" * 64,
+            "python_version": "3.12",
+            "protocols": PROTOCOL_VERSIONS,
+        }),
+        encoding="utf-8",
+    )
+    release_manifest.chmod(0o644)
     log_stream = log_path.open("wb")
     environment = os.environ.copy()
     environment.update({
         "PYTHONDONTWRITEBYTECODE": "1",
-        "AGROPIPE_B_ENV_FILE": str(environment_file),
-        "AGROPIPE_B_HOST": "127.0.0.1",
+            "AGROPIPE_B_ENV_FILE": str(environment_file),
+            "AGROPIPE_B_HMAC_FILE": str(hmac_file),
+            "AGROPIPE_B_HOST": "127.0.0.1",
+            "AGROPIPE_B_ALLOW_LOOPBACK": "1",
         "AGROPIPE_B_PORT": str(port),
         "AGROPIPE_B_DB": str(database),
         "AGROPIPE_B_TEMP": str(temporary),
         "AGROPIPE_B_TLS_CERT": str(material.server_cert),
-        "AGROPIPE_B_TLS_KEY": str(material.server_key),
-        "AGROPIPE_B_TLS_CLIENT_CA": str(material.ca),
+            "AGROPIPE_B_TLS_KEY": str(material.server_key),
+            "AGROPIPE_B_TLS_SERVER_CA": str(material.ca),
+            "AGROPIPE_B_TLS_CLIENT_CA": str(material.ca),
+            "AGROPIPE_B_TLS_SERVER_NAME": "localhost",
+            "AGROPIPE_B_RELEASE_MANIFEST": str(release_manifest),
+            "AGROPIPE_B_EXPECTED_RELEASE_SHA": release_sha,
+            "AGROPIPE_B_MIN_FREE_MIB": "1",
+            "AGROPIPE_B_REQUIRE_NTP_SYNC": "0",
+            "AGROPIPE_B_CERT_WARNING_DAYS": "1",
+            "AGROPIPE_B_CERT_CRITICAL_DAYS": "1",
         "AGROPIPE_A_HMAC_KEYS": json.dumps({A_KEY_ID: A_SECRET.hex()}),
         "AGROPIPE_B_SIGNING_KEY_ID": B_KEY_ID,
         "AGROPIPE_B_SIGNING_SECRET_HEX": B_SECRET.hex(),
@@ -691,8 +722,6 @@ def test_real_network_cancels_a_durable_accepted_job(tmp_path, mtls_material):
     case_dir = _extraction_case(tmp_path / "a-root")
     _, job, serialized = _job(case_dir)
     store = SQLiteBJobStore(tmp_path / "cancel.sqlite3")
-    store.initialize()
-    store.register(job, time_now())
     service = _b_service(tmp_path, store)
     running = _start_thread_b(service, mtls_material)
     try:

@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 from server_boundary import b_service
+from server_boundary.release import PROTOCOL_VERSIONS, ReleaseIdentity
+from server_boundary.tls_preflight import CertificateStatus
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,15 +27,20 @@ class _FakeTLSContext:
 
 def _safe_runtime_config(tmp_path, monkeypatch):
     environment_file = tmp_path / "server-b.env"
+    hmac_file = tmp_path / "hmac.env"
     certificate = tmp_path / "server.crt"
     private_key = tmp_path / "server.key"
     client_ca = tmp_path / "client-ca.crt"
-    for path in (environment_file, certificate, private_key, client_ca):
+    release_manifest = tmp_path / "release-manifest.json"
+    for path in (environment_file, hmac_file, certificate, private_key, client_ca):
         path.write_text("hermetic-test\n", encoding="utf-8")
+    release_manifest.write_text("{}\n", encoding="utf-8")
     environment_file.chmod(0o600)
+    hmac_file.chmod(0o600)
     private_key.chmod(0o600)
     certificate.chmod(0o644)
     client_ca.chmod(0o644)
+    release_manifest.chmod(0o644)
     temporary_root = tmp_path / "temporary"
     database_root = tmp_path / "database"
     temporary_root.mkdir(mode=0o700)
@@ -43,20 +50,58 @@ def _safe_runtime_config(tmp_path, monkeypatch):
         "SSLContext",
         lambda protocol: _FakeTLSContext(),
     )
+    monkeypatch.setattr(b_service, "validate_key_pair", lambda *args: None)
+    monkeypatch.setattr(
+        b_service,
+        "inspect_certificate",
+        lambda *args, **kwargs: CertificateStatus(
+            subject="commonName=localhost",
+            sans=("DNS:localhost",),
+            not_before="2026-01-01T00:00:00+00:00",
+            not_after="2027-01-01T00:00:00+00:00",
+            days_remaining=120,
+            expiry_state="ok",
+            purpose="server",
+        ),
+    )
+    monkeypatch.setattr(
+        b_service,
+        "load_release_identity",
+        lambda *args: ReleaseIdentity(
+            release_id="test-release",
+            commit_sha="a" * 40,
+            built_at="2026-09-08T00:00:00+00:00",
+            archive_sha256="sha256:" + "b" * 64,
+            requirements_profile="requirements-server-b.txt",
+            requirements_sha256="sha256:" + "c" * 64,
+            python_version="3.12",
+            protocols=dict(PROTOCOL_VERSIONS),
+        ),
+    )
+    monkeypatch.setattr(b_service, "_validate_bind_is_assigned", lambda host: None)
     return b_service.RuntimeConfig(
         limits=b_service.BoundaryLimits(),
         environment_file=environment_file,
+        hmac_file=hmac_file,
         temporary_root=temporary_root,
         database_path=database_root / "jobs.sqlite3",
         tls_certificate=certificate,
         tls_private_key=private_key,
+        tls_server_ca=client_ca,
         tls_client_ca=client_ca,
+        tls_server_name="localhost",
         a_verification_keys={"a-test": b"a" * 32},
         signing_key_id="b-test",
         signing_secret=b"b" * 32,
         provider_name="mock",
         host="127.0.0.1",
         port=8443,
+        release_manifest=release_manifest,
+        expected_release_sha="a" * 40,
+        minimum_free_bytes=1,
+        require_ntp_sync=False,
+        certificate_warning_days=30,
+        certificate_critical_days=7,
     )
 
 
@@ -79,10 +124,27 @@ def test_p1_0_rejects_nonprivate_bind(monkeypatch, address):
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize("address", ["127.0.0.1", "10.8.0.2", "172.20.1.2", "192.168.50.2", "fd00::2"])
+@pytest.mark.parametrize("address", ["127.0.0.1", "10.8.0.2", "172.20.1.2", "192.168.50.2"])
 def test_p1_0_accepts_loopback_and_private_bind(monkeypatch, address):
     monkeypatch.setenv("AGROPIPE_B_HOST", address)
+    monkeypatch.setenv("AGROPIPE_B_ALLOW_LOOPBACK", "1")
     assert b_service._private_bind_host() == address
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("address", ["::1", "fd00::2", "2001:db8::2"])
+def test_p1_1_rejects_ipv6_until_runtime_support_exists(monkeypatch, address):
+    monkeypatch.setenv("AGROPIPE_B_HOST", address)
+    with pytest.raises(RuntimeError, match="IPv6 bind is not supported"):
+        b_service._private_bind_host()
+
+
+@pytest.mark.fast
+def test_p1_1_loopback_requires_explicit_staging_approval(monkeypatch):
+    monkeypatch.setenv("AGROPIPE_B_HOST", "127.0.0.1")
+    monkeypatch.delenv("AGROPIPE_B_ALLOW_LOOPBACK", raising=False)
+    with pytest.raises(RuntimeError, match="explicit staging approval"):
+        b_service._private_bind_host()
 
 
 @pytest.mark.fast
@@ -98,11 +160,13 @@ def test_server_b_unit_has_required_hardening_and_preflight():
         "ProtectSystem=strict",
         "ProtectHome=true",
         "CapabilityBoundingSet=",
-        "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+        "RestrictAddressFamilies=AF_UNIX AF_INET",
+        "RuntimeDirectory=agropipe-server-b",
     ):
         assert required in unit
-    assert "Environment=AGROPIPE_B_ENV_FILE=/etc/agropipe/server-b.env" in unit
-    assert "EnvironmentFile=/etc/agropipe/server-b.env" in unit
+    assert "AF_INET6" not in unit
+    assert "EnvironmentFile=/etc/agropipe/server-b/server-b.env" in unit
+    assert "EnvironmentFile=/etc/agropipe/server-b/hmac.env" in unit
     assert "OPENAI_API_KEY" not in unit
 
 
@@ -110,9 +174,10 @@ def test_server_b_unit_has_required_hardening_and_preflight():
 def test_server_b_env_example_contains_no_usable_secret():
     example = (ROOT / "deploy/server-b/server-b.env.example").read_text(encoding="utf-8")
     assert "AGROPIPE_B_PROVIDER=mock" in example
-    assert "AGROPIPE_B_ENV_FILE=/etc/agropipe/server-b.env" in example
+    assert "AGROPIPE_B_ENV_FILE=/etc/agropipe/server-b/server-b.env" in example
     assert "AGROPIPE_B_HOST=127.0.0.1" in example
-    assert "REPLACE_WITH_64_HEX_CHARACTERS" in example
+    assert "AGROPIPE_B_ALLOW_LOOPBACK=0" in example
+    assert "REPLACE_WITH_FULL_40_CHARACTER_COMMIT_SHA" in example
     assert not re.search(r"(?m)^AGROPIPE_B_SIGNING_SECRET_HEX=[0-9a-fA-F]{64,}$", example)
     assert "OPENAI_API_KEY" not in example
 
@@ -126,21 +191,28 @@ def test_check_config_accepts_private_secrets_and_public_read_only_certificates(
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize("unsafe_mode", [0o640, 0o604, 0o620, 0o602])
+@pytest.mark.parametrize("unsafe_mode", [0o660, 0o604, 0o620, 0o602])
 def test_check_config_rejects_group_or_world_access_to_environment_file(
     tmp_path, monkeypatch, unsafe_mode
 ):
     config = _safe_runtime_config(tmp_path, monkeypatch)
     config.environment_file.chmod(unsafe_mode)
-    with pytest.raises(RuntimeError, match="must not be accessible"):
+    with pytest.raises(RuntimeError, match="permissions are unsafe"):
         b_service._validate_runtime_paths(config)
 
 
 @pytest.mark.fast
-def test_check_config_rejects_group_access_to_tls_private_key(tmp_path, monkeypatch):
+def test_check_config_accepts_group_read_for_tls_private_key(tmp_path, monkeypatch):
     config = _safe_runtime_config(tmp_path, monkeypatch)
     config.tls_private_key.chmod(0o640)
-    with pytest.raises(RuntimeError, match="must not be accessible"):
+    b_service._validate_runtime_paths(config)
+
+
+@pytest.mark.fast
+def test_check_config_rejects_group_write_to_tls_private_key(tmp_path, monkeypatch):
+    config = _safe_runtime_config(tmp_path, monkeypatch)
+    config.tls_private_key.chmod(0o660)
+    with pytest.raises(RuntimeError, match="permissions are unsafe"):
         b_service._validate_runtime_paths(config)
 
 
@@ -183,6 +255,35 @@ def test_check_config_rejects_world_writable_or_symlinked_state_paths(
     config.database_path.symlink_to(real_database)
     with pytest.raises(RuntimeError, match="must not be a symlink"):
         b_service._validate_runtime_paths(config)
+
+
+@pytest.mark.fast
+def test_check_config_rejects_world_writable_parent_chain(tmp_path, monkeypatch):
+    config = _safe_runtime_config(tmp_path, monkeypatch)
+    unsafe_parent = tmp_path / "unsafe-parent"
+    unsafe_parent.mkdir(mode=0o700)
+    unsafe_environment = unsafe_parent / "server-b.env"
+    unsafe_environment.write_text("test\n", encoding="utf-8")
+    unsafe_environment.chmod(0o600)
+    unsafe_parent.chmod(0o777)
+    with pytest.raises(RuntimeError, match="parent directory is group/world writable"):
+        b_service._validate_runtime_paths(
+            replace(config, environment_file=unsafe_environment)
+        )
+
+
+@pytest.mark.fast
+def test_check_config_rejects_unassigned_private_interface(monkeypatch):
+    class UnassignedSocket:
+        def bind(self, address):
+            raise OSError("not assigned")
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(b_service.socket, "socket", lambda *args: UnassignedSocket())
+    with pytest.raises(RuntimeError, match="not assigned"):
+        b_service._validate_bind_is_assigned("10.77.0.2")
 
 
 @pytest.mark.fast

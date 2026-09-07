@@ -353,6 +353,8 @@ class MemoryBJobStore:
 class SQLiteBJobStore:
     """SQLite backend with one transaction per critical state transition."""
 
+    SCHEMA_VERSION = 1
+
     def __init__(self, path: Path | str):
         self.path = Path(path).resolve()
 
@@ -368,6 +370,12 @@ class SQLiteBJobStore:
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version not in {0, self.SCHEMA_VERSION}:
+                raise ProtocolError(
+                    f"Server B database schema {version} is incompatible with "
+                    f"runtime schema {self.SCHEMA_VERSION}"
+                )
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS jobs (
@@ -405,12 +413,40 @@ class SQLiteBJobStore:
                 """
             )
 
+            if version == 0:
+                connection.execute(f"PRAGMA user_version={self.SCHEMA_VERSION}")
+
     def ready(self) -> bool:
+        return bool(self.health()["ok"])
+
+    def health(self) -> dict[str, int | str | bool]:
         try:
             with self._connect() as connection:
-                return connection.execute("SELECT 1").fetchone()[0] == 1
+                quick_check = str(connection.execute("PRAGMA quick_check").fetchone()[0])
+                journal_mode = str(connection.execute("PRAGMA journal_mode").fetchone()[0])
+                synchronous = int(connection.execute("PRAGMA synchronous").fetchone()[0])
+                schema_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+                ok = (
+                    quick_check == "ok"
+                    and journal_mode.casefold() == "wal"
+                    and synchronous == 2
+                    and schema_version == self.SCHEMA_VERSION
+                )
+                return {
+                    "ok": ok,
+                    "quick_check": quick_check,
+                    "journal_mode": journal_mode,
+                    "synchronous": "FULL" if synchronous == 2 else str(synchronous),
+                    "schema_version": schema_version,
+                }
         except sqlite3.Error:
-            return False
+            return {
+                "ok": False,
+                "quick_check": "failed",
+                "journal_mode": "unknown",
+                "synchronous": "unknown",
+                "schema_version": -1,
+            }
 
     @staticmethod
     def _record(row: sqlite3.Row) -> BJobRecord:
@@ -803,6 +839,9 @@ class SQLiteBJobStore:
             ).fetchone()[0]
             return {
                 "backend": "sqlite",
+                "schema_version": int(
+                    connection.execute("PRAGMA user_version").fetchone()[0]
+                ),
                 "jobs": int(row["count"]),
                 "tombstones": int(tombstones),
                 "oldest_updated_at": row["oldest"],

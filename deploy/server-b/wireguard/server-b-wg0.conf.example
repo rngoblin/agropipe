@@ -1,0 +1,10 @@
+# Replace every placeholder outside the repository. Private keys never enter git.
+[Interface]
+Address = 10.77.0.2/32
+PrivateKey = REPLACE_WITH_SERVER_B_WIREGUARD_PRIVATE_KEY
+ListenPort = 51820
+
+[Peer]
+PublicKey = REPLACE_WITH_SERVER_A_WIREGUARD_PUBLIC_KEY
+AllowedIPs = 10.77.0.1/32
+PersistentKeepalive = 25

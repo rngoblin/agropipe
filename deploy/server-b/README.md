@@ -1,16 +1,29 @@
 # Server B mock staging deployment files
 
-This directory is intentionally limited to P1.0 mock staging.
+This directory is intentionally limited to P1.1 physical mock staging readiness.
 
 * `agropipe-server-b.service` is the hardened systemd unit.
 * `server-b.env.example` is a non-secret fail-closed configuration template.
+* `hmac.env.example` documents the separate secret file format.
+* `release_tool.py` builds, verifies and safely installs a commit-bound archive.
+* `bootstrap_ubuntu_24_04.sh` prepares only the Server B operating system profile.
+* `install_release.sh` creates an immutable release and release-local venv.
+* `rollback_release.sh` switches only to a schema-compatible installed release.
 * The service preflight is `python -m server_boundary.b_service check-config`.
 
-The example cannot start unchanged because HMAC placeholders are invalid. Real
-TLS keys, HMAC secrets and the final private bind address are provisioned only on
-the staging host. Mode for `/etc/agropipe/server-b.env` and the TLS private key
-must be `0600`.
+The examples cannot start unchanged. Real TLS keys, HMAC secrets, expected commit
+and final private bind address are provisioned only on the staging host. Secret
+files are `root:agropipe-b 0640` or `agropipe-b:agropipe-b 0600`; certificates and
+release manifests are root-owned and not group/world writable.
 
-P1.0 must stay on `AGROPIPE_B_PROVIDER=mock`. OpenAI is a separate gate after a
+Runtime layout:
+
+* `/opt/agropipe/server-b/releases/<full-sha>` – immutable code and venv;
+* `/opt/agropipe/server-b/current` – atomic symlink to the active release;
+* `/etc/agropipe/server-b` – configuration and TLS material;
+* `/var/lib/agropipe-server-b` – durable SQLite state;
+* `/run/agropipe-server-b` – restart-clean temporary material.
+
+P1.1 must stay on `AGROPIPE_B_PROVIDER=mock`. OpenAI is a separate gate after a
 real host, mTLS, restart, reconciliation and deletion of temporary content have
 all passed.

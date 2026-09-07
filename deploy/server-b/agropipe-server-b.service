@@ -9,12 +9,14 @@ User=agropipe-b
 Group=agropipe-b
 UMask=0077
 WorkingDirectory=/opt/agropipe/server-b/current
-Environment=AGROPIPE_B_ENV_FILE=/etc/agropipe/server-b.env
-EnvironmentFile=/etc/agropipe/server-b.env
+Environment=AGROPIPE_B_ENV_FILE=/etc/agropipe/server-b/server-b.env
+Environment=AGROPIPE_B_HMAC_FILE=/etc/agropipe/server-b/hmac.env
+EnvironmentFile=/etc/agropipe/server-b/server-b.env
+EnvironmentFile=/etc/agropipe/server-b/hmac.env
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
-ExecStartPre=/opt/agropipe/server-b/venv/bin/python -m server_boundary.b_service check-config
-ExecStart=/opt/agropipe/server-b/venv/bin/python -m server_boundary.b_service serve
+ExecStartPre=/opt/agropipe/server-b/current/.venv/bin/python -m server_boundary.b_service check-config
+ExecStart=/opt/agropipe/server-b/current/.venv/bin/python -m server_boundary.b_service serve
 Restart=on-failure
 RestartSec=5
 TimeoutStartSec=30
@@ -23,8 +25,12 @@ KillSignal=SIGTERM
 KillMode=mixed
 StateDirectory=agropipe-server-b
 StateDirectoryMode=0700
+RuntimeDirectory=agropipe-server-b
+RuntimeDirectoryMode=0700
 ReadWritePaths=/var/lib/agropipe-server-b
+ReadWritePaths=/run/agropipe-server-b
 ReadOnlyPaths=/etc/agropipe/server-b
+ReadOnlyPaths=/opt/agropipe/server-b/current
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
@@ -41,7 +47,7 @@ LockPersonality=true
 MemoryDenyWriteExecute=true
 CapabilityBoundingSet=
 AmbientCapabilities=
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET
 SystemCallArchitectures=native
 LimitNOFILE=4096
 

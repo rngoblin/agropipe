@@ -5,9 +5,12 @@ import argparse
 import ipaddress
 import json
 import os
+import platform
 import shutil
+import socket
 import ssl
 import stat
+import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -19,25 +22,36 @@ from safe_errors import sanitize_log_record
 from .durable_store import SQLiteBJobStore
 from .limits import BoundaryLimits, KIB, MIB
 from .network_server import BoundaryApplication, create_mtls_server
+from .release import PROTOCOL_VERSIONS, ReleaseIdentity, load_release_identity
 from .security import canonical_json_bytes
 from .server_b import ServerBService
+from .tls_preflight import CertificateStatus, inspect_certificate, validate_key_pair
 
 
 @dataclass(frozen=True)
 class RuntimeConfig:
     limits: BoundaryLimits
     environment_file: Path
+    hmac_file: Path
     temporary_root: Path
     database_path: Path
     tls_certificate: Path
     tls_private_key: Path
+    tls_server_ca: Path
     tls_client_ca: Path
+    tls_server_name: str
     a_verification_keys: dict[str, bytes]
     signing_key_id: str
     signing_secret: bytes
     provider_name: str
     host: str
     port: int
+    release_manifest: Path
+    expected_release_sha: str
+    minimum_free_bytes: int
+    require_ntp_sync: bool
+    certificate_warning_days: int
+    certificate_critical_days: int
 
 
 def _required(name: str) -> str:
@@ -59,6 +73,15 @@ def _nonnegative_int(name: str, default: int) -> int:
     if value < 0:
         raise RuntimeError(f"environment value cannot be negative: {name}")
     return value
+
+
+def _boolean(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name, "1" if default else "0").strip().casefold()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    raise RuntimeError(f"environment value must be boolean: {name}")
 
 
 def _keyring(name: str) -> dict[str, bytes]:
@@ -88,17 +111,30 @@ def _private_bind_host() -> str:
         address = ipaddress.ip_address(value)
     except ValueError as exc:
         raise RuntimeError("AGROPIPE_B_HOST must be an explicit IP address") from exc
+    if address.version != 4:
+        raise RuntimeError("IPv6 bind is not supported in P1.1")
     if address.is_unspecified or address.is_multicast:
         raise RuntimeError("AGROPIPE_B_HOST cannot be a wildcard or multicast address")
     private_networks = (
         ipaddress.ip_network("10.0.0.0/8"),
         ipaddress.ip_network("172.16.0.0/12"),
         ipaddress.ip_network("192.168.0.0/16"),
-        ipaddress.ip_network("fc00::/7"),
     )
+    if address.is_loopback and not _boolean("AGROPIPE_B_ALLOW_LOOPBACK"):
+        raise RuntimeError("loopback bind requires explicit staging approval")
     if not address.is_loopback and not any(address in network for network in private_networks):
         raise RuntimeError("AGROPIPE_B_HOST must be loopback or a private network address")
     return value
+
+
+def _validate_bind_is_assigned(host: str) -> None:
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind((host, 0))
+    except OSError as exc:
+        raise RuntimeError("AGROPIPE_B_HOST is not assigned to a local interface") from exc
+    finally:
+        probe.close()
 
 
 def _provider_name() -> str:
@@ -132,17 +168,26 @@ def _runtime_config() -> RuntimeConfig:
     return RuntimeConfig(
         limits=_limits(),
         environment_file=_absolute_path("AGROPIPE_B_ENV_FILE"),
+        hmac_file=_absolute_path("AGROPIPE_B_HMAC_FILE"),
         temporary_root=_absolute_path("AGROPIPE_B_TEMP"),
         database_path=_absolute_path("AGROPIPE_B_DB"),
         tls_certificate=_absolute_path("AGROPIPE_B_TLS_CERT"),
         tls_private_key=_absolute_path("AGROPIPE_B_TLS_KEY"),
+        tls_server_ca=_absolute_path("AGROPIPE_B_TLS_SERVER_CA"),
         tls_client_ca=_absolute_path("AGROPIPE_B_TLS_CLIENT_CA"),
+        tls_server_name=_required("AGROPIPE_B_TLS_SERVER_NAME"),
         a_verification_keys=_keyring("AGROPIPE_A_HMAC_KEYS"),
         signing_key_id=_required("AGROPIPE_B_SIGNING_KEY_ID"),
         signing_secret=signing_secret,
         provider_name=_provider_name(),
         host=_private_bind_host(),
         port=_positive_int("AGROPIPE_B_PORT", 8443),
+        release_manifest=_absolute_path("AGROPIPE_B_RELEASE_MANIFEST"),
+        expected_release_sha=_required("AGROPIPE_B_EXPECTED_RELEASE_SHA"),
+        minimum_free_bytes=_positive_int("AGROPIPE_B_MIN_FREE_MIB", 256) * MIB,
+        require_ntp_sync=_boolean("AGROPIPE_B_REQUIRE_NTP_SYNC"),
+        certificate_warning_days=_positive_int("AGROPIPE_B_CERT_WARNING_DAYS", 30),
+        certificate_critical_days=_positive_int("AGROPIPE_B_CERT_CRITICAL_DAYS", 7),
     )
 
 
@@ -169,16 +214,39 @@ def _validate_secret_file(path: Path, name: str) -> None:
     mode = stat.S_IMODE(metadata.st_mode)
     if not mode & stat.S_IRUSR:
         raise RuntimeError(f"runtime secret is not owner-readable: {name}")
-    if mode & 0o077:
-        raise RuntimeError(f"runtime secret must not be accessible by group or others: {name}")
+    if mode & 0o027:
+        raise RuntimeError(f"runtime secret permissions are unsafe: {name}")
+    if mode & stat.S_IRGRP and metadata.st_gid not in set(os.getgroups()) | {os.getegid()}:
+        raise RuntimeError(f"runtime secret group is not available to the service: {name}")
+    if not os.access(path, os.R_OK):
+        raise RuntimeError(f"runtime secret is unreadable by the service: {name}")
 
 
 def _validate_public_file(path: Path, name: str) -> None:
     metadata = _regular_file(path, name)
+    _owned_by_trusted_principal(path, name, metadata)
     if stat.S_IMODE(metadata.st_mode) & 0o022:
         raise RuntimeError(f"public TLS material must not be group/world writable: {name}")
     if not os.access(path, os.R_OK):
         raise RuntimeError(f"runtime file is unreadable: {name}")
+
+
+def _validate_parent(path: Path, name: str) -> None:
+    parent = path.parent
+    for directory in (parent, *parent.parents):
+        if directory.is_symlink():
+            raise RuntimeError(f"runtime parent directory must not be a symlink: {name}")
+        try:
+            metadata = directory.stat()
+        except OSError as exc:
+            raise RuntimeError(f"runtime parent directory is unavailable: {name}") from exc
+        if not stat.S_ISDIR(metadata.st_mode):
+            raise RuntimeError(f"runtime parent must be a directory: {name}")
+        _owned_by_trusted_principal(directory, name, metadata)
+        if stat.S_IMODE(metadata.st_mode) & 0o022:
+            raise RuntimeError(f"runtime parent directory is group/world writable: {name}")
+        if not os.access(directory, os.X_OK):
+            raise RuntimeError(f"runtime parent directory is not traversable: {name}")
 
 
 def _ensure_private_directory(path: Path, name: str) -> None:
@@ -211,15 +279,60 @@ def _validate_database_path(path: Path) -> None:
         raise RuntimeError("AGROPIPE_B_DB is not readable and writable")
 
 
-def _validate_runtime_paths(config: RuntimeConfig) -> None:
+def _ntp_status(required: bool) -> str:
+    if datetime.now(timezone.utc).year < 2024:
+        raise RuntimeError("system clock is outside the supported range")
+    if not required:
+        return "not-required"
+    try:
+        completed = subprocess.run(
+            ["timedatectl", "show", "--property=NTPSynchronized", "--value"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("NTP synchronization status is unavailable") from exc
+    if completed.stdout.strip().casefold() != "yes":
+        raise RuntimeError("host clock is not synchronized")
+    return "synchronized"
+
+
+def _validate_runtime_paths(config: RuntimeConfig) -> dict:
     _validate_secret_file(config.environment_file, "AGROPIPE_B_ENV_FILE")
+    _validate_secret_file(config.hmac_file, "AGROPIPE_B_HMAC_FILE")
     _validate_secret_file(config.tls_private_key, "AGROPIPE_B_TLS_KEY")
     _validate_public_file(config.tls_certificate, "AGROPIPE_B_TLS_CERT")
+    _validate_public_file(config.tls_server_ca, "AGROPIPE_B_TLS_SERVER_CA")
     _validate_public_file(config.tls_client_ca, "AGROPIPE_B_TLS_CLIENT_CA")
+    _validate_public_file(config.release_manifest, "AGROPIPE_B_RELEASE_MANIFEST")
+
+    for name, path in (
+        ("AGROPIPE_B_ENV_FILE", config.environment_file),
+        ("AGROPIPE_B_HMAC_FILE", config.hmac_file),
+        ("AGROPIPE_B_TLS_KEY", config.tls_private_key),
+        ("AGROPIPE_B_TLS_CERT", config.tls_certificate),
+        ("AGROPIPE_B_TLS_SERVER_CA", config.tls_server_ca),
+        ("AGROPIPE_B_TLS_CLIENT_CA", config.tls_client_ca),
+    ):
+        _validate_parent(path, name)
+
+    _validate_parent(config.release_manifest.resolve(strict=True), "AGROPIPE_B_RELEASE_MANIFEST")
 
     _ensure_private_directory(config.temporary_root, "AGROPIPE_B_TEMP")
     _ensure_private_directory(config.database_path.parent, "AGROPIPE_B_DB parent")
     _validate_database_path(config.database_path)
+    _validate_parent(config.temporary_root / ".path-safety", "AGROPIPE_B_TEMP")
+    _validate_parent(config.database_path, "AGROPIPE_B_DB")
+
+    _validate_bind_is_assigned(config.host)
+    free_bytes = min(
+        shutil.disk_usage(config.temporary_root).free,
+        shutil.disk_usage(config.database_path.parent).free,
+    )
+    if free_bytes < config.minimum_free_bytes:
+        raise RuntimeError("Server B state filesystem has insufficient free space")
 
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -232,16 +345,48 @@ def _validate_runtime_paths(config: RuntimeConfig) -> None:
     except ssl.SSLError as exc:
         raise RuntimeError("Server B TLS material is not usable") from exc
 
+    validate_key_pair(config.tls_certificate, config.tls_private_key)
+    certificate = inspect_certificate(
+        config.tls_certificate,
+        ca_certificate=config.tls_server_ca,
+        purpose="server",
+        expected_identity=config.tls_server_name,
+        warning_days=config.certificate_warning_days,
+        critical_days=config.certificate_critical_days,
+    )
+    release = load_release_identity(config.release_manifest, config.expected_release_sha)
+    store = SQLiteBJobStore(config.database_path)
+    store.initialize()
+    database = store.health()
+    if not database["ok"]:
+        raise RuntimeError("Server B SQLite readiness checks failed")
+    return {
+        "certificate": certificate,
+        "release": release,
+        "database": database,
+        "free_bytes": free_bytes,
+        "ntp": _ntp_status(config.require_ntp_sync),
+    }
 
-def _safe_config_status(config: RuntimeConfig) -> dict:
+
+def _safe_config_status(config: RuntimeConfig, validated: dict) -> dict:
+    certificate: CertificateStatus = validated["certificate"]
+    release: ReleaseIdentity = validated["release"]
     return {
         "ok": True,
         "provider": config.provider_name,
         "host": config.host,
         "port": config.port,
-        "tls": "validated",
+        "python": platform.python_version(),
+        "release": release.safe_status(),
+        "protocols": dict(PROTOCOL_VERSIONS),
+        "tls": certificate.as_dict(),
         "environment_file": "validated",
+        "hmac_file": "validated",
         "a_verification_keys": len(config.a_verification_keys),
+        "database": validated["database"],
+        "free_bytes": validated["free_bytes"],
+        "ntp": validated["ntp"],
         "limits": {
             "max_request_bytes": config.limits.max_request_bytes,
             "max_response_bytes": config.limits.max_response_bytes,
@@ -249,6 +394,29 @@ def _safe_config_status(config: RuntimeConfig) -> dict:
             "max_concurrent_jobs": config.limits.max_concurrent_jobs,
             "max_pending_jobs": config.limits.max_pending_jobs,
         },
+    }
+
+
+def _runtime_readiness(config: RuntimeConfig, state_store: SQLiteBJobStore) -> dict:
+    database = state_store.health()
+    directories_ok = all(
+        path.is_dir() and os.access(path, os.R_OK | os.W_OK | os.X_OK)
+        for path in (config.temporary_root, config.database_path.parent)
+    )
+    free_bytes = min(
+        shutil.disk_usage(config.temporary_root).free,
+        shutil.disk_usage(config.database_path.parent).free,
+    )
+    return {
+        "ok": bool(
+            database["ok"]
+            and directories_ok
+            and free_bytes >= config.minimum_free_bytes
+            and config.provider_name == "mock"
+        ),
+        "database": database,
+        "directories": "ready" if directories_ok else "unavailable",
+        "free_bytes": free_bytes,
     }
 
 
@@ -280,9 +448,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     config = _runtime_config()
-    _validate_runtime_paths(config)
+    validated = _validate_runtime_paths(config)
+    status = _safe_config_status(config, validated)
     if args.action == "check-config":
-        sys.stdout.buffer.write(canonical_json_bytes(_safe_config_status(config)) + b"\n")
+        sys.stdout.buffer.write(canonical_json_bytes(status) + b"\n")
         return 0
 
     removed = _cleanup_stale_temporary(config.temporary_root)
@@ -314,7 +483,15 @@ def main(argv: list[str] | None = None) -> int:
     maintenance = service.maintenance()
     if any(maintenance.values()):
         _metadata_log({"status": "maintenance", **maintenance})
-    application = BoundaryApplication(service, config.limits)
+    application = BoundaryApplication(
+        service,
+        config.limits,
+        diagnostics={
+            "release": config.expected_release_sha,
+            "protocols": dict(PROTOCOL_VERSIONS),
+        },
+        readiness_check=lambda: _runtime_readiness(config, state_store),
+    )
     server = create_mtls_server(
         host=config.host,
         port=config.port,

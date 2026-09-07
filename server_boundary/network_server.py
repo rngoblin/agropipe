@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from socketserver import ThreadingMixIn
-from typing import Any
+from typing import Any, Callable
 
 from .errors import (
     AuthenticationError,
@@ -31,9 +31,18 @@ class ExecutionDeadlineExceeded(BoundaryError):
 
 
 class BoundaryApplication:
-    def __init__(self, service: ServerBService, limits: BoundaryLimits):
+    def __init__(
+        self,
+        service: ServerBService,
+        limits: BoundaryLimits,
+        *,
+        diagnostics: dict[str, Any] | None = None,
+        readiness_check: Callable[[], dict[str, Any]] | None = None,
+    ):
         self.service = service
         self.limits = limits
+        self.diagnostics = dict(diagnostics or {})
+        self.readiness_check = readiness_check
         self._executor = ThreadPoolExecutor(
             max_workers=limits.max_concurrent_jobs,
             thread_name_prefix="agro_b_worker",
@@ -63,7 +72,18 @@ class BoundaryApplication:
             raise
 
     def ready(self) -> bool:
-        return self.service.state_store.ready() and self.limits.max_concurrent_jobs > 0
+        return bool(self.readiness()["ok"])
+
+    def readiness(self) -> dict[str, Any]:
+        details: dict[str, Any] = {
+            "ok": self.service.state_store.ready() and self.limits.max_concurrent_jobs > 0,
+            "provider": self.service.provider.provider_name,
+        }
+        if self.readiness_check is not None:
+            runtime = self.readiness_check()
+            details["ok"] = bool(details["ok"] and runtime.get("ok"))
+            details.update(runtime)
+        return details
 
     def close(self) -> None:
         self._executor.shutdown(wait=True, cancel_futures=True)
@@ -123,11 +143,19 @@ class BoundaryRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/health/live":
-            self._send_json(200, {"status": "live"})
+            self._send_json(200, {"status": "live", **self.application.diagnostics})
             return
         if self.path == "/health/ready":
-            ready = self.application.ready()
-            self._send_json(200 if ready else 503, {"status": "ready" if ready else "not_ready"})
+            details = self.application.readiness()
+            ready = bool(details.pop("ok"))
+            self._send_json(
+                200 if ready else 503,
+                {
+                    "status": "ready" if ready else "not_ready",
+                    **self.application.diagnostics,
+                    **details,
+                },
+            )
             return
         self._send_error(404, "not_found")
 

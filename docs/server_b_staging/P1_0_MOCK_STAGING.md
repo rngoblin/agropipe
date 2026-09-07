@@ -28,8 +28,8 @@ Repository уже содержит:
 ## Что добавляет P1.0
 
 1. Runtime принимает только явный provider mode `mock`.
-2. Bind разрешён только на loopback, RFC1918 или IPv6 ULA address. Wildcard и
-   public address fail closed до открытия listener.
+2. Bind разрешён только на RFC1918 IPv4 или на loopback с явным staging flag.
+   IPv6, wildcard, public и unassigned address fail closed до listener.
 3. `check-config` проверяет HMAC shape, signing key, limits, writable state paths,
    TLS certificate, private key, client CA и private key permissions.
 4. Безопасный status preflight не выводит secret values или paths.

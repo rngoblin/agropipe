@@ -415,8 +415,23 @@ class ServerBService:
         current = now or datetime.now(timezone.utc)
         self.maintenance(now=current)
         self.limits.validate_request_bytes(serialized)
-        job, _, _, envelope = self._open_job(serialized, now=now, content=False)
-        self._accept_existing_envelope(job, envelope, current)
+        job, _, _, envelope = self._open_job(serialized, now=now, content=True)
+        replay_disposition = self._begin_replay(envelope, current)
+        record = self.state_store.get(job.job_id)
+        if record is None:
+            if replay_disposition != ReplayDisposition.NEW:
+                raise ReplayAmbiguous(
+                    "cancelled nonce was seen without a durable job"
+                )
+            self.state_store.register(job, current)
+            self._mark_replay_accepted(envelope, current)
+        else:
+            if (
+                record.idempotency_key != job.idempotency_key
+                or record.request_checksum != job.request_checksum
+            ):
+                raise IntegrityError("cancellation does not match durable job")
+            self._mark_replay_accepted(envelope, current)
         record = self.state_store.cancel_pending(
             job.job_id,
             job.request_checksum,
