@@ -64,6 +64,7 @@ from artifact_contracts import (
 )
 from httpx_body import raise_with_body
 from survey_timing import SurveyTimingV1
+from state_atomicity import atomic_update_json, atomic_write_json
 
 HERE = Path(__file__).resolve().parent
 CACHE_PATH = HERE / "geo_cache.json"
@@ -155,8 +156,12 @@ def _load_cache() -> dict:
 
 
 def _save_cache(cache: dict) -> None:
-    CACHE_PATH.write_text(json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True),
-                           encoding="utf-8")
+    def merge(current):
+        if not isinstance(current, dict):
+            raise TypeError("geo_cache.json должен содержать JSON object")
+        return {**current, **cache}
+
+    atomic_update_json(CACHE_PATH, merge, default={})
 
 
 # Проверено на живом геокодере (2026-08-24): составное "Республика Башкортостан,
@@ -342,4 +347,5 @@ if __name__ == "__main__":
         result = validate_geo(result, str(case_dir_ / "geo.json"))
     except ArtifactContractError as exc:
         sys.exit(f"geo contract error: {exc}")
+    atomic_write_json(case_dir_ / "geo.json", result, payload_validator=validate_geo)
     print(json.dumps(result, ensure_ascii=False, indent=2))

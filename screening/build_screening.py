@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from i18n.loader import load_lang
 from gaps import ladder
+from state_atomicity import atomic_write_json
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "reasoning"))
 from SCORE import confidence  # noqa: E402
@@ -82,7 +83,7 @@ if __name__ == "__main__":
     screening_ = json.loads(screening_path_.read_text(encoding="utf-8"))
     data = build(screening_, case_dir_, lang_)
     out = case_dir_ / ("screening_case.json" if lang_ == "ru" else f"screening_case_{lang_}.json")
-    out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(out, data)
     print(f"OK -> {out}")
 
     # Скрининг – "ответ за минуту" (TASK_screening.md): одна команда даёт и

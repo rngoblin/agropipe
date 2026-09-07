@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 
 from .contracts import model_payload
-from .prompts import sha256_bytes
+from state_atomicity import AtomicWriteConflict, atomic_write_bytes, atomic_write_json
 
 
 class StorageConflict(RuntimeError):
@@ -28,23 +27,10 @@ def relative_reference(path: Path, case_dir: Path) -> str:
 
 
 def write_bytes_exclusive(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     try:
-        descriptor = os.open(path, flags, 0o600)
-    except FileExistsError as exc:
+        atomic_write_bytes(path, content, expected_sha256=None)
+    except AtomicWriteConflict as exc:
         raise StorageConflict(f"refusing to overwrite existing file: {path}") from exc
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-    except Exception:
-        try:
-            path.unlink()
-        except OSError:
-            pass
-        raise
 
 
 def write_json_exclusive(path: Path, payload: Any) -> None:
@@ -124,19 +110,16 @@ class ExecutionStorage:
         corrected_payload: dict[str, Any],
     ) -> Path:
         path = self.case_dir / filename
-        if not path.is_file():
-            raise StorageConflict(f"active artifact is missing: {path}")
-        current = path.read_bytes()
-        if sha256_bytes(current) != expected_current_hash:
-            raise StorageConflict("active artifact changed after the source result was accepted")
-
-        temporary = path.with_name(f".{path.name}.correction.tmp")
-        if temporary.exists():
-            raise StorageConflict(f"temporary correction file already exists: {temporary}")
+        expected_digest = expected_current_hash.removeprefix("sha256:")
         try:
-            write_bytes_exclusive(temporary, canonical_json_bytes(corrected_payload))
-            os.replace(temporary, path)
-        finally:
-            if temporary.exists():
-                temporary.unlink()
+            atomic_write_json(
+                path,
+                corrected_payload,
+                expected_sha256=expected_digest,
+                pretty=False,
+            )
+        except AtomicWriteConflict as exc:
+            raise StorageConflict(
+                "active artifact changed after the source result was accepted"
+            ) from exc
         return path

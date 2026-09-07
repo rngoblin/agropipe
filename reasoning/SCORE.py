@@ -22,6 +22,7 @@ from artifact_contracts import (  # noqa: E402
     validate_score,
 )
 from survey_timing import survey_timing_from_mapping  # noqa: E402
+from state_atomicity import atomic_write_json  # noqa: E402
 
 # ---------------------------------------------------------------- достоверность
 
@@ -213,7 +214,7 @@ if __name__ == "__main__":
     if c["conditional_only"]:
         print("флаг           учёта нет: рекомендации только условные", file=sys.stderr)
     if len(sys.argv) > 2:
-        Path(sys.argv[2]).write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_json(Path(sys.argv[2]), res, payload_validator=validate_score)
     else:
         # без явного пути вывода – JSON в stdout, чтобы `SCORE.py x.json > score.json` тоже работал
         print(json.dumps(res, ensure_ascii=False, indent=2))

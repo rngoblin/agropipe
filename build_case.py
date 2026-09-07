@@ -34,6 +34,7 @@ from artifact_contracts import (  # noqa: E402
 from i18n.loader import load_lang
 from survey_timing import survey_timing_from_mapping
 from gaps import ladder
+from state_atomicity import atomic_append_text, atomic_write_json, atomic_write_text
 
 HERE = Path(__file__).resolve().parent
 
@@ -160,11 +161,10 @@ def _flag_needs_review(case_dir: Path, missing: list) -> None:
         return
     print(f"! {len(missing)} кадр(ов) отсутствуют в photos/ – {case_dir / 'NEEDS_REVIEW'} создан, "
           f"на доставку клиенту кейс не уйдёт")
-    (case_dir / "NEEDS_REVIEW").write_text(
+    atomic_write_text(case_dir / "NEEDS_REVIEW",
         "кадры из extraction.json отсутствуют в photos/: " + ", ".join(missing) + "\n"
         "заключение собрано с пустыми местами вместо этих фото – на доставку клиенту "
-        "не уходит, пока кто-то не разберётся руками (build_case.py)\n",
-        encoding="utf-8")
+        "не уходит, пока кто-то не разберётся руками (build_case.py)\n")
 
 
 def _flag_needs_review_date_mismatch(case_dir: Path, appl: dict) -> None:
@@ -183,9 +183,7 @@ def _flag_needs_review_date_mismatch(case_dir: Path, appl: dict) -> None:
            f"не сверит руками (build_case.py)\n")
     print(f"! расхождение дат больше суток – {case_dir / 'NEEDS_REVIEW'} создан/дополнен, "
           f"на доставку клиенту кейс не уйдёт")
-    p = case_dir / "NEEDS_REVIEW"
-    with p.open("a", encoding="utf-8") as f:
-        f.write(msg)
+    atomic_append_text(case_dir / "NEEDS_REVIEW", msg)
 
 
 def _canonical_survey_timing(case_dir: Path, applicability: dict):
@@ -471,5 +469,5 @@ if __name__ == "__main__":
     # TASK_polish_queue.md, блок C4: расхождение с контрактом должно
     # проявиться здесь, ошибкой сборки, а не кривым PDF у клиента.
     out = case_dir_ / ("case.json" if lang_ == "ru" else f"case_{lang_}.json")
-    out.write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(out, case, payload_validator=validate_case)
     print(f"OK -> {out}")

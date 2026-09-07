@@ -55,6 +55,7 @@ from artifact_contracts import (
 )
 from httpx_body import raise_with_body
 from survey_timing import survey_timing_from_mapping
+from state_atomicity import atomic_write_json
 
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 FORECAST_URL = "https://historical-forecast-api.open-meteo.com/v1/forecast"
@@ -156,7 +157,7 @@ def resolve(case_dir: Path, lat: float, lon: float, start_date: date, end_date: 
             return cached
 
     result = validate_weather(fetch_range(lat, lon, start_date, end_date), str(cache_path))
-    cache_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(cache_path, result, payload_validator=validate_weather)
     return result
 
 

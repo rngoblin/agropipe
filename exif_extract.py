@@ -21,6 +21,7 @@ from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
 
 from PIL import ExifTags, Image
+from state_atomicity import atomic_update_json
 
 PHOTO_EXIF_FILENAME = "photo_exif.json"
 
@@ -132,8 +133,12 @@ def update_case_file(case_dir: Path, new_entries: dict) -> dict:
     (новый кадр, старые не должны потеряться), не два разных пути
     подсчёта, которые могут разойтись. Возвращает записанный словарь."""
     path = case_dir / PHOTO_EXIF_FILENAME
-    existing = json.loads(path.read_text(encoding="utf-8"))["photos"] if path.is_file() else {}
-    existing.update(new_entries)
-    summary = summarize(existing)
-    path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-    return summary
+    def merge(current):
+        if not isinstance(current, dict):
+            raise TypeError("photo_exif.json должен содержать JSON object")
+        photos = current.get("photos", {})
+        if not isinstance(photos, dict):
+            raise TypeError("photo_exif.json.photos должен содержать JSON object")
+        return summarize({**photos, **new_entries})
+
+    return atomic_update_json(path, merge, default={})

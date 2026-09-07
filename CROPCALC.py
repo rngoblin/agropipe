@@ -58,6 +58,7 @@ from artifact_contracts import (
 )
 import weather as weather_mod
 from survey_timing import survey_timing_from_mapping
+from state_atomicity import atomic_write_json
 
 HERE = Path(__file__).resolve().parent
 
@@ -513,8 +514,7 @@ if __name__ == "__main__":
               f"ограничение {v['temperature_limit']['date']}", file=sys.stderr)
     else:
         print(f"вегетация    {v['status']} · {v.get('note', '')}", file=sys.stderr)
-    out = json.dumps(result, ensure_ascii=False, indent=2)
     if len(sys.argv) > 2:
-        Path(sys.argv[2]).write_text(out, encoding="utf-8")
+        atomic_write_json(Path(sys.argv[2]), result, payload_validator=validate_cropcalc)
     else:
-        print(out)
+        print(json.dumps(result, ensure_ascii=False, indent=2))

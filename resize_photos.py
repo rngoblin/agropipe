@@ -12,11 +12,13 @@ TASK_exif_extract.md, п.1: EXIF теперь вычищается полнос�
 из необработанных байт, до вызова этой функции – после неё читать уже
 нечего, и так и должно быть."""
 import sys
+from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
 
 import exif_extract
+from state_atomicity import atomic_write_bytes
 
 MAX_SIDE = 1120
 EXTS = (".jpg", ".jpeg", ".png", ".webp")
@@ -35,7 +37,14 @@ def resize_one(path: Path) -> bool:
     if resized:
         img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
     if resized or had_exif:
-        img.save(path)  # без exif= – Pillow не пишет метаданные вовсе
+        output = BytesIO()
+        image_format = img.format or {
+            ".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP",
+        }.get(path.suffix.lower())
+        if image_format is None:
+            raise ValueError(f"неизвестный формат изображения: {path}")
+        img.save(output, format=image_format)  # без exif= – метаданные не публикуются
+        atomic_write_bytes(path, output.getvalue())
     return resized
 
 

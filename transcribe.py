@@ -15,6 +15,8 @@ import os
 import sys
 from pathlib import Path
 
+from state_atomicity import atomic_write_text
+
 MODEL = "medium"
 LANGUAGE = "ru"
 EXTS = (".mp3", ".ogg")
@@ -52,5 +54,5 @@ if __name__ == "__main__":
 
     for audio_path_, out_path_ in pairs:
         text = transcribe(audio_path_)
-        out_path_.write_text(text + "\n", encoding="utf-8")
+        atomic_write_text(out_path_, text + "\n")
         print(f"OK -> {out_path_}")

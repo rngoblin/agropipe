@@ -27,19 +27,23 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from state_atomicity import AtomicWriteConflict, atomic_write_json
+
 MARKER_FILENAME = "ANALYSIS_STARTED"
 
 
 def mark(case_dir: Path) -> bool:
     """True, если метку поставили сейчас; False – уже стояла (идемпотентность)."""
     path = case_dir / MARKER_FILENAME
-    if path.is_file():
+    try:
+        atomic_write_json(
+            path,
+            {"started_at": datetime.now().isoformat(timespec="seconds")},
+            expected_sha256=None,
+        )
+        return True
+    except AtomicWriteConflict:
         return False
-    path.write_text(
-        json.dumps({"started_at": datetime.now().isoformat(timespec="seconds")},
-                    ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8")
-    return True
 
 
 if __name__ == "__main__":
