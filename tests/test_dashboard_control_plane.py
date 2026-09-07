@@ -489,3 +489,187 @@ def test_verified_offhost_backup_is_visible_and_staleness_fails_safe(dashboard_e
     )
     assert stale.safe is False
     assert stale.state == "stale"
+
+
+def _failed_ingress_event(store: webhook_ingress.IngressStore):
+    event = webhook_ingress.normalize_event({
+        "update_type": "bot_started",
+        "timestamp": 2,
+        "user_id": 11,
+        "chat_id": 22,
+    })
+    store.accept(event)
+    claimed = store.claim_next()
+    assert claimed is not None
+    store.mark_mutation_started(claimed.event_key)
+    store.mark_failed_terminal(claimed.event_key, "synthetic_transient_failure")
+    return event
+
+
+def test_ingress_requeue_requires_auth_csrf_and_writes_audit(dashboard_env):
+    store = webhook_ingress.IngressStore(dashboard_config.INGRESS_DB_PATH)
+    store.initialize()
+    event = _failed_ingress_event(store)
+    snapshot = dashboard_env["app"].state.ingress.snapshot()
+    view = next(row for row in snapshot["events"] if row.opaque_id.startswith("evt_"))
+    form = {
+        "csrf_token": "missing",
+        "confirm": "requeue",
+        "opaque_id": view.opaque_id,
+        "event_key_token": view.event_key_token,
+        "expected_state_token": view.expected_state_token,
+    }
+
+    unauthenticated = dashboard_env["client"].post(
+        "/inbox/requeue", data=form, follow_redirects=False
+    )
+    assert unauthenticated.status_code == 303
+    assert store.event_state(event.event_key)["state"] == "failed_terminal"
+
+    _login(dashboard_env["client"])
+    rejected = dashboard_env["client"].post("/inbox/requeue", data=form)
+    assert rejected.status_code == 403
+    assert store.event_state(event.event_key)["state"] == "failed_terminal"
+
+    form["csrf_token"] = _csrf(dashboard_env["client"])
+    accepted = dashboard_env["client"].post(
+        "/inbox/requeue", data=form, follow_redirects=False
+    )
+    assert accepted.status_code == 303
+    state = store.event_state(event.event_key)
+    assert state["state"] == "accepted"
+    assert state["requeue_count"] == 1
+    assert state["last_requeued_by"] == "operator"
+    assert state["last_requeue_action_id"].startswith("action_")
+
+    repeated = dashboard_env["client"].post("/inbox/requeue", data=form)
+    assert repeated.status_code == 409
+    assert store.event_state(event.event_key)["requeue_count"] == 1
+    rows = [
+        json.loads(line)
+        for line in dashboard_config.AUDIT_LOG_PATH.read_text(encoding="utf-8").splitlines()
+    ]
+    action_rows = [row for row in rows if row["action"] == "requeue_failed_ingress"]
+    assert [row["result"] for row in action_rows[:2]] == ["started", "completed"]
+    assert action_rows[0]["target_id"] == view.opaque_id
+
+
+def test_audit_start_failure_blocks_mutation(dashboard_env):
+    case_dir = _published_case(dashboard_env["cases"], "audit_start_failure")
+    client = dashboard_env["client"]
+    _login(client)
+    before = observe_case(case_dir)
+
+    def fail_start(name, path):
+        if name == "before_log_append":
+            raise OSError("synthetic audit start failure")
+
+    dashboard_env["app"].state.audit._fault_hook = fail_start
+    response = client.post(
+        f"/cases/{case_dir.name}/classify",
+        data={
+            "csrf_token": _csrf(client),
+            "confirm": "classify",
+            "classification": "test",
+            "expected_state_token": before.state_token,
+        },
+    )
+    assert response.status_code == 503
+    assert not (case_dir / case_state.OPERATOR_METADATA_FILENAME).exists()
+
+
+def test_state_change_with_audit_completion_failure_is_not_generic_failure(
+    dashboard_env,
+):
+    case_dir = _published_case(dashboard_env["cases"], "audit_completion_failure")
+    client = dashboard_env["client"]
+    _login(client)
+    before = observe_case(case_dir)
+    calls = 0
+
+    def fail_completion(name, path):
+        nonlocal calls
+        if name == "before_log_append":
+            calls += 1
+            if calls == 2:
+                raise OSError("synthetic audit completion failure")
+
+    audit = dashboard_env["app"].state.audit
+    audit._fault_hook = fail_completion
+    form = {
+        "csrf_token": _csrf(client),
+        "confirm": "classify",
+        "classification": "client",
+        "expected_state_token": before.state_token,
+    }
+    response = client.post(f"/cases/{case_dir.name}/classify", data=form)
+    assert response.status_code == 200
+    assert "STATE_CHANGED_AUDIT_COMPLETION_FAILED" in response.text
+    assert "Не повторяйте действие" in response.text
+    metadata = case_state.load_operator_metadata(
+        case_dir / case_state.OPERATOR_METADATA_FILENAME
+    )
+    assert metadata["classification"] == "client"
+    audit._fault_hook = None
+    marker_hash = sha256_file(case_dir / case_state.OPERATOR_METADATA_FILENAME)
+    stale_retry = client.post(f"/cases/{case_dir.name}/classify", data=form)
+    assert stale_retry.status_code == 409
+    assert sha256_file(case_dir / case_state.OPERATOR_METADATA_FILENAME) == marker_hash
+
+    rows, error = audit.recent()
+    assert error is None
+    assert any(
+        row["action"] == "classify_case"
+        and row["result"] == "started"
+        and row["action_id"] == metadata["operation_action_id"]
+        for row in rows
+    )
+
+
+def test_failed_mutation_has_failed_before_mutation_audit(dashboard_env):
+    case_dir = _published_case(dashboard_env["cases"], "audit_failed_mutation")
+    service = dashboard_env["app"].state.commands
+    before = observe_case(case_dir)
+    with pytest.raises(Exception):
+        service.request_send(
+            operator="operator",
+            case_id=case_dir.name,
+            expected_state_token=before.state_token,
+            expected_revision=before.revision or "",
+            expected_artifact_sha256=before.artifact_sha256 or "",
+        )
+    rows, error = dashboard_env["app"].state.audit.recent()
+    assert error is None
+    assert any(
+        row["action"] == "request_exact_delivery"
+        and row["result"] == "failed_before_mutation"
+        for row in rows
+    )
+
+
+def test_corrupt_audit_chain_blocks_dashboard_mutation_but_diagnostics_render(
+    dashboard_env,
+):
+    case_dir = _published_case(dashboard_env["cases"], "audit_corruption_block")
+    client = dashboard_env["client"]
+    _login(client)
+    audit_path = dashboard_config.AUDIT_LOG_PATH
+    audit_path.write_text(
+        audit_path.read_text(encoding="utf-8").replace("operator", "operat0r", 1),
+        encoding="utf-8",
+    )
+    before = observe_case(case_dir)
+    response = client.post(
+        f"/cases/{case_dir.name}/classify",
+        data={
+            "csrf_token": _csrf(client),
+            "confirm": "classify",
+            "classification": "test",
+            "expected_state_token": before.state_token,
+        },
+    )
+    assert response.status_code == 503
+    assert not (case_dir / case_state.OPERATOR_METADATA_FILENAME).exists()
+    diagnostics = client.get("/audit")
+    assert diagnostics.status_code == 200
+    assert "Audit integrity failure" in diagnostics.text

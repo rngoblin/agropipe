@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import textwrap
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -670,7 +671,153 @@ def test_store_permissions_and_durability_settings(tmp_path):
     assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
     assert str(status["settings"]["journal_mode"]).lower() == "wal"
     assert status["settings"]["synchronous"] == 2
-    assert status["settings"]["schema_version"] == "1"
+    assert status["settings"]["schema_version"] == "2"
+
+
+def _terminal_event(store, body):
+    event = webhook_ingress.normalize_event(body)
+    store.accept(event)
+    claimed = store.claim_next()
+    assert claimed is not None
+    store.mark_mutation_started(event.event_key)
+    store.mark_failed_terminal(event.event_key, "synthetic_transient_failure")
+    return event
+
+
+def test_operator_requeue_preserves_identity_and_survives_restart(
+    tmp_path, monkeypatch
+):
+    cases = _prepare_business_sandbox(monkeypatch, tmp_path)
+    store = _store(tmp_path)
+    event = _terminal_event(
+        store,
+        _message("operator-requeue", text="recovered once", user_id=910000030),
+    )
+    before = store.event_state(event.event_key)
+    result = store.requeue_failed_terminal(
+        event.event_key,
+        expected_state_token=webhook_ingress.ingress_state_token(before),
+        operator="operator",
+        action_id="action_" + "1" * 32,
+    )
+    assert result.state == "accepted"
+    assert result.retry_count == 1
+
+    restarted = webhook_ingress.IngressStore(store.path)
+    restarted.initialize()
+    assert asyncio.run(bot.process_one_ingress_event(restarted, FakeAPI())) is True
+    after = restarted.event_state(event.event_key)
+    assert after["state"] == "processed"
+    assert after["payload_hash"] == event.payload_hash
+    assert after["last_error_category"] == "synthetic_transient_failure"
+    assert after["requeue_count"] == 1
+    assert (cases / "_draft" / "910000030" / "text.txt").read_text().count(
+        "recovered once"
+    ) == 1
+
+
+def test_operator_requeue_rejects_stale_illegal_and_conflicting_events(tmp_path):
+    store = _store(tmp_path)
+    failed = _terminal_event(store, _message("requeue-guards", text="original"))
+    state = store.event_state(failed.event_key)
+    token = webhook_ingress.ingress_state_token(state)
+    first = store.requeue_failed_terminal(
+        failed.event_key,
+        expected_state_token=token,
+        operator="operator",
+        action_id="action_" + "2" * 32,
+    )
+    assert first.retry_count == 1
+    with pytest.raises(webhook_ingress.IngressRequeueError, match="stale_ingress_state"):
+        store.requeue_failed_terminal(
+            failed.event_key,
+            expected_state_token=token,
+            operator="operator",
+            action_id="action_" + "3" * 32,
+        )
+
+    pending_state = store.event_state(failed.event_key)
+    with pytest.raises(webhook_ingress.IngressRequeueError, match="illegal_ingress_state"):
+        store.requeue_failed_terminal(
+            failed.event_key,
+            expected_state_token=webhook_ingress.ingress_state_token(pending_state),
+            operator="operator",
+            action_id="action_" + "4" * 32,
+        )
+    pending_claim = store.claim_next()
+    assert pending_claim is not None and pending_claim.event_key == failed.event_key
+    store.mark_mutation_started(pending_claim.event_key)
+    store.mark_processed(pending_claim.event_key)
+
+    processed = webhook_ingress.normalize_event(_bot_started())
+    store.accept(processed)
+    claimed = store.claim_next()
+    assert claimed is not None
+    store.mark_mutation_started(claimed.event_key)
+    store.mark_processed(claimed.event_key)
+    processed_state = store.event_state(processed.event_key)
+    with pytest.raises(webhook_ingress.IngressRequeueError, match="illegal_ingress_state"):
+        store.requeue_failed_terminal(
+            processed.event_key,
+            expected_state_token=webhook_ingress.ingress_state_token(processed_state),
+            operator="operator",
+            action_id="action_" + "5" * 32,
+        )
+
+    running = webhook_ingress.normalize_event(
+        _message("requeue-running", text="still running", user_id=910000032)
+    )
+    store.accept(running)
+    running_claim = store.claim_next()
+    assert running_claim is not None and running_claim.event_key == running.event_key
+    running_state = store.event_state(running.event_key)
+    with pytest.raises(webhook_ingress.IngressRequeueError, match="illegal_ingress_state"):
+        store.requeue_failed_terminal(
+            running.event_key,
+            expected_state_token=webhook_ingress.ingress_state_token(running_state),
+            operator="operator",
+            action_id="action_" + "0" * 32,
+        )
+    store.mark_failed_terminal(running.event_key, "cleanup_after_guard_test")
+
+    conflicting = _terminal_event(
+        store,
+        _message("requeue-conflict", text="first", user_id=910000031),
+    )
+    changed = _message("requeue-conflict", text="changed", user_id=910000031)
+    assert store.accept(webhook_ingress.normalize_event(changed)).outcome == "conflict"
+    conflict_state = store.event_state(conflicting.event_key)
+    with pytest.raises(webhook_ingress.IngressRequeueError, match="ingress_payload_conflict"):
+        store.requeue_failed_terminal(
+            conflicting.event_key,
+            expected_state_token=webhook_ingress.ingress_state_token(conflict_state),
+            operator="operator",
+            action_id="action_" + "6" * 32,
+        )
+
+
+def test_concurrent_operator_requeue_has_one_cas_winner(tmp_path):
+    store = _store(tmp_path)
+    event = _terminal_event(store, _message("requeue-race", text="one winner"))
+    token = webhook_ingress.ingress_state_token(store.event_state(event.event_key))
+
+    def requeue(index):
+        contender = webhook_ingress.IngressStore(store.path)
+        try:
+            contender.requeue_failed_terminal(
+                event.event_key,
+                expected_state_token=token,
+                operator=f"operator-{index}",
+                action_id="action_" + str(index) * 32,
+            )
+            return "accepted"
+        except webhook_ingress.IngressRequeueError as exc:
+            return exc.code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(requeue, (7, 8)))
+    assert outcomes.count("accepted") == 1
+    assert store.event_state(event.event_key)["requeue_count"] == 1
 
 
 def test_log_redaction_removes_auth_secrets_and_tokens():

@@ -274,6 +274,7 @@ def write_approval(
     expected_artifact_sha256: str | None = None,
     approved_by: str | None = None,
     delivery_mode: str = "automatic",
+    operation_action_id: str | None = None,
 ) -> dict[str, Any]:
     if delivery_mode not in {"automatic", "operator_hold"}:
         raise AtomicValidationError("unsupported approval delivery mode")
@@ -302,6 +303,7 @@ def write_approval(
         "approved_at": utc_now(),
         "approved_by": approved_by,
         "delivery_mode": delivery_mode,
+        "operation_action_id": operation_action_id,
     }
     atomic_write_json(
         approval_path,
@@ -320,6 +322,7 @@ def write_send_request(
     *,
     requested_by: str,
     expected_revision: str,
+    operation_action_id: str | None = None,
 ) -> dict[str, Any]:
     if approval.get("delivery_mode") != "operator_hold":
         raise AtomicValidationError("approval is not waiting for an operator send request")
@@ -346,6 +349,7 @@ def write_send_request(
         "request_id": "send_request_" + uuid.uuid4().hex,
         "requested_at": utc_now(),
         "requested_by": requested_by,
+        "operation_action_id": operation_action_id,
     }
     atomic_write_json(
         path,

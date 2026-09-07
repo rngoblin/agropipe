@@ -25,6 +25,8 @@ INGRESS_DB_PATH = Path(os.environ.get(
     "AGROPIPE_INGRESS_DB", STATE_DIR / "webhook_ingress.sqlite3"))
 AUDIT_LOG_PATH = Path(os.environ.get(
     "DASHBOARD_AUDIT_LOG", STATE_DIR / "dashboard_audit.jsonl"))
+AUDIT_LOG_WARN_BYTES = int(os.environ.get(
+    "DASHBOARD_AUDIT_LOG_WARN_BYTES", str(50 * 1024 * 1024)))
 OFFHOST_BACKUP_STATUS_PATH = Path(os.environ.get(
     "AGROPIPE_OFFHOST_BACKUP_STATUS", STATE_DIR / "offhost_backup_status.json"))
 OFFHOST_BACKUP_STALE_HOURS = int(os.environ.get(

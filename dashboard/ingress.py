@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from webhook_ingress import ingress_state_token
+
 
 @dataclass(frozen=True)
 class IngressEventView:
@@ -21,6 +23,11 @@ class IngressEventView:
     result_category: str | None
     error_category: str | None
     duration_ms: int | None
+    requeue_count: int
+    last_requeued_at: str | None
+    can_requeue: bool
+    event_key_token: str
+    expected_state_token: str
 
 
 def _opaque(value: str) -> str:
@@ -61,7 +68,12 @@ class IngressReader:
                 "failed_retryable": 0,
                 "failed_terminal": 0,
             },
-            "metrics": {"accepted": 0, "duplicates": 0, "conflicts": 0},
+            "metrics": {
+                "accepted": 0,
+                "duplicates": 0,
+                "conflicts": 0,
+                "operator_requeues": 0,
+            },
             "events": [],
             "conflicts": [],
             "error": "ledger_unavailable",
@@ -86,7 +98,13 @@ class IngressReader:
                     """
                     SELECT event_key, event_type, received_at, durable_accepted_at,
                            processing_started_at, processed_at, updated_at, state,
-                           attempt, result_category, last_error_category
+                           attempt, result_category, last_error_category,
+                           payload_hash, payload_json, requeue_count,
+                           last_requeued_at,
+                           EXISTS(
+                               SELECT 1 FROM ingress_conflicts c
+                               WHERE c.event_key = ingress_events.event_key
+                           ) AS has_conflict
                     FROM ingress_events
                     ORDER BY durable_accepted_at DESC, event_key DESC
                     LIMIT ?
@@ -107,6 +125,15 @@ class IngressReader:
                             row["processing_started_at"] or row["durable_accepted_at"],
                             row["processed_at"] or row["updated_at"],
                         ),
+                        requeue_count=int(row["requeue_count"]),
+                        last_requeued_at=row["last_requeued_at"],
+                        can_requeue=(
+                            row["state"] == "failed_terminal"
+                            and row["payload_json"] is not None
+                            and not bool(row["has_conflict"])
+                        ),
+                        event_key_token=row["event_key"],
+                        expected_state_token=ingress_state_token(row),
                     )
                     for row in rows
                 ]

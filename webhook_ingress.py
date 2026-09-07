@@ -22,7 +22,8 @@ EVENT_STATES = (
 )
 SUPPORTED_EVENT_TYPES = frozenset({"bot_started", "message_created", "message_callback"})
 SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{5,256}$")
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
+EVENT_KEY_PATTERN = re.compile(r"^max:[0-9a-f]{64}$")
 
 
 class PayloadValidationError(ValueError):
@@ -35,6 +36,14 @@ class IngressStorageError(RuntimeError):
     def __init__(self, category: str):
         super().__init__(category)
         self.category = category
+
+
+class IngressRequeueError(RuntimeError):
+    """An operator requeue was rejected by the durable state guard."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -60,6 +69,29 @@ class ClaimedEvent:
     event_type: str
     attempt: int
     payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class RequeueResult:
+    event_key: str
+    previous_state: str
+    state: str
+    retry_count: int
+    requeued_at: str
+
+
+def ingress_state_token(row: Any) -> str:
+    """Stable CAS token without exposing the event payload."""
+    fields = (
+        str(row["event_key"]),
+        str(row["payload_hash"]),
+        str(row["state"]),
+        str(row["attempt"]),
+        str(row["updated_at"]),
+        str(row["requeue_count"]),
+        str(row["last_error_category"] or ""),
+    )
+    return hashlib.sha256("\0".join(fields).encode("utf-8")).hexdigest()
 
 
 def utc_now() -> str:
@@ -229,6 +261,10 @@ class IngressStore:
                         next_attempt_at TEXT,
                         result_category TEXT,
                         last_error_category TEXT,
+                        requeue_count INTEGER NOT NULL DEFAULT 0 CHECK (requeue_count >= 0),
+                        last_requeued_at TEXT,
+                        last_requeued_by TEXT,
+                        last_requeue_action_id TEXT,
                         updated_at TEXT NOT NULL
                     );
                     CREATE INDEX IF NOT EXISTS ingress_events_work_idx
@@ -249,8 +285,39 @@ class IngressStore:
                         key TEXT PRIMARY KEY,
                         value TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS ingress_failure_history (
+                        failure_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        event_key TEXT NOT NULL,
+                        attempt INTEGER NOT NULL,
+                        failure_state TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        occurred_at TEXT NOT NULL,
+                        FOREIGN KEY(event_key) REFERENCES ingress_events(event_key)
+                    );
                     """
                 )
+                columns = {
+                    row["name"]
+                    for row in connection.execute("PRAGMA table_info(ingress_events)")
+                }
+                migrations = {
+                    "requeue_count": (
+                        "ALTER TABLE ingress_events ADD COLUMN "
+                        "requeue_count INTEGER NOT NULL DEFAULT 0 CHECK (requeue_count >= 0)"
+                    ),
+                    "last_requeued_at": (
+                        "ALTER TABLE ingress_events ADD COLUMN last_requeued_at TEXT"
+                    ),
+                    "last_requeued_by": (
+                        "ALTER TABLE ingress_events ADD COLUMN last_requeued_by TEXT"
+                    ),
+                    "last_requeue_action_id": (
+                        "ALTER TABLE ingress_events ADD COLUMN last_requeue_action_id TEXT"
+                    ),
+                }
+                for column, statement in migrations.items():
+                    if column not in columns:
+                        connection.execute(statement)
                 connection.execute(
                     "INSERT OR REPLACE INTO ingress_metadata(key, value) VALUES ('schema_version', ?)",
                     (SCHEMA_VERSION,),
@@ -382,6 +449,19 @@ class IngressStore:
                 """,
                 (now, batch_size),
             ).rowcount
+            if ambiguous:
+                connection.execute(
+                    """
+                    INSERT INTO ingress_failure_history(
+                        event_key, attempt, failure_state, category, occurred_at
+                    )
+                    SELECT event_key, attempt, 'failed_terminal',
+                           'interrupted_after_mutation_start', ?
+                    FROM ingress_events
+                    WHERE state = 'failed_terminal' AND updated_at = ?
+                    """,
+                    (now, now),
+                )
             self._commit(connection)
             self._protect_files()
             return {"requeued": safe, "ambiguous": ambiguous}
@@ -424,7 +504,7 @@ class IngressStore:
                 UPDATE ingress_events
                 SET state = 'processing', attempt = ?, processing_started_at = ?,
                     mutation_started = 0, next_attempt_at = NULL,
-                    result_category = 'processing', last_error_category = NULL, updated_at = ?
+                    result_category = 'processing', updated_at = ?
                 WHERE event_key = ? AND state IN ('accepted', 'failed_retryable')
                 """,
                 (attempt, now, now, row["event_key"]),
@@ -485,7 +565,7 @@ class IngressStore:
             """
             UPDATE ingress_events
             SET state = 'processed', processed_at = ?, result_category = 'processed',
-                last_error_category = NULL, updated_at = ?
+                updated_at = ?
             WHERE event_key = ? AND state = 'processing'
             """,
             (now, now, event_key),
@@ -536,6 +616,20 @@ class IngressStore:
                     event_key,
                 ),
             )
+            connection.execute(
+                """
+                INSERT INTO ingress_failure_history(
+                    event_key, attempt, failure_state, category, occurred_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    event_key,
+                    int(row["attempt"]),
+                    state,
+                    category,
+                    now.isoformat(timespec="milliseconds"),
+                ),
+            )
             self._commit(connection)
             self._protect_files()
             return state
@@ -551,17 +645,136 @@ class IngressStore:
                 connection.close()
 
     def mark_failed_terminal(self, event_key: str, category: str) -> None:
-        now = utc_now()
-        self._transition(
-            event_key,
-            """
-            UPDATE ingress_events
-            SET state = 'failed_terminal', next_attempt_at = NULL,
-                result_category = 'ambiguous', last_error_category = ?, updated_at = ?
-            WHERE event_key = ? AND state = 'processing'
-            """,
-            (category, now, event_key),
-        )
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = self._connect()
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT attempt FROM ingress_events WHERE event_key = ? AND state = 'processing'",
+                (event_key,),
+            ).fetchone()
+            if row is None:
+                raise sqlite3.DatabaseError("invalid ingress state transition")
+            now = utc_now()
+            changed = connection.execute(
+                """
+                UPDATE ingress_events
+                SET state = 'failed_terminal', next_attempt_at = NULL,
+                    result_category = 'ambiguous', last_error_category = ?, updated_at = ?
+                WHERE event_key = ? AND state = 'processing'
+                """,
+                (category, now, event_key),
+            ).rowcount
+            if changed != 1:
+                raise sqlite3.DatabaseError("invalid ingress state transition")
+            connection.execute(
+                """
+                INSERT INTO ingress_failure_history(
+                    event_key, attempt, failure_state, category, occurred_at
+                ) VALUES (?, ?, 'failed_terminal', ?, ?)
+                """,
+                (event_key, int(row["attempt"]), category, now),
+            )
+            self._commit(connection)
+            self._protect_files()
+        except Exception as exc:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            raise IngressStorageError(_storage_category(exc)) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def requeue_failed_terminal(
+        self,
+        event_key: str,
+        *,
+        expected_state_token: str,
+        operator: str,
+        action_id: str,
+    ) -> RequeueResult:
+        """CAS transition for an explicit, audited operator recovery."""
+        if not EVENT_KEY_PATTERN.fullmatch(event_key):
+            raise IngressRequeueError("not_found")
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = self._connect()
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """
+                SELECT event_key, payload_hash, payload_json, state, attempt,
+                       updated_at, requeue_count, last_error_category
+                FROM ingress_events WHERE event_key = ?
+                """,
+                (event_key,),
+            ).fetchone()
+            if row is None:
+                raise IngressRequeueError("not_found")
+            if ingress_state_token(row) != expected_state_token:
+                raise IngressRequeueError("stale_ingress_state")
+            if row["state"] != "failed_terminal":
+                raise IngressRequeueError("illegal_ingress_state")
+            if row["payload_json"] is None:
+                raise IngressRequeueError("ingress_payload_unavailable")
+            conflict = connection.execute(
+                "SELECT 1 FROM ingress_conflicts WHERE event_key = ?",
+                (event_key,),
+            ).fetchone()
+            if conflict is not None:
+                raise IngressRequeueError("ingress_payload_conflict")
+            now = utc_now()
+            retry_count = int(row["requeue_count"]) + 1
+            changed = connection.execute(
+                """
+                UPDATE ingress_events
+                SET state = 'accepted', processing_started_at = NULL,
+                    mutation_started = 0, next_attempt_at = NULL,
+                    result_category = 'operator_requeued',
+                    requeue_count = ?, last_requeued_at = ?,
+                    last_requeued_by = ?, last_requeue_action_id = ?, updated_at = ?
+                WHERE event_key = ? AND state = 'failed_terminal'
+                  AND updated_at = ? AND requeue_count = ?
+                """,
+                (
+                    retry_count,
+                    now,
+                    operator,
+                    action_id,
+                    now,
+                    event_key,
+                    row["updated_at"],
+                    int(row["requeue_count"]),
+                ),
+            ).rowcount
+            if changed != 1:
+                raise IngressRequeueError("stale_ingress_state")
+            self._increment_metric(connection, "operator_requeues")
+            self._commit(connection)
+            self._protect_files()
+            return RequeueResult(
+                event_key=event_key,
+                previous_state="failed_terminal",
+                state="accepted",
+                retry_count=retry_count,
+                requeued_at=now,
+            )
+        except IngressRequeueError:
+            if connection is not None:
+                connection.rollback()
+            raise
+        except Exception as exc:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            raise IngressStorageError(_storage_category(exc)) from exc
+        finally:
+            if connection is not None:
+                connection.close()
 
     def redact_processed_payloads(self, older_than_days: int) -> int:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=older_than_days)).isoformat(
@@ -601,7 +814,7 @@ class IngressStore:
                 "SELECT state, COUNT(*) AS count FROM ingress_events GROUP BY state"
             ):
                 counts[row["state"]] = int(row["count"])
-            metrics = {"accepted": 0, "duplicates": 0, "conflicts": 0}
+            metrics = {"accepted": 0, "duplicates": 0, "conflicts": 0, "operator_requeues": 0}
             for row in connection.execute("SELECT metric, value FROM ingress_metrics"):
                 if row["metric"] in metrics:
                     metrics[row["metric"]] = int(row["value"])
@@ -636,7 +849,10 @@ class IngressStore:
         try:
             row = connection.execute(
                 """
-                SELECT state, attempt, mutation_started, result_category, last_error_category
+                SELECT event_key, payload_hash, state, attempt, mutation_started,
+                       result_category, last_error_category, updated_at,
+                       requeue_count, last_requeued_at, last_requeued_by,
+                       last_requeue_action_id
                 FROM ingress_events WHERE event_key = ?
                 """,
                 (event_key,),

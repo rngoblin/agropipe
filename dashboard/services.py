@@ -8,8 +8,9 @@ from typing import Any, Callable
 
 import case_state
 import intake
+import webhook_ingress
 from artifact_contracts import ArtifactContractError
-from dashboard.audit import AuditIntegrityError, AuditLog
+from dashboard.audit import AuditIntegrityError, AuditLog, AuditWriteError
 from state_atomicity import (
     AtomicStateError,
     AtomicWriteConflict,
@@ -71,6 +72,16 @@ class CommandResult:
     state: str
     revision: str | None
     idempotent: bool = False
+    audit_incomplete: bool = False
+
+
+@dataclass(frozen=True)
+class IngressCommandResult:
+    action_id: str
+    code: str
+    state: str
+    retry_count: int
+    audit_incomplete: bool = False
 
 
 def validate_operator_metadata(
@@ -169,7 +180,7 @@ class CaseCommandService:
             action_id=action_id,
             operator=operator,
             action=action,
-            result="failure",
+            result="failed_before_mutation",
             case_id=observation.case_id,
             old_revision=observation.revision,
             old_state=observation.state,
@@ -186,7 +197,7 @@ class CaseCommandService:
         action: str,
         case_id: str,
         expected_state_token: str,
-        operation: Callable[[Path, CaseObservation], tuple[str, bool]],
+        operation: Callable[[Path, CaseObservation, str], tuple[str, bool]],
     ) -> CommandResult:
         case_dir = self.case_dir(case_id)
         before = observe_case(case_dir)
@@ -215,21 +226,31 @@ class CaseCommandService:
                 409,
             )
         try:
-            code, idempotent = operation(case_dir, before)
+            code, idempotent = operation(case_dir, before, action_id)
             after = observe_case(case_dir)
-            self.audit.append(
-                action_id=action_id,
-                operator=operator,
-                action=action,
-                result="success",
-                case_id=case_id,
-                old_revision=before.revision,
-                old_state=before.state,
-                new_revision=after.revision,
-                new_state=after.state,
-                artifact_hash=after.artifact_sha256,
-                message_code=code,
-            )
+            try:
+                self.audit.append(
+                    action_id=action_id,
+                    operator=operator,
+                    action=action,
+                    result="completed",
+                    case_id=case_id,
+                    old_revision=before.revision,
+                    old_state=before.state,
+                    new_revision=after.revision,
+                    new_state=after.state,
+                    artifact_hash=after.artifact_sha256,
+                    message_code=code,
+                )
+            except Exception:
+                return CommandResult(
+                    action_id=action_id,
+                    code="STATE_CHANGED_AUDIT_COMPLETION_FAILED",
+                    state=after.state,
+                    revision=after.revision,
+                    idempotent=idempotent,
+                    audit_incomplete=True,
+                )
             return CommandResult(
                 action_id=action_id,
                 code=code,
@@ -238,12 +259,62 @@ class CaseCommandService:
                 idempotent=idempotent,
             )
         except CommandError as exc:
+            after = observe_case(case_dir)
+            if after.state_token != before.state_token:
+                try:
+                    self.audit.append(
+                        action_id=action_id,
+                        operator=operator,
+                        action=action,
+                        result="state_changed_audit_incomplete",
+                        case_id=case_id,
+                        old_revision=before.revision,
+                        old_state=before.state,
+                        new_revision=after.revision,
+                        new_state=after.state,
+                        artifact_hash=after.artifact_sha256,
+                        message_code=exc.code,
+                    )
+                except Exception:
+                    pass
+                return CommandResult(
+                    action_id=action_id,
+                    code="STATE_CHANGED_AUDIT_COMPLETION_FAILED",
+                    state=after.state,
+                    revision=after.revision,
+                    audit_incomplete=True,
+                )
             self._finish_failure(action_id, operator, action, before, exc.code)
             raise
         except (ArtifactContractError, AtomicStateError, OSError, ValueError) as exc:
             code = "state_invariant_violation"
             if isinstance(exc, AtomicWriteConflict):
                 code = "conflict"
+            after = observe_case(case_dir)
+            if after.state_token != before.state_token:
+                try:
+                    self.audit.append(
+                        action_id=action_id,
+                        operator=operator,
+                        action=action,
+                        result="state_changed_audit_incomplete",
+                        case_id=case_id,
+                        old_revision=before.revision,
+                        old_state=before.state,
+                        new_revision=after.revision,
+                        new_state=after.state,
+                        artifact_hash=after.artifact_sha256,
+                        message_code=code,
+                    )
+                except Exception:
+                    pass
+                return CommandResult(
+                    action_id=action_id,
+                    code="STATE_CHANGED_AUDIT_COMPLETION_FAILED",
+                    state=after.state,
+                    revision=after.revision,
+                    audit_incomplete=True,
+                )
             self._finish_failure(action_id, operator, action, before, code)
             status = 409 if code == "conflict" else 422
             message = (
@@ -264,7 +335,9 @@ class CaseCommandService:
         if classification not in {"test", "client"}:
             raise CommandError("validation_error", "Неизвестный тип кейса.")
 
-        def operation(case_dir: Path, before: CaseObservation) -> tuple[str, bool]:
+        def operation(
+            case_dir: Path, before: CaseObservation, action_id: str
+        ) -> tuple[str, bool]:
             current = load_operator_metadata(case_dir)
             if current and current["classification"] == classification:
                 return "classification_unchanged", True
@@ -273,6 +346,7 @@ class CaseCommandService:
                 "classification": classification,
                 "classified_at": case_state.utc_now(),
                 "classified_by": operator,
+                "operation_action_id": action_id,
             }
             expected_hash = (
                 sha256_file(case_dir / OPERATOR_METADATA_FILENAME)
@@ -304,7 +378,9 @@ class CaseCommandService:
         expected_revision: str,
         expected_artifact_sha256: str,
     ) -> CommandResult:
-        def operation(case_dir: Path, before: CaseObservation) -> tuple[str, bool]:
+        def operation(
+            case_dir: Path, before: CaseObservation, action_id: str
+        ) -> tuple[str, bool]:
             if before.revision != expected_revision or before.artifact_sha256 != expected_artifact_sha256:
                 raise CommandError(
                     "conflict",
@@ -336,6 +412,7 @@ class CaseCommandService:
                 expected_artifact_sha256=expected_artifact_sha256,
                 approved_by=operator,
                 delivery_mode="operator_hold",
+                operation_action_id=action_id,
             )
             return "approval_exists" if existed else "approved_exact_publication", existed
 
@@ -356,7 +433,9 @@ class CaseCommandService:
         expected_revision: str,
         expected_artifact_sha256: str,
     ) -> CommandResult:
-        def operation(case_dir: Path, before: CaseObservation) -> tuple[str, bool]:
+        def operation(
+            case_dir: Path, before: CaseObservation, action_id: str
+        ) -> tuple[str, bool]:
             if before.revision != expected_revision or before.artifact_sha256 != expected_artifact_sha256:
                 raise CommandError(
                     "conflict",
@@ -392,6 +471,7 @@ class CaseCommandService:
                 approval,
                 requested_by=operator,
                 expected_revision=expected_revision,
+                operation_action_id=action_id,
             )
             return "send_already_requested" if existed else "send_requested", existed
 
@@ -418,7 +498,7 @@ class CaseCommandService:
                 action_id=action_id,
                 operator=operator,
                 action="run_integrity_scan",
-                result="success",
+                result="completed",
                 new_state="clean" if report["ok"] else "findings",
                 message_code="scan_completed",
             )
@@ -428,9 +508,117 @@ class CaseCommandService:
                 action_id=action_id,
                 operator=operator,
                 action="run_integrity_scan",
-                result="failure",
+                result="failed_before_mutation",
                 message_code="scan_failed",
             )
             raise CommandError(
                 "temporary_operational_error", "Сканирование временно недоступно.", 503
             ) from exc
+
+
+class IngressCommandService:
+    """Narrowly scoped operator recovery over the ingress SQLite ledger."""
+
+    def __init__(self, database_path: Path, audit: AuditLog):
+        self.database_path = Path(database_path)
+        self.audit = audit
+
+    def requeue(
+        self,
+        *,
+        operator: str,
+        event_key: str,
+        opaque_id: str,
+        expected_state_token: str,
+    ) -> IngressCommandResult:
+        store = webhook_ingress.IngressStore(self.database_path)
+        state = store.event_state(event_key)
+        old_state = state["state"] if state is not None else None
+        old_failure = state["last_error_category"] if state is not None else None
+        try:
+            action_id = self.audit.start(
+                operator=operator,
+                action="requeue_failed_ingress",
+                target_id=opaque_id,
+                old_state=old_state,
+                artifact_hash=state["payload_hash"] if state is not None else None,
+            )
+        except (AuditIntegrityError, AuditWriteError, AtomicStateError, OSError) as exc:
+            raise CommandError(
+                "audit_unavailable",
+                "Повтор заблокирован: audit trail недоступен.",
+                503,
+            ) from exc
+        try:
+            result = store.requeue_failed_terminal(
+                event_key,
+                expected_state_token=expected_state_token,
+                operator=operator,
+                action_id=action_id,
+            )
+        except webhook_ingress.IngressRequeueError as exc:
+            messages = {
+                "not_found": "Входящее событие не найдено.",
+                "stale_ingress_state": "Состояние события изменилось. Обновите страницу.",
+                "illegal_ingress_state": "Повтор разрешён только из failed_terminal.",
+                "ingress_payload_unavailable": "Исходный payload уже недоступен.",
+                "ingress_payload_conflict": "Событие имеет конфликт payload и не может быть повторено.",
+            }
+            self.audit.append(
+                action_id=action_id,
+                operator=operator,
+                action="requeue_failed_ingress",
+                result="failed_before_mutation",
+                target_id=opaque_id,
+                old_state=old_state,
+                new_state=old_state,
+                artifact_hash=state["payload_hash"] if state is not None else None,
+                message_code=exc.code,
+            )
+            raise CommandError(
+                exc.code,
+                messages.get(exc.code, "Повтор входящего события отклонён."),
+                404 if exc.code == "not_found" else 409,
+            ) from exc
+        except webhook_ingress.IngressStorageError as exc:
+            self.audit.append(
+                action_id=action_id,
+                operator=operator,
+                action="requeue_failed_ingress",
+                result="failed_before_mutation",
+                target_id=opaque_id,
+                old_state=old_state,
+                new_state=old_state,
+                message_code=exc.category,
+            )
+            raise CommandError(
+                "ingress_storage_unavailable",
+                "Ingress ledger временно недоступен.",
+                503,
+            ) from exc
+        try:
+            self.audit.append(
+                action_id=action_id,
+                operator=operator,
+                action="requeue_failed_ingress",
+                result="completed",
+                target_id=opaque_id,
+                old_state=result.previous_state,
+                new_state=result.state,
+                artifact_hash=state["payload_hash"] if state is not None else None,
+                message_code=f"operator_requeued:{old_failure or 'unknown_failure'}",
+            )
+        except Exception:
+            return IngressCommandResult(
+                action_id=action_id,
+                code="STATE_CHANGED_AUDIT_COMPLETION_FAILED",
+                state=result.state,
+                retry_count=result.retry_count,
+                audit_incomplete=True,
+            )
+        return IngressCommandResult(
+            action_id=action_id,
+            code="ingress_requeued",
+            state=result.state,
+            retry_count=result.retry_count,
+        )

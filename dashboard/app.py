@@ -27,7 +27,7 @@ from dashboard.auth import (
     load_auth_settings,
 )
 from dashboard.ingress import IngressReader
-from dashboard.services import CaseCommandService, CommandError
+from dashboard.services import CaseCommandService, CommandError, IngressCommandService
 from dashboard.thumbs import get_or_create_thumb
 
 
@@ -111,13 +111,18 @@ def create_app(
     templates.env.filters["outcome_status_label"] = lambda code: outcome.STATUS_LABELS.get(code, code)
     settings = auth_settings or load_auth_settings()
     auth = AuthManager(settings, now=now)
-    audit = AuditLog(config.AUDIT_LOG_PATH)
+    audit = AuditLog(
+        config.AUDIT_LOG_PATH,
+        warning_bytes=config.AUDIT_LOG_WARN_BYTES,
+    )
     commands = CaseCommandService(config.CASES_DIR, audit)
     ingress = IngressReader(config.INGRESS_DB_PATH)
+    ingress_commands = IngressCommandService(config.INGRESS_DB_PATH, audit)
     application.state.auth = auth
     application.state.audit = audit
     application.state.commands = commands
     application.state.ingress = ingress
+    application.state.ingress_commands = ingress_commands
     application.state.templates = templates
     application.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
     if config.TEMPLATE_FONTS_DIR.is_dir():
@@ -451,6 +456,16 @@ def create_app(
             "case_id": case_id,
         }, status_code=exc.status_code)
 
+    def state_changed_audit_incomplete(request: Request, *, target: str):
+        return render(request, "error.html.j2", {
+            "error_code": "STATE_CHANGED_AUDIT_COMPLETION_FAILED",
+            "message": (
+                "Состояние уже изменено, но финальная запись audit не подтверждена. "
+                "Не повторяйте действие. Проверьте текущее состояние и страницу аудита "
+                f"перед reconciliation: {target}."
+            ),
+        }, status_code=200)
+
     @application.post("/cases/{case_id}/classify")
     async def classify_case(request: Request, case_id: str):
         values = await _form(request)
@@ -466,6 +481,8 @@ def create_app(
             )
         except CommandError as exc:
             return command_error(request, case_id, exc)
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(request, target=case_id)
         return RedirectResponse(
             f"/cases/{case_id}?notice={result.code}", status_code=303
         )
@@ -486,6 +503,8 @@ def create_app(
             )
         except CommandError as exc:
             return command_error(request, case_id, exc)
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(request, target=case_id)
         return RedirectResponse(
             f"/cases/{case_id}?notice={result.code}", status_code=303
         )
@@ -506,6 +525,8 @@ def create_app(
             )
         except CommandError as exc:
             return command_error(request, case_id, exc)
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(request, target=case_id)
         return RedirectResponse(
             f"/cases/{case_id}?notice={result.code}", status_code=303
         )
@@ -513,6 +534,29 @@ def create_app(
     @application.get("/inbox")
     def inbox_page(request: Request):
         return render(request, "inbox.html.j2", {"ingress": ingress.snapshot(limit=200)})
+
+    @application.post("/inbox/requeue")
+    async def requeue_ingress(request: Request):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "requeue":
+            raise HTTPException(422, "Требуется явное подтверждение повторной обработки.")
+        opaque_id = values.get("opaque_id", "")[:40]
+        try:
+            result = ingress_commands.requeue(
+                operator=request.state.session.operator,
+                event_key=values.get("event_key_token", ""),
+                opaque_id=opaque_id,
+                expected_state_token=values.get("expected_state_token", ""),
+            )
+        except CommandError as exc:
+            return render(request, "error.html.j2", {
+                "error_code": exc.code,
+                "message": exc.message,
+            }, status_code=exc.status_code)
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(request, target=opaque_id)
+        return RedirectResponse("/inbox?notice=ingress_requeued", status_code=303)
 
     @application.post("/system/scan")
     async def run_scan(request: Request):
@@ -552,7 +596,11 @@ def create_app(
     @application.get("/audit")
     def audit_page(request: Request):
         rows, error = audit.recent(300)
-        return render(request, "audit.html.j2", {"rows": rows, "audit_error": error})
+        return render(request, "audit.html.j2", {
+            "rows": rows,
+            "audit_error": error,
+            "audit_diagnostics": audit.diagnostics(),
+        })
 
     @application.get("/clients")
     def clients(request: Request):
