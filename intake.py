@@ -17,7 +17,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import time
 import traceback
 import uuid
@@ -32,6 +31,7 @@ from PIL import Image
 import backup_cases
 import exif_extract
 import outcome
+from audio_safety import canonicalize_audio
 from artifact_contracts import validate_outcome
 from httpx_body import raise_with_body
 from resize_photos import resize_one
@@ -655,17 +655,31 @@ def append_voice_to_case(
         for raw in sorted(case_dir.glob("_raw_voice*.*")):
             if sha256_file(raw) == sha256_bytes(content):
                 suffix = raw.stem.removeprefix("_raw_")
-                _ensure_mp3(raw, case_dir / f"{suffix}.mp3")
-                atomic_unlink(raw)
+                _canonicalize_case_raw_audio(
+                    raw, case_dir / f"{suffix}.mp3", case_dir
+                )
                 break
         return None
     stem = "voice" if not existing else f"voice_{len(existing) + 1}"
     raw = case_dir / f"_raw_{stem}.{ext}"
     atomic_write_bytes(raw, content, expected_sha256=None)
     dst = case_dir / f"{stem}.mp3"
-    _ensure_mp3(raw, dst)
-    atomic_unlink(raw)
+    _canonicalize_case_raw_audio(raw, dst, case_dir)
     return dst
+
+
+def _canonicalize_case_raw_audio(raw: Path, dst: Path, case_dir: Path) -> None:
+    try:
+        _ensure_mp3(raw, dst)
+    except Exception:
+        quarantine = case_dir / "_quarantine" / "audio"
+        quarantine.mkdir(parents=True, exist_ok=True, mode=0o700)
+        target = quarantine / f"failed_audio_{uuid.uuid4().hex}{raw.suffix.lower()}"
+        os.rename(raw, target)
+        fsync_directory(quarantine)
+        raise
+    else:
+        atomic_unlink(raw)
 
 
 def append_text_to_case(case_dir: Path, text: str) -> None:
@@ -747,16 +761,8 @@ def parse_fields_reply(text: str) -> tuple[dict, str]:
 
 
 def _ensure_mp3(src: Path, dst: Path):
-    if src.suffix.lower() == ".mp3":
-        atomic_write_bytes(dst, src.read_bytes(), expected_sha256=None)
-        return
-
     def generate(temporary: Path) -> None:
-        subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-f", "mp3", str(temporary)],
-            check=True,
-            capture_output=True,
-        )
+        canonicalize_audio(src, temporary)
 
     atomic_publish_generated(dst, generate, expected_sha256=None)
 
@@ -1793,7 +1799,8 @@ async def _deliver_once(api: MaxAPI, log):
                 )
                 write_stuck(
                     case_dir,
-                    f"метка APPROVED повреждена или не привязана к версии: {exc}",
+                    "метка APPROVED повреждена или не привязана к версии; "
+                    f"категория {type(exc).__name__}",
                     binding=binding,
                     category=category,
                 )
@@ -1819,7 +1826,8 @@ async def _deliver_once(api: MaxAPI, log):
         except Exception as exc:
             write_stuck(
                 case_dir,
-                f"запрос отправки повреждён или относится к другой версии: {exc}",
+                "запрос отправки повреждён или относится к другой версии; "
+                f"категория {type(exc).__name__}",
                 binding=approval,
                 category="send_request_invalid",
             )
@@ -1941,7 +1949,7 @@ async def _deliver_once(api: MaxAPI, log):
                     write_stuck(
                         case_dir,
                         f"MAX подтвердил отправку, но SENT не удалось надёжно зафиксировать: "
-                        f"{state_exc}. Повтор запрещён до ручной сверки",
+                        f"категория {type(state_exc).__name__}. Повтор запрещён до ручной сверки",
                         binding=sending,
                         category="sent_commit_failed",
                     )

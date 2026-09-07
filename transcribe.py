@@ -15,6 +15,7 @@ import os
 import sys
 from pathlib import Path
 
+from audio_safety import probe_audio
 from state_atomicity import atomic_write_text
 
 MODEL = "medium"
@@ -31,6 +32,8 @@ def find_audio(case_dir: Path) -> list[Path]:
 
 def transcribe(audio_path: Path) -> str:
     from faster_whisper import WhisperModel
+
+    probe_audio(audio_path)
 
     # ровно os.cpu_count() потоков конфликтует с отдельным пулом onnxruntime
     # для vad_filter и роняет процесс с recursive_mutex lock failed при выходе,

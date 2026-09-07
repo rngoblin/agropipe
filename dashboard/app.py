@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import hashlib
 import time
 import uuid
 from pathlib import Path
@@ -28,7 +29,8 @@ from dashboard.auth import (
 )
 from dashboard.ingress import IngressReader
 from dashboard.services import CaseCommandService, CommandError, IngressCommandService
-from dashboard.thumbs import get_or_create_thumb
+from dashboard.thumbs import get_or_create_thumb_bytes
+from path_safety import PathContainmentError, open_case_file, safe_case_path
 
 
 HERE = Path(__file__).resolve().parent
@@ -64,7 +66,15 @@ def _safe_case_dir(case_id: str) -> Path:
         or case_id.startswith(("_", "."))
     ):
         raise HTTPException(404, "Кейс не найден.")
-    case_dir = config.CASES_DIR / case_id
+    cases_root = config.CASES_DIR.resolve()
+    candidate = config.CASES_DIR / case_id
+    if candidate.is_symlink():
+        raise HTTPException(404, "Кейс не найден.")
+    try:
+        case_dir = candidate.resolve(strict=True)
+        case_dir.relative_to(cases_root)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(404, "Кейс не найден.") from exc
     if not case_dir.is_dir():
         raise HTTPException(404, "Кейс не найден.")
     return case_dir
@@ -74,6 +84,23 @@ def _safe_filename(name: str) -> str:
     if not _SAFE_NAME_RE.fullmatch(name) or name in {"..", "."}:
         raise HTTPException(404, "Файл не найден.")
     return name
+
+
+def _case_file_bytes(
+    case_dir: Path,
+    relative_path: str,
+    *,
+    expected_sha256: str | None = None,
+) -> bytes:
+    try:
+        safe_case_path(case_dir, relative_path, reject_symlinks=True)
+        with open_case_file(case_dir, relative_path) as (stream, _):
+            content = stream.read()
+    except PathContainmentError as exc:
+        raise HTTPException(404, "Файл не найден.") from exc
+    if expected_sha256 is not None and hashlib.sha256(content).hexdigest() != expected_sha256:
+        raise HTTPException(409, "Артефакт изменился после публикации.")
+    return content
 
 
 async def _form(request: Request) -> dict[str, str]:
@@ -401,19 +428,19 @@ def create_app(
     def case_photo(case_id: str, filename: str):
         case_dir = _safe_case_dir(case_id)
         filename = _safe_filename(filename)
-        path = case_dir / "photos" / filename
-        if not path.is_file() or filename not in data.case_photos(case_dir):
+        if filename not in data.case_photos(case_dir):
             raise HTTPException(404, "Кадр не найден.")
-        return FileResponse(path)
+        content = _case_file_bytes(case_dir, f"photos/{filename}")
+        return Response(content, media_type="image/jpeg")
 
     @application.get("/cases/{case_id}/thumb/{filename}")
     def case_thumb(case_id: str, filename: str):
         case_dir = _safe_case_dir(case_id)
         filename = _safe_filename(filename)
-        path = case_dir / "photos" / filename
-        if not path.is_file() or filename not in data.case_photos(case_dir):
+        if filename not in data.case_photos(case_dir):
             raise HTTPException(404, "Кадр не найден.")
-        thumb = get_or_create_thumb(path)
+        content = _case_file_bytes(case_dir, f"photos/{filename}")
+        thumb = get_or_create_thumb_bytes(content)
         if thumb is None:
             raise HTTPException(404, "Превью не собрано.")
         return FileResponse(thumb, media_type="image/jpeg")
@@ -425,10 +452,8 @@ def create_app(
         selected = next((row for row in rows if row["index"] == index), None)
         if selected is None:
             raise HTTPException(404, "Аудиозапись не найдена.")
-        path = case_dir / selected["relative"]
-        if not path.is_file() or case_dir.resolve() not in path.resolve().parents:
-            raise HTTPException(404, "Аудиозапись не найдена.")
-        return FileResponse(path)
+        content = _case_file_bytes(case_dir, selected["relative"])
+        return Response(content, media_type="audio/mpeg")
 
     @application.get("/cases/{case_id}/artifact/{filename}")
     def case_artifact(case_id: str, filename: str, revision: str):
@@ -444,10 +469,14 @@ def create_app(
             (item for item in publication["artifacts"] if item["filename"] == filename),
             None,
         )
-        path = case_dir / filename
-        if row is None or not path.is_file():
+        if row is None:
             raise HTTPException(404, "Артефакт не найден.")
-        return FileResponse(path, media_type="application/pdf", filename=filename)
+        content = _case_file_bytes(
+            case_dir,
+            filename,
+            expected_sha256=row["sha256"],
+        )
+        return Response(content, media_type="application/pdf")
 
     def command_error(request: Request, case_id: str, exc: CommandError):
         return render(request, "error.html.j2", {

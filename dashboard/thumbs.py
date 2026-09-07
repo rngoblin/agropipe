@@ -12,6 +12,7 @@ grep-проверяемого нуля операций записи в cases/ �
 from __future__ import annotations
 
 import hashlib
+import io
 from pathlib import Path
 
 from PIL import Image
@@ -32,7 +33,7 @@ def thumb_path(photo_path: Path) -> Path:
 
 
 def get_or_create_thumb(photo_path: Path) -> Path | None:
-    if not photo_path.is_file():
+    if not photo_path.is_file() or photo_path.is_symlink():
         return None
     out = thumb_path(photo_path)
     if out.is_file():
@@ -44,6 +45,26 @@ def get_or_create_thumb(photo_path: Path) -> Path | None:
                 im = im.convert("RGB")
                 im.thumbnail((THUMB_MAX_PX, THUMB_MAX_PX))
                 im.save(temporary, format="JPEG", quality=82)
+
+        atomic_publish_generated(out, generate, expected_sha256=None)
+    except Exception:
+        return None
+    return out
+
+
+def get_or_create_thumb_bytes(content: bytes) -> Path | None:
+    """Build a preview from bytes opened through the case containment boundary."""
+    key = hashlib.sha256(content).hexdigest()[:24]
+    out = config.THUMB_CACHE_DIR / f"content-{key}.jpg"
+    if out.is_file():
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        def generate(temporary: Path) -> None:
+            with Image.open(io.BytesIO(content)) as image:
+                image = image.convert("RGB")
+                image.thumbnail((THUMB_MAX_PX, THUMB_MAX_PX))
+                image.save(temporary, format="JPEG", quality=82)
 
         atomic_publish_generated(out, generate, expected_sha256=None)
     except Exception:

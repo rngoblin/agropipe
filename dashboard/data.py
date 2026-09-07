@@ -18,6 +18,7 @@ import dashboard.config as config
 import outbound
 import outcome
 import case_state
+from safe_errors import safe_error_category
 from dashboard import services
 
 STAGE_ORDER = [
@@ -38,6 +39,8 @@ def _mtime(path: Path) -> datetime | None:
 
 def _read_text(path: Path) -> str | None:
     try:
+        if path.is_symlink():
+            return None
         return path.read_text(encoding="utf-8")
     except OSError:
         return None
@@ -60,12 +63,18 @@ def age_hours(since: datetime | None) -> float | None:
 
 
 def _pdf_path(case_dir: Path) -> Path | None:
-    pdfs = sorted(case_dir.glob("*_zakluchenie.pdf"))
+    pdfs = sorted(
+        path for path in case_dir.glob("*_zakluchenie.pdf")
+        if path.is_file() and not path.is_symlink()
+    )
     return pdfs[0] if pdfs else None
 
 
 def _list_pdf_path(case_dir: Path) -> Path | None:
-    pdfs = sorted(case_dir.glob("*_list.pdf"))
+    pdfs = sorted(
+        path for path in case_dir.glob("*_list.pdf")
+        if path.is_file() and not path.is_symlink()
+    )
     return pdfs[0] if pdfs else None
 
 
@@ -194,7 +203,7 @@ def case_summary(case_dir: Path) -> CaseSummary:
             "code": "operator_metadata_invalid",
             "case": case_dir.name,
             "artifact": services.OPERATOR_METADATA_FILENAME,
-            "detail": str(exc),
+            "detail": safe_error_category(type(exc).__name__),
             "operator_action": "restore or reclassify only after inspecting the evidence",
         })
     if any(issue["severity"] == "CRITICAL" for issue in state_issues):
@@ -457,23 +466,26 @@ def case_artifacts(case_dir: Path) -> dict:
 
 def case_photos(case_dir: Path) -> list[str]:
     photos_dir = case_dir / "photos"
-    if not photos_dir.is_dir():
+    if not photos_dir.is_dir() or photos_dir.is_symlink():
         return []
     exts = (".jpg", ".jpeg", ".png", ".webp")
-    return [p.name for p in sorted(photos_dir.iterdir()) if p.suffix.lower() in exts]
+    return [
+        p.name for p in sorted(photos_dir.iterdir())
+        if p.suffix.lower() in exts and p.is_file() and not p.is_symlink()
+    ]
 
 
 def case_audio(case_dir: Path) -> list[dict]:
     exts = {".mp3", ".ogg", ".wav", ".m4a", ".webm"}
     candidates = [
         path for path in case_dir.iterdir()
-        if path.is_file() and path.suffix.lower() in exts
+        if path.is_file() and not path.is_symlink() and path.suffix.lower() in exts
     ]
     voice_dir = case_dir / "voice"
-    if voice_dir.is_dir():
+    if voice_dir.is_dir() and not voice_dir.is_symlink():
         candidates.extend(
             path for path in voice_dir.iterdir()
-            if path.is_file() and path.suffix.lower() in exts
+            if path.is_file() and not path.is_symlink() and path.suffix.lower() in exts
         )
     return [
         {
@@ -504,6 +516,8 @@ def case_detail(case_id: str) -> dict | None:
     publication = None
     publication_error = None
     try:
+        if (case_dir / "publication.json").is_symlink():
+            raise ValueError("publication manifest symlink is forbidden")
         publication = case_state.load_publication(case_dir)
         if publication is not None:
             case_state.current_case_binding(case_dir)
