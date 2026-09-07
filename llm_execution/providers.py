@@ -10,7 +10,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from pydantic import model_validator
 
-from .contracts import FrozenModel, LLMRequest, TokenUsage
+from .contracts import ExecutionDisposition, FrozenModel, LLMRequest, TokenUsage
 
 
 class ProviderStatus(str, Enum):
@@ -27,6 +27,7 @@ class ProviderResponse(FrozenModel):
     status: ProviderStatus
     provider: str
     model: str
+    execution_disposition: ExecutionDisposition
     output_text: str | None = None
     usage: TokenUsage | None = None
     error_category: str | None = None
@@ -37,6 +38,16 @@ class ProviderResponse(FrozenModel):
     def successful_response_has_text(self):
         if self.status == ProviderStatus.SUCCESS and self.output_text is None:
             raise ValueError("successful provider response requires output_text")
+        if (
+            self.status == ProviderStatus.SUCCESS
+            and self.execution_disposition != ExecutionDisposition.SUCCESS
+        ):
+            raise ValueError("successful provider response requires success disposition")
+        if (
+            self.status != ProviderStatus.SUCCESS
+            and self.execution_disposition == ExecutionDisposition.SUCCESS
+        ):
+            raise ValueError("failed provider response cannot use success disposition")
         return self
 
 
@@ -125,18 +136,39 @@ class MockLLMProvider:
         usage = TokenUsage(input_tokens=100, output_tokens=200, total_tokens=300)
 
         failures = {
-            MockScenario.TIMEOUT: (ProviderStatus.TIMEOUT, "timeout"),
-            MockScenario.REFUSAL: (ProviderStatus.REFUSAL, "provider_refusal"),
-            MockScenario.TRUNCATION: (ProviderStatus.TRUNCATED, "output_truncated"),
-            MockScenario.RATE_LIMIT: (ProviderStatus.RATE_LIMITED, "rate_limit"),
-            MockScenario.PROVIDER_ERROR: (ProviderStatus.PROVIDER_ERROR, "provider_failure"),
+            MockScenario.TIMEOUT: (
+                ProviderStatus.TIMEOUT,
+                "timeout",
+                ExecutionDisposition.AMBIGUOUS,
+            ),
+            MockScenario.REFUSAL: (
+                ProviderStatus.REFUSAL,
+                "provider_refusal",
+                ExecutionDisposition.TERMINAL,
+            ),
+            MockScenario.TRUNCATION: (
+                ProviderStatus.TRUNCATED,
+                "output_truncated",
+                ExecutionDisposition.TERMINAL,
+            ),
+            MockScenario.RATE_LIMIT: (
+                ProviderStatus.RATE_LIMITED,
+                "rate_limit_before_execution",
+                ExecutionDisposition.SAFE_RETRYABLE,
+            ),
+            MockScenario.PROVIDER_ERROR: (
+                ProviderStatus.PROVIDER_ERROR,
+                "provider_failure",
+                ExecutionDisposition.AMBIGUOUS,
+            ),
         }
         if scenario in failures:
-            status, category = failures[scenario]
+            status, category, disposition = failures[scenario]
             return ProviderResponse(
                 status=status,
                 provider=self.provider_name,
                 model=self.model_name,
+                execution_disposition=disposition,
                 output_text="{\"partial\":" if scenario == MockScenario.TRUNCATION else None,
                 usage=None,
                 error_category=category,
@@ -161,6 +193,7 @@ class MockLLMProvider:
             status=ProviderStatus.SUCCESS,
             provider=self.provider_name,
             model=self.model_name,
+            execution_disposition=ExecutionDisposition.SUCCESS,
             output_text=output,
             usage=usage,
             sanitized_response=raw,

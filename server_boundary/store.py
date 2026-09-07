@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import json
+import re
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from llm_execution.contracts import LLMRequest
 from llm_execution.storage import StorageConflict, write_json_exclusive
+from state_atomicity import state_lock
 
 from .contracts import (
     AJobEventV1,
@@ -26,6 +29,24 @@ class AJobStore:
     def job_dir(self, job_id: str) -> Path:
         return self.root / job_id
 
+    def case_operation_identity(self) -> str:
+        """Return an A-only opaque case identity unrelated to client data."""
+        path = self.root / "case_operation_identity.json"
+        if path.is_file():
+            try:
+                value = json.loads(path.read_text(encoding="utf-8"))["identity"]
+            except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+                raise CorrelationError("A-side case operation identity is corrupt") from exc
+            if not isinstance(value, str) or not re.fullmatch(r"caseop_[0-9a-f]{32}", value):
+                raise CorrelationError("A-side case operation identity is invalid")
+            return value
+        candidate = "caseop_" + uuid.uuid4().hex
+        try:
+            write_json_exclusive(path, {"identity": candidate})
+            return candidate
+        except StorageConflict:
+            return self.case_operation_identity()
+
     def create(
         self,
         mapping: AJobMappingV1,
@@ -39,6 +60,35 @@ class AJobStore:
         if remote_job is not None:
             write_json_exclusive(directory / "remote_job.json", remote_job)
         self.append_event(mapping.job_id, RemoteJobStatus.CREATED, now=mapping.created_at)
+
+    def create_or_load(
+        self,
+        mapping: AJobMappingV1,
+        request: LLMRequest,
+        remote_job: RemoteLLMJobV1,
+    ) -> tuple[RemoteLLMJobV1, bool]:
+        """Create one logical job or return its exact durable snapshot."""
+        lock_target = self.root / ".logical_job_creation"
+        with state_lock(lock_target, cases_root=self.root):
+            directory = self.job_dir(mapping.job_id)
+            if directory.exists():
+                existing_mapping = self.load_mapping(mapping.job_id)
+                existing_job = self.load_remote_job(mapping.job_id)
+                existing_request = self.load_request(mapping.job_id)
+                if (
+                    existing_mapping.idempotency_key != mapping.idempotency_key
+                    or existing_job.idempotency_key != mapping.idempotency_key
+                    or existing_request.idempotency_key != request.idempotency_key
+                    or existing_request.case_revision != request.case_revision
+                    or existing_request.prompt_hash != request.prompt_hash
+                    or existing_request.input_manifest_hash != request.input_manifest_hash
+                ):
+                    raise CorrelationError(
+                        "logical job identity conflicts with durable A-side content"
+                    )
+                return existing_job, False
+            self.create(mapping, request, remote_job)
+            return remote_job, True
 
     def load_mapping(self, job_id: str) -> AJobMappingV1:
         path = self.job_dir(job_id) / "mapping.json"

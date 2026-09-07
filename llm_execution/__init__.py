@@ -1,6 +1,7 @@
 """Provider-neutral execution layer for application-owned LLM stages."""
 
 from .contracts import (
+    ExecutionDisposition,
     ExecutionStatus,
     HumanCorrection,
     LLMAttempt,
@@ -14,6 +15,7 @@ from .stages import build_request
 
 __all__ = [
     "ExecutionStatus",
+    "ExecutionDisposition",
     "HumanCorrection",
     "LLMAttempt",
     "LLMExecutor",

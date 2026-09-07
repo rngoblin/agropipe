@@ -1,7 +1,6 @@
 """Authoritative Server A client with privacy, correlation and publication."""
 from __future__ import annotations
 
-import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Mapping, Protocol
@@ -24,7 +23,8 @@ from .contracts import (
     RemoteLLMJobV1,
     RemoteLLMResultV1,
 )
-from .errors import CorrelationError, ProtocolError
+from .errors import CorrelationError, ProtocolError, ReplayAmbiguous
+from .replay import ReplayDisposition, SQLiteReplayStore
 from .privacy import assert_result_privacy, sanitize_provider_inputs
 from .security import (
     calculate_job_checksum,
@@ -32,7 +32,7 @@ from .security import (
     canonical_json_bytes,
     sha256_bytes,
     sign_payload,
-    verify_and_open_envelope,
+    verify_envelope,
     verify_result_integrity,
 )
 from .store import AJobStore
@@ -80,11 +80,47 @@ class ServerAClient:
             inputs,
             media_privacy_approved=media_privacy_approved,
         )
+        store = AJobStore(case_dir)
+        case_operation_identity = store.case_operation_identity()
         created_at = now or datetime.now(timezone.utc)
         if ttl_seconds < 1:
             raise ValueError("job TTL must be positive")
-        job_id = "job_" + uuid.uuid4().hex
-        correlation_id = "corr_" + uuid.uuid4().hex
+        logical_material = {
+            "stage": request.stage.value,
+            "opaque_case_operation_identity": case_operation_identity,
+            "case_revision": request.case_revision,
+            "prompt_id": request.prompt_id,
+            "prompt_version": request.prompt_version,
+            "prompt_hash": request.prompt_hash,
+            "sanitized_artifacts": [
+                {
+                    "role": item.role,
+                    "media_type": item.media_type,
+                    "sha256": item.sha256,
+                    "sanitizer_version": item.sanitizer_version,
+                }
+                for item in artifacts
+            ],
+            "sanitized_media": [
+                {
+                    "position": item.position,
+                    "slot": item.slot.value,
+                    "sha256": item.sha256,
+                    "sanitizer_version": item.sanitizer_version,
+                }
+                for item in media
+            ],
+            "expected_output_schema": request.expected_output_schema,
+            "generation": request.generation.model_dump(mode="json"),
+            "attempt_number": request.attempt_number,
+        }
+        logical_digest = sha256_bytes(canonical_json_bytes(logical_material)).split(":", 1)[1]
+        idempotency_key = "idem_" + logical_digest
+        job_id = "job_" + logical_digest[:32]
+        correlation_digest = sha256_bytes(
+            canonical_json_bytes({"purpose": "correlation", "logical": idempotency_key})
+        ).split(":", 1)[1]
+        correlation_id = "corr_" + correlation_digest[:32]
         payload = {
             "schema": "agro.remote_llm.job/v1.0",
             "protocol_version": "1.0",
@@ -103,16 +139,7 @@ class ServerAClient:
             "expires_at": (created_at + timedelta(seconds=ttl_seconds)).isoformat(),
         }
         payload["payload_sha256"] = calculate_job_payload_hash(payload)
-        idempotency_material = {
-            "job_id": job_id,
-            "correlation_id": correlation_id,
-            "payload_sha256": payload["payload_sha256"],
-            "stage": request.stage.value,
-            "prompt_hash": request.prompt_hash,
-        }
-        payload["idempotency_key"] = "idem_" + sha256_bytes(
-            canonical_json_bytes(idempotency_material)
-        ).split(":", 1)[1]
+        payload["idempotency_key"] = idempotency_key
         payload["request_checksum"] = "sha256:" + "0" * 64
         normalized = RemoteLLMJobV1.model_validate(payload).model_dump(mode="json", by_alias=True)
         normalized["request_checksum"] = calculate_job_checksum(normalized)
@@ -131,8 +158,8 @@ class ServerAClient:
             created_at=job.created_at,
             expires_at=job.expires_at,
         )
-        AJobStore(case_dir).create(mapping, request, job)
-        return job
+        persisted, _ = store.create_or_load(mapping, request, job)
+        return persisted
 
     def resume_job(self, case_dir: Path | str, job_id: str) -> RemoteLLMJobV1:
         """Load the exact remote job after an A process restart."""
@@ -204,21 +231,38 @@ class ServerAClient:
         *,
         now: datetime | None = None,
     ) -> Path | None:
-        payload = verify_and_open_envelope(
+        verified = verify_envelope(
             serialized,
             expected_direction="b_to_a",
             expected_payload_type="remote_result",
             keyring=self.b_verification_keys,
             now=now,
         )
+        payload = verified.payload
         try:
             result = RemoteLLMResultV1.model_validate(payload)
         except ValidationError as exc:
             raise ProtocolError("unsupported or malformed remote result") from exc
         verify_result_integrity(result)
         store = AJobStore(case_dir)
+        replay = SQLiteReplayStore(store.root / "received_nonces.sqlite3")
+        current = now or datetime.now(timezone.utc)
+        replay_disposition = replay.begin(
+            direction=verified.direction,
+            nonce=verified.nonce,
+            envelope_sha256=verified.envelope_sha256,
+            payload_sha256=verified.payload_sha256,
+            key_id=verified.key_id,
+            issued_at=verified.issued_at,
+            expires_at=verified.expires_at,
+            now=current,
+        )
         mapping = store.load_mapping(result.job_id)
         accepted = store.accepted_result(result.job_id)
+        if replay_disposition == ReplayDisposition.PENDING_EXACT and accepted is None:
+            raise ReplayAmbiguous(
+                "signed result nonce was seen without proven durable acceptance"
+            )
         if accepted is not None:
             if accepted.result_checksum != result.result_checksum:
                 raise CorrelationError("a different result arrived after acceptance")
@@ -229,6 +273,30 @@ class ServerAClient:
                     STAGES[mapping.stage].output_filename,
                     accepted.validated_structured_output,
                 )
+            if store.status(result.job_id) not in {
+                RemoteJobStatus.SUCCEEDED,
+                RemoteJobStatus.FAILED,
+                RemoteJobStatus.CANCELLED,
+            }:
+                recovered_status = (
+                    RemoteJobStatus.SUCCEEDED
+                    if accepted.status == RemoteJobStatus.SUCCEEDED
+                    else RemoteJobStatus.CANCELLED
+                    if accepted.attempt_status == ExecutionStatus.CANCELLED
+                    else RemoteJobStatus.FAILED
+                )
+                store.append_event(
+                    result.job_id,
+                    recovered_status,
+                    result_checksum=accepted.result_checksum,
+                    now=current,
+                )
+            replay.mark_accepted(
+                direction=verified.direction,
+                nonce=verified.nonce,
+                envelope_sha256=verified.envelope_sha256,
+                now=current,
+            )
             return target if target.is_file() else None
 
         if result.correlation_id != mapping.correlation_id:
@@ -237,7 +305,6 @@ class ServerAClient:
             raise CorrelationError("result belongs to a different remote request")
         if result.output_schema_id != mapping.expected_output_schema:
             raise CorrelationError("result declares an unexpected output schema")
-        current = now or datetime.now(timezone.utc)
         if current > mapping.expires_at:
             store.append_event(result.job_id, RemoteJobStatus.EXPIRED, now=current)
             raise CorrelationError("result arrived after the local job expiry")
@@ -264,7 +331,14 @@ class ServerAClient:
                 if result.attempt_status == ExecutionStatus.CANCELLED
                 else RemoteJobStatus.FAILED
             )
+            store.save_accepted_result(result)
             store.append_event(result.job_id, final_state, result_checksum=result.result_checksum)
+            replay.mark_accepted(
+                direction=verified.direction,
+                nonce=verified.nonce,
+                envelope_sha256=verified.envelope_sha256,
+                now=current,
+            )
             return None
 
         candidate = result.validated_structured_output
@@ -285,6 +359,12 @@ class ServerAClient:
             result.job_id,
             RemoteJobStatus.SUCCEEDED,
             result_checksum=result.result_checksum,
+            now=current,
+        )
+        replay.mark_accepted(
+            direction=verified.direction,
+            nonce=verified.nonce,
+            envelope_sha256=verified.envelope_sha256,
             now=current,
         )
         return published

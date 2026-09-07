@@ -33,6 +33,14 @@ class IdempotencyConflict(IntegrityError):
     """An idempotency identity was reused for different content."""
 
 
+class ReplayRejected(IntegrityError):
+    """A nonce was reused with different authenticated envelope bytes."""
+
+
+class ReplayAmbiguous(ProtocolError):
+    """A nonce was seen but no durable acceptance can be proven."""
+
+
 class UnknownRemoteJob(ProtocolError):
     """Server B has no durable record for the requested opaque job."""
 

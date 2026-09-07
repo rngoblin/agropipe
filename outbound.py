@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Сборка исходящего пакета для второго сервера (TASK_outbound_package.md).
+"""Legacy-сборка исходящего пакета (TASK_outbound_package.md).
+
+Путь Server A↔B использует ``server_boundary`` и не должен вызывать этот
+builder. Он сохранён для локальной обратной совместимости, но его media
+manifest использует только канонические имена и не раскрывает имена исходников.
 
 Второй сервер видит только этот пакет: белый список полей из intake.md
 (región обрезан до уровня области, свободный текст прогнан через п.3),
@@ -462,7 +466,10 @@ def build_package(case_dir: Path) -> tuple[dict, list[Path]]:
     package["counts_extraction"] = _counts_from_extraction(case_dir)
     package["weather"] = _weather_summary(case_dir)
     package["cropcalc"] = _cropcalc_summary(case_dir)
-    package["photos"] = [{"id": f"F{i}", "filename": p.name} for i, p in enumerate(photo_paths, 1)]
+    package["photos"] = [
+        {"id": f"F{i}", "filename": f"media_{i:03d}.jpg"}
+        for i, _ in enumerate(photo_paths, 1)
+    ]
 
     return validate_outbound(package), photo_paths
 

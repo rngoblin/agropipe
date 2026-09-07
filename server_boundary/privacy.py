@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageOps, UnidentifiedImageError
+from pydantic import BaseModel
 
 from llm_execution.contracts import LLMRequest, StageName
 from llm_execution.providers import ProviderInputs
@@ -43,7 +44,7 @@ SLOT_FILENAMES = {
 }
 
 _ABSOLUTE_PATH_RE = re.compile(
-    r"(?:^|[\s\"'])(?:/(?:Users|home|var|private|srv|opt|root|tmp)/[^\s\"']+|[A-Za-z]:\\[^\s\"']+)",
+    r"(?:^|[\s\"'(])(?:/(?!/)(?:[^/\s\"']+/)+[^/\s\"']+|[A-Za-z]:\\[^\s\"']+)",
     re.IGNORECASE,
 )
 _COORDINATE_RE = re.compile(
@@ -59,6 +60,30 @@ _SECRET_RE = re.compile(
     re.IGNORECASE,
 )
 _HANDLE_RE = re.compile(r"(?<![\w@])@[A-Za-z0-9_]{3,32}\b")
+_STRUCTURED_ORG_RE = re.compile(
+    r"\b(?:ООО|АО|ЗАО|ПАО|КФХ|ИП)\b",
+    re.IGNORECASE,
+)
+_NAMED_ORG_RE = re.compile(
+    r"\b(?:хозяйство|агрофирма)\s+[«\"']?[А-ЯЁA-Z][\w-]+"
+)
+_SOURCE_FILENAME_RE = re.compile(
+    r"\b[\w.-]+\.(?:jpe?g|png|webp|json|ya?ml|md|txt|pdf|docx?|xlsx?)\b",
+    re.IGNORECASE,
+)
+_SECRET_VALUE_RE = re.compile(
+    r"\b(?:bearer\s+[A-Za-z0-9._~-]+|sk-[A-Za-z0-9_-]{12,}|"
+    r"(?:api[_ -]?key|token|secret|password)\s*[:=]\s*\S+)",
+    re.IGNORECASE,
+)
+_EXIF_VALUE_RE = re.compile(
+    r"\b(?:EXIF|DateTimeOriginal|GPSLatitude|GPSLongitude)\b",
+    re.IGNORECASE,
+)
+_SAFE_BOUNDARY_FILENAME_RE = re.compile(
+    r"^(?:paper|field|row|plant|close|back|split|ruler|frame|media_\d{3})\.jpg$",
+    re.IGNORECASE,
+)
 _FORBIDDEN_VALUE_KEYS = {
     "max_user_id",
     "username",
@@ -66,12 +91,20 @@ _FORBIDDEN_VALUE_KEYS = {
     "phone",
     "email",
     "client_id",
+    "client_identity",
+    "client_name",
+    "max_identity",
+    "farm",
+    "field",
     "farm_id",
+    "operator",
     "operator_id",
     "webhook",
     "webhook_metadata",
     "delivery_token",
     "api_key",
+    "token",
+    "secret",
     "authorization",
     "credential",
     "credentials",
@@ -84,6 +117,14 @@ _FORBIDDEN_VALUE_KEYS = {
     "coordinates",
     "absolute_path",
     "local_path",
+    "file_path",
+    "source_filename",
+    "filename",
+    "file",
+    "exif",
+    "date_time_original",
+    "gps_latitude",
+    "gps_longitude",
 }
 
 
@@ -127,22 +168,68 @@ def _assert_free_text_safe(text: str, local_case_id: str | None = None) -> None:
         raise PrivacyError("free text requires privacy review: " + "; ".join(reasons))
 
 
+def _assert_structured_text_safe(text: str, local_case_id: str | None = None) -> None:
+    _assert_no_direct_private_text(text, local_case_id)
+    reasons = find_review_reasons(text)
+    if any(
+        reason.startswith("похоже на телефон")
+        or reason.startswith("похоже на адрес электронной почты")
+        or reason.startswith("имя собственное")
+        for reason in reasons
+    ):
+        raise PrivacyError("structured free text contains identity-like data")
+    if _STRUCTURED_ORG_RE.search(text) or _NAMED_ORG_RE.search(text):
+        raise PrivacyError("structured free text contains organization identity")
+    if _SECRET_VALUE_RE.search(text):
+        raise PrivacyError("structured free text contains secret-like data")
+    if _EXIF_VALUE_RE.search(text):
+        raise PrivacyError("structured free text contains EXIF-like metadata")
+    filename = _SOURCE_FILENAME_RE.search(text)
+    if filename and not _SAFE_BOUNDARY_FILENAME_RE.fullmatch(filename.group(0)):
+        raise PrivacyError("structured free text contains a source filename")
+
+
 def _has_meaningful_value(value: Any) -> bool:
     return value not in (None, "", False, [], {})
 
 
+def _normalized_key(value: Any) -> str:
+    raw = str(value)
+    raw = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", raw)
+    raw = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", raw)
+    return re.sub(r"[^a-z0-9а-яё]+", "_", raw.casefold()).strip("_")
+
+
+def _forbidden_key_has_value(key: str, item: Any) -> bool:
+    if key in {"exif_stripped", "exif_removed"} and item is True:
+        return False
+    if key in {"farm", "field"} and isinstance(item, dict):
+        return _has_meaningful_value(item.get("value"))
+    if key in {"file", "filename", "source_filename"} and isinstance(item, str):
+        return not bool(_SAFE_BOUNDARY_FILENAME_RE.fullmatch(item))
+    return _has_meaningful_value(item)
+
+
 def assert_json_safe(value: Any, local_case_id: str | None = None) -> None:
+    """Canonical recursive privacy check for every serializable JSON value."""
+    if isinstance(value, BaseModel):
+        value = value.model_dump(mode="json", by_alias=True)
     if isinstance(value, dict):
         for key, item in value.items():
-            key_folded = str(key).casefold()
-            if key_folded in _FORBIDDEN_VALUE_KEYS and _has_meaningful_value(item):
+            key_folded = _normalized_key(key)
+            if (
+                key_folded in _FORBIDDEN_VALUE_KEYS
+                or key_folded.startswith("exif_")
+            ) and _forbidden_key_has_value(key_folded, item):
+                if key_folded in {"farm", "field"}:
+                    raise PrivacyError(f"result contains prohibited {key_folded} identity")
                 raise PrivacyError(f"forbidden metadata key contains data: {key}")
             assert_json_safe(item, local_case_id)
-    elif isinstance(value, list):
+    elif isinstance(value, (list, tuple)):
         for item in value:
             assert_json_safe(item, local_case_id)
     elif isinstance(value, str):
-        _assert_no_direct_private_text(value, local_case_id)
+        _assert_structured_text_safe(value, local_case_id)
 
 
 def assert_result_privacy(stage: StageName, value: dict[str, Any]) -> None:

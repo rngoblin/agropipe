@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import concurrent.futures
 import io
 import json
 import shutil
@@ -12,6 +13,7 @@ import pytest
 from PIL import Image
 
 from llm_execution import MockLLMProvider, build_request
+from llm_execution.stages import hydrate_request
 from server_boundary.contracts import RemoteJobStatus
 from server_boundary.errors import (
     AuthenticationError,
@@ -19,6 +21,7 @@ from server_boundary.errors import (
     IntegrityError,
     PrivacyError,
     ProtocolError,
+    ReplayRejected,
 )
 from server_boundary.privacy import decode_content
 from server_boundary.security import (
@@ -31,6 +34,7 @@ from server_boundary.security import (
     verify_and_open_envelope,
 )
 from server_boundary.server_a import ServerAClient
+import server_boundary.server_a as server_a_module
 from server_boundary.server_b import ServerBService
 from server_boundary.store import AJobStore
 from server_boundary.transport import SerializedInProcessTransport
@@ -274,7 +278,12 @@ def test_duplicate_result_is_accepted_once_and_not_republished(tmp_path):
 
     first = client.accept_result(response, case_dir)
     before = first.read_bytes()
-    second = client.accept_result(response, case_dir)
+    restarted_client = ServerAClient(
+        signing_key_id=A_KEY_ID,
+        signing_secret=A_SECRET,
+        b_verification_keys={B_KEY_ID: B_SECRET},
+    )
+    second = restarted_client.accept_result(response, case_dir)
 
     assert first == second
     assert second.read_bytes() == before
@@ -283,6 +292,42 @@ def test_duplicate_result_is_accepted_once_and_not_republished(tmp_path):
         if event.status == RemoteJobStatus.SUCCEEDED
     ]
     assert len(succeeded) == 1
+
+
+@pytest.mark.integration
+def test_same_nonce_with_modified_job_is_replay_rejected(tmp_path):
+    case_dir = _extraction_case(tmp_path, "nonce_conflict")
+    client, service, _ = _components(tmp_path)
+    job = client.create_job(
+        build_request("extraction", case_dir),
+        case_dir,
+        media_privacy_approved=True,
+    )
+    nonce = "nonce_" + "1" * 32
+    original = sign_payload(
+        job.model_dump(mode="json", by_alias=True),
+        direction="a_to_b",
+        payload_type="remote_job",
+        key_id=A_KEY_ID,
+        secret=A_SECRET,
+        nonce=nonce,
+    )
+    service.handle(original)
+    modified = job.model_dump(mode="json", by_alias=True)
+    modified["generation"]["temperature"] = 0.5
+    modified["payload_sha256"] = calculate_job_payload_hash(modified)
+    modified["request_checksum"] = calculate_job_checksum(modified)
+    conflicting = sign_payload(
+        modified,
+        direction="a_to_b",
+        payload_type="remote_job",
+        key_id=A_KEY_ID,
+        secret=A_SECRET,
+        nonce=nonce,
+    )
+    with pytest.raises(ReplayRejected, match="REPLAY_REJECTED"):
+        service.handle(conflicting)
+    assert service.provider.calls == 1
 
 
 @pytest.mark.integration
@@ -653,6 +698,7 @@ def test_server_a_dependency_boundary_has_no_provider_or_network_runtime():
         "server_boundary/contracts.py",
         "server_boundary/errors.py",
         "server_boundary/privacy.py",
+        "server_boundary/replay.py",
         "server_boundary/security.py",
         "server_boundary/server_a.py",
         "server_boundary/store.py",
@@ -682,3 +728,82 @@ def test_server_a_dependency_boundary_has_no_provider_or_network_runtime():
     }
     assert "openai" not in package_names
     assert "anthropic" not in package_names
+
+
+@pytest.mark.integration
+def test_logical_duplicate_create_job_returns_one_durable_job(tmp_path):
+    case_dir = _extraction_case(tmp_path, "logical_duplicate")
+    client, _, _ = _components(tmp_path)
+    first_request = build_request("extraction", case_dir)
+    second_request = build_request("extraction", case_dir)
+    assert first_request.request_id != second_request.request_id
+    assert first_request.idempotency_key == second_request.idempotency_key
+
+    first = client.create_job(first_request, case_dir, media_privacy_approved=True)
+    second = client.create_job(second_request, case_dir, media_privacy_approved=True)
+    assert second == first
+    jobs = [
+        path
+        for path in AJobStore(case_dir).root.iterdir()
+        if path.is_dir() and path.name.startswith("job_")
+    ]
+    assert len(jobs) == 1
+    assert AJobStore(case_dir).load_request(first.job_id).request_id == first_request.request_id
+
+
+@pytest.mark.integration
+def test_logical_job_changes_for_revision_prompt_and_sanitized_payload(
+    tmp_path, monkeypatch
+):
+    case_dir = _extraction_case(tmp_path, "logical_revisions")
+    client, _, _ = _components(tmp_path)
+    first_request = build_request("extraction", case_dir)
+    first = client.create_job(first_request, case_dir, media_privacy_approved=True)
+
+    with (case_dir / "intake.md").open("a", encoding="utf-8") as stream:
+        stream.write("комментарий: междурядья сухие\n")
+    revised_request = build_request("extraction", case_dir)
+    revised = client.create_job(revised_request, case_dir, media_privacy_approved=True)
+    assert revised.job_id != first.job_id
+    assert revised.idempotency_key != first.idempotency_key
+    assert revised_request.case_revision != first_request.case_revision
+
+    inputs = hydrate_request(revised_request, case_dir)
+    changed_prompt_request = revised_request.model_copy(
+        update={"prompt_hash": "sha256:" + "f" * 64}
+    )
+    monkeypatch.setattr(server_a_module, "assert_request_fresh", lambda *args: None)
+    monkeypatch.setattr(server_a_module, "hydrate_request", lambda *args: inputs)
+    changed_prompt = client.create_job(
+        changed_prompt_request,
+        case_dir,
+        media_privacy_approved=True,
+    )
+    assert changed_prompt.job_id != revised.job_id
+    assert changed_prompt.idempotency_key != revised.idempotency_key
+
+
+@pytest.mark.integration
+def test_concurrent_logical_create_has_one_job_and_recovers_after_restart(tmp_path):
+    case_dir = _extraction_case(tmp_path, "logical_concurrent")
+    request = build_request("extraction", case_dir)
+
+    def create(_):
+        client = ServerAClient(
+            signing_key_id=A_KEY_ID,
+            signing_secret=A_SECRET,
+            b_verification_keys={B_KEY_ID: B_SECRET},
+        )
+        return client.create_job(request, case_dir, media_privacy_approved=True)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = list(pool.map(create, (1, 2)))
+    assert jobs[0] == jobs[1]
+    restarted = ServerAClient(
+        signing_key_id=A_KEY_ID,
+        signing_secret=A_SECRET,
+        b_verification_keys={B_KEY_ID: B_SECRET},
+    )
+    recovered = restarted.create_job(request, case_dir, media_privacy_approved=True)
+    assert recovered == jobs[0]
+    assert case_dir.name not in recovered.idempotency_key

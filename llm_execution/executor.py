@@ -12,6 +12,7 @@ from artifact_contracts import ArtifactContractError
 
 from .contracts import (
     AttemptProvenance,
+    ExecutionDisposition,
     ExecutionStatus,
     HumanCorrection,
     LLMAttempt,
@@ -61,6 +62,9 @@ class LLMExecutor:
         case_dir = Path(case_dir).resolve()
         storage = ExecutionStorage(case_dir)
         storage.save_request(request)
+        existing = storage.latest_result(request.request_id)
+        if existing is not None:
+            return existing
         result: LLMResult | None = None
 
         last_attempt = request.attempt_number + self.retry_policy.max_attempts - 1
@@ -68,7 +72,7 @@ class LLMExecutor:
             attempt_request = request.model_copy(update={"attempt_number": attempt_number})
             result = self._execute_once(attempt_request, case_dir, storage)
             attempts_used = attempt_number - request.attempt_number + 1
-            if not self.retry_policy.allows(result.status, attempts_used):
+            if not self.retry_policy.allows(result.execution_disposition, attempts_used):
                 return result
 
         if result is None:
@@ -105,6 +109,7 @@ class LLMExecutor:
                 request_id=request.request_id,
                 attempt_number=request.attempt_number,
                 status=ExecutionStatus.RUNNING,
+                execution_disposition=ExecutionDisposition.AMBIGUOUS,
                 provider=self.provider.provider_name,
                 model=self.provider.model_name,
                 started_at=started_at,
@@ -113,44 +118,62 @@ class LLMExecutor:
             ),
         )
 
+        inputs = None
         try:
             assert_request_fresh(request, case_dir)
             inputs = hydrate_request(request, case_dir)
-            response = self.provider.execute(request, inputs)
         except StaleCaseRevision as exc:
             response = ProviderResponse(
                 status=ProviderStatus.CANCELLED,
                 provider=self.provider.provider_name,
                 model=self.provider.model_name,
+                execution_disposition=ExecutionDisposition.TERMINAL,
                 error_category="stale_case_revision",
                 error_message=str(exc),
                 sanitized_response={"executor": "input freshness check"},
             )
-            inputs = None
-        except TimeoutError as exc:
-            response = ProviderResponse(
-                status=ProviderStatus.TIMEOUT,
-                provider=self.provider.provider_name,
-                model=self.provider.model_name,
-                error_category="timeout",
-                error_message=str(exc) or "provider timeout",
-                sanitized_response={"executor": "normalized provider exception"},
-            )
-            inputs = None
         except Exception as exc:
             response = ProviderResponse(
-                status=ProviderStatus.PROVIDER_ERROR,
+                status=ProviderStatus.CANCELLED,
                 provider=self.provider.provider_name,
                 model=self.provider.model_name,
-                error_category="provider_exception",
+                execution_disposition=ExecutionDisposition.TERMINAL,
+                error_category="local_preflight_failure",
                 error_message=f"{type(exc).__name__}: {exc}",
-                sanitized_response={"executor": "normalized provider exception"},
+                sanitized_response={"executor": "provider was not called"},
             )
-            inputs = None
+        else:
+            try:
+                response = self.provider.execute(request, inputs)
+            except TimeoutError as exc:
+                response = ProviderResponse(
+                    status=ProviderStatus.TIMEOUT,
+                    provider=self.provider.provider_name,
+                    model=self.provider.model_name,
+                    execution_disposition=ExecutionDisposition.AMBIGUOUS,
+                    error_category="ambiguous_timeout_after_provider_call",
+                    error_message=str(exc) or "provider timeout",
+                    sanitized_response={"executor": "ambiguous provider exception"},
+                )
+            except Exception as exc:
+                response = ProviderResponse(
+                    status=ProviderStatus.PROVIDER_ERROR,
+                    provider=self.provider.provider_name,
+                    model=self.provider.model_name,
+                    execution_disposition=ExecutionDisposition.AMBIGUOUS,
+                    error_category="ambiguous_provider_exception",
+                    error_message=f"{type(exc).__name__}: {exc}",
+                    sanitized_response={"executor": "ambiguous provider exception"},
+                )
 
         response_path = storage.save_provider_response(attempt_dir, response)
         raw_reference = relative_reference(response_path, case_dir)
-        status = PROVIDER_STATUS_MAP[response.status]
+        status = (
+            ExecutionStatus.AMBIGUOUS
+            if response.execution_disposition == ExecutionDisposition.AMBIGUOUS
+            else PROVIDER_STATUS_MAP[response.status]
+        )
+        disposition = response.execution_disposition
         validation = ValidationResult()
         error_category = response.error_category
         error_message = response.error_message
@@ -166,6 +189,7 @@ class LLMExecutor:
                     raise ValueError("provider output must be a JSON object")
             except (json.JSONDecodeError, ValueError) as exc:
                 status = ExecutionStatus.INVALID_OUTPUT
+                disposition = ExecutionDisposition.TERMINAL
                 error_category = "invalid_json"
                 error_message = str(exc)
                 validation = ValidationResult(
@@ -182,6 +206,7 @@ class LLMExecutor:
                     )
                 except ArtifactContractError as exc:
                     status = ExecutionStatus.INVALID_OUTPUT
+                    disposition = ExecutionDisposition.TERMINAL
                     error_category = "structural_validation"
                     error_message = str(exc)
                     validation = ValidationResult(
@@ -196,6 +221,7 @@ class LLMExecutor:
                         semantic_problems = [f"semantic checker failed: {type(exc).__name__}: {exc}"]
                     if semantic_problems:
                         status = ExecutionStatus.INVALID_OUTPUT
+                        disposition = ExecutionDisposition.TERMINAL
                         error_category = "semantic_validation"
                         error_message = "; ".join(semantic_problems)
                         validation = ValidationResult(
@@ -219,18 +245,21 @@ class LLMExecutor:
                             )
                         except StaleCaseRevision as exc:
                             status = ExecutionStatus.CANCELLED
+                            disposition = ExecutionDisposition.TERMINAL
                             error_category = "stale_case_revision"
                             error_message = str(exc)
                             validated = None
                             output_hash = None
                         except StorageConflict as exc:
                             status = ExecutionStatus.CANCELLED
+                            disposition = ExecutionDisposition.TERMINAL
                             error_category = "artifact_conflict"
                             error_message = str(exc)
                             validated = None
                             output_hash = None
                         else:
                             status = ExecutionStatus.SUCCESS
+                            disposition = ExecutionDisposition.SUCCESS
                             accepted_reference = relative_reference(published, case_dir)
 
         finished_at = datetime.now(timezone.utc)
@@ -250,6 +279,7 @@ class LLMExecutor:
             request_id=request.request_id,
             attempt_id=attempt_id,
             status=status,
+            execution_disposition=disposition,
             output_schema_id=request.expected_output_schema,
             validated_structured_output=validated if status == ExecutionStatus.SUCCESS else None,
             output_sha256=output_hash if status == ExecutionStatus.SUCCESS else None,
@@ -265,6 +295,7 @@ class LLMExecutor:
             request_id=request.request_id,
             attempt_number=request.attempt_number,
             status=status,
+            execution_disposition=disposition,
             provider=response.provider,
             model=response.model,
             started_at=started_at,

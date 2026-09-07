@@ -223,8 +223,23 @@ def build_request(
     manifest_with_prompt = dict(manifest)
     manifest_with_prompt["prompt_hash"] = prompt.sha256
 
+    resolved_generation = generation or GenerationRequirements()
+    idempotency_material = {
+        "stage": stage.value,
+        "case_revision": case_revision,
+        "prompt_id": definition.prompt_id,
+        "prompt_version": prompt.spec.version,
+        "prompt_hash": prompt.sha256,
+        "input_manifest_hash": _manifest_hash(manifest_with_prompt),
+        "expected_output_schema": definition.expected_output_schema,
+        "generation": resolved_generation.model_dump(mode="json"),
+        "attempt_number": attempt_number,
+    }
+    logical_digest = sha256_bytes(canonical_json_bytes(idempotency_material)).split(":", 1)[1]
+
     return LLMRequest(
         request_id=request_id or "req_" + uuid.uuid4().hex,
+        idempotency_key="idem_" + logical_digest,
         case_id=case_dir.name,
         case_revision=case_revision,
         stage=stage,
@@ -236,7 +251,7 @@ def build_request(
         ordered_media=media,
         input_manifest_hash=_manifest_hash(manifest_with_prompt),
         expected_output_schema=definition.expected_output_schema,
-        generation=generation or GenerationRequirements(),
+        generation=resolved_generation,
         attempt_number=attempt_number,
         created_at=created_at or datetime.now(timezone.utc),
     )

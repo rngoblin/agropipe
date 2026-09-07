@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from llm_execution import (
+    ExecutionDisposition,
     ExecutionStatus,
     LLMExecutor,
     MockLLMProvider,
@@ -185,22 +186,25 @@ def test_semantically_invalid_output_is_not_accepted(stage, tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("scenario", "expected"),
+    ("scenario", "expected", "disposition"),
     (
-        (MockScenario.INVALID_JSON, ExecutionStatus.INVALID_OUTPUT),
-        (MockScenario.TIMEOUT, ExecutionStatus.TIMEOUT),
-        (MockScenario.RATE_LIMIT, ExecutionStatus.RATE_LIMITED),
-        (MockScenario.REFUSAL, ExecutionStatus.REFUSAL),
-        (MockScenario.TRUNCATION, ExecutionStatus.TRUNCATED),
-        (MockScenario.PROVIDER_ERROR, ExecutionStatus.PROVIDER_ERROR),
+        (MockScenario.INVALID_JSON, ExecutionStatus.INVALID_OUTPUT, ExecutionDisposition.TERMINAL),
+        (MockScenario.TIMEOUT, ExecutionStatus.AMBIGUOUS, ExecutionDisposition.AMBIGUOUS),
+        (MockScenario.RATE_LIMIT, ExecutionStatus.RATE_LIMITED, ExecutionDisposition.SAFE_RETRYABLE),
+        (MockScenario.REFUSAL, ExecutionStatus.REFUSAL, ExecutionDisposition.TERMINAL),
+        (MockScenario.TRUNCATION, ExecutionStatus.TRUNCATED, ExecutionDisposition.TERMINAL),
+        (MockScenario.PROVIDER_ERROR, ExecutionStatus.AMBIGUOUS, ExecutionDisposition.AMBIGUOUS),
     ),
 )
-def test_provider_failures_are_normalized_and_not_published(scenario, expected, tmp_path):
+def test_provider_failures_are_normalized_and_not_published(
+    scenario, expected, disposition, tmp_path
+):
     case_dir = _extraction_case(tmp_path)
     request = build_request("extraction", case_dir)
     result = LLMExecutor(MockLLMProvider(scenario)).execute(request, case_dir)
 
     assert result.status == expected
+    assert result.execution_disposition == disposition
     assert not (case_dir / "extraction.json").exists()
     assert result.provenance.provider == "mock"
     assert result.provenance.model == "sanitized-fixture-v1"
@@ -210,7 +214,7 @@ def test_provider_failures_are_normalized_and_not_published(scenario, expected, 
 def test_retry_creates_a_new_attempt_and_preserves_the_old_one(tmp_path):
     case_dir = _extraction_case(tmp_path)
     request = build_request("extraction", case_dir)
-    provider = MockLLMProvider([MockScenario.TIMEOUT, MockScenario.SUCCESS])
+    provider = MockLLMProvider([MockScenario.RATE_LIMIT, MockScenario.SUCCESS])
     result = LLMExecutor(provider, RetryPolicy(max_attempts=2)).execute(request, case_dir)
 
     assert result.status == ExecutionStatus.SUCCESS
@@ -219,7 +223,8 @@ def test_retry_creates_a_new_attempt_and_preserves_the_old_one(tmp_path):
     assert len(attempt_dirs) == 2
     first = json.loads((attempt_dirs[0] / "attempt.json").read_text(encoding="utf-8"))
     second = json.loads((attempt_dirs[1] / "attempt.json").read_text(encoding="utf-8"))
-    assert first["status"] == "timeout"
+    assert first["status"] == "rate_limited"
+    assert first["execution_disposition"] == "safe_retryable"
     assert first["attempt_id"] != second["attempt_id"]
     assert [first["attempt_number"], second["attempt_number"]] == [1, 2]
     assert second["provider"] == "mock"
@@ -229,6 +234,61 @@ def test_retry_creates_a_new_attempt_and_preserves_the_old_one(tmp_path):
     assert second["provenance"]["case_revision"] == request.case_revision
     assert second["provenance"]["request_snapshot_reference"].endswith("/request.json")
     assert second["raw_provider_response_reference"]
+
+
+@pytest.mark.integration
+def test_ambiguous_provider_outcome_never_auto_retries_even_after_restart(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    provider = MockLLMProvider([MockScenario.TIMEOUT, MockScenario.SUCCESS])
+    policy = RetryPolicy(max_attempts=2)
+
+    first = LLMExecutor(provider, policy).execute(request, case_dir)
+    assert first.status == ExecutionStatus.AMBIGUOUS
+    assert first.execution_disposition == ExecutionDisposition.AMBIGUOUS
+    assert provider.calls == 1
+
+    restarted = LLMExecutor(provider, policy).execute(request, case_dir)
+    assert restarted == first
+    assert provider.calls == 1
+    attempts = case_dir / "llm_attempts" / request.request_id / "attempts"
+    assert len(list(attempts.iterdir())) == 1
+
+
+@pytest.mark.integration
+def test_terminal_provider_outcome_never_retries(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    provider = MockLLMProvider([MockScenario.REFUSAL, MockScenario.SUCCESS])
+    result = LLMExecutor(provider, RetryPolicy(max_attempts=2)).execute(request, case_dir)
+    assert result.execution_disposition == ExecutionDisposition.TERMINAL
+    assert provider.calls == 1
+
+
+@pytest.mark.integration
+def test_provider_receives_stable_idempotency_key(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+
+    class CapturingProvider:
+        provider_name = "mock"
+        model_name = "capturing-mock"
+
+        def __init__(self):
+            self.key = None
+            self.mock = MockLLMProvider()
+
+        def execute(self, provider_request, inputs):
+            self.key = provider_request.idempotency_key
+            return self.mock.execute(provider_request, inputs).model_copy(
+                update={"model": self.model_name}
+            )
+
+    provider = CapturingProvider()
+    result = LLMExecutor(provider).execute(request, case_dir)
+    assert result.status == ExecutionStatus.SUCCESS
+    assert provider.key == request.idempotency_key
+    assert request.case_id not in request.idempotency_key
 
 
 class _MutatingProvider:

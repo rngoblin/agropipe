@@ -11,7 +11,13 @@ from typing import Any, Callable, Mapping
 from pydantic import ValidationError
 
 from llm_execution import LLMExecutor, MockLLMProvider
-from llm_execution.contracts import ExecutionStatus, LLMResult, RetryPolicy, StageName
+from llm_execution.contracts import (
+    ExecutionDisposition,
+    ExecutionStatus,
+    LLMResult,
+    RetryPolicy,
+    StageName,
+)
 from llm_execution.prompts import load_prompt
 from llm_execution.providers import LLMProvider
 from llm_execution.stages import STAGES, build_request
@@ -27,6 +33,7 @@ from .durable_store import (
     BJobState,
     BJobStateStore,
     MemoryBJobStore,
+    SQLiteBJobStore,
     TERMINAL_RESULT_STATES,
 )
 from .errors import (
@@ -35,17 +42,25 @@ from .errors import (
     IntegrityError,
     PrivacyError,
     ProtocolError,
+    ReplayAmbiguous,
     RemoteJobPending,
     UnknownRemoteJob,
+)
+from .replay import (
+    MemoryReplayStore,
+    ReplayDisposition,
+    ReplayStore,
+    SQLiteReplayStore,
 )
 from .limits import BoundaryLimits
 from .privacy import SLOT_FILENAMES, assert_result_privacy, verify_remote_job_privacy
 from .security import (
+    VerifiedEnvelope,
     calculate_result_checksum,
     canonical_json_bytes,
     sha256_bytes,
     sign_payload,
-    verify_and_open_envelope,
+    verify_envelope,
     verify_job_integrity,
 )
 
@@ -64,6 +79,7 @@ class ServerBService:
         state_store: BJobStateStore | None = None,
         limits: BoundaryLimits | None = None,
         retry_policy: RetryPolicy | None = None,
+        replay_store: ReplayStore | None = None,
         log_sink: Callable[[dict[str, Any]], None] | None = None,
     ):
         self.a_verification_keys = dict(a_verification_keys)
@@ -74,6 +90,14 @@ class ServerBService:
         self.provider = provider or MockLLMProvider()
         self.state_store = state_store or MemoryBJobStore()
         self.state_store.initialize()
+        if replay_store is None:
+            replay_store = (
+                SQLiteReplayStore(self.state_store.path)
+                if isinstance(self.state_store, SQLiteBJobStore)
+                else MemoryReplayStore()
+            )
+        self.replay_store = replay_store
+        self.replay_store.initialize()
         self.limits = limits or BoundaryLimits()
         self.retry_policy = retry_policy or RetryPolicy()
         self.log_sink = log_sink
@@ -118,8 +142,24 @@ class ServerBService:
         execution_owner: str | None = None,
     ) -> bytes:
         self.limits.validate_request_bytes(serialized)
-        job, artifact_bytes, media_bytes = self._open_job(serialized, now=now, content=True)
+        job, artifact_bytes, media_bytes, envelope = self._open_job(
+            serialized, now=now, content=True
+        )
         current = now or datetime.now(timezone.utc)
+        replay_disposition = self._begin_replay(envelope, current)
+        if replay_disposition != ReplayDisposition.NEW:
+            existing = self.state_store.get(job.job_id)
+            if existing is not None and (
+                existing.idempotency_key != job.idempotency_key
+                or existing.request_checksum != job.request_checksum
+            ):
+                raise ReplayAmbiguous(
+                    "signed job nonce was seen without proven durable acceptance"
+                )
+            if existing is None and replay_disposition == ReplayDisposition.ACCEPTED_EXACT:
+                raise ReplayAmbiguous(
+                    "accepted nonce has no corresponding durable job"
+                )
         try:
             record, created = self.state_store.register(job, current)
         except IdempotencyConflict:
@@ -130,6 +170,7 @@ class ServerBService:
                 payload_bytes=len(serialized),
             )
             raise
+        self._mark_replay_accepted(envelope, current)
         if record.state in TERMINAL_RESULT_STATES:
             if record.signed_result is None:
                 raise ProtocolError("completed durable job has no signed result")
@@ -190,7 +231,7 @@ class ServerBService:
                 created_at=job.created_at,
                 attempt_number=job.attempt_number,
                 generation=job.generation,
-            )
+            ).model_copy(update={"idempotency_key": job.idempotency_key})
             self._verify_materialized_request(job, request)
             result = LLMExecutor(self.provider, self.retry_policy).execute(request, case_dir)
             if result.validated_structured_output is not None:
@@ -199,6 +240,7 @@ class ServerBService:
                 except PrivacyError:
                     result = result.model_copy(update={
                         "status": ExecutionStatus.INVALID_OUTPUT,
+                        "execution_disposition": ExecutionDisposition.TERMINAL,
                         "validated_structured_output": None,
                         "output_sha256": None,
                         "output_artifact_reference": None,
@@ -211,6 +253,7 @@ class ServerBService:
         if len(response) > self.limits.max_response_bytes:
             result = result.model_copy(update={
                 "status": ExecutionStatus.INVALID_OUTPUT,
+                "execution_disposition": ExecutionDisposition.TERMINAL,
                 "validated_structured_output": None,
                 "output_sha256": None,
                 "output_artifact_reference": None,
@@ -252,13 +295,14 @@ class ServerBService:
         now: datetime | None,
         content: bool,
     ):
-        payload = verify_and_open_envelope(
+        envelope = verify_envelope(
             serialized,
             expected_direction="a_to_b",
             expected_payload_type="remote_job",
             keyring=self.a_verification_keys,
             now=now,
         )
+        payload = envelope.payload
         try:
             job = RemoteLLMJobV1.model_validate(payload)
         except ValidationError as exc:
@@ -284,11 +328,43 @@ class ServerBService:
             )
             self._log(job, RemoteJobStatus.REJECTED, failure_category=category)
             raise
-        return job, artifact_bytes, media_bytes
+        return job, artifact_bytes, media_bytes, envelope
 
-    def reconcile(self, serialized: bytes, *, now: datetime | None = None) -> bytes:
-        self.limits.validate_request_bytes(serialized)
-        job, _, _ = self._open_job(serialized, now=now, content=False)
+    def _begin_replay(
+        self,
+        envelope: VerifiedEnvelope,
+        now: datetime,
+    ) -> ReplayDisposition:
+        return self.replay_store.begin(
+            direction=envelope.direction,
+            nonce=envelope.nonce,
+            envelope_sha256=envelope.envelope_sha256,
+            payload_sha256=envelope.payload_sha256,
+            key_id=envelope.key_id,
+            issued_at=envelope.issued_at,
+            expires_at=envelope.expires_at,
+            now=now,
+        )
+
+    def _mark_replay_accepted(
+        self,
+        envelope: VerifiedEnvelope,
+        now: datetime,
+    ) -> None:
+        self.replay_store.mark_accepted(
+            direction=envelope.direction,
+            nonce=envelope.nonce,
+            envelope_sha256=envelope.envelope_sha256,
+            now=now,
+        )
+
+    def _accept_existing_envelope(
+        self,
+        job: RemoteLLMJobV1,
+        envelope: VerifiedEnvelope,
+        now: datetime,
+    ):
+        self._begin_replay(envelope, now)
         record = self.state_store.get(job.job_id)
         if record is None:
             raise UnknownRemoteJob("Server B has no durable record for this job")
@@ -296,7 +372,15 @@ class ServerBService:
             record.idempotency_key != job.idempotency_key
             or record.request_checksum != job.request_checksum
         ):
-            raise IntegrityError("reconciliation request does not match durable job")
+            raise IntegrityError("request does not match durable job")
+        self._mark_replay_accepted(envelope, now)
+        return record
+
+    def reconcile(self, serialized: bytes, *, now: datetime | None = None) -> bytes:
+        self.limits.validate_request_bytes(serialized)
+        job, _, _, envelope = self._open_job(serialized, now=now, content=False)
+        current = now or datetime.now(timezone.utc)
+        record = self._accept_existing_envelope(job, envelope, current)
         if record.state in TERMINAL_RESULT_STATES and record.signed_result is not None:
             self.limits.validate_response_bytes(record.signed_result)
             return bytes(record.signed_result)
@@ -304,11 +388,13 @@ class ServerBService:
 
     def cancel_pending(self, serialized: bytes, *, now: datetime | None = None) -> str:
         self.limits.validate_request_bytes(serialized)
-        job, _, _ = self._open_job(serialized, now=now, content=False)
+        job, _, _, envelope = self._open_job(serialized, now=now, content=False)
+        current = now or datetime.now(timezone.utc)
+        self._accept_existing_envelope(job, envelope, current)
         record = self.state_store.cancel_pending(
             job.job_id,
             job.request_checksum,
-            now or datetime.now(timezone.utc),
+            current,
         )
         return record.state.value
 
@@ -365,6 +451,8 @@ class ServerBService:
 
     @staticmethod
     def _verify_materialized_request(job: RemoteLLMJobV1, request) -> None:
+        if request.idempotency_key != job.idempotency_key:
+            raise IntegrityError("materialized request idempotency identity mismatch")
         if request.prompt_hash != job.prompt_hash:
             raise IntegrityError("materialized request prompt hash mismatch")
         if request.expected_output_schema != job.expected_output_schema:

@@ -16,6 +16,8 @@ from .errors import (
     AuthenticationError,
     BoundaryError,
     CapacityError,
+    ReplayRejected,
+    ReplayAmbiguous,
     RemoteJobPending,
     UnknownRemoteJob,
 )
@@ -171,6 +173,10 @@ class BoundaryRequestHandler(BaseHTTPRequestHandler):
             self._send_error(504, "execution_timeout", state="unknown_ambiguous")
         except AuthenticationError:
             self._send_error(401, "authentication_rejected")
+        except ReplayRejected:
+            self._send_error(409, "REPLAY_REJECTED")
+        except ReplayAmbiguous:
+            self._send_error(409, "REPLAY_AMBIGUOUS")
         except BoundaryError:
             self._send_error(400, "boundary_rejected")
         except Exception:

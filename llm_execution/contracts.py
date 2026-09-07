@@ -51,6 +51,14 @@ class ExecutionStatus(str, Enum):
     REFUSAL = "refusal"
     TRUNCATED = "truncated"
     CANCELLED = "cancelled"
+    AMBIGUOUS = "ambiguous"
+
+
+class ExecutionDisposition(str, Enum):
+    SUCCESS = "success"
+    SAFE_RETRYABLE = "safe_retryable"
+    AMBIGUOUS = "ambiguous"
+    TERMINAL = "terminal"
 
 
 class ValidationState(str, Enum):
@@ -111,6 +119,9 @@ class LLMRequest(FrozenModel):
         default="agro.llm.request/v1.0", alias="schema"
     )
     request_id: RequestId
+    idempotency_key: Annotated[
+        str, StringConstraints(pattern=r"^idem_[0-9a-f]{64}$")
+    ]
     case_id: str
     case_revision: HashValue
     stage: StageName
@@ -182,6 +193,7 @@ class LLMAttempt(FrozenModel):
     request_id: RequestId
     attempt_number: int = Field(ge=1)
     status: ExecutionStatus
+    execution_disposition: ExecutionDisposition
     provider: str
     model: str
     started_at: datetime | None = None
@@ -234,6 +246,7 @@ class LLMResult(FrozenModel):
     request_id: RequestId
     attempt_id: AttemptId
     status: ExecutionStatus
+    execution_disposition: ExecutionDisposition
     output_schema_id: str
     validated_structured_output: dict[str, Any] | None = None
     output_sha256: HashValue | None = None
@@ -247,6 +260,8 @@ class LLMResult(FrozenModel):
     @model_validator(mode="after")
     def successful_result_has_validated_output(self):
         if self.status == ExecutionStatus.SUCCESS:
+            if self.execution_disposition != ExecutionDisposition.SUCCESS:
+                raise ValueError("success requires successful execution disposition")
             if self.validated_structured_output is None or self.output_sha256 is None:
                 raise ValueError("success requires validated output and its hash")
             if self.output_artifact_reference is None or self.accepted_artifact_reference is None:
@@ -260,25 +275,26 @@ class LLMResult(FrozenModel):
 
 class RetryPolicy(FrozenModel):
     max_attempts: int = Field(default=1, ge=1, le=5)
-    retryable_statuses: tuple[ExecutionStatus, ...] = (
-        ExecutionStatus.TIMEOUT,
-        ExecutionStatus.RATE_LIMITED,
-        ExecutionStatus.PROVIDER_ERROR,
+    retryable_dispositions: tuple[ExecutionDisposition, ...] = (
+        ExecutionDisposition.SAFE_RETRYABLE,
     )
 
     @model_validator(mode="after")
     def retry_set_has_only_failures(self):
         forbidden = {
-            ExecutionStatus.PENDING,
-            ExecutionStatus.RUNNING,
-            ExecutionStatus.SUCCESS,
+            ExecutionDisposition.SUCCESS,
+            ExecutionDisposition.AMBIGUOUS,
+            ExecutionDisposition.TERMINAL,
         }
-        if forbidden.intersection(self.retryable_statuses):
-            raise ValueError("retryable_statuses can contain failures only")
+        if forbidden.intersection(self.retryable_dispositions):
+            raise ValueError("only definitely-not-executed outcomes may be retried")
         return self
 
-    def allows(self, status: ExecutionStatus, attempts_used: int) -> bool:
-        return attempts_used < self.max_attempts and status in self.retryable_statuses
+    def allows(self, disposition: ExecutionDisposition, attempts_used: int) -> bool:
+        return (
+            attempts_used < self.max_attempts
+            and disposition in self.retryable_dispositions
+        )
 
 
 class HumanCorrection(FrozenModel):

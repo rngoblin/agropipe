@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from .contracts import model_payload
+from .contracts import LLMResult, model_payload
 from state_atomicity import AtomicWriteConflict, atomic_write_bytes, atomic_write_json
 
 
@@ -51,6 +51,16 @@ class ExecutionStorage:
         path = self.request_dir(request.request_id) / "request.json"
         write_json_exclusive(path, request)
         return path
+
+    def latest_result(self, request_id: str) -> LLMResult | None:
+        attempts = self.request_dir(request_id) / "attempts"
+        if not attempts.is_dir():
+            return None
+        for directory in reversed(sorted(path for path in attempts.iterdir() if path.is_dir())):
+            path = directory / "result.json"
+            if path.is_file():
+                return LLMResult.model_validate_json(path.read_text(encoding="utf-8"))
+        return None
 
     def create_attempt_dir(self, request_id: str, attempt_number: int, attempt_id: str) -> Path:
         path = self.request_dir(request_id) / "attempts" / f"{attempt_number:04d}_{attempt_id}"

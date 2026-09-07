@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
@@ -12,6 +13,19 @@ from pydantic import ValidationError
 
 from .contracts import RemoteLLMJobV1, RemoteLLMResultV1, SignedEnvelopeV1
 from .errors import AuthenticationError, IntegrityError, ProtocolError
+
+
+@dataclass(frozen=True)
+class VerifiedEnvelope:
+    payload: dict[str, Any]
+    direction: str
+    payload_type: str
+    key_id: str
+    nonce: str
+    issued_at: datetime
+    expires_at: datetime
+    payload_sha256: str
+    envelope_sha256: str
 
 
 def canonical_json_bytes(value: Any) -> bytes:
@@ -79,6 +93,7 @@ def sign_payload(
     secret: bytes,
     now: datetime | None = None,
     lifetime_seconds: int = 300,
+    nonce: str | None = None,
 ) -> bytes:
     if len(secret) < 32:
         raise ValueError("HMAC secret must contain at least 32 bytes")
@@ -89,7 +104,7 @@ def sign_payload(
         "direction": direction,
         "payload_type": payload_type,
         "key_id": key_id,
-        "nonce": "nonce_" + uuid.uuid4().hex,
+        "nonce": nonce or "nonce_" + uuid.uuid4().hex,
         "issued_at": now.isoformat(),
         "expires_at": (now + timedelta(seconds=lifetime_seconds)).isoformat(),
         "payload_sha256": sha256_bytes(canonical_json_bytes(payload)),
@@ -121,14 +136,14 @@ def _strict_json_loads(serialized: bytes) -> dict[str, Any]:
     return value
 
 
-def verify_and_open_envelope(
+def verify_envelope(
     serialized: bytes,
     *,
     expected_direction: str,
     expected_payload_type: str,
     keyring: Mapping[str, bytes],
     now: datetime | None = None,
-) -> dict[str, Any]:
+) -> VerifiedEnvelope:
     if not isinstance(serialized, bytes):
         raise ProtocolError("transport accepts bytes only")
     raw = _strict_json_loads(serialized)
@@ -152,4 +167,31 @@ def verify_and_open_envelope(
         raise AuthenticationError("signed envelope was issued too far in the future")
     if current > envelope.expires_at:
         raise AuthenticationError("signed envelope expired")
-    return payload
+    return VerifiedEnvelope(
+        payload=dict(payload),
+        direction=envelope.direction,
+        payload_type=envelope.payload_type,
+        key_id=envelope.key_id,
+        nonce=envelope.nonce,
+        issued_at=envelope.issued_at,
+        expires_at=envelope.expires_at,
+        payload_sha256=envelope.payload_sha256,
+        envelope_sha256=sha256_bytes(serialized),
+    )
+
+
+def verify_and_open_envelope(
+    serialized: bytes,
+    *,
+    expected_direction: str,
+    expected_payload_type: str,
+    keyring: Mapping[str, bytes],
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    return verify_envelope(
+        serialized,
+        expected_direction=expected_direction,
+        expected_payload_type=expected_payload_type,
+        keyring=keyring,
+        now=now,
+    ).payload
