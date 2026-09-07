@@ -1,0 +1,8 @@
+{
+  "acknowledged": false,
+  "host_identifier": "REPLACE_WITH_VPS_ID",
+  "provider": "REPLACE_WITH_PROVIDER",
+  "region": "REPLACE_WITH_REGION",
+  "reviewed_at": "REPLACE_WITH_ISO_8601_TIMESTAMP",
+  "reviewed_by": "REPLACE_WITH_OPERATOR"
+}
