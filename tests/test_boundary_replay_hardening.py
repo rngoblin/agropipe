@@ -88,7 +88,7 @@ def test_concurrent_identical_and_conflicting_nonces_are_serialized(tmp_path):
     store = SQLiteReplayStore(tmp_path / "replay.sqlite3")
 
     def identical(_):
-        return _begin(store).value
+        return _begin(SQLiteReplayStore(store.path)).value
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         exact = list(pool.map(identical, (1, 2)))
@@ -100,7 +100,7 @@ def test_concurrent_identical_and_conflicting_nonces_are_serialized(tmp_path):
     def conflicting(digest):
         try:
             return _begin(
-                conflict_store,
+                SQLiteReplayStore(conflict_store.path),
                 nonce="nonce_" + "2" * 32,
                 envelope_sha256="sha256:" + digest * 64,
             ).value

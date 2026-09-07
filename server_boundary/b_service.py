@@ -25,6 +25,7 @@ from .server_b import ServerBService
 @dataclass(frozen=True)
 class RuntimeConfig:
     limits: BoundaryLimits
+    environment_file: Path
     temporary_root: Path
     database_path: Path
     tls_certificate: Path
@@ -74,10 +75,10 @@ def _absolute_path(name: str) -> Path:
     path = Path(_required(name))
     if not path.is_absolute():
         raise RuntimeError(f"runtime path must be absolute: {name}")
-    resolved = path.resolve()
-    if resolved == Path(resolved.anchor):
+    normalized = Path(os.path.abspath(path))
+    if normalized == Path(normalized.anchor):
         raise RuntimeError(f"runtime path cannot be a filesystem root: {name}")
-    return resolved
+    return normalized
 
 
 def _private_bind_host() -> str:
@@ -129,6 +130,7 @@ def _runtime_config() -> RuntimeConfig:
         raise RuntimeError("Server B signing secret must contain at least 256 bits")
     return RuntimeConfig(
         limits=_limits(),
+        environment_file=_absolute_path("AGROPIPE_B_ENV_FILE"),
         temporary_root=_absolute_path("AGROPIPE_B_TEMP"),
         database_path=_absolute_path("AGROPIPE_B_DB"),
         tls_certificate=_absolute_path("AGROPIPE_B_TLS_CERT"),
@@ -143,27 +145,80 @@ def _runtime_config() -> RuntimeConfig:
     )
 
 
-def _validate_runtime_paths(config: RuntimeConfig) -> None:
-    for name, path in (
-        ("AGROPIPE_B_TLS_CERT", config.tls_certificate),
-        ("AGROPIPE_B_TLS_KEY", config.tls_private_key),
-        ("AGROPIPE_B_TLS_CLIENT_CA", config.tls_client_ca),
-    ):
-        if not path.is_file() or not os.access(path, os.R_OK):
-            raise RuntimeError(f"runtime file is missing or unreadable: {name}")
-    key_mode = stat.S_IMODE(config.tls_private_key.stat().st_mode)
-    if key_mode & 0o077:
-        raise RuntimeError("AGROPIPE_B_TLS_KEY must not be accessible by group or others")
+def _owned_by_trusted_principal(path: Path, name: str, metadata: os.stat_result) -> None:
+    if metadata.st_uid not in {0, os.geteuid()}:
+        raise RuntimeError(f"runtime path has an untrusted owner: {name}")
 
-    config.temporary_root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    config.temporary_root.chmod(0o700)
-    config.database_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for name, path in (
-        ("AGROPIPE_B_TEMP", config.temporary_root),
-        ("AGROPIPE_B_DB parent", config.database_path.parent),
-    ):
-        if not os.access(path, os.R_OK | os.W_OK | os.X_OK):
-            raise RuntimeError(f"runtime directory is not writable: {name}")
+
+def _regular_file(path: Path, name: str) -> os.stat_result:
+    if path.is_symlink():
+        raise RuntimeError(f"runtime path must not be a symlink: {name}")
+    try:
+        metadata = path.stat()
+    except OSError as exc:
+        raise RuntimeError(f"runtime file is missing or unreadable: {name}") from exc
+    if not stat.S_ISREG(metadata.st_mode):
+        raise RuntimeError(f"runtime path must be a regular file: {name}")
+    return metadata
+
+
+def _validate_secret_file(path: Path, name: str) -> None:
+    metadata = _regular_file(path, name)
+    _owned_by_trusted_principal(path, name, metadata)
+    mode = stat.S_IMODE(metadata.st_mode)
+    if not mode & stat.S_IRUSR:
+        raise RuntimeError(f"runtime secret is not owner-readable: {name}")
+    if mode & 0o077:
+        raise RuntimeError(f"runtime secret must not be accessible by group or others: {name}")
+
+
+def _validate_public_file(path: Path, name: str) -> None:
+    metadata = _regular_file(path, name)
+    if stat.S_IMODE(metadata.st_mode) & 0o022:
+        raise RuntimeError(f"public TLS material must not be group/world writable: {name}")
+    if not os.access(path, os.R_OK):
+        raise RuntimeError(f"runtime file is unreadable: {name}")
+
+
+def _ensure_private_directory(path: Path, name: str) -> None:
+    if path.is_symlink():
+        raise RuntimeError(f"runtime directory must not be a symlink: {name}")
+    if not path.exists():
+        path.mkdir(parents=True, mode=0o700)
+    metadata = path.stat()
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise RuntimeError(f"runtime path must be a directory: {name}")
+    _owned_by_trusted_principal(path, name, metadata)
+    mode = stat.S_IMODE(metadata.st_mode)
+    if mode & 0o077 or mode & 0o700 != 0o700:
+        raise RuntimeError(f"runtime directory must be private mode 0700: {name}")
+    if not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+        raise RuntimeError(f"runtime directory is not writable: {name}")
+
+
+def _validate_database_path(path: Path) -> None:
+    if path.is_symlink():
+        raise RuntimeError("AGROPIPE_B_DB must not be a symlink")
+    if not path.exists():
+        return
+    metadata = _regular_file(path, "AGROPIPE_B_DB")
+    _owned_by_trusted_principal(path, "AGROPIPE_B_DB", metadata)
+    mode = stat.S_IMODE(metadata.st_mode)
+    if mode & 0o077 or mode & 0o600 != 0o600:
+        raise RuntimeError("AGROPIPE_B_DB must be private mode 0600")
+    if not os.access(path, os.R_OK | os.W_OK):
+        raise RuntimeError("AGROPIPE_B_DB is not readable and writable")
+
+
+def _validate_runtime_paths(config: RuntimeConfig) -> None:
+    _validate_secret_file(config.environment_file, "AGROPIPE_B_ENV_FILE")
+    _validate_secret_file(config.tls_private_key, "AGROPIPE_B_TLS_KEY")
+    _validate_public_file(config.tls_certificate, "AGROPIPE_B_TLS_CERT")
+    _validate_public_file(config.tls_client_ca, "AGROPIPE_B_TLS_CLIENT_CA")
+
+    _ensure_private_directory(config.temporary_root, "AGROPIPE_B_TEMP")
+    _ensure_private_directory(config.database_path.parent, "AGROPIPE_B_DB parent")
+    _validate_database_path(config.database_path)
 
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -184,6 +239,7 @@ def _safe_config_status(config: RuntimeConfig) -> dict:
         "host": config.host,
         "port": config.port,
         "tls": "validated",
+        "environment_file": "validated",
         "a_verification_keys": len(config.a_verification_keys),
         "limits": {
             "max_request_bytes": config.limits.max_request_bytes,

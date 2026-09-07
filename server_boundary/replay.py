@@ -1,9 +1,11 @@
 """Durable nonce replay protection for signed A↔B envelopes."""
 from __future__ import annotations
 
+import fcntl
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
@@ -149,51 +151,70 @@ class SQLiteReplayStore:
 
     def __init__(self, path: Path | str):
         self.path = Path(path).resolve()
+        self._initialization_lock = threading.RLock()
+        self._initialized = False
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10.0)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA synchronous=FULL")
         connection.execute("PRAGMA busy_timeout=10000")
+        connection.execute("PRAGMA synchronous=FULL")
         return connection
 
-    def initialize(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    @contextmanager
+    def _exclusive_initialization(self):
+        lock_path = self.path.with_name(f".{self.path.name}.initialize.lock")
+        descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
-            self.path.parent.chmod(0o700)
-        except OSError:
-            pass
-        if not self.path.exists():
+            os.fchmod(descriptor, 0o600)
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+            os.close(descriptor)
+
+    def initialize(self) -> None:
+        with self._initialization_lock:
+            if self._initialized:
+                return
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             try:
-                descriptor = os.open(
-                    self.path,
-                    os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-                    0o600,
-                )
-            except FileExistsError:
+                self.path.parent.chmod(0o700)
+            except OSError:
                 pass
-            else:
-                os.close(descriptor)
-        with self._connect() as connection:
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS envelope_nonces (
-                    direction TEXT NOT NULL,
-                    nonce TEXT NOT NULL,
-                    envelope_sha256 TEXT NOT NULL,
-                    payload_sha256 TEXT NOT NULL,
-                    key_id TEXT NOT NULL,
-                    state TEXT NOT NULL CHECK (state IN ('pending', 'accepted')),
-                    issued_at TEXT NOT NULL,
-                    expires_at TEXT NOT NULL,
-                    first_seen_at TEXT NOT NULL,
-                    accepted_at TEXT,
-                    PRIMARY KEY(direction, nonce)
-                )
-                """
-            )
-        self._protect_files()
+            with self._exclusive_initialization():
+                if not self.path.exists():
+                    try:
+                        descriptor = os.open(
+                            self.path,
+                            os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                            0o600,
+                        )
+                    except FileExistsError:
+                        pass
+                    else:
+                        os.close(descriptor)
+                with self._connect() as connection:
+                    connection.execute("PRAGMA journal_mode=WAL")
+                    connection.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS envelope_nonces (
+                            direction TEXT NOT NULL,
+                            nonce TEXT NOT NULL,
+                            envelope_sha256 TEXT NOT NULL,
+                            payload_sha256 TEXT NOT NULL,
+                            key_id TEXT NOT NULL,
+                            state TEXT NOT NULL CHECK (state IN ('pending', 'accepted')),
+                            issued_at TEXT NOT NULL,
+                            expires_at TEXT NOT NULL,
+                            first_seen_at TEXT NOT NULL,
+                            accepted_at TEXT,
+                            PRIMARY KEY(direction, nonce)
+                        )
+                        """
+                    )
+            self._protect_files()
+            self._initialized = True
 
     def _protect_files(self) -> None:
         for suffix in ("", "-wal", "-shm"):

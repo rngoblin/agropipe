@@ -520,10 +520,14 @@ def _start_b_process(
     database = tmp_path / "process-b.sqlite3"
     temporary = tmp_path / "process-b-temporary"
     log_path = tmp_path / "process-b.log"
+    environment_file = tmp_path / "server-b.env"
+    environment_file.write_text("# hermetic process test\n", encoding="utf-8")
+    environment_file.chmod(0o600)
     log_stream = log_path.open("wb")
     environment = os.environ.copy()
     environment.update({
         "PYTHONDONTWRITEBYTECODE": "1",
+        "AGROPIPE_B_ENV_FILE": str(environment_file),
         "AGROPIPE_B_HOST": "127.0.0.1",
         "AGROPIPE_B_PORT": str(port),
         "AGROPIPE_B_DB": str(database),

@@ -9,6 +9,7 @@ User=agropipe-b
 Group=agropipe-b
 UMask=0077
 WorkingDirectory=/opt/agropipe/server-b/current
+Environment=AGROPIPE_B_ENV_FILE=/etc/agropipe/server-b.env
 EnvironmentFile=/etc/agropipe/server-b.env
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1

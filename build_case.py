@@ -34,7 +34,13 @@ from artifact_contracts import (  # noqa: E402
 from i18n.loader import load_lang
 from survey_timing import survey_timing_from_mapping
 from gaps import ladder
-from state_atomicity import atomic_append_text, atomic_write_json, atomic_write_text
+from state_atomicity import (
+    AtomicWriteConflict,
+    atomic_append_text,
+    atomic_write_json,
+    atomic_write_text,
+    sha256_file,
+)
 
 HERE = Path(__file__).resolve().parent
 
@@ -451,6 +457,32 @@ def build(reasoning, score, case_dir, lang="ru"):
     }
 
 
+def build_and_publish(
+    case_dir: Path,
+    reasoning_path: Path | None = None,
+    score_path: Path | None = None,
+    lang: str = "ru",
+) -> Path:
+    """Build and publish only if the target revision observed at start is current."""
+    case_dir = Path(case_dir)
+    reasoning_path = reasoning_path or case_dir / "reasoning.json"
+    score_path = score_path or case_dir / "score.json"
+    out = case_dir / ("case.json" if lang == "ru" else f"case_{lang}.json")
+    expected_sha256 = sha256_file(out) if out.is_file() else None
+
+    reasoning = load_reasoning(reasoning_path)
+    score = load_score(score_path)
+    case = build(reasoning, score, case_dir, lang)
+    validate_case(case, str(out))
+    atomic_write_json(
+        out,
+        case,
+        expected_sha256=expected_sha256,
+        payload_validator=validate_case,
+    )
+    return out
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("python build_case.py <папка кейса> [reasoning.json] [score.json] [lang]")
@@ -459,15 +491,12 @@ if __name__ == "__main__":
     score_path_ = Path(sys.argv[3]) if len(sys.argv) > 3 else case_dir_ / "score.json"
     lang_ = sys.argv[4] if len(sys.argv) > 4 else "ru"
     try:
-        reasoning_ = load_reasoning(reasoning_path_)
-        score_ = load_score(score_path_)
-        case = build(reasoning_, score_, case_dir_, lang_)
-        validate_case(case, str(case_dir_ / "case.json"))
+        out = build_and_publish(case_dir_, reasoning_path_, score_path_, lang_)
     except ArtifactContractError as exc:
         sys.exit(f"artifact contract error: {exc}")
-
-    # TASK_polish_queue.md, блок C4: расхождение с контрактом должно
-    # проявиться здесь, ошибкой сборки, а не кривым PDF у клиента.
-    out = case_dir_ / ("case.json" if lang_ == "ru" else f"case_{lang_}.json")
-    atomic_write_json(out, case, payload_validator=validate_case)
+    except AtomicWriteConflict as exc:
+        sys.exit(
+            "stale case revision: case output changed while it was being built; "
+            f"nothing was overwritten, rerun build_case.py ({exc})"
+        )
     print(f"OK -> {out}")
