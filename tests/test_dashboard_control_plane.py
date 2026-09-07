@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+import httpx
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -19,7 +20,7 @@ import intake
 import webhook_ingress
 from dashboard.app import _safe_case_dir, _safe_filename, create_app
 from dashboard.auth import AuthSettings
-from dashboard.services import CaseCommandService, observe_case
+from dashboard.services import CaseCommandService, CommandError, observe_case
 from state_atomicity import atomic_write_bytes, atomic_write_json, atomic_write_text, sha256_file
 
 
@@ -285,6 +286,7 @@ def test_artifact_access_requires_auth_and_exact_revision(dashboard_env):
 
 def test_stale_and_double_submit_approval_are_server_side_safe(dashboard_env):
     case_dir = _published_case(dashboard_env["cases"])
+    _classify(dashboard_env["app"].state.commands, case_dir, "client")
     client = dashboard_env["client"]
     _login(client)
     observation = observe_case(case_dir)
@@ -304,6 +306,7 @@ def test_stale_and_double_submit_approval_are_server_side_safe(dashboard_env):
     assert sha256_file(case_dir / "APPROVED") == marker_hash
 
     other = _published_case(dashboard_env["cases"], "stale")
+    _classify(dashboard_env["app"].state.commands, other, "client")
     stale = observe_case(other)
     atomic_write_text(other / "intake.md", "max_user_id: 4242\nизменено: да\n")
     response = client.post(
@@ -324,7 +327,8 @@ def test_send_requires_client_classification_and_double_submit_is_safe(dashboard
     case_dir = _published_case(dashboard_env["cases"])
     service = dashboard_env["app"].state.commands
     _classify(service, case_dir, "test")
-    _approve(service, case_dir)
+    with pytest.raises(CommandError, match="CLIENT"):
+        _approve(service, case_dir)
     client = dashboard_env["client"]
     _login(client)
     before = observe_case(case_dir)
@@ -400,7 +404,10 @@ def test_corrupt_case_isolated_and_stuck_has_no_retry(dashboard_env):
     good = _published_case(dashboard_env["cases"], "good")
     corrupt = _published_case(dashboard_env["cases"], "corrupt")
     atomic_write_text(corrupt / "outcome.json", "{")
-    approval = case_state.write_approval(good)
+    service = dashboard_env["app"].state.commands
+    _classify(service, good, "client")
+    _approve(service, good)
+    approval = case_state.load_workflow_marker(good / "APPROVED", "approved")
     case_state.write_stuck(
         good,
         "ambiguous synthetic delivery",
@@ -416,6 +423,73 @@ def test_corrupt_case_isolated_and_stuck_has_no_retry(dashboard_env):
     assert detail.status_code == 200
     assert "автоповтор запрещён" in detail.text
     assert ">Retry<" not in detail.text
+
+
+def test_ambiguous_delivery_ui_only_allows_audited_mark_delivered(
+    dashboard_env, monkeypatch
+):
+    case_dir = _published_case(dashboard_env["cases"], "ambiguous")
+    service = dashboard_env["app"].state.commands
+    _classify(service, case_dir, "client")
+    _approve(service, case_dir)
+    ready = observe_case(case_dir)
+    service.request_send(
+        operator="operator",
+        case_id=case_dir.name,
+        expected_state_token=ready.state_token,
+        expected_revision=ready.revision or "",
+        expected_artifact_sha256=ready.artifact_sha256 or "",
+    )
+    monkeypatch.setattr(intake, "CASES_DIR", dashboard_env["cases"])
+    intake._last_attempt.clear()
+
+    class AmbiguousAPI:
+        async def upload_file(self, path):
+            return "token"
+
+        async def send_file(self, user_id, token, text=""):
+            raise httpx.ReadTimeout(
+                "accepted", request=httpx.Request("POST", "https://max.invalid")
+            )
+
+        async def send_text(self, user_id, text, buttons=None):
+            return None
+
+    asyncio.run(intake._deliver_once(AmbiguousAPI(), lambda kind, payload: None))
+    sending = case_state.load_workflow_marker(case_dir / "SENDING", "sending")
+    before = observe_case(case_dir)
+    unauthenticated = dashboard_env["client"].post(
+        f"/cases/{case_dir.name}/mark-delivered", data={}, follow_redirects=False
+    )
+    assert unauthenticated.status_code == 303
+    _login(dashboard_env["client"])
+    assert dashboard_env["client"].post(
+        f"/cases/{case_dir.name}/mark-delivered",
+        data={"csrf_token": "wrong", "confirm": "mark_delivered"},
+    ).status_code == 403
+    detail = dashboard_env["client"].get(f"/cases/{case_dir.name}")
+    assert "MARK_DELIVERED" in detail.text
+    assert "Resend" not in detail.text
+    form = {
+        "csrf_token": _csrf(dashboard_env["client"]),
+        "confirm": "mark_delivered",
+        "expected_state_token": before.state_token,
+        "expected_revision": sending["case_revision"],
+        "expected_artifact_sha256": sending["artifact_sha256"],
+        "expected_attempt_id": sending["attempt_id"],
+        "reason": "получатель подтвердил получение",
+    }
+    first = dashboard_env["client"].post(
+        f"/cases/{case_dir.name}/mark-delivered",
+        data=form,
+        follow_redirects=False,
+    )
+    assert first.status_code == 303
+    second = dashboard_env["client"].post(
+        f"/cases/{case_dir.name}/mark-delivered", data=form
+    )
+    assert second.status_code == 409
+    assert (case_dir / "SENT").is_file()
 
 
 def test_ingress_scanner_system_and_audit_are_safe(dashboard_env):

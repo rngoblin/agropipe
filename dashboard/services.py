@@ -121,6 +121,18 @@ def _state_token(case_dir: Path) -> str:
     for name in OBSERVED_STATE_FILES:
         path = case_dir / name
         rows.append({"name": name, "sha256": sha256_file(path) if path.is_file() else None})
+    for directory_name in (
+        case_state.APPROVAL_HISTORY_DIRNAME,
+        case_state.DELIVERY_HISTORY_DIRNAME,
+    ):
+        directory = case_dir / directory_name
+        if not directory.is_dir():
+            continue
+        for path in sorted(candidate for candidate in directory.rglob("*") if candidate.is_file()):
+            rows.append({
+                "name": path.relative_to(case_dir).as_posix(),
+                "sha256": sha256_file(path),
+            })
     return sha256_bytes(canonical_json_bytes(rows))
 
 
@@ -175,6 +187,7 @@ class CaseCommandService:
         action: str,
         observation: CaseObservation,
         code: str,
+        details: dict[str, Any] | None = None,
     ) -> None:
         self.audit.append(
             action_id=action_id,
@@ -188,6 +201,7 @@ class CaseCommandService:
             new_state=observation.state,
             artifact_hash=observation.artifact_sha256,
             message_code=code,
+            details=details,
         )
 
     def _run_case_action(
@@ -198,6 +212,7 @@ class CaseCommandService:
         case_id: str,
         expected_state_token: str,
         operation: Callable[[Path, CaseObservation, str], tuple[str, bool]],
+        audit_details: dict[str, Any] | None = None,
     ) -> CommandResult:
         case_dir = self.case_dir(case_id)
         before = observe_case(case_dir)
@@ -209,6 +224,7 @@ class CaseCommandService:
                 old_revision=before.revision,
                 old_state=before.state,
                 artifact_hash=before.artifact_sha256,
+                details=audit_details,
             )
         except (AuditIntegrityError, AtomicStateError, OSError) as exc:
             raise CommandError(
@@ -218,7 +234,12 @@ class CaseCommandService:
             ) from exc
         if before.state_token != expected_state_token:
             self._finish_failure(
-                action_id, operator, action, before, "stale_case_state"
+                action_id,
+                operator,
+                action,
+                before,
+                "stale_case_state",
+                audit_details,
             )
             raise CommandError(
                 "conflict",
@@ -241,6 +262,7 @@ class CaseCommandService:
                     new_state=after.state,
                     artifact_hash=after.artifact_sha256,
                     message_code=code,
+                    details=audit_details,
                 )
             except Exception:
                 return CommandResult(
@@ -274,6 +296,7 @@ class CaseCommandService:
                         new_state=after.state,
                         artifact_hash=after.artifact_sha256,
                         message_code=exc.code,
+                        details=audit_details,
                     )
                 except Exception:
                     pass
@@ -284,7 +307,9 @@ class CaseCommandService:
                     revision=after.revision,
                     audit_incomplete=True,
                 )
-            self._finish_failure(action_id, operator, action, before, exc.code)
+            self._finish_failure(
+                action_id, operator, action, before, exc.code, audit_details
+            )
             raise
         except (ArtifactContractError, AtomicStateError, OSError, ValueError) as exc:
             code = "state_invariant_violation"
@@ -315,7 +340,7 @@ class CaseCommandService:
                     revision=after.revision,
                     audit_incomplete=True,
                 )
-            self._finish_failure(action_id, operator, action, before, code)
+            self._finish_failure(action_id, operator, action, before, code, audit_details)
             status = 409 if code == "conflict" else 422
             message = (
                 "Кейс изменился. Обновите страницу перед продолжением."
@@ -389,6 +414,11 @@ class CaseCommandService:
                 )
             if before.state in {"sent", "sending", "stuck"}:
                 raise CommandError("illegal_state", "На этой стадии одобрение запрещено.")
+            if before.classification != "client":
+                raise CommandError(
+                    "policy_rejected",
+                    "Одобрение доставки разрешено только для CLIENT-кейса.",
+                )
             publication = case_state.load_publication(case_dir)
             if publication is None:
                 raise CommandError(
@@ -422,6 +452,10 @@ class CaseCommandService:
             case_id=case_id,
             expected_state_token=expected_state_token,
             operation=operation,
+            audit_details={
+                "case_revision": expected_revision,
+                "artifact_sha256": expected_artifact_sha256,
+            },
         )
 
     def request_send(
@@ -481,6 +515,71 @@ class CaseCommandService:
             case_id=case_id,
             expected_state_token=expected_state_token,
             operation=operation,
+            audit_details={
+                "case_revision": expected_revision,
+                "artifact_sha256": expected_artifact_sha256,
+            },
+        )
+
+    def mark_delivered(
+        self,
+        *,
+        operator: str,
+        case_id: str,
+        expected_state_token: str,
+        expected_revision: str,
+        expected_artifact_sha256: str,
+        expected_attempt_id: str,
+        reason: str,
+    ) -> CommandResult:
+        if not reason.strip():
+            raise CommandError(
+                "validation_error",
+                "Укажите результат внешней сверки доставки.",
+            )
+
+        def operation(
+            case_dir: Path, before: CaseObservation, action_id: str
+        ) -> tuple[str, bool]:
+            if before.classification != "client":
+                raise CommandError(
+                    "policy_rejected",
+                    "Reconciliation разрешён только для CLIENT-кейса.",
+                )
+            if before.revision != expected_revision or before.artifact_sha256 != expected_artifact_sha256:
+                raise CommandError(
+                    "conflict",
+                    "Кейс изменился. Обновите страницу перед продолжением.",
+                    409,
+                )
+            if not (case_dir / "STUCK").is_file() or not (case_dir / "SENDING").is_file():
+                raise CommandError(
+                    "illegal_state",
+                    "Нет неоднозначной активной попытки для сверки.",
+                )
+            case_state.mark_delivery_confirmed(
+                case_dir,
+                attempt_id=expected_attempt_id,
+                expected_revision=expected_revision,
+                expected_artifact_sha256=expected_artifact_sha256,
+                operator=operator,
+                reason=reason,
+                operation_action_id=action_id,
+            )
+            return "delivery_marked_confirmed", False
+
+        return self._run_case_action(
+            operator=operator,
+            action="mark_delivery_confirmed",
+            case_id=case_id,
+            expected_state_token=expected_state_token,
+            operation=operation,
+            audit_details={
+                "case_revision": expected_revision,
+                "artifact_sha256": expected_artifact_sha256,
+                "delivery_attempt": expected_attempt_id,
+                "reason": reason.strip(),
+            },
         )
 
     def run_scan(self, *, operator: str) -> tuple[str, dict[str, Any]]:

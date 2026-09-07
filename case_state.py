@@ -24,8 +24,10 @@ from artifact_contracts import (
 from state_atomicity import (
     AtomicValidationError,
     AtomicWriteConflict,
+    atomic_write_bytes,
     atomic_unlink,
     atomic_write_json,
+    case_operation_lock,
     canonical_json_bytes,
     fsync_directory,
     is_atomic_temporary,
@@ -38,6 +40,9 @@ PUBLICATION_SCHEMA = "agro.publication/v1.0"
 WORKFLOW_SCHEMA = "agro.workflow-marker/v1.0"
 MUTATION_SCHEMA = "agro.case-mutation/v1.0"
 PUBLICATION_FILENAME = "publication.json"
+BUILD_INPUT_MANIFEST_FILENAME = "build_input_manifest.json"
+APPROVAL_HISTORY_DIRNAME = "approval_history"
+DELIVERY_HISTORY_DIRNAME = "delivery_history"
 MUTATION_FILENAME = ".CASE_MUTATION.json"
 QUARANTINE_DIRNAME = "_quarantine"
 
@@ -110,7 +115,11 @@ def load_case_from_payload(payload: dict[str, Any], source: str) -> dict[str, An
     return validate_case(payload, source)
 
 
-def _publication_revision(case_sha256: str, artifacts: list[dict[str, str]]) -> str:
+def _publication_revision(
+    case_sha256: str,
+    artifacts: list[dict[str, str]],
+    build_input_manifest_sha256: str | None = None,
+) -> str:
     body = {
         "case_sha256": case_sha256,
         "artifacts": [
@@ -118,7 +127,19 @@ def _publication_revision(case_sha256: str, artifacts: list[dict[str, str]]) -> 
             for item in artifacts
         ],
     }
+    if build_input_manifest_sha256 is not None:
+        body["build_input_manifest_sha256"] = build_input_manifest_sha256
     return sha256_bytes(canonical_json_bytes(body))
+
+
+def _immutable_publication_artifact(case_dir: Path, role: str, source: Path) -> Path:
+    content = source.read_bytes()
+    digest = sha256_bytes(content)
+    suffix = source.suffix.lower()
+    safe_role = "".join(char if char.isalnum() or char == "_" else "_" for char in role)
+    target = case_dir / f"published_{digest}_{safe_role}{suffix}"
+    atomic_write_bytes(target, content, expected_sha256=None)
+    return target
 
 
 def publication_payload(
@@ -133,23 +154,37 @@ def publication_payload(
     roles = set()
     for role, path in artifacts:
         path = path.resolve()
-        if path.parent != case_dir or not path.is_file():
-            raise AtomicValidationError(f"publication artifact is missing or outside case: {path}")
+        if not path.is_file():
+            raise AtomicValidationError(f"publication artifact is missing: {path}")
         if role in roles:
             raise AtomicValidationError(f"duplicate publication role: {role}")
         roles.add(role)
-        rows.append({"role": role, "filename": path.name, "sha256": sha256_file(path)})
+        immutable = _immutable_publication_artifact(case_dir, role, path)
+        rows.append({"role": role, "filename": immutable.name, "sha256": sha256_file(immutable)})
     if not {"zakluchenie_pdf", "list_pdf"}.issubset(roles):
         raise AtomicValidationError("publication requires zakluchenie_pdf and list_pdf")
     case_hash = sha256_file(case_path)
-    return {
+    build_manifest_hash = None
+    build_manifest_path = case_dir / BUILD_INPUT_MANIFEST_FILENAME
+    if build_manifest_path.is_file():
+        build_manifest = read_json_strict(build_manifest_path)
+        if not isinstance(build_manifest, dict):
+            raise AtomicValidationError("build input manifest must be an object")
+        if build_manifest.get("case_sha256") != case_hash:
+            raise AtomicValidationError("build input manifest does not match case.json")
+        build_manifest_hash = sha256_file(build_manifest_path)
+    payload = {
         "schema": PUBLICATION_SCHEMA,
-        "revision": _publication_revision(case_hash, rows),
+        "revision": _publication_revision(case_hash, rows, build_manifest_hash),
         "case_file": case_path.name,
         "case_sha256": case_hash,
         "artifacts": rows,
         "committed_at": utc_now(),
     }
+    if build_manifest_hash is not None:
+        payload["build_input_manifest"] = BUILD_INPUT_MANIFEST_FILENAME
+        payload["build_input_manifest_sha256"] = build_manifest_hash
+    return payload
 
 
 def validate_publication_payload(
@@ -167,9 +202,103 @@ def validate_publication_payload(
             isinstance(item.get(key), str) for key in ("role", "filename", "sha256")
         ):
             raise ArtifactContractError(f"invalid publication artifact row in {source}")
-    expected = _publication_revision(payload["case_sha256"], payload["artifacts"])
+    build_manifest_hash = payload.get("build_input_manifest_sha256")
+    if build_manifest_hash is not None and not isinstance(build_manifest_hash, str):
+        raise ArtifactContractError(f"invalid build input manifest hash in {source}")
+    expected = _publication_revision(
+        payload["case_sha256"], payload["artifacts"], build_manifest_hash
+    )
     if payload["revision"] != expected:
         raise ArtifactContractError(f"publication revision checksum mismatch in {source}")
+    return payload
+
+
+def _approval_event_path(case_dir: Path, approval_id: str, status: str, token: str) -> Path:
+    return case_dir / APPROVAL_HISTORY_DIRNAME / f"{approval_id}.{status}.{token}.json"
+
+
+def approval_history(case_dir: Path) -> list[dict[str, Any]]:
+    root = case_dir / APPROVAL_HISTORY_DIRNAME
+    if not root.is_dir():
+        return []
+    rows = []
+    for path in sorted(root.glob("*.json")):
+        payload = read_json_strict(path)
+        if isinstance(payload, dict):
+            rows.append(payload)
+    return rows
+
+
+def _record_approval_event(
+    case_dir: Path,
+    approval: dict[str, Any],
+    *,
+    status: str,
+    at: str,
+    superseded_by_revision: str | None = None,
+) -> None:
+    approval_id = approval.get("approval_id")
+    if not isinstance(approval_id, str) or not approval_id:
+        approval_id = "approval_legacy_" + sha256_file(case_dir / "APPROVED")[:24]
+    payload = {
+        "schema": "agro.approval-event/v1.0",
+        "approval_id": approval_id,
+        "status": status,
+        "case_revision": approval["case_revision"],
+        "artifact": approval["artifact"],
+        "artifact_sha256": approval["artifact_sha256"],
+        "operator": approval.get("approved_by"),
+        "recorded_at": at,
+        "operation_action_id": approval.get("operation_action_id"),
+    }
+    if superseded_by_revision is not None:
+        payload["superseded_by_revision"] = superseded_by_revision
+    token = sha256_bytes(canonical_json_bytes(payload))[:24]
+    atomic_write_json(
+        _approval_event_path(case_dir, approval_id, status, token),
+        payload,
+        expected_sha256=None,
+    )
+
+
+def _supersede_active_approval(case_dir: Path, new_revision: str) -> None:
+    approval_path = case_dir / "APPROVED"
+    if not approval_path.is_file():
+        return
+    approval = load_workflow_marker(approval_path, "approved")
+    if approval.get("case_revision") == new_revision:
+        return
+    _record_approval_event(
+        case_dir,
+        approval,
+        status="superseded",
+        at=utc_now(),
+        superseded_by_revision=new_revision,
+    )
+    atomic_unlink(case_dir / "SEND_REQUESTED")
+    atomic_unlink(approval_path)
+
+
+def _write_publication_manifest_locked(
+    case_dir: Path,
+    case_path: Path,
+    artifacts: list[tuple[str, Path]],
+) -> dict[str, Any]:
+    payload = publication_payload(case_dir, case_path, artifacts)
+    existing = load_publication(case_dir, verify_files=False)
+    if existing is not None and existing.get("revision") == payload["revision"]:
+        return existing
+    for marker in ("SENDING", "STUCK", "SENT"):
+        if (case_dir / marker).is_file():
+            raise AtomicWriteConflict(
+                f"cannot replace publication while delivery marker {marker} exists"
+            )
+    atomic_write_json(
+        case_dir / PUBLICATION_FILENAME,
+        payload,
+        payload_validator=validate_publication_payload,
+    )
+    _supersede_active_approval(case_dir, payload["revision"])
     return payload
 
 
@@ -178,13 +307,8 @@ def write_publication_manifest(
     case_path: Path,
     artifacts: list[tuple[str, Path]],
 ) -> dict[str, Any]:
-    payload = publication_payload(case_dir, case_path, artifacts)
-    atomic_write_json(
-        case_dir / PUBLICATION_FILENAME,
-        payload,
-        payload_validator=validate_publication_payload,
-    )
-    return payload
+    with case_operation_lock(case_dir):
+        return _write_publication_manifest_locked(case_dir, case_path, artifacts)
 
 
 def load_publication(case_dir: Path, *, verify_files: bool = True) -> dict[str, Any] | None:
@@ -204,6 +328,14 @@ def load_publication(case_dir: Path, *, verify_files: bool = True) -> dict[str, 
         artifact = case_dir / item["filename"]
         if not artifact.is_file() or sha256_file(artifact) != item["sha256"]:
             raise ArtifactContractError(f"publication artifact hash mismatch: {artifact}")
+    build_manifest_name = payload.get("build_input_manifest")
+    build_manifest_hash = payload.get("build_input_manifest_sha256")
+    if build_manifest_name is not None or build_manifest_hash is not None:
+        if build_manifest_name != BUILD_INPUT_MANIFEST_FILENAME:
+            raise ArtifactContractError(f"publication build manifest name mismatch: {path}")
+        build_manifest = case_dir / build_manifest_name
+        if not build_manifest.is_file() or sha256_file(build_manifest) != build_manifest_hash:
+            raise ArtifactContractError(f"publication build manifest hash mismatch: {build_manifest}")
     return payload
 
 
@@ -267,7 +399,7 @@ def marker_matches_current(case_dir: Path, marker: dict[str, Any]) -> bool:
     return all(marker.get(key) == value for key, value in current.items())
 
 
-def write_approval(
+def _write_approval_locked(
     case_dir: Path,
     *,
     expected_revision: str | None = None,
@@ -276,9 +408,19 @@ def write_approval(
     delivery_mode: str = "automatic",
     operation_action_id: str | None = None,
 ) -> dict[str, Any]:
-    if delivery_mode not in {"automatic", "operator_hold"}:
-        raise AtomicValidationError("unsupported approval delivery mode")
+    if delivery_mode != "operator_hold":
+        raise AtomicValidationError("new approvals must use operator_hold delivery mode")
+    if not approved_by or not operation_action_id:
+        raise AtomicValidationError("approval requires operator and audit action provenance")
+    metadata_path = case_dir / OPERATOR_METADATA_FILENAME
+    if not metadata_path.is_file():
+        raise AtomicValidationError("case classification is required before approval")
+    metadata = load_operator_metadata(metadata_path)
+    if metadata["classification"] != "client":
+        raise AtomicValidationError("only a CLIENT case can be approved for delivery")
     current = current_case_binding(case_dir)
+    if load_publication(case_dir) is None:
+        raise AtomicValidationError("approval requires a committed publication")
     if expected_revision is not None and current["case_revision"] != expected_revision:
         raise AtomicWriteConflict("case revision changed before approval")
     if (
@@ -299,12 +441,19 @@ def write_approval(
     payload = {
         "schema": WORKFLOW_SCHEMA,
         "kind": "approved",
+        "approval_id": "approval_" + uuid.uuid4().hex,
         **current,
         "approved_at": utc_now(),
         "approved_by": approved_by,
         "delivery_mode": delivery_mode,
         "operation_action_id": operation_action_id,
     }
+    _record_approval_event(
+        case_dir,
+        payload,
+        status="approved",
+        at=payload["approved_at"],
+    )
     atomic_write_json(
         approval_path,
         payload,
@@ -316,7 +465,27 @@ def write_approval(
     return payload
 
 
-def write_send_request(
+def write_approval(
+    case_dir: Path,
+    *,
+    expected_revision: str | None = None,
+    expected_artifact_sha256: str | None = None,
+    approved_by: str | None = None,
+    delivery_mode: str = "operator_hold",
+    operation_action_id: str | None = None,
+) -> dict[str, Any]:
+    with case_operation_lock(case_dir):
+        return _write_approval_locked(
+            case_dir,
+            expected_revision=expected_revision,
+            expected_artifact_sha256=expected_artifact_sha256,
+            approved_by=approved_by,
+            delivery_mode=delivery_mode,
+            operation_action_id=operation_action_id,
+        )
+
+
+def _write_send_request_locked(
     case_dir: Path,
     approval: dict[str, Any],
     *,
@@ -362,27 +531,165 @@ def write_send_request(
     return payload
 
 
+def write_send_request(
+    case_dir: Path,
+    approval: dict[str, Any],
+    *,
+    requested_by: str,
+    expected_revision: str,
+    operation_action_id: str | None = None,
+) -> dict[str, Any]:
+    with case_operation_lock(case_dir):
+        return _write_send_request_locked(
+            case_dir,
+            approval,
+            requested_by=requested_by,
+            expected_revision=expected_revision,
+            operation_action_id=operation_action_id,
+        )
+
+
 def write_sending(case_dir: Path, approval: dict[str, Any]) -> dict[str, Any]:
-    if not marker_matches_current(case_dir, approval):
-        raise AtomicWriteConflict("approval no longer matches the committed publication")
-    payload = {
-        "schema": WORKFLOW_SCHEMA,
-        "kind": "sending",
-        **{key: approval[key] for key in (
-            "case_revision", "case_sha256", "artifact", "artifact_sha256"
-        )},
-        "attempt_id": "delivery_" + uuid.uuid4().hex,
-        "started_at": utc_now(),
-    }
-    atomic_write_json(
-        case_dir / "SENDING",
-        payload,
-        payload_validator=lambda value, source: validate_workflow_marker(
-            value, source, "sending"
-        ),
-        expected_sha256=None,
-    )
+    raise AtomicValidationError("recipient_reference is required for a delivery attempt")
+
+
+def _delivery_attempt_path(case_dir: Path, attempt_id: str) -> Path:
+    return case_dir / DELIVERY_HISTORY_DIRNAME / f"{attempt_id}.json"
+
+
+def load_delivery_attempt(case_dir: Path, attempt_id: str) -> dict[str, Any]:
+    path = _delivery_attempt_path(case_dir, attempt_id)
+    payload = read_json_strict(path)
+    if not isinstance(payload, dict) or payload.get("attempt_id") != attempt_id:
+        raise ArtifactContractError(f"invalid delivery attempt record: {path}")
+    if not isinstance(payload.get("events"), list) or not payload["events"]:
+        raise ArtifactContractError(f"delivery attempt lacks events: {path}")
     return payload
+
+
+def _append_delivery_event(
+    case_dir: Path,
+    attempt_id: str,
+    *,
+    category: str,
+    reason: str | None = None,
+    provider_metadata: dict[str, Any] | None = None,
+    operator: str | None = None,
+    operation_action_id: str | None = None,
+) -> dict[str, Any]:
+    path = _delivery_attempt_path(case_dir, attempt_id)
+    expected = sha256_file(path)
+    attempt = load_delivery_attempt(case_dir, attempt_id)
+    event = {
+        "category": category,
+        "recorded_at": utc_now(),
+        "reason": reason,
+        "provider_metadata": provider_metadata or {},
+        "operator": operator,
+        "operation_action_id": operation_action_id,
+    }
+    if attempt["events"][-1].get("category") == category and all(
+        attempt["events"][-1].get(key) == event.get(key)
+        for key in ("reason", "provider_metadata", "operator", "operation_action_id")
+    ):
+        return attempt
+    attempt["events"].append(event)
+    atomic_write_json(path, attempt, expected_sha256=expected)
+    return attempt
+
+
+def prepare_delivery_attempt(
+    case_dir: Path,
+    approval: dict[str, Any],
+    *,
+    recipient_reference: str,
+    operation_action_id: str | None = None,
+) -> tuple[dict[str, Any], Path]:
+    with case_operation_lock(case_dir):
+        if not recipient_reference:
+            raise AtomicValidationError("delivery attempt requires recipient reference")
+        if not marker_matches_current(case_dir, approval):
+            raise AtomicWriteConflict("approval no longer matches the committed publication")
+        if (case_dir / "SENT").is_file():
+            raise AtomicWriteConflict("delivery is already confirmed")
+        if (case_dir / "STUCK").is_file() or (case_dir / "SENDING").is_file():
+            raise AtomicWriteConflict("an active or ambiguous delivery attempt already exists")
+        source = case_dir / approval["artifact"]
+        content = source.read_bytes()
+        if sha256_bytes(content) != approval["artifact_sha256"]:
+            raise AtomicWriteConflict("approved PDF bytes changed before delivery")
+        delivery_artifact = case_dir / f"delivery_{approval['artifact_sha256']}.pdf"
+        atomic_write_bytes(delivery_artifact, content, expected_sha256=None)
+        attempt_id = "delivery_" + uuid.uuid4().hex
+        started_at = utc_now()
+        attempt = {
+            "schema": "agro.delivery-attempt/v1.0",
+            "attempt_id": attempt_id,
+            "approval_id": approval.get("approval_id"),
+            **{key: approval[key] for key in (
+                "case_revision", "case_sha256", "artifact", "artifact_sha256"
+            )},
+            "delivery_artifact": delivery_artifact.name,
+            "recipient_reference": recipient_reference,
+            "started_at": started_at,
+            "operation_action_id": operation_action_id,
+            "events": [{
+                "category": "STARTED",
+                "recorded_at": started_at,
+                "reason": None,
+                "provider_metadata": {},
+                "operator": None,
+                "operation_action_id": operation_action_id,
+            }],
+        }
+        sending = {
+            "schema": WORKFLOW_SCHEMA,
+            "kind": "sending",
+            **{key: attempt[key] for key in (
+                "case_revision", "case_sha256", "artifact", "artifact_sha256"
+            )},
+            "approval_id": approval.get("approval_id"),
+            "attempt_id": attempt_id,
+            "delivery_artifact": delivery_artifact.name,
+            "recipient_reference": recipient_reference,
+            "started_at": started_at,
+            "operation_action_id": operation_action_id,
+        }
+        atomic_write_json(
+            case_dir / "SENDING",
+            sending,
+            payload_validator=lambda value, source_name: validate_workflow_marker(
+                value, source_name, "sending"
+            ),
+            expected_sha256=None,
+        )
+        atomic_write_json(
+            _delivery_attempt_path(case_dir, attempt_id),
+            attempt,
+            expected_sha256=None,
+        )
+        return sending, delivery_artifact
+
+
+def record_delivery_outcome(
+    case_dir: Path,
+    sending: dict[str, Any],
+    category: str,
+    *,
+    reason: str | None = None,
+    provider_metadata: dict[str, Any] | None = None,
+    operator: str | None = None,
+    operation_action_id: str | None = None,
+) -> dict[str, Any]:
+    return _append_delivery_event(
+        case_dir,
+        sending["attempt_id"],
+        category=category,
+        reason=reason,
+        provider_metadata=provider_metadata,
+        operator=operator,
+        operation_action_id=operation_action_id,
+    )
 
 
 def write_sent(case_dir: Path, sending: dict[str, Any], mid: Any) -> dict[str, Any]:
@@ -392,6 +699,12 @@ def write_sent(case_dir: Path, sending: dict[str, Any], mid: Any) -> dict[str, A
         "sent_at": utc_now(),
         "mid": mid,
     }
+    record_delivery_outcome(
+        case_dir,
+        sending,
+        "DELIVERED_CONFIRMED",
+        provider_metadata={"message_id": mid} if mid is not None else {},
+    )
     atomic_write_json(
         case_dir / "SENT",
         payload,
@@ -401,6 +714,67 @@ def write_sent(case_dir: Path, sending: dict[str, Any], mid: Any) -> dict[str, A
         expected_sha256=None,
     )
     return payload
+
+
+def mark_delivery_confirmed(
+    case_dir: Path,
+    *,
+    attempt_id: str,
+    expected_revision: str,
+    expected_artifact_sha256: str,
+    operator: str,
+    reason: str,
+    operation_action_id: str,
+) -> dict[str, Any]:
+    with case_operation_lock(case_dir):
+        if not reason.strip():
+            raise AtomicValidationError("delivery reconciliation requires a reason")
+        sending = load_workflow_marker(case_dir / "SENDING", "sending")
+        stuck = load_workflow_marker(case_dir / "STUCK", "stuck")
+        if sending["attempt_id"] != attempt_id:
+            raise AtomicWriteConflict("delivery attempt changed before reconciliation")
+        if sending["case_revision"] != expected_revision:
+            raise AtomicWriteConflict("delivery revision changed before reconciliation")
+        if sending["artifact_sha256"] != expected_artifact_sha256:
+            raise AtomicWriteConflict("delivery artifact changed before reconciliation")
+        if stuck.get("attempt_id") not in {None, attempt_id}:
+            raise AtomicWriteConflict("STUCK marker belongs to another delivery attempt")
+        if stuck.get("category") not in {
+            "delivery_ambiguous",
+            "delivery_timeout_ambiguous",
+            "sent_commit_failed",
+        }:
+            raise AtomicValidationError("this delivery state cannot be marked delivered")
+        sent = {
+            **sending,
+            "kind": "sent",
+            "sent_at": utc_now(),
+            "mid": None,
+            "confirmation_method": "operator_reconciliation",
+            "confirmed_by": operator,
+            "confirmation_reason": reason.strip(),
+            "operation_action_id": operation_action_id,
+        }
+        atomic_write_json(
+            case_dir / "SENT",
+            sent,
+            payload_validator=lambda value, source: validate_workflow_marker(
+                value, source, "sent"
+            ),
+            expected_sha256=None,
+        )
+        record_delivery_outcome(
+            case_dir,
+            sending,
+            "DELIVERED_CONFIRMED",
+            reason=reason.strip(),
+            operator=operator,
+            operation_action_id=operation_action_id,
+        )
+        atomic_unlink(case_dir / "SENDING")
+        atomic_unlink(case_dir / "STUCK")
+        atomic_unlink(case_dir / "SEND_REQUESTED")
+        return sent
 
 
 def write_stuck(
@@ -421,6 +795,10 @@ def write_stuck(
         "reason": reason,
         "detected_at": utc_now(),
     }
+    if isinstance(binding.get("attempt_id"), str):
+        payload["attempt_id"] = binding["attempt_id"]
+    if isinstance(binding.get("approval_id"), str):
+        payload["approval_id"] = binding["approval_id"]
     atomic_write_json(
         case_dir / "STUCK",
         payload,
@@ -561,6 +939,89 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
             "SENT committed before cleanup of SENDING",
             "verify SENT binding, then remove only the residual SENDING marker",
         ))
+    if (case_dir / "SENT").is_file() and (case_dir / "STUCK").is_file():
+        issues.append(_issue(
+            case_dir, "HIGH", "stuck_residue_after_sent", "STUCK",
+            "SENT and unresolved STUCK cannot both be authoritative",
+            "verify the exact attempt and reconcile without resending",
+        ))
+
+    metadata = None
+    try:
+        metadata = load_operator_metadata(case_dir / OPERATOR_METADATA_FILENAME)
+    except Exception:
+        pass
+    if any((case_dir / name).is_file() for name in ("SEND_REQUESTED", "SENDING")):
+        if metadata is None or metadata.get("classification") != "client":
+            issues.append(_issue(
+                case_dir, "CRITICAL", "non_client_send_state", "SEND_REQUESTED",
+                "TEST or unclassified case has an active delivery request",
+                "block delivery and reconcile how the policy bypass occurred",
+            ))
+
+    active_attempts: list[dict[str, Any]] = []
+    history_root = case_dir / DELIVERY_HISTORY_DIRNAME
+    if history_root.is_dir():
+        for attempt_path in sorted(history_root.glob("*.json")):
+            try:
+                attempt = read_json_strict(attempt_path)
+                if not isinstance(attempt, dict) or not isinstance(attempt.get("events"), list):
+                    raise ArtifactContractError("invalid delivery attempt history")
+                last_category = attempt["events"][-1].get("category")
+                if last_category in {"STARTED", "DELIVERY_AMBIGUOUS", "SENT_COMMIT_FAILED"}:
+                    active_attempts.append(attempt)
+                artifact = case_dir / str(attempt.get("delivery_artifact", ""))
+                if (
+                    not artifact.is_file()
+                    or sha256_file(artifact) != attempt.get("artifact_sha256")
+                ):
+                    issues.append(_issue(
+                        case_dir, "CRITICAL", "delivery_attempt_artifact_missing",
+                        attempt_path,
+                        "delivery attempt no longer has its exact approved bytes",
+                        "restore exact bytes from publication evidence and do not resend",
+                    ))
+            except Exception as exc:
+                issues.append(_issue(
+                    case_dir, "CRITICAL", "delivery_attempt_corrupt", attempt_path,
+                    str(exc), "preserve the record and reconcile manually",
+                ))
+    active_by_binding: dict[tuple[str, str], int] = {}
+    for attempt in active_attempts:
+        key = (str(attempt.get("case_revision")), str(attempt.get("artifact_sha256")))
+        active_by_binding[key] = active_by_binding.get(key, 0) + 1
+    if any(count > 1 for count in active_by_binding.values()):
+        issues.append(_issue(
+            case_dir, "CRITICAL", "multiple_active_delivery_attempts",
+            DELIVERY_HISTORY_DIRNAME,
+            "more than one unresolved attempt exists for the same logical delivery",
+            "reconcile every attempt with the recipient before any new action",
+        ))
+    sending_path = case_dir / "SENDING"
+    if active_attempts and not sending_path.is_file() and not (case_dir / "SENT").is_file():
+        issues.append(_issue(
+            case_dir, "HIGH", "active_attempt_without_sending", DELIVERY_HISTORY_DIRNAME,
+            "unresolved delivery history exists without its active marker",
+            "restore the marker from history and reconcile without resending",
+        ))
+    if sending_path.is_file() and approval is not None:
+        try:
+            sending = load_workflow_marker(sending_path, "sending")
+            if not _delivery_attempt_path(case_dir, sending["attempt_id"]).is_file():
+                issues.append(_issue(
+                    case_dir, "HIGH", "sending_attempt_history_missing", sending_path,
+                    "active SENDING marker has no durable attempt history",
+                    "reconstruct evidence from SENDING and reconcile without resending",
+                ))
+            if sending.get("approval_id") != approval.get("approval_id"):
+                issues.append(_issue(
+                    case_dir, "CRITICAL", "attempt_references_superseded_approval",
+                    sending_path,
+                    "active attempt does not reference the current approval",
+                    "block delivery and reconcile the exact attempt",
+                ))
+        except Exception:
+            pass
 
     case_path = case_dir / "case.json"
     if case_path.is_file():

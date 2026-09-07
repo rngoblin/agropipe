@@ -259,6 +259,7 @@ class AuditLog:
         new_state: str | None = None,
         artifact_hash: str | None = None,
         message_code: str | None = None,
+        details: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with self._lock, state_lock(self.path):
             self._ensure_appendable()
@@ -278,6 +279,7 @@ class AuditLog:
                 "result": result,
                 "artifact_hash": artifact_hash,
                 "message_code": message_code,
+                "details": details or {},
                 "previous_hash": self._tail_hash,
             }
             row["entry_hash"] = sha256_bytes(canonical_json_bytes(row))
@@ -307,6 +309,7 @@ class AuditLog:
         old_revision: str | None = None,
         old_state: str | None = None,
         artifact_hash: str | None = None,
+        details: dict[str, Any] | None = None,
     ) -> str:
         action_id = "action_" + uuid.uuid4().hex
         self.append(
@@ -319,6 +322,7 @@ class AuditLog:
             old_revision=old_revision,
             old_state=old_state,
             artifact_hash=artifact_hash,
+            details=details,
         )
         return action_id
 

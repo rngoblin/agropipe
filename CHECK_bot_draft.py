@@ -110,6 +110,12 @@ def _prepare_publishable_case(case_dir: Path, user_id: int | None = None) -> Non
         case_dir / "case.json",
         [("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
     )
+    atomic_write_json(case_dir / "operator_metadata.json", {
+        "schema": case_state.OPERATOR_METADATA_SCHEMA,
+        "classification": "client",
+        "classified_at": case_state.utc_now(),
+        "classified_by": "acceptance-test",
+    })
     if user_id is not None:
         atomic_write_text(case_dir / "intake.md",
             f"съёмка: 01.09.2026\nобращение: 01.09.2026\nmax_user_id: {user_id}\n",
@@ -404,9 +410,7 @@ async def check_duplicate_photo_not_counted_twice() -> list[str]:
 
 
 async def check_approve_button() -> list[str]:
-    """B1: кнопка approve:<id> ставит тот же файл-маркер APPROVED, что и
-    touch сейчас – только для владельца, чужое нажатие отвечает нейтрально
-    и ничего не меняет, повтор после SENT отвечает «уже отправлено»."""
+    """B1: legacy approve callback не может менять approval state."""
     bad = []
     with sandbox() as cases_dir:
         case_dir = cases_dir / "probe_case"
@@ -423,20 +427,15 @@ async def check_approve_button() -> list[str]:
 
         cb_owner = _cb(payload, user_id=OWNER_ID, callback_id="cb2")
         await bot.handle_message_callback(cb_owner, api)
-        if not (case_dir / "APPROVED").is_file():
-            bad.append("B1: нажатие владельца не поставило APPROVED")
-
-        (case_dir / "SENT").write_text("{}", encoding="utf-8")
-        await bot.handle_message_callback(cb_owner, api)
-        if "уже отправлено" not in api.answered[-1][1]:
-            bad.append(f"B1: повтор после SENT не ответил «уже отправлено»: {api.answered[-1][1]!r}")
+        if (case_dir / "APPROVED").is_file():
+            bad.append("B1: legacy owner callback обошёл canonical approval policy")
+        if "отключено" not in api.answered[-1][1]:
+            bad.append(f"B1: owner callback не направил в dashboard: {api.answered[-1][1]!r}")
     return bad
 
 
 async def check_retry_button_and_command() -> list[str]:
-    """B2: кнопка retry:<id> и текстовая команда «повторить <id>» снимают
-    STUCK и сбрасывают delivery_attempts.json без ssh – только для
-    владельца, чужое нажатие ничего не меняет."""
+    """B2: legacy retry callback и команда не могут снять STUCK."""
     bad = []
     with sandbox() as cases_dir:
         case_dir = cases_dir / "stuck_case"
@@ -455,14 +454,16 @@ async def check_retry_button_and_command() -> list[str]:
             bad.append("B2: чужое нажатие retry сняло STUCK")
 
         await bot.handle_message_callback(_cb(payload, user_id=OWNER_ID, callback_id="cb2"), api)
-        if (case_dir / "STUCK").is_file():
-            bad.append("B2: кнопка retry не сняла STUCK")
-        if (case_dir / "delivery_attempts.json").is_file():
-            bad.append("B2: кнопка retry не сбросила delivery_attempts.json")
+        if not (case_dir / "STUCK").is_file():
+            bad.append("B2: legacy owner callback снял STUCK")
+        if not (case_dir / "delivery_attempts.json").is_file():
+            bad.append("B2: legacy owner callback удалил evidence attempts")
+        if "запрещён" not in api.answered[-1][1]:
+            bad.append("B2: legacy owner callback не объяснил запрет blind retry")
 
         await bot.handle_message_created(_text_msg("повторить stuck_case_2", user_id=OWNER_ID), api)
-        if (case_dir2 / "STUCK").is_file():
-            bad.append("B2: текстовая команда «повторить» не сняла STUCK")
+        if not (case_dir2 / "STUCK").is_file():
+            bad.append("B2: текстовая команда «повторить» сняла STUCK")
 
         # владелец мог бы прислать это же слово как обычный комментарий к
         # черновику – команда не должна перехватывать чужой user_id
@@ -579,7 +580,18 @@ async def _deliver_case(cases_dir: Path, case_id: str, user_id: int, api: "FakeA
     case_dir = cases_dir / case_id
     case_dir.mkdir()
     _prepare_publishable_case(case_dir, user_id)
-    case_state.write_approval(case_dir)
+    approval = case_state.write_approval(
+        case_dir,
+        approved_by="acceptance-test",
+        operation_action_id="action_acceptance_approve",
+    )
+    case_state.write_send_request(
+        case_dir,
+        approval,
+        requested_by="acceptance-test",
+        expected_revision=approval["case_revision"],
+        operation_action_id="action_acceptance_send",
+    )
 
     orig_run_once = backup_cases.run_once
     backup_cases.run_once = lambda: None

@@ -47,7 +47,9 @@ import copy
 import json
 import os
 import re
+import shutil
 import sys
+import uuid
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -62,11 +64,16 @@ from template.artifacts import clean_case  # noqa: E402
 from template.case_schema import Case  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 from case_state import (  # noqa: E402
+    _write_publication_manifest_locked,
     begin_case_mutation,
     finish_case_mutation,
-    write_publication_manifest,
 )
-from state_atomicity import atomic_unlink, atomic_write_bytes, atomic_write_text  # noqa: E402
+from state_atomicity import (  # noqa: E402
+    atomic_unlink,
+    atomic_write_bytes,
+    atomic_write_text,
+    case_operation_lock,
+)
 
 HERE = Path(__file__).parent
 TARGET_PAGES = 6    # к чему стремимся – поднято с 3 после блока D (TASK_v3_1_close_executor_deploy.md),
@@ -648,36 +655,50 @@ def render_screening(data: dict, out_pdf: str, lang: str = "ru") -> int:
     return pages
 
 
-if __name__ == "__main__":
-    src = sys.argv[1] if len(sys.argv) > 1 else "case_sample.json"
-    out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(src).parent
-
+def render_publication(src: str, out_dir: Path) -> tuple[int, int]:
     out_dir.mkdir(parents=True, exist_ok=True)
     case_data = json.loads(Path(src).read_text(encoding="utf-8"))
     slug = case_slug(case_data)
-    zakl_pdf = out_dir / f"{slug}_zakluchenie.pdf"
-    list_pdf = out_dir / f"{slug}_list.pdf"
-
     case_path = Path(src).resolve()
     case_dir = case_path.parent
     publish_case = out_dir.resolve() == case_dir
-    if publish_case:
+    if not publish_case:
+        zakl_pdf = out_dir / f"{slug}_zakluchenie.pdf"
+        list_pdf = out_dir / f"{slug}_list.pdf"
+        full_pages = render(src, str(zakl_pdf))
+        return full_pages, render_list(src, str(list_pdf), full_pages)
+
+    with case_operation_lock(case_dir):
         begin_case_mutation(case_dir, "render_publication")
-    full_pages = render(src, str(zakl_pdf))
-    list_pages = render_list(src, str(list_pdf), full_pages)
-    if publish_case and list_pages <= 1:
-        write_publication_manifest(
-            case_dir,
-            case_path,
-            [
-                ("zakluchenie_pdf", zakl_pdf),
-                ("zakluchenie_html", zakl_pdf.with_suffix(".html")),
-                ("list_pdf", list_pdf),
-                ("list_html", list_pdf.with_suffix(".html")),
-            ],
-        )
-        finish_case_mutation(case_dir)
-        _clear_analysis_started(case_dir)
+        staging = case_dir / f".render_{uuid.uuid4().hex}"
+        staging.mkdir(mode=0o700)
+        zakl_pdf = staging / f"{slug}_zakluchenie.pdf"
+        list_pdf = staging / f"{slug}_list.pdf"
+        try:
+            full_pages = render(src, str(zakl_pdf))
+            list_pages = render_list(src, str(list_pdf), full_pages)
+            if list_pages <= 1:
+                _write_publication_manifest_locked(
+                    case_dir,
+                    case_path,
+                    [
+                        ("zakluchenie_pdf", zakl_pdf),
+                        ("zakluchenie_html", zakl_pdf.with_suffix(".html")),
+                        ("list_pdf", list_pdf),
+                        ("list_html", list_pdf.with_suffix(".html")),
+                    ],
+                )
+                finish_case_mutation(case_dir)
+                _clear_analysis_started(case_dir)
+            return full_pages, list_pages
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    src = sys.argv[1] if len(sys.argv) > 1 else "case_sample.json"
+    out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(src).parent
+    full_pages, list_pages = render_publication(src, out_dir)
     # у полного заключения потолок мягкий (см. render выше), у листа – жёсткий:
     # перелив листа даже при минимальном кегле означает, что формулировки не
     # сократили, и это должно останавливать пайплайн, а не проходить молча

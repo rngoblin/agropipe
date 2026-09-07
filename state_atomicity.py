@@ -139,6 +139,31 @@ def case_tree_lock(cases_root: Path) -> Iterator[None]:
         yield
 
 
+@contextmanager
+def case_operation_lock(case_dir: Path) -> Iterator[None]:
+    """Serialize a complete build, render or workflow transition for one case."""
+    case_dir = Path(case_dir).resolve(strict=False)
+    token = hashlib.sha256(str(case_dir).encode("utf-8")).hexdigest()
+    lock_root = case_dir.parent.parent / ".state" / "case-locks"
+    lock_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        lock_root.chmod(0o700)
+    except OSError:
+        pass
+    lock_path = lock_root / f"{token}.lock"
+    descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            os.fchmod(descriptor, 0o600)
+        except OSError:
+            pass
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+
+
 def fsync_directory(directory: Path) -> None:
     flags = os.O_RDONLY
     if hasattr(os, "O_DIRECTORY"):

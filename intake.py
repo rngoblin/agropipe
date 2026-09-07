@@ -39,10 +39,11 @@ from case_state import (
     begin_case_mutation,
     current_case_binding,
     finish_case_mutation,
+    load_operator_metadata,
     load_workflow_marker,
     marker_matches_current,
-    write_approval,
-    write_sending,
+    prepare_delivery_attempt,
+    record_delivery_outcome,
     write_sent,
     write_stuck,
 )
@@ -860,13 +861,15 @@ def _read_attempts(case_dir: Path) -> int:
     return payload["count"]
 
 
-def _bump_attempts(case_dir: Path, stage: str, error: str) -> int:
-    """error – короткая строка (str(исключения)), не полный traceback.
-    TASK_polish_queue.md, блок B2: раньше параметр назывался trace, принимал
-    traceback.format_exc() и никуда не сохранялся – в сообщении о сдаче
-    попыток нечем было назвать причину, только "смотри webhook.log". Первая
-    строка достаточна: с A3 (raise_with_body) она уже содержит код ответа
-    и тело – причину, ради которой это вообще писалось."""
+def _bump_attempts(case_dir: Path, stage: str, error: BaseException | str) -> int:
+    """Persist only a safe category, never a response URL, token or body."""
+    if isinstance(error, BaseException):
+        safe_error = type(error).__name__
+        if isinstance(error, httpx.HTTPStatusError) and error.response is not None:
+            safe_error += f":HTTP_{error.response.status_code}"
+    else:
+        safe_error = error.splitlines()[0] if error else ""
+
     def bump(current):
         if not isinstance(current, dict) or not isinstance(current.get("count", 0), int):
             raise TypeError("delivery_attempts.json.count должен быть integer")
@@ -874,7 +877,7 @@ def _bump_attempts(case_dir: Path, stage: str, error: str) -> int:
             "count": current.get("count", 0) + 1,
             "stage": stage,
             "last_at": datetime.now().isoformat(),
-            "last_error": error.splitlines()[0] if error else "",
+            "last_error": safe_error,
         }
 
     return atomic_update_json(_attempts_path(case_dir), bump, default={})["count"]
@@ -884,47 +887,26 @@ APPROVE_PAYLOAD_PREFIX = "approve:"
 
 
 def approve_case(case_id: str, log=None) -> str:
-    """TASK_polish_queue.md, блок B1: ставит тот же файл-маркер APPROVED, что
-    и touch сейчас – кнопка его включает, не заменяет механику. Повторное
-    нажатие безопасно: кейс уже SENT – нейтральный ответ, без повторной
-    записи маркера и без риска повторной отправки (bot.py.handle_message_callback
-    проверяет is_owner() до вызова, здесь этого не дублируем – функция может
-    быть вызвана и из другого места без проверки владельца)."""
+    """Deprecated legacy mutation entry point, deliberately fail closed."""
     log = log or (lambda kind, payload: None)
-    case_dir = CASES_DIR / case_id
-    if not case_dir.is_dir():
-        return f"Кейс {case_id!r} не найден."
-    if (case_dir / "SENT").is_file():
-        return f"Кейс {case_id}: уже отправлено."
-    try:
-        write_approval(case_dir)
-    except Exception as exc:
-        log("approval_rejected", {"case_id": case_id, "error": str(exc)})
-        return f"Кейс {case_id}: нельзя одобрить – {exc}"
-    log("approved_via_button", {"case_id": case_id})
-    return f"Кейс {case_id}: одобрен, отправка начнётся в течение {POLL_INTERVAL} с."
+    log("legacy_approval_blocked", {"case_id": case_id})
+    return (
+        f"Кейс {case_id}: одобрение из бота отключено. "
+        "Классифицируйте и одобрите точную публикацию в dashboard."
+    )
 
 
 RETRY_PAYLOAD_PREFIX = "retry:"
 
 
 def retry_stuck_case(case_id: str, log=None) -> str:
-    """TASK_polish_queue.md, блок B2: снимает STUCK, сбрасывает счётчик
-    попыток – кейс возвращается в очередь доставки без ssh. Общая логика для
-    кнопки «Повторить» на сообщении о сдаче попыток и текстовой команды
-    владельца «повторить <id>» (bot.py)."""
+    """Deprecated blind retry entry point, deliberately fail closed."""
     log = log or (lambda kind, payload: None)
-    case_dir = CASES_DIR / case_id
-    if not case_dir.is_dir():
-        return f"Кейс {case_id!r} не найден."
-    if not (case_dir / "STUCK").is_file():
-        return f"Кейс {case_id}: не помечен как застрявший, повторять нечего."
-    atomic_unlink(case_dir / "STUCK")
-    atomic_unlink(case_dir / "SENDING")
-    atomic_unlink(_attempts_path(case_dir))
-    _last_attempt.pop(case_id, None)
-    log("delivery_retry_requested", {"case_id": case_id})
-    return f"Кейс {case_id}: возвращён в очередь, следующая попытка в течение {POLL_INTERVAL} с."
+    log("legacy_delivery_retry_blocked", {"case_id": case_id})
+    return (
+        f"Кейс {case_id}: слепой повтор запрещён. "
+        "Сверьте доставку и выполните reconciliation в dashboard."
+    )
 
 
 # ---------- обратная связь по результату (TASK_outcome_and_health.md, блок A) ----------
@@ -1186,8 +1168,7 @@ async def _give_up_if_exhausted(case_dir: Path, attempts: int, api: MaxAPI, log)
     await notify_owner(
         api, f"Кейс {case_dir.name}: отправка не удалась {attempts} раз подряд, "
              f"дальше не повторяется.{reason_line}",
-        log, buttons=[[{"type": "callback", "text": "Повторить",
-                         "payload": f"{RETRY_PAYLOAD_PREFIX}{case_dir.name}"}]])
+        log)
 
 
 # Кейс 2026-09-04_001, живой прогон: POST /messages сразу после upload_file
@@ -1395,14 +1376,12 @@ async def _check_awaiting_approval(api: MaxAPI, log):
             continue
         atomic_write_text(marker, datetime.now().isoformat(), expected_sha256=None)
         log("notify_awaiting_approval", {"case_id": case_dir.name})
-        # TASK_polish_queue.md, блок B1: кнопка ставит тот же файл-маркер
-        # APPROVED, что и `touch` сейчас – механика не меняется, добавляется
-        # способ её включить с телефона. bot.py.handle_message_callback
-        # проверяет is_owner() и SENT перед тем, как что-то делать.
         await notify_owner(
-            api, f"Кейс {case_dir.name}: документ собран, ждёт одобрения.\n{pdf.resolve()}",
-            log, buttons=[[{"type": "callback", "text": "Одобрить и отправить",
-                             "payload": f"{APPROVE_PAYLOAD_PREFIX}{case_dir.name}"}]])
+            api,
+            f"Кейс {case_dir.name}: документ собран, ждёт классификации и "
+            f"одобрения точной публикации в dashboard.\n{pdf.resolve()}",
+            log,
+        )
 
 
 def write_heartbeat() -> None:
@@ -1485,6 +1464,18 @@ async def run_heartbeat_watchdog(api: MaxAPI, log=None):
             log("heartbeat_watchdog_error", {"trace": traceback.format_exc()})
 
 
+def _definitely_not_sent(exc: BaseException) -> bool:
+    """Only connection establishment failures prove no MAX message was accepted."""
+    return isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+
+
+def _safe_delivery_metadata(exc: BaseException) -> dict:
+    metadata = {"error_type": type(exc).__name__}
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+        metadata["status_code"] = exc.response.status_code
+    return metadata
+
+
 async def _deliver_once(api: MaxAPI, log):
     if not CASES_DIR.is_dir():
         return
@@ -1507,6 +1498,13 @@ async def _deliver_once(api: MaxAPI, log):
 
         try:
             approval = load_workflow_marker(case_dir / "APPROVED", "approved")
+            metadata = load_operator_metadata(case_dir / "operator_metadata.json")
+            if metadata.get("classification") != "client":
+                raise AtomicWriteConflict("only a CLIENT case can enter delivery")
+            if approval.get("delivery_mode") != "operator_hold":
+                raise AtomicWriteConflict(
+                    "legacy automatic approval is not valid for client delivery"
+                )
             if not marker_matches_current(case_dir, approval):
                 write_stuck(
                     case_dir,
@@ -1520,44 +1518,48 @@ async def _deliver_once(api: MaxAPI, log):
         except Exception as exc:
             try:
                 binding = current_case_binding(case_dir)
+                category = (
+                    "policy_rejected"
+                    if "CLIENT" in str(exc) or "legacy automatic" in str(exc)
+                    else "approval_corrupt"
+                )
                 write_stuck(
                     case_dir,
                     f"метка APPROVED повреждена или не привязана к версии: {exc}",
                     binding=binding,
-                    category="approval_corrupt",
+                    category=category,
                 )
             except Exception:
                 pass
             log("delivery_approval_corrupt", {"case_id": case_dir.name, "error": str(exc)})
             continue
 
-        if approval.get("delivery_mode") == "operator_hold":
-            request_path = case_dir / "SEND_REQUESTED"
-            if not request_path.is_file():
-                continue
-            try:
-                send_request = load_workflow_marker(request_path, "send_requested")
-                if not marker_matches_current(case_dir, send_request) or any(
-                    send_request.get(key) != approval.get(key)
-                    for key in (
-                        "case_revision", "case_sha256", "artifact", "artifact_sha256"
-                    )
-                ):
-                    raise AtomicWriteConflict(
-                        "send request differs from the approved publication"
-                    )
-            except Exception as exc:
-                write_stuck(
-                    case_dir,
-                    f"запрос отправки повреждён или относится к другой версии: {exc}",
-                    binding=approval,
-                    category="send_request_invalid",
+        request_path = case_dir / "SEND_REQUESTED"
+        if not request_path.is_file():
+            continue
+        try:
+            send_request = load_workflow_marker(request_path, "send_requested")
+            if not marker_matches_current(case_dir, send_request) or any(
+                send_request.get(key) != approval.get(key)
+                for key in (
+                    "case_revision", "case_sha256", "artifact", "artifact_sha256"
                 )
-                log(
-                    "delivery_send_request_invalid",
-                    {"case_id": case_dir.name, "error": str(exc)},
+            ):
+                raise AtomicWriteConflict(
+                    "send request differs from the approved publication"
                 )
-                continue
+        except Exception as exc:
+            write_stuck(
+                case_dir,
+                f"запрос отправки повреждён или относится к другой версии: {exc}",
+                binding=approval,
+                category="send_request_invalid",
+            )
+            log(
+                "delivery_send_request_invalid",
+                {"case_id": case_dir.name, "error": str(exc)},
+            )
+            continue
 
         # AUDIT4, дефект 6: SENDING – метка "отправка начата, чем закончилась –
         # неизвестно", ставится перед send_file и снимается сразу после успеха.
@@ -1572,6 +1574,15 @@ async def _deliver_once(api: MaxAPI, log):
                     sending = load_workflow_marker(case_dir / "SENDING", "sending")
                 except Exception:
                     sending = approval
+                try:
+                    record_delivery_outcome(
+                        case_dir,
+                        sending,
+                        "DELIVERY_AMBIGUOUS",
+                        reason="process restarted with an unresolved active attempt",
+                    )
+                except Exception:
+                    pass
                 write_stuck(
                     case_dir,
                     "отправка была начата и прервана в неизвестной точке – неизвестно, "
@@ -1603,16 +1614,45 @@ async def _deliver_once(api: MaxAPI, log):
             continue
 
         try:
-            token = await api.upload_file(pdf_path)
+            sending, delivery_artifact = prepare_delivery_attempt(
+                case_dir,
+                approval,
+                recipient_reference=f"max_user_id:{user_id}",
+                operation_action_id=send_request.get("operation_action_id"),
+            )
+        except Exception as exc:
+            log("delivery_pre_send_rejected", {
+                "case_id": case_dir.name,
+                "error_type": type(exc).__name__,
+            })
+            _last_attempt[case_dir.name] = time.monotonic()
+            continue
+
+        try:
+            token = await api.upload_file(delivery_artifact)
         except Exception as e:
-            n = _bump_attempts(case_dir, "upload", str(e))
-            log("delivery_error", {"case_id": case_dir.name, "stage": "upload",
-                                    "trace": traceback.format_exc(), "attempt": n})
+            try:
+                record_delivery_outcome(
+                    case_dir,
+                    sending,
+                    "PRE_SEND_FAILURE",
+                    reason=type(e).__name__,
+                    provider_metadata=_safe_delivery_metadata(e),
+                )
+            finally:
+                atomic_unlink(case_dir / "SENDING")
+            n = _bump_attempts(case_dir, "upload", e)
+            log("delivery_error", {
+                "case_id": case_dir.name,
+                "stage": "upload",
+                "error_type": type(e).__name__,
+                "status_code": _safe_delivery_metadata(e).get("status_code"),
+                "attempt": n,
+            })
             await _give_up_if_exhausted(case_dir, n, api, log)
             _last_attempt[case_dir.name] = time.monotonic()
             continue
 
-        sending = write_sending(case_dir, approval)
         try:
             resp = await _send_file_when_ready(
                 api, user_id, token, text="Готовое агрономическое заключение по вашему обращению.", log=log)
@@ -1621,6 +1661,12 @@ async def _deliver_once(api: MaxAPI, log):
                 write_sent(case_dir, sending, mid)
             except Exception as state_exc:
                 try:
+                    record_delivery_outcome(
+                        case_dir,
+                        sending,
+                        "SENT_COMMIT_FAILED",
+                        reason=type(state_exc).__name__,
+                    )
                     write_stuck(
                         case_dir,
                         f"MAX подтвердил отправку, но SENT не удалось надёжно зафиксировать: "
@@ -1685,24 +1731,51 @@ async def _deliver_once(api: MaxAPI, log):
                 await asyncio.to_thread(backup_cases.run_once)
             except Exception:
                 log("backup_after_sent_error", {"case_id": case_dir.name, "trace": traceback.format_exc()})
-        except httpx.TimeoutException:
-            write_stuck(
-                case_dir,
-                "таймаут при ожидании ответа на отправку – запрос мог дойти до MAX и "
-                "быть обработан. Сверить с получателем вручную",
-                binding=sending,
-                category="delivery_timeout_ambiguous",
-            )
-            log("delivery_timeout_ambiguous", {"case_id": case_dir.name})
-            await notify_owner(
-                api, f"Кейс {case_dir.name}: таймаут при отправке, неясно, дошёл ли "
-                     f"документ. Нужна ручная сверка с получателем. "
-                     f"cases/{case_dir.name}/STUCK", log)
-            _last_attempt[case_dir.name] = time.monotonic()
         except Exception as e:
-            atomic_unlink(case_dir / "SENDING")
-            n = _bump_attempts(case_dir, "send", str(e))
-            log("delivery_error", {"case_id": case_dir.name, "stage": "send",
-                                    "trace": traceback.format_exc(), "attempt": n})
-            await _give_up_if_exhausted(case_dir, n, api, log)
+            if _definitely_not_sent(e):
+                record_delivery_outcome(
+                    case_dir,
+                    sending,
+                    "PRE_SEND_FAILURE",
+                    reason=type(e).__name__,
+                    provider_metadata=_safe_delivery_metadata(e),
+                )
+                atomic_unlink(case_dir / "SENDING")
+                n = _bump_attempts(case_dir, "send_connect", type(e).__name__)
+                log("delivery_pre_send_failure", {
+                    "case_id": case_dir.name,
+                    "error_type": type(e).__name__,
+                    "attempt": n,
+                })
+                await _give_up_if_exhausted(case_dir, n, api, log)
+            else:
+                category = (
+                    "delivery_timeout_ambiguous"
+                    if isinstance(e, httpx.TimeoutException)
+                    else "delivery_ambiguous"
+                )
+                record_delivery_outcome(
+                    case_dir,
+                    sending,
+                    "DELIVERY_AMBIGUOUS",
+                    reason=type(e).__name__,
+                    provider_metadata=_safe_delivery_metadata(e),
+                )
+                write_stuck(
+                    case_dir,
+                    "внешняя отправка начата, но подтверждение MAX не получено. "
+                    "Автоповтор запрещён до ручной сверки",
+                    binding=sending,
+                    category=category,
+                )
+                log("delivery_ambiguous", {
+                    "case_id": case_dir.name,
+                    "error_type": type(e).__name__,
+                })
+                await notify_owner(
+                    api,
+                    f"Кейс {case_dir.name}: результат отправки неоднозначен. "
+                    "Сверьте доставку и выполните reconciliation в dashboard.",
+                    log,
+                )
             _last_attempt[case_dir.name] = time.monotonic()

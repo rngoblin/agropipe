@@ -531,6 +531,30 @@ def create_app(
             f"/cases/{case_id}?notice={result.code}", status_code=303
         )
 
+    @application.post("/cases/{case_id}/mark-delivered")
+    async def mark_delivered(request: Request, case_id: str):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "mark_delivered":
+            raise HTTPException(422, "Требуется явное подтверждение сверки.")
+        try:
+            result = commands.mark_delivered(
+                operator=request.state.session.operator,
+                case_id=case_id,
+                expected_state_token=values.get("expected_state_token", ""),
+                expected_revision=values.get("expected_revision", ""),
+                expected_artifact_sha256=values.get("expected_artifact_sha256", ""),
+                expected_attempt_id=values.get("expected_attempt_id", ""),
+                reason=values.get("reason", ""),
+            )
+        except CommandError as exc:
+            return command_error(request, case_id, exc)
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(request, target=case_id)
+        return RedirectResponse(
+            f"/cases/{case_id}?notice={result.code}", status_code=303
+        )
+
     @application.get("/inbox")
     def inbox_page(request: Request):
         return render(request, "inbox.html.j2", {"ingress": ingress.snapshot(limit=200)})

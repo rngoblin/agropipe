@@ -31,7 +31,21 @@ def _case(tmp_path: Path) -> Path:
     )
     atomic_write_bytes(case_dir / "probe_zakluchenie.pdf", b"%PDF-1.4\ncomplete\n")
     atomic_write_bytes(case_dir / "probe_list.pdf", b"%PDF-1.4\nlist\n")
+    atomic_write_json(case_dir / "operator_metadata.json", {
+        "schema": case_state.OPERATOR_METADATA_SCHEMA,
+        "classification": "client",
+        "classified_at": case_state.utc_now(),
+        "classified_by": "test",
+    })
     return case_dir
+
+
+def _approve(case_dir: Path) -> dict:
+    return case_state.write_approval(
+        case_dir,
+        approved_by="test",
+        operation_action_id="action_test",
+    )
 
 
 def test_publication_is_commit_boundary_and_approval_binds_exact_revision(tmp_path):
@@ -44,7 +58,7 @@ def test_publication_is_commit_boundary_and_approval_binds_exact_revision(tmp_pa
             ("list_pdf", case_dir / "probe_list.pdf"),
         ],
     )
-    approval = case_state.write_approval(case_dir)
+    approval = _approve(case_dir)
     assert approval["case_revision"] == publication["revision"]
     assert case_state.marker_matches_current(case_dir, approval)
     assert not case_state.validate_case_state(case_dir)
@@ -60,8 +74,10 @@ def test_delivery_attempt_is_bound_to_approval_and_publication(tmp_path):
             ("list_pdf", case_dir / "probe_list.pdf"),
         ],
     )
-    approval = case_state.write_approval(case_dir)
-    sending = case_state.write_sending(case_dir, approval)
+    approval = _approve(case_dir)
+    sending, _ = case_state.prepare_delivery_attempt(
+        case_dir, approval, recipient_reference="max_user_id:42"
+    )
     sent = case_state.write_sent(case_dir, sending, "mid-1")
     assert sent["attempt_id"] == sending["attempt_id"]
     atomic_unlink(case_dir / "SENDING")
@@ -78,10 +94,12 @@ def test_changed_pdf_invalidates_publication_approval_and_delivery(tmp_path):
             ("list_pdf", case_dir / "probe_list.pdf"),
         ],
     )
-    approval = case_state.write_approval(case_dir)
-    sending = case_state.write_sending(case_dir, approval)
+    approval = _approve(case_dir)
+    sending, _ = case_state.prepare_delivery_attempt(
+        case_dir, approval, recipient_reference="max_user_id:42"
+    )
     case_state.write_sent(case_dir, sending, "mid-1")
-    atomic_write_bytes(case_dir / "probe_zakluchenie.pdf", b"%PDF-1.4\nchanged\n")
+    atomic_write_bytes(case_dir / approval["artifact"], b"%PDF-1.4\nchanged\n")
     codes = {issue.code for issue in case_state.validate_case_state(case_dir)}
     assert "publication_incomplete" in codes
     assert "approval_binding_mismatch" in codes
@@ -102,7 +120,7 @@ def test_interrupted_mutation_and_abandoned_temp_are_visible(tmp_path):
     case_dir = _case(tmp_path)
     case_state.begin_case_mutation(case_dir, "append_material")
     with pytest.raises(Exception, match="uncommitted mutation"):
-        case_state.write_approval(case_dir)
+        _approve(case_dir)
     temp = temporary_path_for(case_dir / "meta.json")
     temp.write_text("partial", encoding="utf-8")
     report = case_state.scan_cases(case_dir.parent)
@@ -138,20 +156,22 @@ def test_same_marker_cannot_be_created_for_two_concurrent_attempts(tmp_path):
             ("list_pdf", case_dir / "probe_list.pdf"),
         ],
     )
-    approval = case_state.write_approval(case_dir)
-    case_state.write_sending(case_dir, approval)
+    approval = _approve(case_dir)
+    case_state.prepare_delivery_attempt(
+        case_dir, approval, recipient_reference="max_user_id:42"
+    )
     with pytest.raises(Exception) as caught:
-        case_state.write_sending(case_dir, approval)
-    assert "conflicting" in str(caught.value)
+        case_state.prepare_delivery_attempt(
+            case_dir, approval, recipient_reference="max_user_id:42"
+        )
+    assert "active or ambiguous" in str(caught.value)
 
 
-def test_legacy_case_without_publication_remains_readable_and_bindable(tmp_path):
+def test_legacy_case_without_publication_remains_readable_but_not_approvable(tmp_path):
     case_dir = _case(tmp_path)
     (case_dir / "publication.json").unlink(missing_ok=True)
 
     binding = case_state.current_case_binding(case_dir)
-    approval = case_state.write_approval(case_dir)
-
     assert binding["case_revision"] == binding["case_sha256"]
-    assert approval["case_revision"] == binding["case_revision"]
-    assert case_state.marker_matches_current(case_dir, approval)
+    with pytest.raises(Exception, match="committed publication"):
+        _approve(case_dir)

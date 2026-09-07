@@ -554,6 +554,7 @@ def case_detail(case_id: str) -> dict | None:
         "publication_error": publication_error,
         "observation": observation,
         "workflow": workflow,
+        "approval_history": case_state.approval_history(case_dir),
         "history": case_history(case_dir),
         "notes": _read_text(case_dir / "NOTES.md"),
         "delivery_attempts": attempts,

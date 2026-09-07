@@ -79,6 +79,7 @@
       <button type="submit" class="button button-primary">Одобрить точную публикацию</button>
     </form>
     {% else %}<p class="muted">Одобрять пока нечего.</p>{% endif %}
+    {% if detail.approval_history %}<details><summary>История approval</summary>{% for row in detail.approval_history %}<div class="binding-card"><strong>{{ row.status|upper }} · {{ row.approval_id }}</strong><span>revision {{ row.case_revision|short_hash }}</span><span>PDF {{ row.artifact_sha256|short_hash }}</span><span>{{ row.recorded_at }}</span></div>{% endfor %}</details>{% endif %}
   </div>
 </section>
 
@@ -92,7 +93,20 @@
     <dt>Состояние</dt><dd>{{ detail.summary.stage_code }}</dd>
   </dl>
   {% if detail.workflow.sent %}<div class="alert alert-ok"><strong>✓ SENT</strong><span>{{ detail.workflow.sent.sent_at }} · attempt {{ detail.workflow.sent.attempt_id }}</span></div>
-  {% elif detail.workflow.stuck %}<div class="alert alert-error"><strong>STUCK</strong><span>{{ detail.workflow.stuck.reason }}</span></div>
+  {% elif detail.workflow.stuck %}<div class="alert alert-error"><strong>STUCK · {{ detail.workflow.stuck.category }}</strong><span>{{ detail.workflow.stuck.reason }}</span><span>Новая отправка в этой версии запрещена.</span></div>
+    {% if detail.workflow.sending and detail.workflow.stuck.category in ['delivery_ambiguous', 'delivery_timeout_ambiguous', 'sent_commit_failed'] %}
+    <form method="post" action="/cases/{{ case_id|urlencode }}/mark-delivered" class="action-form action-critical">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}">
+      <input type="hidden" name="expected_revision" value="{{ detail.workflow.sending.case_revision }}">
+      <input type="hidden" name="expected_artifact_sha256" value="{{ detail.workflow.sending.artifact_sha256 }}">
+      <input type="hidden" name="expected_attempt_id" value="{{ detail.workflow.sending.attempt_id }}">
+      <input type="hidden" name="confirm" value="mark_delivered">
+      <label>Результат внешней сверки<input required name="reason" placeholder="Например: получатель подтвердил получение"></label>
+      <p class="confirm-copy">MARK_DELIVERED без новой отправки · attempt {{ detail.workflow.sending.attempt_id }} · PDF {{ detail.workflow.sending.artifact_sha256|short_hash }}</p>
+      <button type="submit" class="button button-primary">Подтвердить доставленным</button>
+    </form>
+    {% endif %}
   {% elif detail.workflow.send_request %}<div class="alert alert-wait"><strong>Отправка поставлена в существующий delivery loop</strong><span>Повторный POST не создаст второй request.</span></div>
   {% elif detail.workflow.approval %}
     {% if detail.summary.classification == 'client' %}

@@ -34,8 +34,30 @@ def _published_case(cases_root: Path) -> Path:
         case_dir / "case.json",
         [("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
     )
+    atomic_write_json(case_dir / "operator_metadata.json", {
+        "schema": case_state.OPERATOR_METADATA_SCHEMA,
+        "classification": "client",
+        "classified_at": case_state.utc_now(),
+        "classified_by": "test",
+    })
     atomic_write_text(case_dir / "intake.md", "max_user_id: 42\n")
     return case_dir
+
+
+def _approve_and_request(case_dir: Path) -> dict:
+    approval = case_state.write_approval(
+        case_dir,
+        approved_by="test",
+        operation_action_id="action_approve",
+    )
+    case_state.write_send_request(
+        case_dir,
+        approval,
+        requested_by="test",
+        expected_revision=approval["case_revision"],
+        operation_action_id="action_send",
+    )
+    return approval
 
 
 def test_stale_draft_meta_writer_is_rejected(tmp_path, monkeypatch):
@@ -69,8 +91,8 @@ def test_interrupted_hidden_case_assembly_is_reported(tmp_path):
 def test_delivery_never_uses_artifact_changed_after_approval(tmp_path, monkeypatch):
     cases_root = tmp_path / "cases"
     case_dir = _published_case(cases_root)
-    case_state.write_approval(case_dir)
-    atomic_write_bytes(case_dir / "probe_zakluchenie.pdf", b"%PDF-1.4\nchanged\n")
+    approval = _approve_and_request(case_dir)
+    atomic_write_bytes(case_dir / approval["artifact"], b"%PDF-1.4\nchanged\n")
     monkeypatch.setattr(intake, "CASES_DIR", cases_root)
 
     class API:
@@ -94,7 +116,7 @@ def test_delivery_never_uses_artifact_changed_after_approval(tmp_path, monkeypat
 def test_sent_commit_failure_preserves_ambiguous_sending_state(tmp_path, monkeypatch):
     cases_root = tmp_path / "cases"
     case_dir = _published_case(cases_root)
-    case_state.write_approval(case_dir)
+    _approve_and_request(case_dir)
     monkeypatch.setattr(intake, "CASES_DIR", cases_root)
     monkeypatch.setattr(intake, "write_sent", lambda *args, **kwargs: (_ for _ in ()).throw(
         OSError("injected SENT failure")
