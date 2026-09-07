@@ -70,3 +70,28 @@ untracked certificate artifact.
 restart, затем проверить новый PID, его start timestamp, cwd, command line,
 health и hashes загружаемых модулей. Ответ должен иметь форму: «PID N
 исполняет код из commit X».
+
+## Production после P0.7C
+
+Deployment выполнен 2026-09-07. Однозначный итог:
+
+**PID 127290 исполняет код из commit
+`d240829e26a705e6e458f18815f7425b2b697899`.**
+
+Факты после restart:
+
+* systemd start timestamp: 2026-09-07 05:09:44 UTC;
+* `WorkingDirectory`: `/home/nikita/agropipe`;
+* command: `.venv/bin/python3` и `.venv/bin/uvicorn bot:app`;
+* health: `{"status":"ok","version":"1.2"}`;
+* `bot.py` SHA-256:
+  `8cc007ad417794791312a63d80816283a313531816d6ab695cd0d811b88b20ec`;
+* `state_atomicity.py` SHA-256:
+  `742c71eb57a66798ac20117f7a967a6e6c68c5ebe78f9325c764f75c38a321d7`;
+* оба disk hashes совпали с Git objects commit;
+* bytecode headers `bot.py`, `state_atomicity.py`, `case_state.py` и
+  `webhook_ingress.py` совпали с текущими source timestamp и size;
+* systemd завершил restart с `Result=success`.
+
+Перед restart на Server A не было `SENDING`, `.CASE_MUTATION.json` или pending
+ingress event. Поэтому реальная клиентская mutation не была прервана.
