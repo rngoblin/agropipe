@@ -117,15 +117,62 @@ the old clearance stale.
 
 `ServerAClient.prepare_privacy_preview()` and
 `ServerAClient.approve_privacy_clearance()` are the minimal backend operator
-flow. Preview reports stage, sanitized content, media positions/dimensions,
-warnings and bundle hash. Approval requires an A-side actor. The backend is ready
-for a later authenticated dashboard surface without changing the contract.
+primitives used by the authenticated Operator Dashboard. Preview reports stage,
+sanitized content, media positions/dimensions, warnings and bundle hash. Approval
+requires an A-side actor from the current authenticated dashboard session.
 
 Reasoning bundles without media can receive `automated-only` clearance after all
 deny checks pass. A case classified as CLIENT with images rejects the legacy
 boolean compatibility input and requires a pre-existing named human clearance
-for the exact bundle. The compatibility input remains only for old synthetic and
-unclassified hermetic tests, and it is converted into a durable exact-hash record.
+for the exact bundle. The compatibility boolean can no longer create clearance.
+
+### Operator clearance flow
+
+The existing dashboard exposes `Privacy` without a separate application or auth
+mechanism. Every list, detail and sanitized media preview route requires the
+existing authenticated session. The clearance mutation is POST-only, requires the
+existing CSRF token and records started plus completed or failed audit events.
+
+The list shows the Server A case reference, stage, creation time, short bundle
+hash, privacy policy version, media count, automated gate and clearance state.
+Supported states are `NEEDS_REVIEW`, `CLEARED`, `STALE`, `BLOCKED` and `INVALID`.
+No rejection state was added because downstream logic has no such state machine.
+
+The detail page reads the persisted immutable bundle rather than rebuilding a
+preview from raw case files. It shows the actual sanitized text/JSON artifacts and
+the actual sanitized JPEG media with ordinal, slot, MIME, dimensions and hash. It
+does not link to original media. Automated findings use stable reason codes and
+human-readable labels; raw exceptions are not rendered.
+
+`Approve privacy clearance` binds all of the following server-side before calling
+the existing `OutboundBundleStore.approve()` implementation:
+
+* authenticated operator identity;
+* exact displayed bundle SHA-256;
+* current `agro.privacy/v1.0` policy;
+* current source revision and state token;
+* exact text and media hashes;
+* current sanitizer versions;
+* successful automated privacy and integrity checks.
+
+The durable A-only record stores the authenticated operator as actor. Transport
+still carries only the public proof, never the actor. A repeated POST for the same
+human-reviewed bundle returns the existing record and cannot create a conflicting
+clearance.
+
+`HUMAN_REVIEWED` and `AUTOMATED CLEARANCE` are displayed as distinct types.
+Media can only have `HUMAN_REVIEWED`. A reasoning bundle without media may retain
+the existing automated-only semantics after all deny checks pass.
+
+If current stage inputs change, the old bundle becomes `STALE`. An approval POST
+with an old state token returns conflict with `Bundle changed. Review the new
+version before clearance.` The old record remains historical. A newly prepared
+hash starts as `NEEDS_REVIEW` and requires its own approval.
+
+Media job creation accepts only a pre-existing exact clearance ID. Therefore
+CLIENT media cannot reach remote job construction before authenticated human
+clearance. After clearance it may reach boundary preparation while Server B
+remains Mock-only.
 
 ## Media sanitization
 
@@ -228,7 +275,11 @@ Targeted suites cover:
 * traversal, absolute/encoded paths, direct/nested symlink and TOCTOU swap;
 * URL/query/body/contact/path redaction in durable audit and B metadata logs;
 * coherent signed privacy-unsafe media rejected independently by B;
-* bundle recovery evidence, scanner and logical idempotency.
+* bundle recovery evidence, scanner and logical idempotency;
+* authenticated privacy list/detail/media access and POST-only clearance;
+* CSRF, stale token, altered hash and automated hard-block rejection;
+* double-submit idempotency, audit lifecycle and A-only actor binding;
+* visibly distinct TEST automated clearance and CLIENT media enforcement.
 
 The final regression result is recorded in the closure response and must be green
 before P1-preC is complete.
@@ -250,9 +301,6 @@ before P1-preC is complete.
 * No general Russian NER, cloud DLP, face recognition or biometric identity is
   introduced.
 * Unknown inflection or an identity visible in pixels still requires human review.
-* The operator preview/approval service is implemented, but dashboard buttons and
-  thumbnails for that dedicated screen are deferred. The exact backend contract
-  must be used when that UI is added.
 * Full physical host, filesystem and process-limit behavior remains unproven until
   P1.1 deployment on Server B.
 
