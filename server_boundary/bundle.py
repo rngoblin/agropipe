@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from llm_execution.contracts import StageName
 from llm_execution.storage import StorageConflict, write_json_exclusive
-from state_atomicity import state_lock
+from state_atomicity import bounded_file_lock
 
 from .contracts import (
     OutboundBundleManifestV1,
@@ -29,6 +30,7 @@ from .security import (
 
 PRIVACY_POLICY_VERSION = "agro.privacy/v1.0"
 BUNDLE_SCHEMA = "agro.outbound-bundle/v1.0"
+_BUNDLE_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
 def build_outbound_bundle(
@@ -153,6 +155,18 @@ class OutboundBundleStore:
     def bundle_dir(self, bundle_hash: str) -> Path:
         return self.root / bundle_hash.removeprefix("sha256:")
 
+    def _existing_bundle_dir(self, bundle_hash: str) -> Path:
+        if not _BUNDLE_HASH_RE.fullmatch(bundle_hash):
+            raise IntegrityError("outbound bundle hash reference is invalid")
+        directory = self.bundle_dir(bundle_hash)
+        if directory.is_symlink() or not directory.is_dir():
+            raise PrivacyError("materialized outbound bundle is missing")
+        try:
+            directory.resolve(strict=True).relative_to(self.case_dir)
+        except (OSError, ValueError) as exc:
+            raise IntegrityError("outbound bundle directory escapes the case") from exc
+        return directory
+
     def _secure_directory(self, path: Path) -> None:
         if path.is_symlink():
             raise IntegrityError("outbound bundle directory must not be a symlink")
@@ -167,7 +181,7 @@ class OutboundBundleStore:
     def materialize(self, bundle: OutboundBundleV1) -> OutboundBundleV1:
         verify_outbound_bundle(bundle)
         self._secure_directory(self.root)
-        with state_lock(self.root / ".bundle", cases_root=self.case_dir.parent):
+        with bounded_file_lock(self.root / ".bundle.lock"):
             semantic_hash = _semantic_bundle_hash(bundle)
             index_dir = self.root / "_by_material"
             self._secure_directory(index_dir)
@@ -206,7 +220,7 @@ class OutboundBundleStore:
             return persisted
 
     def load(self, bundle_hash: str) -> OutboundBundleV1:
-        path = self.bundle_dir(bundle_hash) / "bundle.json"
+        path = self._existing_bundle_dir(bundle_hash) / "bundle.json"
         if path.is_symlink() or not path.is_file():
             raise PrivacyError("materialized outbound bundle is missing")
         try:
@@ -235,7 +249,7 @@ class OutboundBundleStore:
             raise PrivacyError("media bundle cannot receive automated-only clearance")
         persisted = self.materialize(bundle)
         path = self.bundle_dir(persisted.manifest.bundle_sha256) / "privacy_clearance.json"
-        with state_lock(self.root / ".clearance", cases_root=self.case_dir.parent):
+        with bounded_file_lock(self.root / ".clearance.lock"):
             if path.is_symlink():
                 raise IntegrityError("privacy clearance record is a symlink")
             if path.is_file():
@@ -263,7 +277,7 @@ class OutboundBundleStore:
             return record
 
     def load_clearance(self, bundle_hash: str) -> PrivacyClearanceRecordV1:
-        path = self.bundle_dir(bundle_hash) / "privacy_clearance.json"
+        path = self._existing_bundle_dir(bundle_hash) / "privacy_clearance.json"
         if path.is_symlink() or not path.is_file():
             raise PrivacyError("privacy clearance for outbound bundle is missing")
         try:

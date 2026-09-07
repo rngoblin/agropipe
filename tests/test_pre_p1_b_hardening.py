@@ -270,10 +270,16 @@ def _remote_job_case(tmp_path: Path, name: str) -> tuple[Path, object]:
         signing_secret=b"a" * 32,
         b_verification_keys={"b-test": b"b" * 32},
     )
-    job = client.create_job(
-        build_request("extraction", case_dir),
+    request = build_request("extraction", case_dir)
+    clearance = client.approve_privacy_clearance(
+        request,
         case_dir,
-        media_privacy_approved=True,
+        actor="hermetic-test-operator",
+    )
+    job = client.create_job(
+        request,
+        case_dir,
+        privacy_clearance_id=clearance.clearance_id,
     )
     return case_dir, job
 

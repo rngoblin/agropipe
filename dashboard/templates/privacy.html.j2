@@ -1,0 +1,28 @@
+{% extends "base.html.j2" %}
+{% block title %}Privacy bundles · Agropipe{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">A-SIDE PRIVACY</p><h1>Prepared outbound bundles</h1></div>
+  <span>{{ bundles|length }} bundles</span>
+</div>
+<p class="muted">Только sanitized immutable material. Raw source и operator identity не пересекают границу Server A.</p>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Reference</th><th>Stage</th><th>Created</th><th>Bundle</th><th>Policy</th><th>Media</th><th>Automated gate</th><th>Clearance</th></tr></thead>
+  <tbody>
+  {% for bundle in bundles %}
+  <tr>
+    <td>{% if bundle.bundle_id != 'invalid' %}<a href="/privacy/{{ bundle.case_id|urlencode }}/{{ bundle.bundle_id }}"><strong>{{ bundle.case_id }}</strong></a>{% else %}<strong>{{ bundle.case_id }}</strong>{% endif %}<small class="mono">source {{ bundle.source_revision_hash|short_hash }}</small></td>
+    <td>{{ bundle.stage }}</td>
+    <td>{{ bundle.created_at|dt }}</td>
+    <td class="mono">{{ bundle.bundle_sha256|short_hash }}</td>
+    <td class="mono">{{ bundle.policy_version or '–' }}</td>
+    <td>{{ bundle.media_count }}</td>
+    <td><span class="badge badge-{{ 'ok' if bundle.automated_gate == 'clean' else ('warn' if bundle.automated_gate == 'warning' else 'corrupt') }}">{{ bundle.automated_gate|upper }}</span></td>
+    <td><span class="badge badge-{{ 'ok' if bundle.clearance_state == 'CLEARED' else ('warn' if bundle.clearance_state in ['NEEDS_REVIEW', 'STALE'] else 'corrupt') }}">{{ bundle.clearance_state }}</span>{% if bundle.clearance_review_type %}<small>{{ 'HUMAN_REVIEWED' if bundle.clearance_review_type == 'human-reviewed' else 'AUTOMATED CLEARANCE' }}</small>{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="8" class="muted">Prepared bundles пока отсутствуют.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

@@ -92,6 +92,20 @@ def _components(tmp_path: Path):
     return client, service
 
 
+def _create_cleared_job(client, request, case_dir, **kwargs):
+    clearance = client.approve_privacy_clearance(
+        request,
+        case_dir,
+        actor="hermetic-test-operator",
+    )
+    return client.create_job(
+        request,
+        case_dir,
+        privacy_clearance_id=clearance.clearance_id,
+        **kwargs,
+    )
+
+
 @pytest.mark.privacy
 @pytest.mark.parametrize(
     "leak",
@@ -184,7 +198,7 @@ def test_client_media_rejects_legacy_boolean_and_requires_named_clearance(tmp_pa
     }), encoding="utf-8")
     client, _ = _components(tmp_path)
     request = build_request("extraction", case_dir)
-    with pytest.raises(PrivacyError, match="CLIENT media"):
+    with pytest.raises(PrivacyError, match="legacy boolean"):
         client.create_job(request, case_dir, media_privacy_approved=True)
     clearance = client.approve_privacy_clearance(request, case_dir, actor="operator")
     job = client.create_job(
@@ -217,11 +231,8 @@ def test_bundle_mutation_invalidates_clearance_and_prevents_send(tmp_path):
 def test_b_rejects_clearance_or_bundle_tampering_before_provider(tmp_path):
     case_dir = _case(tmp_path)
     client, service = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir),
-        case_dir,
-        media_privacy_approved=True,
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     payload = job.model_dump(mode="json", by_alias=True)
     payload["privacy_clearance"]["review_type"] = "automated-only"
     payload["payload_sha256"] = calculate_job_payload_hash(payload)
@@ -242,9 +253,8 @@ def test_b_rejects_clearance_or_bundle_tampering_before_provider(tmp_path):
 def test_b_independently_rejects_coherently_signed_media_with_metadata(tmp_path):
     case_dir = _case(tmp_path)
     client, service = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir), case_dir, media_privacy_approved=True
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     payload = job.model_dump(mode="json", by_alias=True)
     unsafe = _jpeg_with_metadata()
     media = payload["ordered_media"][0]
@@ -327,9 +337,8 @@ def test_image_corruption_pixel_budget_and_hash_mismatch_fail_closed(tmp_path):
 
     case_dir = _case(tmp_path)
     client, _ = _components(tmp_path)
-    media = client.create_job(
-        build_request("extraction", case_dir), case_dir, media_privacy_approved=True
-    ).ordered_media[0]
+    request = build_request("extraction", case_dir)
+    media = _create_cleared_job(client, request, case_dir).ordered_media[0]
     changed = media.model_copy(update={"content_base64": encode_content(b"different")})
     with pytest.raises(IntegrityError, match="hash or size"):
         verify_sanitized_media(changed)
@@ -469,9 +478,8 @@ def test_durable_audit_and_b_metadata_logs_redact_injected_error_data(tmp_path):
 
     case_dir = _case(tmp_path / "boundary")
     client, service = _components(tmp_path / "boundary")
-    job = client.create_job(
-        build_request("extraction", case_dir), case_dir, media_privacy_approved=True
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     service._log(
         job,
         RemoteJobStatus.REJECTED,
@@ -487,9 +495,8 @@ def test_durable_audit_and_b_metadata_logs_redact_injected_error_data(tmp_path):
 def test_scanner_reports_missing_bundle_without_repair(tmp_path):
     case_dir = _case(tmp_path)
     client, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir), case_dir, media_privacy_approved=True
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     bundle_dir = OutboundBundleStore(case_dir).bundle_dir(
         job.outbound_bundle.bundle_sha256
     )
@@ -510,9 +517,8 @@ def test_scanner_reports_missing_bundle_without_repair(tmp_path):
 def test_scanner_reports_stale_clearance_evidence(tmp_path, mutation, expected_code):
     case_dir = _case(tmp_path)
     client, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir), case_dir, media_privacy_approved=True
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     path = (
         OutboundBundleStore(case_dir).bundle_dir(job.outbound_bundle.bundle_sha256)
         / "privacy_clearance.json"

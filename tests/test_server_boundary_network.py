@@ -175,6 +175,17 @@ def _a_client() -> ServerAClient:
     )
 
 
+def _create_cleared_job(client, request, case_dir, **kwargs):
+    if request.ordered_media:
+        clearance = client.approve_privacy_clearance(
+            request,
+            case_dir,
+            actor="hermetic-test-operator",
+        )
+        kwargs["privacy_clearance_id"] = clearance.clearance_id
+    return client.create_job(request, case_dir, **kwargs)
+
+
 def _b_service(
     root: Path,
     store: SQLiteBJobStore,
@@ -196,11 +207,7 @@ def _b_service(
 def _job(case_dir: Path, stage: str = "extraction"):
     client = _a_client()
     request = build_request(stage, case_dir)
-    job = client.create_job(
-        request,
-        case_dir,
-        media_privacy_approved=stage == "extraction",
-    )
+    job = _create_cleared_job(client, request, case_dir)
     return client, job, client.serialize_job(job)
 
 
@@ -753,15 +760,12 @@ def test_real_network_execution_timeout_becomes_ambiguous(tmp_path, mtls_materia
     running = _start_thread_b(service, mtls_material, limits)
     case_dir = _extraction_case(tmp_path / "a-root")
     client = _a_client()
-    job = client.create_job(
-        build_request(
-            "extraction",
-            case_dir,
-            generation=GenerationRequirements(timeout_seconds=0.02),
-        ),
+    request = build_request(
+        "extraction",
         case_dir,
-        media_privacy_approved=True,
+        generation=GenerationRequirements(timeout_seconds=0.02),
     )
+    job = _create_cleared_job(client, request, case_dir)
     serialized = client.serialize_job(job)
     try:
         with pytest.raises(RemoteServiceError) as exc:
@@ -1082,11 +1086,8 @@ def test_hmac_key_overlap_accepts_old_and_new_a_keys(tmp_path):
             signing_secret=secret,
             b_verification_keys={B_KEY_ID: B_SECRET},
         )
-        job = client.create_job(
-            build_request("extraction", case_dir),
-            case_dir,
-            media_privacy_approved=True,
-        )
+        request = build_request("extraction", case_dir)
+        job = _create_cleared_job(client, request, case_dir)
         assert client.accept_result(service.handle(client.serialize_job(job)), case_dir).is_file()
 
 

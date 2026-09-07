@@ -99,15 +99,22 @@ def _components(tmp_path: Path, provider=None):
     return client, service, SerializedInProcessTransport(service)
 
 
+def _create_cleared_job(client, request, case_dir, **kwargs):
+    if request.ordered_media:
+        clearance = client.approve_privacy_clearance(
+            request,
+            case_dir,
+            actor="hermetic-test-operator",
+        )
+        kwargs["privacy_clearance_id"] = clearance.clearance_id
+    return client.create_job(request, case_dir, **kwargs)
+
+
 def _job_and_response(tmp_path: Path, stage: str = "extraction"):
     case_dir = _extraction_case(tmp_path) if stage == "extraction" else _reasoning_case(tmp_path)
     client, service, transport = _components(tmp_path)
     request = build_request(stage, case_dir)
-    job = client.create_job(
-        request,
-        case_dir,
-        media_privacy_approved=stage == "extraction",
-    )
+    job = _create_cleared_job(client, request, case_dir)
     response = transport.send(client.serialize_job(job))
     return case_dir, client, service, job, response
 
@@ -150,11 +157,7 @@ def test_two_boundary_mock_e2e_publishes_authoritative_artifact(stage, tmp_path)
     case_dir = _extraction_case(tmp_path) if stage == "extraction" else _reasoning_case(tmp_path)
     client, service, transport = _components(tmp_path)
     request = build_request(stage, case_dir)
-    job = client.create_job(
-        request,
-        case_dir,
-        media_privacy_approved=stage == "extraction",
-    )
+    job = _create_cleared_job(client, request, case_dir)
 
     target = client.run_remote(job, case_dir, transport)
 
@@ -186,7 +189,7 @@ def test_wire_has_opaque_identity_and_no_local_metadata(tmp_path):
     (case_dir / "voice.txt").write_text("Осмотрено поле Северное.\n", encoding="utf-8")
     client, _, _ = _components(tmp_path)
     request = build_request("extraction", case_dir)
-    job = client.create_job(request, case_dir, media_privacy_approved=True)
+    job = _create_cleared_job(client, request, case_dir)
     wire = client.serialize_job(job).decode("utf-8")
     decoded_text = "\n".join(
         decode_content(item.content_base64).decode("utf-8")
@@ -219,11 +222,8 @@ def test_image_is_reencoded_and_exif_is_removed_before_job_creation(tmp_path):
     exif[0x010E] = "GPS: 55.751, 37.617"
     image.save(source, "JPEG", exif=exif)
     client, _, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir),
-        case_dir,
-        media_privacy_approved=True,
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     content = decode_content(job.ordered_media[0].content_base64)
 
     with Image.open(io.BytesIO(content)) as sanitized:
@@ -238,11 +238,8 @@ def test_duplicate_job_returns_same_result_without_second_execution(tmp_path):
     case_dir = _extraction_case(tmp_path)
     provider = MockLLMProvider()
     client, service, _ = _components(tmp_path, provider)
-    job = client.create_job(
-        build_request("extraction", case_dir),
-        case_dir,
-        media_privacy_approved=True,
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     serialized = client.serialize_job(job)
 
     first = service.handle(serialized)
@@ -257,11 +254,8 @@ def test_duplicate_job_returns_same_result_without_second_execution(tmp_path):
 def test_reused_idempotency_key_with_different_request_is_rejected(tmp_path):
     case_dir = _extraction_case(tmp_path)
     client, service, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir),
-        case_dir,
-        media_privacy_approved=True,
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     service.handle(client.serialize_job(job))
     payload = job.model_dump(mode="json", by_alias=True)
     payload["job_id"] = "job_" + "e" * 32
@@ -401,11 +395,8 @@ def test_concurrent_writer_between_accept_and_publish_fails_closed(tmp_path, mon
 def test_same_nonce_with_modified_job_is_replay_rejected(tmp_path):
     case_dir = _extraction_case(tmp_path, "nonce_conflict")
     client, service, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir),
-        case_dir,
-        media_privacy_approved=True,
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     nonce = "nonce_" + "1" * 32
     original = sign_payload(
         job.model_dump(mode="json", by_alias=True),
@@ -438,11 +429,8 @@ def test_tampered_job_is_rejected_before_execution(tmp_path):
     case_dir = _extraction_case(tmp_path)
     provider = MockLLMProvider()
     client, service, _ = _components(tmp_path, provider)
-    job = client.create_job(
-        build_request("extraction", case_dir),
-        case_dir,
-        media_privacy_approved=True,
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     envelope = json.loads(client.serialize_job(job))
     envelope["payload"]["prompt_id"] = "changed"
 
@@ -466,11 +454,8 @@ def test_tampered_result_is_rejected_without_publication(tmp_path):
 def test_wrong_machine_auth_is_rejected(tmp_path):
     case_dir = _extraction_case(tmp_path)
     client, service, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir),
-        case_dir,
-        media_privacy_approved=True,
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     wrong = sign_payload(
         job.model_dump(mode="json", by_alias=True),
         direction="a_to_b",
@@ -570,11 +555,8 @@ def test_unknown_output_schema_is_rejected(tmp_path):
 def test_unknown_requested_schema_is_rejected_by_b(tmp_path):
     case_dir = _extraction_case(tmp_path)
     client, service, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir),
-        case_dir,
-        media_privacy_approved=True,
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     payload = job.model_dump(mode="json", by_alias=True)
     payload["expected_output_schema"] = "agro.unknown/v9"
 
@@ -587,11 +569,8 @@ def test_unknown_requested_schema_is_rejected_by_b(tmp_path):
 def test_prompt_revision_mismatch_is_rejected_by_b(tmp_path):
     case_dir = _extraction_case(tmp_path)
     client, service, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir),
-        case_dir,
-        media_privacy_approved=True,
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     payload = job.model_dump(mode="json", by_alias=True)
     payload["prompt_hash"] = "sha256:" + "e" * 64
 
@@ -622,11 +601,8 @@ def test_unsupported_protocol_version_is_rejected(target, tmp_path):
 def test_validly_signed_media_with_exif_is_rejected_by_b(tmp_path):
     case_dir = _extraction_case(tmp_path)
     client, service, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir),
-        case_dir,
-        media_privacy_approved=True,
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     payload = job.model_dump(mode="json", by_alias=True)
     image = Image.new("RGB", (8, 8), color="blue")
     exif = Image.Exif()
@@ -648,11 +624,8 @@ def test_validly_signed_media_with_exif_is_rejected_by_b(tmp_path):
 def test_b_rechecks_signed_text_for_private_metadata(tmp_path):
     case_dir = _extraction_case(tmp_path)
     client, service, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir),
-        case_dir,
-        media_privacy_approved=True,
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     payload = job.model_dump(mode="json", by_alias=True)
     bad_bytes = b"max_user_id: 900123\n"
     artifact = payload["input_artifacts"][0]
@@ -701,7 +674,11 @@ def test_a_privacy_gate_blocks_job_creation(leak, tmp_path):
     request = build_request("extraction", case_dir)
 
     with pytest.raises(PrivacyError):
-        client.create_job(request, case_dir, media_privacy_approved=True)
+        client.approve_privacy_clearance(
+            request,
+            case_dir,
+            actor="hermetic-test-operator",
+        )
     assert not (case_dir / "remote_jobs").exists()
 
 
@@ -710,7 +687,7 @@ def test_a_requires_explicit_media_privacy_approval(tmp_path):
     case_dir = _extraction_case(tmp_path)
     client, _, _ = _components(tmp_path)
 
-    with pytest.raises(PrivacyError, match="explicit A-side privacy approval"):
+    with pytest.raises(PrivacyError, match="pre-existing exact privacy clearance"):
         client.create_job(build_request("extraction", case_dir), case_dir)
     assert not (case_dir / "remote_jobs").exists()
 
@@ -729,10 +706,11 @@ def test_result_after_expiry_is_rejected(tmp_path):
     moment = datetime.now(timezone.utc)
     case_dir = _extraction_case(tmp_path)
     client, service, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir),
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(
+        client,
+        request,
         case_dir,
-        media_privacy_approved=True,
         now=moment,
         ttl_seconds=30,
     )
@@ -747,10 +725,11 @@ def test_expired_job_is_rejected_by_b_before_execution(tmp_path):
     moment = datetime.now(timezone.utc)
     case_dir = _extraction_case(tmp_path)
     client, service, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir),
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(
+        client,
+        request,
         case_dir,
-        media_privacy_approved=True,
         now=moment,
         ttl_seconds=1,
     )
@@ -765,11 +744,8 @@ def test_expired_job_is_rejected_by_b_before_execution(tmp_path):
 def test_b_logs_contain_metadata_only(tmp_path):
     case_dir = _extraction_case(tmp_path)
     client, service, _ = _components(tmp_path)
-    job = client.create_job(
-        build_request("extraction", case_dir),
-        case_dir,
-        media_privacy_approved=True,
-    )
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
     service.handle(client.serialize_job(job))
     logs = json.dumps(service.logs, ensure_ascii=False)
 
@@ -843,8 +819,8 @@ def test_logical_duplicate_create_job_returns_one_durable_job(tmp_path):
     assert first_request.request_id != second_request.request_id
     assert first_request.idempotency_key == second_request.idempotency_key
 
-    first = client.create_job(first_request, case_dir, media_privacy_approved=True)
-    second = client.create_job(second_request, case_dir, media_privacy_approved=True)
+    first = _create_cleared_job(client, first_request, case_dir)
+    second = _create_cleared_job(client, second_request, case_dir)
     assert second == first
     jobs = [
         path
@@ -862,12 +838,12 @@ def test_logical_job_changes_for_revision_prompt_and_sanitized_payload(
     case_dir = _extraction_case(tmp_path, "logical_revisions")
     client, _, _ = _components(tmp_path)
     first_request = build_request("extraction", case_dir)
-    first = client.create_job(first_request, case_dir, media_privacy_approved=True)
+    first = _create_cleared_job(client, first_request, case_dir)
 
     with (case_dir / "intake.md").open("a", encoding="utf-8") as stream:
         stream.write("комментарий: междурядья сухие\n")
     revised_request = build_request("extraction", case_dir)
-    revised = client.create_job(revised_request, case_dir, media_privacy_approved=True)
+    revised = _create_cleared_job(client, revised_request, case_dir)
     assert revised.job_id != first.job_id
     assert revised.idempotency_key != first.idempotency_key
     assert revised_request.case_revision != first_request.case_revision
@@ -878,10 +854,10 @@ def test_logical_job_changes_for_revision_prompt_and_sanitized_payload(
     )
     monkeypatch.setattr(server_a_module, "assert_request_fresh", lambda *args: None)
     monkeypatch.setattr(server_a_module, "hydrate_request", lambda *args: inputs)
-    changed_prompt = client.create_job(
+    changed_prompt = _create_cleared_job(
+        client,
         changed_prompt_request,
         case_dir,
-        media_privacy_approved=True,
     )
     assert changed_prompt.job_id != revised.job_id
     assert changed_prompt.idempotency_key != revised.idempotency_key
@@ -898,7 +874,7 @@ def test_concurrent_logical_create_has_one_job_and_recovers_after_restart(tmp_pa
             signing_secret=A_SECRET,
             b_verification_keys={B_KEY_ID: B_SECRET},
         )
-        return client.create_job(request, case_dir, media_privacy_approved=True)
+        return _create_cleared_job(client, request, case_dir)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         jobs = list(pool.map(create, (1, 2)))
@@ -908,6 +884,6 @@ def test_concurrent_logical_create_has_one_job_and_recovers_after_restart(tmp_pa
         signing_secret=A_SECRET,
         b_verification_keys={B_KEY_ID: B_SECRET},
     )
-    recovered = restarted.create_job(request, case_dir, media_privacy_approved=True)
+    recovered = _create_cleared_job(restarted, request, case_dir)
     assert recovered == jobs[0]
     assert case_dir.name not in recovered.idempotency_key

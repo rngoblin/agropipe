@@ -7,7 +7,7 @@ import hashlib
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse, Response
@@ -28,6 +28,7 @@ from dashboard.auth import (
     load_auth_settings,
 )
 from dashboard.ingress import IngressReader
+from dashboard.privacy import PrivacyBundleService
 from dashboard.services import CaseCommandService, CommandError, IngressCommandService
 from dashboard.thumbs import get_or_create_thumb_bytes
 from path_safety import PathContainmentError, open_case_file, safe_case_path
@@ -145,11 +146,13 @@ def create_app(
     commands = CaseCommandService(config.CASES_DIR, audit)
     ingress = IngressReader(config.INGRESS_DB_PATH)
     ingress_commands = IngressCommandService(config.INGRESS_DB_PATH, audit)
+    privacy_bundles = PrivacyBundleService(config.CASES_DIR, audit)
     application.state.auth = auth
     application.state.audit = audit
     application.state.commands = commands
     application.state.ingress = ingress
     application.state.ingress_commands = ingress_commands
+    application.state.privacy_bundles = privacy_bundles
     application.state.templates = templates
     application.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
     if config.TEMPLATE_FONTS_DIR.is_dir():
@@ -477,6 +480,84 @@ def create_app(
             expected_sha256=row["sha256"],
         )
         return Response(content, media_type="application/pdf")
+
+    @application.get("/privacy")
+    def privacy_page(request: Request):
+        return render(
+            request,
+            "privacy.html.j2",
+            {"bundles": privacy_bundles.list_bundles()},
+        )
+
+    @application.get("/privacy/{case_id}/{bundle_id}")
+    def privacy_bundle_detail(
+        request: Request,
+        case_id: str,
+        bundle_id: str,
+        notice: str | None = None,
+    ):
+        try:
+            bundle = privacy_bundles.inspect(case_id, bundle_id)
+        except CommandError as exc:
+            return render(
+                request,
+                "error.html.j2",
+                {"error_code": exc.code, "message": exc.message},
+                status_code=exc.status_code,
+            )
+        return render(
+            request,
+            "privacy_detail.html.j2",
+            {"bundle": bundle, "notice": notice},
+        )
+
+    @application.get("/privacy/{case_id}/{bundle_id}/media/{position}")
+    def privacy_bundle_media(case_id: str, bundle_id: str, position: int):
+        try:
+            content, media_type = privacy_bundles.media_bytes(
+                case_id, bundle_id, position
+            )
+        except CommandError as exc:
+            raise HTTPException(exc.status_code, exc.message) from exc
+        return Response(content, media_type=media_type)
+
+    @application.post("/privacy/{case_id}/{bundle_id}/clearance")
+    async def privacy_bundle_clearance(
+        request: Request,
+        case_id: str,
+        bundle_id: str,
+    ):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "approve_privacy_clearance":
+            raise HTTPException(422, "Требуется явное подтверждение privacy clearance.")
+        try:
+            result = privacy_bundles.approve(
+                operator=request.state.session.operator,
+                case_id=case_id,
+                bundle_id=bundle_id,
+                expected_bundle_sha256=values.get("expected_bundle_sha256", ""),
+                expected_policy_version=values.get("expected_policy_version", ""),
+                expected_state_token=values.get("expected_state_token", ""),
+            )
+        except CommandError as exc:
+            return render(
+                request,
+                "error.html.j2",
+                {"error_code": exc.code, "message": exc.message},
+                status_code=exc.status_code,
+            )
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(
+                request,
+                target=result.clearance_id,
+            )
+        return RedirectResponse(
+            "/privacy/"
+            f"{quote(case_id, safe='')}/{quote(bundle_id, safe='')}"
+            "?notice=privacy_clearance_created",
+            status_code=303,
+        )
 
     def command_error(request: Request, case_id: str, exc: CommandError):
         return render(request, "error.html.j2", {

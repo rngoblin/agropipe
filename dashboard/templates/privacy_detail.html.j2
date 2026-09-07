@@ -1,0 +1,59 @@
+{% extends "base.html.j2" %}
+{% block title %}Privacy bundle · Agropipe{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">EXACT OUTBOUND BUNDLE</p><h1>{{ bundle.case_id }} · {{ bundle.stage }}</h1></div>
+  <div class="case-badges"><span class="badge badge-{{ bundle.classification }}">{{ bundle.classification|upper }}</span><span class="badge badge-{{ 'ok' if bundle.clearance_state == 'CLEARED' else ('warn' if bundle.clearance_state in ['NEEDS_REVIEW', 'STALE'] else 'corrupt') }}">{{ bundle.clearance_state }}</span></div>
+</div>
+{% if notice %}<div class="alert alert-ok"><strong>Privacy clearance сохранён</strong><span>Durable record связан с exact bundle hash.</span></div>{% endif %}
+{% if bundle.clearance_state == 'STALE' %}<div class="alert alert-warn"><strong>Bundle changed. Review the new version before clearance.</strong><span>Старый clearance остаётся historical и не переносится на новый hash.</span></div>{% endif %}
+{% if bundle.clearance_state == 'INVALID' %}<div class="alert alert-error"><strong>INVALID</strong><span>Bundle или clearance не прошёл проверку целостности. Approval заблокирован.</span></div>{% endif %}
+{% if bundle.clearance_state == 'BLOCKED' %}<div class="alert alert-error"><strong>BLOCKED</strong><span>Automated privacy gate запрещает clearance.</span></div>{% endif %}
+
+<section class="split-grid">
+  <div class="panel">
+    <h2>Binding</h2>
+    <dl class="kv">
+      <dt>Bundle SHA-256</dt><dd class="mono">{{ bundle.bundle_sha256 }}</dd>
+      <dt>Policy</dt><dd class="mono">{{ bundle.policy_version or '–' }}</dd>
+      <dt>Source revision</dt><dd class="mono">{{ bundle.source_revision_hash or '–' }}</dd>
+      <dt>Current revision</dt><dd class="mono">{{ bundle.current_source_revision_hash or 'unavailable' }}</dd>
+      <dt>Created</dt><dd>{{ bundle.created_at|dt }}</dd>
+      <dt>Media</dt><dd>{{ bundle.media_count }}</dd>
+    </dl>
+  </div>
+  <div class="panel">
+    <h2>Automated gate</h2>
+    <p><span class="badge badge-{{ 'ok' if bundle.automated_gate == 'clean' else ('warn' if bundle.automated_gate == 'warning' else 'corrupt') }}">{{ bundle.automated_gate|upper }}</span></p>
+    {% for finding in bundle.automated_findings %}<div class="finding"><strong>{{ finding.code }}</strong><span>{{ finding.label }}</span></div>{% endfor %}
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Clearance</h2>
+  {% if bundle.clearance_state == 'CLEARED' %}
+  <div class="binding-card"><strong>{{ 'HUMAN_REVIEWED' if bundle.clearance_review_type == 'human-reviewed' else 'AUTOMATED CLEARANCE' }}</strong><span>{{ bundle.clearance_id }}</span><span>{{ bundle.cleared_at|dt }}</span><span>A-side actor: {{ bundle.clearance_actor }}</span></div>
+  {% elif bundle.can_approve %}
+  <p>Backend повторно проверит exact hash, policy, artifact/media hashes, automated gate и текущий state token.</p>
+  <form method="post" action="/privacy/{{ bundle.case_id|urlencode }}/{{ bundle.bundle_id }}/clearance" class="action-form action-critical">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="expected_bundle_sha256" value="{{ bundle.bundle_sha256 }}">
+    <input type="hidden" name="expected_policy_version" value="{{ bundle.policy_version }}">
+    <input type="hidden" name="expected_state_token" value="{{ bundle.state_token }}">
+    <input type="hidden" name="confirm" value="approve_privacy_clearance">
+    <p class="confirm-copy">Approve HUMAN_REVIEWED for exact bundle <span class="mono">{{ bundle.bundle_sha256|short_hash }}</span>.</p>
+    <button type="submit" class="button button-primary">Approve privacy clearance</button>
+  </form>
+  {% else %}<p class="muted">Approval недоступен для текущего состояния.</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Sanitized text</h2>
+  {% for artifact in bundle.artifacts %}<details open><summary>{{ artifact.position }} · {{ artifact.role }} · {{ artifact.media_type }} · {{ artifact.sha256|short_hash }}</summary><pre>{{ artifact.content }}</pre></details>{% else %}<p class="muted">Validated text preview недоступен.</p>{% endfor %}
+</section>
+
+<section class="panel">
+  <h2>Sanitized media · {{ bundle.media|length }}</h2>
+  {% if bundle.media %}<div class="privacy-media-grid">{% for media in bundle.media %}<figure><img src="/privacy/{{ bundle.case_id|urlencode }}/{{ bundle.bundle_id }}/media/{{ media.position }}" alt="Sanitized media {{ media.position }}" loading="lazy"><figcaption><strong>{{ media.position }} · {{ media.slot }}</strong><span>{{ media.media_type }} · {{ media.width }} × {{ media.height }}</span><span class="mono">{{ media.sha256|short_hash }}</span></figcaption></figure>{% endfor %}</div>{% else %}<p class="muted">Media в bundle отсутствует.</p>{% endif %}
+</section>
+{% endblock %}

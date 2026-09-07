@@ -132,41 +132,24 @@ class ServerAClient:
         *,
         media_privacy_approved: bool = False,
         privacy_clearance_id: str | None = None,
-        privacy_actor: str | None = None,
         now: datetime | None = None,
         ttl_seconds: int = 600,
     ) -> RemoteLLMJobV1:
         case_dir, bundle = self._bundle_for_request(request, case_dir)
         artifacts = bundle.input_artifacts
         media = bundle.ordered_media
-        if media and not media_privacy_approved and privacy_clearance_id is None:
-            raise PrivacyError("media requires explicit A-side privacy approval")
+        if media_privacy_approved:
+            raise PrivacyError(
+                "legacy boolean privacy approval is not accepted; exact clearance required"
+            )
+        if media and privacy_clearance_id is None:
+            raise PrivacyError("media requires a pre-existing exact privacy clearance")
         bundle_store = OutboundBundleStore(case_dir)
         bundle = bundle_store.materialize(bundle)
         if privacy_clearance_id is not None:
             clearance = bundle_store.load_clearance(bundle.manifest.bundle_sha256)
             if clearance.clearance_id != privacy_clearance_id:
                 raise PrivacyError("privacy clearance does not identify the current bundle")
-        elif media:
-            metadata_path = case_dir / "operator_metadata.json"
-            if metadata_path.is_file():
-                try:
-                    classification = json.loads(
-                        metadata_path.read_text(encoding="utf-8")
-                    ).get("classification")
-                except (OSError, json.JSONDecodeError, AttributeError) as exc:
-                    raise PrivacyError("case classification is unavailable for clearance") from exc
-                if classification == "client":
-                    raise PrivacyError(
-                        "CLIENT media requires a pre-existing exact human clearance"
-                    )
-            clearance = bundle_store.approve(
-                bundle,
-                actor=privacy_actor or "explicit-a-side-operator",
-                review_type="human-reviewed",
-                now=now,
-                note="compatibility approval converted to exact bundle clearance",
-            )
         else:
             clearance = bundle_store.approve(
                 bundle,

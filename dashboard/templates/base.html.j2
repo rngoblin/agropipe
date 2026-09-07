@@ -11,6 +11,7 @@
   <a class="brand" href="/">Agropipe · Server A</a>
   <a href="/" class="{{ 'active' if request.url.path == '/' }}">Обзор</a>
   <a href="/cases" class="{{ 'active' if request.url.path.startswith('/cases') }}">Кейсы</a>
+  <a href="/privacy" class="{{ 'active' if request.url.path.startswith('/privacy') }}">Privacy</a>
   <a href="/inbox" class="{{ 'active' if request.url.path == '/inbox' }}">Входящие</a>
   <a href="/system" class="{{ 'active' if request.url.path == '/system' }}">Система</a>
   <a href="/audit" class="{{ 'active' if request.url.path == '/audit' }}">Аудит</a>

@@ -41,10 +41,17 @@ def main() -> int:
         client_private_key=_required("AGROPIPE_A_TLS_KEY"),
     )
     request = build_request(stage, case_dir)
+    clearance_id = None
+    if request.ordered_media:
+        clearance_id = client.approve_privacy_clearance(
+            request,
+            case_dir,
+            actor="hermetic-process-test-operator",
+        ).clearance_id
     job = client.create_job(
         request,
         case_dir,
-        media_privacy_approved=stage == "extraction",
+        privacy_clearance_id=clearance_id,
     )
     target = client.run_remote(job, case_dir, transport)
     print(json.dumps({
