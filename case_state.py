@@ -1044,6 +1044,14 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
 
     remote_root = case_dir / "remote_jobs"
     if remote_root.is_dir():
+        from server_boundary.bundle import (
+            OutboundBundleStore,
+            verify_clearance,
+        )
+        from server_boundary.privacy import (
+            verify_sanitized_artifact,
+            verify_sanitized_media,
+        )
         from server_boundary.store import AJobStore
 
         store = AJobStore(case_dir)
@@ -1061,16 +1069,38 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
                 ))
                 continue
             try:
-                store.load_mapping(job_dir.name)
+                mapping = store.load_mapping(job_dir.name)
                 store.load_request(job_dir.name)
-                store.load_remote_job(job_dir.name)
+                remote_job = store.load_remote_job(job_dir.name)
                 store.events(job_dir.name)
+                if mapping.outbound_bundle_sha256 != remote_job.outbound_bundle.bundle_sha256:
+                    raise ArtifactContractError("A job mapping bundle hash mismatch")
+                bundle_store = OutboundBundleStore(case_dir)
+                bundle = bundle_store.load(mapping.outbound_bundle_sha256)
+                clearance = bundle_store.load_clearance(mapping.outbound_bundle_sha256)
+                if clearance.clearance_id != mapping.privacy_clearance_id:
+                    raise ArtifactContractError("A job mapping clearance mismatch")
+                verify_clearance(bundle, clearance)
+                for artifact in bundle.input_artifacts:
+                    verify_sanitized_artifact(artifact)
+                for media in bundle.ordered_media:
+                    verify_sanitized_media(media)
             except Exception as exc:
-                code = (
-                    "ILLEGAL_TRANSITION"
-                    if "illegal transition" in str(exc).lower()
-                    else "JOB_INITIALIZATION_INCOMPLETE"
-                )
+                message = str(exc).lower()
+                if "illegal transition" in message:
+                    code = "ILLEGAL_TRANSITION"
+                elif "bundle" in message and "missing" in message:
+                    code = "BUNDLE_MISSING"
+                elif "bundle" in message and ("hash" in message or "corrupt" in message):
+                    code = "BUNDLE_HASH_MISMATCH"
+                elif "clearance" in message and "missing" in message:
+                    code = "CLEARANCE_MISSING"
+                elif "clearance" in message and "policy" in message:
+                    code = "CLEARANCE_POLICY_MISMATCH"
+                elif "clearance" in message or "media" in message or "privacy" in message:
+                    code = "STALE_OR_INVALID_CLEARANCE"
+                else:
+                    code = "JOB_INITIALIZATION_INCOMPLETE"
                 issues.append(_issue(
                     case_dir,
                     "CRITICAL",

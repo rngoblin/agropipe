@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from safe_errors import sanitize_log_record
+
 from state_atomicity import (
     AtomicStateError,
     atomic_write_json,
@@ -282,7 +284,7 @@ class AuditLog:
                 "result": result,
                 "artifact_hash": artifact_hash,
                 "message_code": message_code,
-                "details": details or {},
+                "details": sanitize_log_record(details or {}),
                 "previous_hash": self._tail_hash,
             }
             row["entry_hash"] = sha256_bytes(canonical_json_bytes(row))

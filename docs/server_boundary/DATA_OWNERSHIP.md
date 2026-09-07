@@ -173,11 +173,12 @@ executor without making its local filesystem contract a public protocol.
 Fields – `schema`, `protocol_version`, `direction`, `payload_type`, `key_id`,
 `nonce`, `issued_at`, `expires_at`, `payload_sha256`, `payload`, `signature`.
 
-### Job `agro.remote_llm.job/v1.0`
+### Job `agro.remote_llm.job/v1.1`
 
 Fields – `schema`, `protocol_version`, `job_id`, `correlation_id`, `stage`,
 `prompt_id`, `prompt_version`, `prompt_hash`, `expected_output_schema`,
-`input_artifacts`, `ordered_media`, `generation`, `attempt_number`,
+`outbound_bundle`, `privacy_clearance`, `input_artifacts`, `ordered_media`,
+`generation`, `attempt_number`,
 `created_at`, `expires_at`, `idempotency_key`, `payload_sha256`,
 `request_checksum`.
 
@@ -185,7 +186,13 @@ Each artifact has `position`, `role`, `media_type`, `content_base64`,
 `size_bytes`, `sha256`, `sanitized`, `sanitizer_version`.
 
 Each image has `position`, controlled `slot`, `media_type`, `content_base64`,
-`size_bytes`, `sha256`, `sanitized`, `sanitizer_version`.
+`size_bytes`, `sha256`, decoded dimensions/pixel/memory values, `sanitized`,
+`sanitizer_version`.
+
+The bundle manifest binds stage, opaque source revision, policy and sanitizer
+versions, ordered artifact/media hashes, materialization time and exact bundle
+hash. The public clearance proof binds that exact hash and hash lists without
+carrying the A-side actor identity.
 
 ### Result `agro.remote_llm.result/v1.0`
 

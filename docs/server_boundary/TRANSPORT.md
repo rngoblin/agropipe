@@ -31,10 +31,11 @@ ServerBService P0.5 verification and execution
 ```
 
 No transport class understands extraction or reasoning fields. The network
-adapter accepts and returns bytes, so these wire schemas remain unchanged:
+adapter accepts and returns bytes. P1-preC advances the job contract because
+bundle and clearance evidence are mandatory:
 
 * `agro.remote_llm.signed_envelope/v1.0`
-* `agro.remote_llm.job/v1.0`
+* `agro.remote_llm.job/v1.1`
 * `agro.remote_llm.result/v1.0`
 * `agro.remote_llm.a_mapping/v1.0`
 

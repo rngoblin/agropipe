@@ -21,6 +21,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from safe_errors import sanitize_log_record
 
 import webhook_ingress
 
@@ -119,14 +120,7 @@ UNSUPPORTED_ATTACHMENT_TEXT = "Принимаются фотографии, те
 
 
 def _redact_log_payload(value, key=""):
-    lowered = key.lower()
-    if any(word in lowered for word in ("authorization", "secret", "token", "headers")):
-        return "[redacted]"
-    if isinstance(value, dict):
-        return {k: _redact_log_payload(v, str(k)) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_redact_log_payload(item, key) for item in value]
-    return value
+    return sanitize_log_record(value, key=key or None)
 
 
 def _log(kind, payload):

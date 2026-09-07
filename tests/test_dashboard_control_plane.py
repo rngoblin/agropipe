@@ -149,6 +149,51 @@ def _approve(service: CaseCommandService, case_dir: Path):
     )
 
 
+def test_dashboard_media_routes_reject_case_and_artifact_symlinks(dashboard_env):
+    cases = dashboard_env["cases"]
+    client = dashboard_env["client"]
+    case_dir = _published_case(cases, "contained_case")
+    photos = case_dir / "photos"
+    photos.mkdir()
+    normal_photo = photos / "normal.jpg"
+    Image.new("RGB", (12, 8), color="green").save(normal_photo, "JPEG")
+    (case_dir / "voice.mp3").write_bytes(b"audio")
+    outside = dashboard_env["state"] / "outside.jpg"
+    outside.write_bytes(normal_photo.read_bytes())
+    (photos / "escape.jpg").symlink_to(outside)
+    outside_case = dashboard_env["state"] / "outside_case"
+    outside_case.mkdir()
+    (cases / "linked_case").symlink_to(outside_case, target_is_directory=True)
+
+    assert _login(client).status_code == 303
+    assert client.get("/cases/contained_case/photo/normal.jpg").status_code == 200
+    assert client.get("/cases/contained_case/audio/1").status_code == 200
+    assert client.get("/cases/contained_case/photo/escape.jpg").status_code == 404
+    assert client.get("/cases/linked_case").status_code == 404
+
+    publication = case_state.load_publication(case_dir)
+    row = next(
+        item for item in publication["artifacts"]
+        if item["role"] == "zakluchenie_pdf"
+    )
+    artifact = case_dir / row["filename"]
+    same_bytes_outside = dashboard_env["state"] / "published-copy.pdf"
+    same_bytes_outside.write_bytes(artifact.read_bytes())
+    artifact.unlink()
+    artifact.symlink_to(same_bytes_outside)
+    response = client.get(
+        f"/cases/contained_case/artifact/{row['filename']}",
+        params={"revision": publication["revision"]},
+    )
+    assert response.status_code == 404
+    artifact.unlink()
+    deleted = client.get(
+        f"/cases/contained_case/artifact/{row['filename']}",
+        params={"revision": publication["revision"]},
+    )
+    assert deleted.status_code in {404, 409}
+
+
 def test_authentication_wrong_password_rate_limit_and_secure_cookie(dashboard_env):
     client = dashboard_env["client"]
     response = client.get("/cases", follow_redirects=False)

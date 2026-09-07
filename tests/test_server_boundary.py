@@ -229,7 +229,7 @@ def test_image_is_reencoded_and_exif_is_removed_before_job_creation(tmp_path):
     with Image.open(io.BytesIO(content)) as sanitized:
         assert sanitized.format == "JPEG"
         assert len(sanitized.getexif()) == 0
-    assert job.ordered_media[0].sanitizer_version == "pillow-reencode-v1"
+    assert job.ordered_media[0].sanitizer_version == "pillow-jpeg-reencode-v2"
     assert job.ordered_media[0].sha256 == sha256_bytes(content)
 
 
@@ -639,7 +639,7 @@ def test_validly_signed_media_with_exif_is_rejected_by_b(tmp_path):
     media["size_bytes"] = len(bad_bytes)
     media["sha256"] = sha256_bytes(bad_bytes)
 
-    with pytest.raises(PrivacyError, match="EXIF"):
+    with pytest.raises(ProtocolError, match="malformed remote job"):
         service.handle(_sign_job(payload))
     assert service.provider.calls == 0
 
@@ -660,7 +660,7 @@ def test_b_rechecks_signed_text_for_private_metadata(tmp_path):
     artifact["size_bytes"] = len(bad_bytes)
     artifact["sha256"] = sha256_bytes(bad_bytes)
 
-    with pytest.raises(PrivacyError):
+    with pytest.raises(ProtocolError, match="malformed remote job"):
         service.handle(_sign_job(payload))
     assert service.provider.calls == 0
 
@@ -798,6 +798,7 @@ def test_remote_status_contract_is_not_boolean():
 def test_server_a_dependency_boundary_has_no_provider_or_network_runtime():
     a_files = (
         "server_boundary/__init__.py",
+        "server_boundary/bundle.py",
         "server_boundary/contracts.py",
         "server_boundary/errors.py",
         "server_boundary/privacy.py",

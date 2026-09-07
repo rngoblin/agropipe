@@ -8,7 +8,7 @@ from pathlib import Path
 
 from llm_execution.contracts import StageName
 from llm_execution.storage import StorageConflict, write_json_exclusive
-from state_atomicity import bounded_file_lock
+from state_atomicity import state_lock
 
 from .contracts import (
     OutboundBundleManifestV1,
@@ -153,14 +153,27 @@ class OutboundBundleStore:
     def bundle_dir(self, bundle_hash: str) -> Path:
         return self.root / bundle_hash.removeprefix("sha256:")
 
+    def _secure_directory(self, path: Path) -> None:
+        if path.is_symlink():
+            raise IntegrityError("outbound bundle directory must not be a symlink")
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            path.resolve(strict=True).relative_to(self.case_dir)
+        except (OSError, ValueError) as exc:
+            raise IntegrityError("outbound bundle directory escapes the case") from exc
+        if not path.is_dir() or path.is_symlink():
+            raise IntegrityError("outbound bundle path is not a safe directory")
+
     def materialize(self, bundle: OutboundBundleV1) -> OutboundBundleV1:
         verify_outbound_bundle(bundle)
-        self.root.mkdir(parents=True, exist_ok=True)
-        with bounded_file_lock(self.root / ".bundle.lock", timeout_seconds=10.0):
+        self._secure_directory(self.root)
+        with state_lock(self.root / ".bundle", cases_root=self.case_dir.parent):
             semantic_hash = _semantic_bundle_hash(bundle)
             index_dir = self.root / "_by_material"
-            index_dir.mkdir(mode=0o700, exist_ok=True)
+            self._secure_directory(index_dir)
             index_path = index_dir / f"{semantic_hash.removeprefix('sha256:')}.json"
+            if index_path.is_symlink():
+                raise IntegrityError("outbound bundle material index is a symlink")
             if index_path.is_file():
                 try:
                     indexed = json.loads(index_path.read_text(encoding="utf-8"))
@@ -172,7 +185,9 @@ class OutboundBundleStore:
                 return persisted
             directory = self.bundle_dir(bundle.manifest.bundle_sha256)
             target = directory / "bundle.json"
-            directory.mkdir(mode=0o700, exist_ok=True)
+            self._secure_directory(directory)
+            if target.is_symlink():
+                raise IntegrityError("materialized outbound bundle is a symlink")
             if not target.exists():
                 try:
                     write_json_exclusive(target, bundle)
@@ -192,7 +207,7 @@ class OutboundBundleStore:
 
     def load(self, bundle_hash: str) -> OutboundBundleV1:
         path = self.bundle_dir(bundle_hash) / "bundle.json"
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             raise PrivacyError("materialized outbound bundle is missing")
         try:
             bundle = OutboundBundleV1.model_validate_json(path.read_text(encoding="utf-8"))
@@ -220,7 +235,9 @@ class OutboundBundleStore:
             raise PrivacyError("media bundle cannot receive automated-only clearance")
         persisted = self.materialize(bundle)
         path = self.bundle_dir(persisted.manifest.bundle_sha256) / "privacy_clearance.json"
-        with bounded_file_lock(self.root / ".clearance.lock", timeout_seconds=10.0):
+        with state_lock(self.root / ".clearance", cases_root=self.case_dir.parent):
+            if path.is_symlink():
+                raise IntegrityError("privacy clearance record is a symlink")
             if path.is_file():
                 clearance = self.load_clearance(persisted.manifest.bundle_sha256)
                 verify_clearance(persisted, clearance)
@@ -247,12 +264,18 @@ class OutboundBundleStore:
 
     def load_clearance(self, bundle_hash: str) -> PrivacyClearanceRecordV1:
         path = self.bundle_dir(bundle_hash) / "privacy_clearance.json"
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             raise PrivacyError("privacy clearance for outbound bundle is missing")
         try:
-            return PrivacyClearanceRecordV1.model_validate_json(
-                path.read_text(encoding="utf-8")
-            )
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise IntegrityError("privacy clearance record is corrupt") from exc
+        if not isinstance(raw, dict):
+            raise IntegrityError("privacy clearance record is corrupt")
+        if raw.get("policy_version") != PRIVACY_POLICY_VERSION:
+            raise PrivacyError("privacy clearance policy mismatch")
+        try:
+            return PrivacyClearanceRecordV1.model_validate(raw)
         except Exception as exc:
             raise IntegrityError("privacy clearance record is corrupt") from exc
 
