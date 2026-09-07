@@ -233,6 +233,7 @@ def pull_once(
                 "destination_class",
                 "server_commit",
                 "cipher_sha256",
+                "compressed_size",
                 "encrypted_size",
                 "manifest_sha256",
                 "file_count",
@@ -263,6 +264,7 @@ def pull_once(
         return {
             "status": "success",
             "backup_id": backup_id,
+            "compressed_size": verification["compressed_size"],
             "encrypted_size": verification["encrypted_size"],
             "file_count": verification["file_count"],
             "rpo_seconds": verification["rpo_seconds"],

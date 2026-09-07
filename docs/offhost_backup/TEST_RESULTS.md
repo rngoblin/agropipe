@@ -24,4 +24,39 @@
 
 После исправления полный hermetic regression gate: `247 passed`, одно известное Starlette deprecation warning, 33,68 секунды. Safety report: Git tree, реальные `cases/` и production state не изменились.
 
-Фактический production backup, off-host restore drill, RPO/RTO и негативные production-copy tests фиксируются в этом файле после выполнения. До этого P0.7D не считается закрытым.
+## Production backup и restore drill
+
+Server A checkout: `3fafd56026f679a21fe3bf27ef08d57b4ea1bc97`, tracked-clean.
+
+Первая полностью успешная copy:
+
+* backup ID: `agropipe_20260907T073844Z_4bc19854`;
+* destination: `operator_mac_off_host`, `/Users/Ouroboros/agropipe_backup/server_a_offhost`;
+* encrypted size: 44 224 bytes;
+* Server A snapshot/encryption: 2,250 секунды;
+* off-host transfer: 6,399 секунды;
+* decrypt and full verification: 0,049 секунды;
+* полный scheduled-path цикл: 11,080 секунды;
+* RPO при первой verification: 6,230 секунды;
+* SQLite: `quick_check=ok`;
+* audit chain: valid;
+* scanner: clean;
+* file count: 12;
+* local ciphertext, receipt и status: `0600`;
+* private key files на Server A: 0.
+
+Isolated restore выполнен из этого off-host ciphertext в disposable `/private/tmp` root. Production `cases/` источником не использовался. Повторная проверка дала: 12 files, SQLite `ok`, audit valid, scanner clean, expected TEST case и `_draft` present, RPO на момент drill 50,966 секунды, verification RTO 0,020 секунды, wall time 0,12 секунды. Disposable plaintext root после фиксации результата удаляется.
+
+На копиях production object:
+
+* modified ciphertext: `cipher_hash_mismatch`, RC 1;
+* truncated ciphertext: `cipher_size_mismatch`, RC 1;
+* wrong private key при правильном certificate: `decrypt_failed`, RC 1.
+
+До и после backup fingerprints production `cases/` и `_draft` совпали: `b968a581...b1486e` и `bd9d62ec...00a9d`. `SENDING=0`, `STUCK=0`, active mutation 0. Изменился только ожидаемый `.state/offhost_backup_status.json` и encrypted spool.
+
+Точный compressed size добавлен в receipt после этого первого PASS и проверен новым regression gate. Финальная production copy с новым полем выполняется после deploy следующего commit.
+
+## Оставшийся обязательный шаг
+
+Hourly LaunchAgent и encrypted iCloud key recovery export подготовлены установщиком `deploy/mac/install_offhost_backup.sh`. Их установка требует интерактивного запуска оператором, поскольку macOS не разрешила текущему автоматизированному процессу запись в `~/Library/LaunchAgents` и iCloud directory. До фактической установки schedule и independent key recovery path считаются pending, а P0.7D полностью не закрыт.

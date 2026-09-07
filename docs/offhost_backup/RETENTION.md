@@ -13,12 +13,11 @@ Lock `~/.local/state/agropipe/offhost_backup_pull.lock` запрещает overl
 Установка:
 
 ```bash
-mkdir -p ~/Library/Logs
-cp deploy/mac/com.agropipe.offhost-backup.plist ~/Library/LaunchAgents/
-launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.agropipe.offhost-backup.plist 2>/dev/null || true
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.agropipe.offhost-backup.plist
-launchctl kickstart -k gui/$(id -u)/com.agropipe.offhost-backup
+cd /Users/Ouroboros/AUTOMATIZATION
+./deploy/mac/install_offhost_backup.sh
 ```
+
+Установщик одновременно создаёт и проверяет independent encrypted key recovery path. Он интерактивный и должен запускаться оператором в Terminal, не из фонового процесса.
 
 ## Политика хранения
 

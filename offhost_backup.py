@@ -447,6 +447,7 @@ def create_encrypted_backup(
                 created_at=now,
                 destination_class=destination_class,
             )
+            compressed_size = bundle.stat().st_size
             cipher_path = spool_dir / f"{backup_id}.tar.gz.cms"
             _encrypt_bundle(bundle, cipher_path, recipient_certificate)
             receipt = {
@@ -458,6 +459,7 @@ def create_encrypted_backup(
                 "tool_version": TOOL_VERSION,
                 "cipher_filename": cipher_path.name,
                 "cipher_sha256": sha256_file(cipher_path),
+                "compressed_size": compressed_size,
                 "encrypted_size": cipher_path.stat().st_size,
                 "manifest_sha256": manifest_sha256,
                 "file_count": manifest["file_count"],
@@ -512,6 +514,13 @@ def load_receipt(path: Path) -> dict[str, Any]:
         or payload["encrypted_size"] <= 0
     ):
         raise BackupError("receipt_encrypted_size_invalid")
+    compressed_size = payload.get("compressed_size")
+    if compressed_size is not None and (
+        not isinstance(compressed_size, int)
+        or isinstance(compressed_size, bool)
+        or compressed_size <= 0
+    ):
+        raise BackupError("receipt_compressed_size_invalid")
     if (
         not isinstance(payload["file_count"], int)
         or isinstance(payload["file_count"], bool)
@@ -707,6 +716,7 @@ def verify_encrypted_backup(
             "destination_class": receipt["destination_class"],
             "server_commit": receipt["server_commit"],
             "cipher_sha256": receipt["cipher_sha256"],
+            "compressed_size": receipt.get("compressed_size"),
             "encrypted_size": receipt["encrypted_size"],
             "manifest_sha256": receipt["manifest_sha256"],
             "file_count": verification["file_count"],

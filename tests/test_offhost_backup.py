@@ -132,6 +132,9 @@ def test_create_decrypt_and_verify_full_recovery_set(
     assert verified["audit_chain"] == "valid"
     assert verified["scanner"]["ok"] is True
     assert verified["rpo_seconds"] == 4
+    assert isinstance(verified["compressed_size"], int)
+    assert verified["compressed_size"] > 0
+    assert created.receipt["compressed_size"] == verified["compressed_size"]
     assert (restore_root / "restored/payload/cases/case_001/intake.md").is_file()
     assert (restore_root / "restored/payload/state/webhook_ingress.sqlite3").is_file()
     assert (restore_root / "restored/payload/state/dashboard_audit.jsonl").is_file()

@@ -34,17 +34,16 @@ chmod 600 ~/.config/agropipe/offhost-backup-private.pem \
 
 ## Independent recovery copy
 
-В интерактивном Terminal на Mac, чтобы passphrase не попадала в автоматизацию:
+В интерактивном Terminal на Mac запускается установщик. Он создаёт encrypted PKCS#8 export, просит passphrase повторно для настоящей проверки восстановления и сравнивает public key digest:
 
 ```bash
-mkdir -p "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Agropipe Recovery"
-openssl pkcs8 -topk8 -v2 aes-256-cbc -iter 600000 \
-  -in ~/.config/agropipe/offhost-backup-private.pem \
-  -out "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Agropipe Recovery/offhost-backup-private-encrypted.pem"
-chmod 600 "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Agropipe Recovery/offhost-backup-private-encrypted.pem"
+cd /Users/Ouroboros/AUTOMATIZATION
+./deploy/mac/install_offhost_backup.sh
 ```
 
-После создания export проверяется интерактивно:
+Passphrase не передаётся в аргументе, чат или log. Установщик также сохраняет public certificate и exact Git release bundle, а затем включает LaunchAgent. Повторный запуск не перезаписывает существующий encrypted recovery key.
+
+Для отдельной ручной проверки export:
 
 ```bash
 openssl pkey \
