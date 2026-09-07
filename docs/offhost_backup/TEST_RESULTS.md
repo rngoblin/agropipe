@@ -55,7 +55,18 @@ Isolated restore выполнен из этого off-host ciphertext в disposa
 
 До и после backup fingerprints production `cases/` и `_draft` совпали: `b968a581...b1486e` и `bd9d62ec...00a9d`. `SENDING=0`, `STUCK=0`, active mutation 0. Изменился только ожидаемый `.state/offhost_backup_status.json` и encrypted spool.
 
-Точный compressed size добавлен в receipt после этого первого PASS и проверен новым regression gate. Финальная production copy с новым полем выполняется после deploy следующего commit.
+После добавления точного `compressed_size` создана финальная copy на production commit `c3383373dbf08a7e4b9a57f53d26978291f96add`:
+
+* backup ID: `agropipe_20260907T074409Z_55de2aed`;
+* compressed size: 43 653 bytes;
+* encrypted size: 44 214 bytes;
+* Server A snapshot/encryption: 2,354 секунды;
+* off-host transfer: 6,040 секунды;
+* decrypt and full verification: 0,043 секунды;
+* полный цикл: 10,676 секунды;
+* RPO при verification: 5,870 секунды;
+* SQLite, audit, scanner: PASS;
+* retention после публикации: 2 verified copies сохранены, 0 удалено.
 
 ## Оставшийся обязательный шаг
 
