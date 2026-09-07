@@ -13,8 +13,10 @@ def _stub_builder(monkeypatch, case_dir, *, concurrent_payload=None):
     score = case_dir / "score.json"
     reasoning.write_text("{}\n", encoding="utf-8")
     score.write_text("{}\n", encoding="utf-8")
+    (case_dir / "extraction.json").write_text("{}\n", encoding="utf-8")
     monkeypatch.setattr(build_case, "load_reasoning", lambda path: {"source": "reasoning"})
     monkeypatch.setattr(build_case, "load_score", lambda path: {"source": "score"})
+    monkeypatch.setattr(build_case, "load_extraction", lambda path: {"frames": []})
     monkeypatch.setattr(
         build_case,
         "validate_case",

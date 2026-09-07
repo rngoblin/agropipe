@@ -17,7 +17,8 @@ reasoning.json и score.json по умолчанию берутся из это�
 import json
 import re
 import sys
-from datetime import date
+import uuid
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -39,12 +40,90 @@ from state_atomicity import (
     atomic_append_text,
     atomic_write_json,
     atomic_write_text,
+    canonical_json_bytes,
+    case_operation_lock,
+    sha256_bytes,
     sha256_file,
 )
 
 HERE = Path(__file__).resolve().parent
 
 FARM_KEYS = ("farm", "field", "area_ha", "sowing_date", "predecessor")
+BUILD_INPUT_MANIFEST_SCHEMA = "agro.build-input-manifest/v1.0"
+
+
+def _input_row(path: Path, case_dir: Path, *, required: bool) -> dict:
+    resolved = path.resolve(strict=False)
+    try:
+        logical = str(resolved.relative_to(case_dir.resolve()))
+        scope = "case"
+    except ValueError:
+        try:
+            logical = str(resolved.relative_to(HERE))
+            scope = "release"
+        except ValueError:
+            logical = resolved.name
+            scope = "explicit"
+    exists = resolved.is_file()
+    if required and not exists:
+        raise ArtifactContractError(f"required build input is missing: {logical}")
+    schema = None
+    if exists and resolved.suffix == ".json":
+        try:
+            payload = json.loads(resolved.read_text(encoding="utf-8"))
+            if isinstance(payload, dict) and isinstance(payload.get("schema"), str):
+                schema = payload["schema"]
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            schema = "invalid-json"
+    return {
+        "scope": scope,
+        "logical_id": logical,
+        "required": required,
+        "exists": exists,
+        "schema": schema,
+        "sha256": sha256_file(resolved) if exists else None,
+    }
+
+
+def _build_input_snapshot(
+    case_dir: Path,
+    reasoning_path: Path,
+    score_path: Path,
+    lang: str,
+) -> tuple[list[Path], list[dict]]:
+    extraction_path = case_dir / "extraction.json"
+    extraction = load_extraction(extraction_path)
+    inputs: list[tuple[Path, bool]] = [
+        (reasoning_path, True),
+        (score_path, True),
+        (extraction_path, True),
+        (case_dir / "geo.json", False),
+        (case_dir / "intake.md", False),
+        (HERE / "refbook" / "VERSION", False),
+        (HERE / "i18n" / f"{lang}.yaml", True),
+    ]
+    seen = {path.resolve(strict=False) for path, _ in inputs}
+    for frame in extraction.get("frames", []):
+        filename = frame.get("file")
+        if not filename or not frame.get("usable", True):
+            continue
+        photo = case_dir / "photos" / Path(filename).name
+        resolved = photo.resolve(strict=False)
+        if resolved not in seen:
+            inputs.append((photo, False))
+            seen.add(resolved)
+    paths = [path for path, _ in inputs]
+    rows = [_input_row(path, case_dir, required=required) for path, required in inputs]
+    return paths, rows
+
+
+def _recheck_input_snapshot(paths: list[Path], before: list[dict], case_dir: Path) -> None:
+    after = [
+        _input_row(path, case_dir, required=row["required"])
+        for path, row in zip(paths, before, strict=True)
+    ]
+    if after != before:
+        raise AtomicWriteConflict("authoritative build inputs changed during build")
 
 
 def iso_to_ddmm(value, lang="ru"):
@@ -463,23 +542,46 @@ def build_and_publish(
     score_path: Path | None = None,
     lang: str = "ru",
 ) -> Path:
-    """Build and publish only if the target revision observed at start is current."""
+    """Build from one verified input snapshot and publish it atomically."""
     case_dir = Path(case_dir)
     reasoning_path = reasoning_path or case_dir / "reasoning.json"
     score_path = score_path or case_dir / "score.json"
     out = case_dir / ("case.json" if lang == "ru" else f"case_{lang}.json")
-    expected_sha256 = sha256_file(out) if out.is_file() else None
-
-    reasoning = load_reasoning(reasoning_path)
-    score = load_score(score_path)
-    case = build(reasoning, score, case_dir, lang)
-    validate_case(case, str(out))
-    atomic_write_json(
-        out,
-        case,
-        expected_sha256=expected_sha256,
-        payload_validator=validate_case,
-    )
+    manifest_path = case_dir / "build_input_manifest.json"
+    with case_operation_lock(case_dir):
+        expected_sha256 = sha256_file(out) if out.is_file() else None
+        expected_manifest_sha256 = (
+            sha256_file(manifest_path) if manifest_path.is_file() else None
+        )
+        input_paths, input_rows = _build_input_snapshot(
+            case_dir, reasoning_path, score_path, lang
+        )
+        reasoning = load_reasoning(reasoning_path)
+        score = load_score(score_path)
+        case = build(reasoning, score, case_dir, lang)
+        validate_case(case, str(out))
+        _recheck_input_snapshot(input_paths, input_rows, case_dir)
+        atomic_write_json(
+            out,
+            case,
+            expected_sha256=expected_sha256,
+            payload_validator=validate_case,
+        )
+        manifest = {
+            "schema": BUILD_INPUT_MANIFEST_SCHEMA,
+            "build_id": "build_" + uuid.uuid4().hex,
+            "built_at": datetime.now(timezone.utc).isoformat(),
+            "language": lang,
+            "case_file": out.name,
+            "case_sha256": sha256_file(out),
+            "input_manifest_hash": sha256_bytes(canonical_json_bytes(input_rows)),
+            "inputs": input_rows,
+        }
+        atomic_write_json(
+            manifest_path,
+            manifest,
+            expected_sha256=expected_manifest_sha256,
+        )
     return out
 
 

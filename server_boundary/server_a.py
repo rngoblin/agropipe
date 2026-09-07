@@ -1,6 +1,7 @@
 """Authoritative Server A client with privacy, correlation and publication."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Mapping, Protocol
@@ -175,6 +176,87 @@ class ServerAClient:
             now=now,
         )
 
+    def _recover_accepted_output(
+        self,
+        store: AJobStore,
+        mapping: AJobMappingV1,
+        accepted: RemoteLLMResultV1,
+        case_dir: Path | str,
+    ) -> Path | None:
+        if accepted.status != RemoteJobStatus.SUCCEEDED:
+            return None
+        if (
+            accepted.job_id != mapping.job_id
+            or accepted.correlation_id != mapping.correlation_id
+            or accepted.request_checksum != mapping.remote_request_checksum
+            or accepted.output_schema_id != mapping.expected_output_schema
+        ):
+            raise CorrelationError("accepted result no longer matches its A-side mapping")
+        request = store.load_request(mapping.job_id)
+        if (
+            request.request_id != mapping.local_request_id
+            or request.case_revision != mapping.local_case_revision
+            or request.input_manifest_hash != mapping.local_input_manifest_hash
+        ):
+            raise CorrelationError("accepted result local request binding is inconsistent")
+        try:
+            assert_request_fresh(request, case_dir)
+        except StaleCaseRevision as exc:
+            raise CorrelationError(
+                "local case revision changed before accepted result recovery"
+            ) from exc
+        candidate = accepted.validated_structured_output
+        if candidate is None or accepted.output_sha256 is None:
+            raise ProtocolError("accepted successful result has no output evidence")
+        validated_candidate = validate_structure(
+            mapping.stage, candidate, f"accepted result {accepted.job_id}"
+        )
+        if sha256_bytes(canonical_json_bytes(validated_candidate)) != accepted.output_sha256:
+            raise CorrelationError("accepted output no longer matches its durable hash")
+        exact_inputs = hydrate_request(request, case_dir)
+        if validate_semantics(mapping.stage, validated_candidate, exact_inputs):
+            raise ProtocolError("accepted output failed recovery semantic validation")
+        target = Path(case_dir).resolve() / STAGES[mapping.stage].output_filename
+
+        def verify_existing() -> None:
+            try:
+                loaded = json.loads(target.read_text(encoding="utf-8"))
+                if not isinstance(loaded, dict):
+                    raise ValueError("target is not a JSON object")
+                validated_target = validate_structure(
+                    mapping.stage, loaded, f"existing target {target}"
+                )
+                actual = sha256_bytes(canonical_json_bytes(validated_target))
+                if actual != accepted.output_sha256:
+                    raise ValueError("target canonical hash differs from accepted output")
+                if validate_semantics(mapping.stage, validated_target, exact_inputs):
+                    raise ValueError("target semantic validation failed")
+            except Exception as exc:
+                store.save_publication_conflict(
+                    mapping.job_id,
+                    target,
+                    expected_output_sha256=accepted.output_sha256,
+                    reason=type(exc).__name__,
+                )
+                raise CorrelationError(
+                    "existing authoritative target conflicts with accepted remote result"
+                ) from exc
+
+        if target.is_file():
+            verify_existing()
+            return target
+        try:
+            store.publish_output(
+                mapping.job_id,
+                target.name,
+                validated_candidate,
+            )
+        except ProtocolError:
+            if not target.is_file():
+                raise
+        verify_existing()
+        return target
+
     def run_remote(
         self,
         job: RemoteLLMJobV1,
@@ -188,7 +270,8 @@ class ServerAClient:
             accepted = store.accepted_result(job.job_id)
             if accepted is None:
                 raise CorrelationError("succeeded job is missing its accepted result")
-            return Path(case_dir).resolve() / STAGES[job.stage].output_filename
+            mapping = store.load_mapping(job.job_id)
+            return self._recover_accepted_output(store, mapping, accepted, case_dir)
         serialized = self.serialize_job(job, now=now)
         store.append_event(job.job_id, RemoteJobStatus.SENT, now=now)
         try:
@@ -266,13 +349,7 @@ class ServerAClient:
         if accepted is not None:
             if accepted.result_checksum != result.result_checksum:
                 raise CorrelationError("a different result arrived after acceptance")
-            target = Path(case_dir).resolve() / STAGES[mapping.stage].output_filename
-            if not target.is_file() and accepted.validated_structured_output is not None:
-                store.publish_output(
-                    result.job_id,
-                    STAGES[mapping.stage].output_filename,
-                    accepted.validated_structured_output,
-                )
+            target = self._recover_accepted_output(store, mapping, accepted, case_dir)
             if store.status(result.job_id) not in {
                 RemoteJobStatus.SUCCEEDED,
                 RemoteJobStatus.FAILED,
@@ -297,7 +374,7 @@ class ServerAClient:
                 envelope_sha256=verified.envelope_sha256,
                 now=current,
             )
-            return target if target.is_file() else None
+            return target
 
         if result.correlation_id != mapping.correlation_id:
             raise CorrelationError("result correlation identity mismatch")
@@ -354,7 +431,7 @@ class ServerAClient:
         if target.exists():
             raise ProtocolError("authoritative artifact already exists before acceptance")
         store.save_accepted_result(result)
-        published = store.publish_output(result.job_id, target.name, validated)
+        published = self._recover_accepted_output(store, mapping, result, case_dir)
         store.append_event(
             result.job_id,
             RemoteJobStatus.SUCCEEDED,

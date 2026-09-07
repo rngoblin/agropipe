@@ -294,6 +294,109 @@ def test_duplicate_result_is_accepted_once_and_not_republished(tmp_path):
     assert len(succeeded) == 1
 
 
+def _interrupt_after_accepted_result(tmp_path, monkeypatch):
+    case_dir, client, _, job, response = _job_and_response(tmp_path)
+    original = AJobStore.publish_output
+
+    def fail_publish(self, job_id, filename, value):
+        raise OSError("injected crash after durable acceptance")
+
+    monkeypatch.setattr(AJobStore, "publish_output", fail_publish)
+    with pytest.raises(OSError, match="injected crash"):
+        client.accept_result(response, case_dir)
+    monkeypatch.setattr(AJobStore, "publish_output", original)
+    accepted = AJobStore(case_dir).accepted_result(job.job_id)
+    assert accepted is not None
+    assert not (case_dir / "extraction.json").exists()
+    return case_dir, client, job, response, accepted
+
+
+@pytest.mark.integration
+def test_accepted_result_without_target_recovers_after_restart(tmp_path, monkeypatch):
+    case_dir, client, _, response, accepted = _interrupt_after_accepted_result(
+        tmp_path, monkeypatch
+    )
+
+    target = client.accept_result(response, case_dir)
+
+    assert target == case_dir / "extraction.json"
+    assert sha256_bytes(canonical_json_bytes(json.loads(target.read_text()))) == accepted.output_sha256
+
+
+@pytest.mark.integration
+def test_accepted_result_with_exact_existing_target_is_idempotent(tmp_path, monkeypatch):
+    case_dir, client, job, response, accepted = _interrupt_after_accepted_result(
+        tmp_path, monkeypatch
+    )
+    (case_dir / "extraction.json").write_bytes(
+        canonical_json_bytes(accepted.validated_structured_output)
+    )
+
+    target = client.accept_result(response, case_dir)
+
+    assert target == case_dir / "extraction.json"
+    assert not (
+        AJobStore(case_dir).job_dir(job.job_id) / "publication_conflict"
+    ).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("foreign", [{"schema": "invalid"}, "not-json"])
+def test_accepted_result_conflicting_or_malformed_target_is_quarantined(
+    tmp_path, monkeypatch, foreign
+):
+    case_dir, client, job, response, _ = _interrupt_after_accepted_result(
+        tmp_path, monkeypatch
+    )
+    target = case_dir / "extraction.json"
+    if isinstance(foreign, dict):
+        target.write_bytes(canonical_json_bytes(foreign))
+    else:
+        target.write_text(foreign, encoding="utf-8")
+    original = target.read_bytes()
+
+    with pytest.raises(CorrelationError, match="conflicts"):
+        client.accept_result(response, case_dir)
+
+    assert target.read_bytes() == original
+    conflict = AJobStore(case_dir).job_dir(job.job_id) / "publication_conflict"
+    assert (conflict / "existing_target.bin").read_bytes() == original
+    assert (conflict / "record.json").is_file()
+
+
+@pytest.mark.integration
+def test_accepted_result_recovery_rejects_stale_case_revision(tmp_path, monkeypatch):
+    case_dir, client, _, response, _ = _interrupt_after_accepted_result(
+        tmp_path, monkeypatch
+    )
+    (case_dir / "intake.md").write_text("changed after acceptance\n", encoding="utf-8")
+
+    with pytest.raises(CorrelationError, match="revision changed"):
+        client.accept_result(response, case_dir)
+
+    assert not (case_dir / "extraction.json").exists()
+
+
+@pytest.mark.integration
+def test_concurrent_writer_between_accept_and_publish_fails_closed(tmp_path, monkeypatch):
+    case_dir, client, _, job, response = _job_and_response(tmp_path)
+    original = AJobStore.publish_output
+    foreign = b'{"schema":"foreign"}\n'
+
+    def race_publish(self, job_id, filename, value):
+        (self.case_dir / filename).write_bytes(foreign)
+        raise ProtocolError("authoritative artifact already exists")
+
+    monkeypatch.setattr(AJobStore, "publish_output", race_publish)
+    with pytest.raises(CorrelationError, match="conflicts"):
+        client.accept_result(response, case_dir)
+    monkeypatch.setattr(AJobStore, "publish_output", original)
+
+    assert (case_dir / "extraction.json").read_bytes() == foreign
+    conflict = AJobStore(case_dir).job_dir(job.job_id) / "publication_conflict"
+    assert (conflict / "existing_target.bin").read_bytes() == foreign
+
+
 @pytest.mark.integration
 def test_same_nonce_with_modified_job_is_replay_rejected(tmp_path):
     case_dir = _extraction_case(tmp_path, "nonce_conflict")

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from llm_execution.contracts import LLMRequest
 from llm_execution.storage import StorageConflict, write_json_exclusive
-from state_atomicity import state_lock
+from state_atomicity import atomic_write_bytes, atomic_write_json, sha256_file, state_lock
 
 from .contracts import (
     AJobEventV1,
@@ -166,6 +166,37 @@ class AJobStore:
         except StorageConflict as exc:
             raise ProtocolError(f"authoritative artifact already exists: {filename}") from exc
         return target
+
+    def save_publication_conflict(
+        self,
+        job_id: str,
+        target: Path,
+        *,
+        expected_output_sha256: str | None,
+        reason: str,
+    ) -> Path:
+        directory = self.job_dir(job_id) / "publication_conflict"
+        directory.mkdir(parents=True, exist_ok=True)
+        evidence = directory / "existing_target.bin"
+        if target.is_file() and not evidence.exists():
+            atomic_write_bytes(evidence, target.read_bytes(), expected_sha256=None)
+        record = directory / "record.json"
+        if not record.exists():
+            atomic_write_json(
+                record,
+                {
+                    "schema": "agro.remote-publication-conflict/v1.0",
+                    "job_id": job_id,
+                    "target": target.name,
+                    "target_raw_sha256": sha256_file(target) if target.is_file() else None,
+                    "expected_output_sha256": expected_output_sha256,
+                    "reason": reason,
+                    "recorded_at": datetime.now(timezone.utc).isoformat(),
+                    "operator_action": "reconcile accepted result and local target without overwrite",
+                },
+                expected_sha256=None,
+            )
+        return record
 
     def raw_mapping_contains(self, job_id: str, needle: str) -> bool:
         path = self.job_dir(job_id) / "mapping.json"
