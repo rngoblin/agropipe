@@ -1,18 +1,41 @@
 """Executable mTLS Server B process configured only from external state."""
 from __future__ import annotations
 
+import argparse
+import ipaddress
 import json
 import os
 import shutil
+import ssl
+import stat
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+
+from llm_execution import MockLLMProvider
 
 from .durable_store import SQLiteBJobStore
 from .limits import BoundaryLimits, KIB, MIB
 from .network_server import BoundaryApplication, create_mtls_server
 from .security import canonical_json_bytes
 from .server_b import ServerBService
+
+
+@dataclass(frozen=True)
+class RuntimeConfig:
+    limits: BoundaryLimits
+    temporary_root: Path
+    database_path: Path
+    tls_certificate: Path
+    tls_private_key: Path
+    tls_client_ca: Path
+    a_verification_keys: dict[str, bytes]
+    signing_key_id: str
+    signing_secret: bytes
+    provider_name: str
+    host: str
+    port: int
 
 
 def _required(name: str) -> str:
@@ -57,6 +80,32 @@ def _absolute_path(name: str) -> Path:
     return resolved
 
 
+def _private_bind_host() -> str:
+    value = os.environ.get("AGROPIPE_B_HOST", "127.0.0.1").strip()
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError as exc:
+        raise RuntimeError("AGROPIPE_B_HOST must be an explicit IP address") from exc
+    if address.is_unspecified or address.is_multicast:
+        raise RuntimeError("AGROPIPE_B_HOST cannot be a wildcard or multicast address")
+    private_networks = (
+        ipaddress.ip_network("10.0.0.0/8"),
+        ipaddress.ip_network("172.16.0.0/12"),
+        ipaddress.ip_network("192.168.0.0/16"),
+        ipaddress.ip_network("fc00::/7"),
+    )
+    if not address.is_loopback and not any(address in network for network in private_networks):
+        raise RuntimeError("AGROPIPE_B_HOST must be loopback or a private network address")
+    return value
+
+
+def _provider_name() -> str:
+    value = os.environ.get("AGROPIPE_B_PROVIDER", "mock").strip().lower()
+    if value != "mock":
+        raise RuntimeError("P1.0 permits only the mock provider")
+    return value
+
+
 def _limits() -> BoundaryLimits:
     return BoundaryLimits(
         max_request_bytes=_positive_int("AGROPIPE_B_MAX_REQUEST_MIB", 12) * MIB,
@@ -69,6 +118,81 @@ def _limits() -> BoundaryLimits:
         max_concurrent_jobs=_positive_int("AGROPIPE_B_MAX_CONCURRENT", 2),
         max_pending_jobs=_nonnegative_int("AGROPIPE_B_MAX_PENDING", 4),
     )
+
+
+def _runtime_config() -> RuntimeConfig:
+    try:
+        signing_secret = bytes.fromhex(_required("AGROPIPE_B_SIGNING_SECRET_HEX"))
+    except ValueError as exc:
+        raise RuntimeError("Server B signing secret is not valid hex") from exc
+    if len(signing_secret) < 32:
+        raise RuntimeError("Server B signing secret must contain at least 256 bits")
+    return RuntimeConfig(
+        limits=_limits(),
+        temporary_root=_absolute_path("AGROPIPE_B_TEMP"),
+        database_path=_absolute_path("AGROPIPE_B_DB"),
+        tls_certificate=_absolute_path("AGROPIPE_B_TLS_CERT"),
+        tls_private_key=_absolute_path("AGROPIPE_B_TLS_KEY"),
+        tls_client_ca=_absolute_path("AGROPIPE_B_TLS_CLIENT_CA"),
+        a_verification_keys=_keyring("AGROPIPE_A_HMAC_KEYS"),
+        signing_key_id=_required("AGROPIPE_B_SIGNING_KEY_ID"),
+        signing_secret=signing_secret,
+        provider_name=_provider_name(),
+        host=_private_bind_host(),
+        port=_positive_int("AGROPIPE_B_PORT", 8443),
+    )
+
+
+def _validate_runtime_paths(config: RuntimeConfig) -> None:
+    for name, path in (
+        ("AGROPIPE_B_TLS_CERT", config.tls_certificate),
+        ("AGROPIPE_B_TLS_KEY", config.tls_private_key),
+        ("AGROPIPE_B_TLS_CLIENT_CA", config.tls_client_ca),
+    ):
+        if not path.is_file() or not os.access(path, os.R_OK):
+            raise RuntimeError(f"runtime file is missing or unreadable: {name}")
+    key_mode = stat.S_IMODE(config.tls_private_key.stat().st_mode)
+    if key_mode & 0o077:
+        raise RuntimeError("AGROPIPE_B_TLS_KEY must not be accessible by group or others")
+
+    config.temporary_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    config.temporary_root.chmod(0o700)
+    config.database_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for name, path in (
+        ("AGROPIPE_B_TEMP", config.temporary_root),
+        ("AGROPIPE_B_DB parent", config.database_path.parent),
+    ):
+        if not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+            raise RuntimeError(f"runtime directory is not writable: {name}")
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        context.load_cert_chain(
+            str(config.tls_certificate),
+            str(config.tls_private_key),
+        )
+        context.load_verify_locations(cafile=str(config.tls_client_ca))
+    except ssl.SSLError as exc:
+        raise RuntimeError("Server B TLS material is not usable") from exc
+
+
+def _safe_config_status(config: RuntimeConfig) -> dict:
+    return {
+        "ok": True,
+        "provider": config.provider_name,
+        "host": config.host,
+        "port": config.port,
+        "tls": "validated",
+        "a_verification_keys": len(config.a_verification_keys),
+        "limits": {
+            "max_request_bytes": config.limits.max_request_bytes,
+            "max_response_bytes": config.limits.max_response_bytes,
+            "max_images": config.limits.max_images,
+            "max_concurrent_jobs": config.limits.max_concurrent_jobs,
+            "max_pending_jobs": config.limits.max_pending_jobs,
+        },
+    }
 
 
 def _metadata_log(row: dict) -> None:
@@ -93,43 +217,49 @@ def _cleanup_stale_temporary(root: Path) -> int:
     return removed
 
 
-def main() -> int:
-    limits = _limits()
-    temporary_root = _absolute_path("AGROPIPE_B_TEMP")
-    database_path = _absolute_path("AGROPIPE_B_DB")
-    tls_certificate = _absolute_path("AGROPIPE_B_TLS_CERT")
-    tls_private_key = _absolute_path("AGROPIPE_B_TLS_KEY")
-    tls_client_ca = _absolute_path("AGROPIPE_B_TLS_CLIENT_CA")
-    a_verification_keys = _keyring("AGROPIPE_A_HMAC_KEYS")
-    signing_key_id = _required("AGROPIPE_B_SIGNING_KEY_ID")
-    signing_secret = bytes.fromhex(_required("AGROPIPE_B_SIGNING_SECRET_HEX"))
-    if len(signing_secret) < 32:
-        raise RuntimeError("Server B signing secret must contain at least 256 bits")
-    removed = _cleanup_stale_temporary(temporary_root)
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run or validate the Server B service")
+    parser.add_argument("action", nargs="?", choices=("serve", "check-config"), default="serve")
+    args = parser.parse_args(argv)
+
+    config = _runtime_config()
+    _validate_runtime_paths(config)
+    if args.action == "check-config":
+        sys.stdout.buffer.write(canonical_json_bytes(_safe_config_status(config)) + b"\n")
+        return 0
+
+    removed = _cleanup_stale_temporary(config.temporary_root)
     if removed:
         _metadata_log({"status": "stale_temporary_removed", "entries": removed})
-    state_store = SQLiteBJobStore(database_path)
+    state_store = SQLiteBJobStore(config.database_path)
     state_store.initialize()
     recovered = state_store.recover_running(datetime.now(timezone.utc))
     if recovered:
         _metadata_log({"status": "recovered_ambiguous", "jobs": recovered})
+    provider = MockLLMProvider()
+    _metadata_log({
+        "status": "starting",
+        "provider": provider.provider_name,
+        "model": provider.model_name,
+    })
     service = ServerBService(
-        a_verification_keys=a_verification_keys,
-        signing_key_id=signing_key_id,
-        signing_secret=signing_secret,
-        temporary_root=temporary_root,
+        a_verification_keys=config.a_verification_keys,
+        signing_key_id=config.signing_key_id,
+        signing_secret=config.signing_secret,
+        temporary_root=config.temporary_root,
+        provider=provider,
         state_store=state_store,
-        limits=limits,
+        limits=config.limits,
         log_sink=_metadata_log,
     )
-    application = BoundaryApplication(service, limits)
+    application = BoundaryApplication(service, config.limits)
     server = create_mtls_server(
-        host=os.environ.get("AGROPIPE_B_HOST", "127.0.0.1"),
-        port=_positive_int("AGROPIPE_B_PORT", 8443),
+        host=config.host,
+        port=config.port,
         application=application,
-        server_certificate=tls_certificate,
-        server_private_key=tls_private_key,
-        client_ca_certificate=tls_client_ca,
+        server_certificate=config.tls_certificate,
+        server_private_key=config.tls_private_key,
+        client_ca_certificate=config.tls_client_ca,
     )
     try:
         server.serve_forever(poll_interval=0.1)

@@ -1,0 +1,48 @@
+[Unit]
+Description=Agropipe Server B mock staging execution plane
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agropipe-b
+Group=agropipe-b
+UMask=0077
+WorkingDirectory=/opt/agropipe/server-b/current
+EnvironmentFile=/etc/agropipe/server-b.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/opt/agropipe/server-b/venv/bin/python -m server_boundary.b_service check-config
+ExecStart=/opt/agropipe/server-b/venv/bin/python -m server_boundary.b_service serve
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=30
+TimeoutStopSec=150
+KillSignal=SIGTERM
+KillMode=mixed
+StateDirectory=agropipe-server-b
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/agropipe-server-b
+ReadOnlyPaths=/etc/agropipe/server-b
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
