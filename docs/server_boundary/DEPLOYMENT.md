@@ -1,4 +1,7 @@
-# P0.6 deployment guide
+# Server B deployment contract
+
+Canonical physical Mock procedure:
+`docs/server_b_staging/P1_1_PHYSICAL_DEPLOYMENT_RUNBOOK.md`.
 
 ## Process boundary
 
@@ -33,15 +36,26 @@ provider adapter and its dependency belong only in the B profile.
 * `AGROPIPE_B_TEMP` – writable temporary materialization root.
 * `AGROPIPE_B_TLS_CERT` – B certificate chain.
 * `AGROPIPE_B_TLS_KEY` – B private key.
+* `AGROPIPE_B_TLS_SERVER_CA` – CA trusted for the B server certificate.
 * `AGROPIPE_B_TLS_CLIENT_CA` – CA bundle trusted for A client certificates.
+* `AGROPIPE_B_TLS_SERVER_NAME` – exact DNS or IP identity required in B SAN.
+* `AGROPIPE_B_ENV_FILE` – restricted non-secret runtime configuration file.
+* `AGROPIPE_B_HMAC_FILE` – restricted directional HMAC file.
 * `AGROPIPE_A_HMAC_KEYS` – JSON object from accepted A key IDs to hex secrets.
 * `AGROPIPE_B_SIGNING_KEY_ID` – current B result-signing key ID.
 * `AGROPIPE_B_SIGNING_SECRET_HEX` – current B HMAC secret in hex.
+* `AGROPIPE_B_RELEASE_MANIFEST` – manifest inside the installed release.
+* `AGROPIPE_B_EXPECTED_RELEASE_SHA` – operator-approved full commit SHA.
 
 Optional B environment:
 
-* `AGROPIPE_B_HOST`, default `127.0.0.1`;
+* `AGROPIPE_B_HOST`, default `127.0.0.1` but loopback requires explicit approval;
+* `AGROPIPE_B_ALLOW_LOOPBACK`, default `0`;
 * `AGROPIPE_B_PORT`, default `8443`;
+* `AGROPIPE_B_REQUIRE_NTP_SYNC`, production template `1`;
+* `AGROPIPE_B_MIN_FREE_MIB`, default `256`;
+* `AGROPIPE_B_CERT_WARNING_DAYS`, default `30`;
+* `AGROPIPE_B_CERT_CRITICAL_DAYS`, default `7`;
 * `AGROPIPE_B_MAX_REQUEST_MIB`, default `12`;
 * `AGROPIPE_B_MAX_RESPONSE_MIB`, default `4`;
 * `AGROPIPE_B_MAX_IMAGES`, default `12`;
@@ -75,12 +89,12 @@ outbound route is the configured B endpoint.
 3. Issue distinct server and client certificates from the workload CA.
 4. Inject TLS paths and directional HMAC keyrings.
 5. Start B and require successful liveness and readiness.
-6. Start A with the B endpoint and client identity.
+6. Start the isolated A-side acceptance runner with B endpoint and client identity.
 7. Run one sanitized extraction and reasoning canary.
 8. Verify SQLite terminal rows, metadata-only logs and empty B temporary root.
 9. Exercise an A reconciliation after deliberately dropping one response.
 
-The service manager should restart B on failure, set a file descriptor limit,
+The service manager restarts B on failure, sets a file descriptor limit,
 send logs to protected structured storage and alert on readiness failure,
 repeated 503, 504 or `ambiguous` state. No container orchestrator or distributed
 broker is required for P0.6.

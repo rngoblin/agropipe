@@ -11,6 +11,11 @@ This directory is intentionally limited to P1.1 physical mock staging readiness.
 * `rollback_release.sh` switches only to a schema-compatible installed release.
 * The service preflight is `python -m server_boundary.b_service check-config`.
 
+The canonical operator sequence is
+`docs/server_b_staging/P1_1_PHYSICAL_DEPLOYMENT_RUNBOOK.md`. Current rehearsal
+evidence and the physical-only gap are recorded in
+`docs/server_b_staging/P1_PRE_D_REHEARSAL.md`.
+
 The examples cannot start unchanged. Real TLS keys, HMAC secrets, expected commit
 and final private bind address are provisioned only on the staging host. Secret
 files are `root:agropipe-b 0640` or `agropipe-b:agropipe-b 0600`; certificates and

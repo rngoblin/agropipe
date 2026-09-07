@@ -33,7 +33,7 @@ SERVER B – normalized response and validation
 SERVER A – correlation, fresh-revision validation and publication
 ```
 
-P0.6 stops at `A → mTLS → B → MockLLMProvider → mTLS → A`.
+P1.1 stops at `A → mTLS → B → MockLLMProvider → mTLS → A`.
 There is no external provider SDK, key, endpoint or network call in this stage.
 
 ## Runtime separation

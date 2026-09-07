@@ -99,9 +99,12 @@ the dedicated B temporary root before accepting traffic. Other entries are
 left untouched. The deployment must give one B instance exclusive ownership of
 that root.
 
-## Cancellation limitation
+## Cancellation boundary
 
-A cancellation is immediately authoritative for publication. B cancels an
-`accepted` job, but it cannot forcibly terminate a provider call already in
-progress. A late result for a locally cancelled job is rejected. This is the
-minimal safe behavior without a distributed cancellation engine.
+A cancellation is immediately authoritative for publication. A signed job may
+arrive at `/cancel` before `/execute`; B validates and durably registers it as
+`accepted`, then atomically changes it to `cancelled` without provider execution.
+B also cancels an existing `accepted` job, but it cannot forcibly terminate a
+provider call already in progress. A late result for a locally cancelled job is
+rejected. This is the minimal safe behavior without a distributed cancellation
+engine.

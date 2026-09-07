@@ -9,6 +9,17 @@ one current key ID. Key IDs are operational labels and never contain a secret.
 Use distinct directional HMAC secrets for A to B jobs and B to A results. Never
 reuse a TLS private key as an HMAC secret.
 
+Create the initial pair without printing secrets:
+
+```text
+python -m server_boundary.manage_keys generate \
+  --server-a-output /secure/a-hmac.env \
+  --server-b-output /secure/b-hmac.env
+```
+
+The helper creates two private files. Rotation still follows the overlap
+procedure below and never overwrites an existing file by default.
+
 ## Rotate the A signing key
 
 1. Generate a new random secret with at least 256 bits and a new key ID in the
