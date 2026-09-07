@@ -31,21 +31,24 @@ mkdir -p "${recovery_dir}" "${operator_home}/Library/LaunchAgents" \
     "${operator_home}/Library/Logs"
 chmod 700 "${recovery_dir}"
 
+created_recovery_key=false
+recovery_candidate="${recovery_key}"
 if [[ -e "${recovery_key}" ]]; then
-    print -u2 "Encrypted recovery key already exists: ${recovery_key}"
-    print -u2 "Refusing to overwrite it. Verify or archive it explicitly first."
-    exit 1
+    print "Existing encrypted recovery key found. It will be verified and preserved."
+    chmod 600 "${recovery_key}"
+else
+    print "Create the independent recovery copy. Enter a new strong passphrase twice."
+    recovery_candidate="${temporary_dir}/offhost-backup-private-encrypted.pem"
+    openssl pkcs8 -topk8 -v2 aes-256-cbc -iter 600000 \
+        -in "${private_key}" \
+        -out "${recovery_candidate}"
+    chmod 600 "${recovery_candidate}"
+    created_recovery_key=true
 fi
-
-print "Create the independent recovery copy. Enter a new strong passphrase twice."
-openssl pkcs8 -topk8 -v2 aes-256-cbc -iter 600000 \
-    -in "${private_key}" \
-    -out "${temporary_dir}/offhost-backup-private-encrypted.pem"
-chmod 600 "${temporary_dir}/offhost-backup-private-encrypted.pem"
 
 print "Verify recovery. Enter the same passphrase once more."
 openssl pkey \
-    -in "${temporary_dir}/offhost-backup-private-encrypted.pem" \
+    -in "${recovery_candidate}" \
     -pubout -out "${temporary_dir}/recovered-public.pem"
 working_digest="$(
     openssl x509 -in "${public_certificate}" -pubkey -noout \
@@ -57,20 +60,36 @@ recovered_digest="$(
         | openssl sha256
 )"
 if [[ "${working_digest}" != "${recovered_digest}" ]]; then
-    print -u2 "Recovery key verification failed. Nothing was installed."
+    print -u2 "Recovery key verification failed. LaunchAgent was not installed."
     exit 1
 fi
 
-mv "${temporary_dir}/offhost-backup-private-encrypted.pem" "${recovery_key}"
+if [[ "${created_recovery_key}" == true ]]; then
+    mv "${recovery_candidate}" "${recovery_key}"
+fi
 cp "${public_certificate}" "${recovery_dir}/offhost-backup-public.pem"
 chmod 600 "${recovery_key}" "${recovery_dir}/offhost-backup-public.pem"
 
 release_commit="$(git -C "${repo_root}" rev-parse HEAD)"
+release_ref="$(git -C "${repo_root}" symbolic-ref --quiet --short HEAD)"
+if [[ -n "$(git -C "${repo_root}" status --short --untracked-files=no)" ]]; then
+    print -u2 "Tracked checkout is not clean. Commit or revert it before installation."
+    exit 1
+fi
 release_bundle="${recovery_dir}/agropipe-release-${release_commit}.bundle"
 if [[ ! -e "${release_bundle}" ]]; then
     git -C "${repo_root}" bundle create \
-        "${temporary_dir}/agropipe-release.bundle" "${release_commit}"
-    git bundle verify "${temporary_dir}/agropipe-release.bundle"
+        "${temporary_dir}/agropipe-release.bundle" "${release_ref}"
+    git -C "${repo_root}" bundle verify "${temporary_dir}/agropipe-release.bundle"
+    bundle_head="$(
+        git -C "${repo_root}" bundle list-heads \
+            "${temporary_dir}/agropipe-release.bundle" \
+            "refs/heads/${release_ref}"
+    )"
+    if [[ "${bundle_head}" != "${release_commit} refs/heads/${release_ref}" ]]; then
+        print -u2 "Release bundle does not point to the current commit."
+        exit 1
+    fi
     mv "${temporary_dir}/agropipe-release.bundle" "${release_bundle}"
     chmod 600 "${release_bundle}"
 fi
