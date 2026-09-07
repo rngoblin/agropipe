@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import uuid
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1040,6 +1041,44 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
                         ))
         except Exception:
             pass
+
+    remote_root = case_dir / "remote_jobs"
+    if remote_root.is_dir():
+        from server_boundary.store import AJobStore
+
+        store = AJobStore(case_dir)
+        for job_dir in sorted(remote_root.iterdir()):
+            if not job_dir.is_dir() or job_dir.name in {".locks", "_quarantine"}:
+                continue
+            if job_dir.name.startswith(".jobbuild-"):
+                issues.append(_issue(
+                    case_dir,
+                    "HIGH",
+                    "JOB_INITIALIZATION_INCOMPLETE",
+                    job_dir.name,
+                    "A job staging directory survived interrupted initialization",
+                    "quarantine staging and recreate the same logical job",
+                ))
+                continue
+            try:
+                store.load_mapping(job_dir.name)
+                store.load_request(job_dir.name)
+                store.load_remote_job(job_dir.name)
+                store.events(job_dir.name)
+            except Exception as exc:
+                code = (
+                    "ILLEGAL_TRANSITION"
+                    if "illegal transition" in str(exc).lower()
+                    else "JOB_INITIALIZATION_INCOMPLETE"
+                )
+                issues.append(_issue(
+                    case_dir,
+                    "CRITICAL",
+                    code,
+                    job_dir.name,
+                    str(exc),
+                    "preserve evidence and quarantine before logical recreation",
+                ))
     return issues
 
 
@@ -1114,6 +1153,154 @@ def scan_cases(cases_root: Path) -> dict[str, Any]:
             continue
         case_count += 1
         issues.extend(validate_case_state(item))
+
+    state_root = (
+        cases_root.parent / "state"
+        if cases_root.parent.name == "payload"
+        else cases_root.parent / ".state"
+    )
+    assembly_index = state_root / "case-assembly"
+    if assembly_index.is_dir():
+        for index_path in sorted(assembly_index.rglob("*.json")):
+            try:
+                payload = read_json_strict(index_path)
+                if (
+                    not isinstance(payload, dict)
+                    or payload.get("schema") != "agro.case-assembly/v1.0"
+                    or payload.get("status") != "committed"
+                ):
+                    raise ArtifactContractError("assembly index is not committed")
+                case_dir = cases_root / str(payload.get("case_id", ""))
+                marker = read_json_strict(case_dir / "assembly.json")
+                if (
+                    not case_dir.is_dir()
+                    or not isinstance(marker, dict)
+                    or marker.get("assembly_id") != payload.get("assembly_id")
+                ):
+                    raise ArtifactContractError("assembly index has no matching case")
+            except Exception as exc:
+                issues.append(_issue(
+                    assembly_index,
+                    "CRITICAL",
+                    "INCOMPLETE_ASSEMBLY",
+                    index_path,
+                    str(exc),
+                    "preserve the index and reconcile it with the committed case marker",
+                ))
+
+    ingress_path = state_root / "webhook_ingress.sqlite3"
+    if ingress_path.is_file():
+        try:
+            connection = sqlite3.connect(
+                f"file:{ingress_path.resolve()}?mode=ro", uri=True, timeout=2
+            )
+            try:
+                tables = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                incomplete = (
+                    connection.execute(
+                        "SELECT event_key FROM ingress_attachment_sets WHERE state != 'complete'"
+                    ).fetchall()
+                    if "ingress_attachment_sets" in tables
+                    else []
+                )
+                overdue = connection.execute(
+                    """
+                    SELECT COUNT(*) FROM ingress_events
+                    WHERE state = 'processed' AND payload_json IS NOT NULL
+                      AND processed_at < ?
+                    """,
+                    ((datetime.now(timezone.utc) - timedelta(days=30)).isoformat(),),
+                ).fetchone()[0]
+            finally:
+                connection.close()
+            for row in incomplete:
+                issues.append(_issue(
+                    cases_root,
+                    "HIGH",
+                    "PARTIAL_ATTACHMENT",
+                    "webhook_ingress.sqlite3",
+                    f"attachment set is incomplete for event {row[0][-12:]}",
+                    "resume the durable event without duplicating committed positions",
+                ))
+            if overdue:
+                issues.append(_issue(
+                    cases_root,
+                    "MEDIUM",
+                    "retention_overdue",
+                    "webhook_ingress.sqlite3",
+                    f"{overdue} processed payloads exceed the 30 day window",
+                    "run explicit ingress payload redaction maintenance",
+                ))
+        except sqlite3.Error as exc:
+            issues.append(_issue(
+                cases_root,
+                "CRITICAL",
+                "STATE_CONFLICT",
+                ingress_path,
+                str(exc),
+                "inspect the ingress database without modifying it",
+            ))
+
+    audit_path = state_root / "dashboard_audit.jsonl"
+    if audit_path.is_file():
+        from dashboard.audit import AuditLog
+
+        unresolved, audit_error = AuditLog(
+            audit_path, sync_checkpoint_on_init=False
+        ).unresolved_actions()
+        if audit_error is not None:
+            issues.append(_issue(
+                cases_root,
+                "CRITICAL",
+                "STATE_CONFLICT",
+                audit_path,
+                audit_error,
+                "restore a valid audit chain before any operator mutation",
+            ))
+        for row in unresolved:
+            issues.append(_issue(
+                cases_root,
+                "HIGH",
+                "AUDIT_RECONCILIATION_REQUIRED",
+                audit_path,
+                f"action {row.get('action_id')} has no proven completion",
+                "reconcile only against exact authoritative action evidence",
+            ))
+    epoch_path = state_root / "recovery_epoch.json"
+    if epoch_path.is_file():
+        try:
+            epoch = read_json_strict(epoch_path)
+            rows = [
+                {
+                    "path": path.relative_to(cases_root).as_posix(),
+                    "size": path.stat().st_size,
+                    "sha256": sha256_file(path),
+                }
+                for path in sorted(cases_root.rglob("*"))
+                if path.is_file()
+            ]
+            fingerprint = sha256_bytes(canonical_json_bytes(rows))
+            if (
+                not isinstance(epoch, dict)
+                or epoch.get("schema") != "agro.recovery-epoch/v1.0"
+                or epoch.get("status") != "complete"
+                or epoch.get("case_state_fingerprint") != fingerprint
+            ):
+                raise ArtifactContractError("recovery epoch does not match case state")
+        except Exception as exc:
+            issues.append(_issue(
+                cases_root,
+                "CRITICAL",
+                "SNAPSHOT_INCONSISTENT",
+                epoch_path,
+                str(exc),
+                "reject restore and select a complete verified recovery snapshot",
+            ))
     counts: dict[str, int] = {}
     for issue in issues:
         counts[issue.severity] = counts.get(issue.severity, 0) + 1

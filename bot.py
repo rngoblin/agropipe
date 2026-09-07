@@ -7,6 +7,7 @@ Webhook сначала аутентифицируется и транзакци�
 Полные заголовки и тела запросов в операционный лог не пишутся.
 """
 import asyncio
+import hashlib
 import hmac
 import json
 import os
@@ -33,7 +34,13 @@ load_dotenv(HERE / ".env")
 # прогоном, не только чтением).
 import intake
 from case_state import startup_recovery_scan
-from state_atomicity import atomic_append_text
+from state_atomicity import (
+    atomic_append_text,
+    atomic_unlink,
+    ingress_user_lock,
+    recovery_snapshot_lock,
+    sha256_file,
+)
 
 TOKEN = os.environ["MAX_BOT_TOKEN"]
 LOG = Path(os.environ.get("AGROPIPE_WEBHOOK_LOG", HERE / "webhook.log"))
@@ -225,18 +232,44 @@ class _DraftSink:
     def n_bytes(self):
         return self.meta.get("bytes", 0)
 
-    def save_photo(self, content, ext):
-        if intake.save_photo(self.user_id, content, ext) is None:
-            return  # то же фото уже в черновике – не считаем новым
+    def save_photo(self, content, ext, *, allow_batch_duplicate=False):
+        saved = intake.save_photo(
+            self.user_id, content, ext, allow_batch_duplicate=allow_batch_duplicate
+        )
+        if saved is None:
+            return None  # то же фото уже в черновике – не считаем новым
         self.meta["photos"] = self.meta.get("photos", 0) + 1
         self.meta["bytes"] = self.meta.get("bytes", 0) + len(content)
         self.added_photos += 1
+        return saved
 
-    def save_voice(self, content, ext):
-        intake.save_voice_raw(self.user_id, content, ext)
+    def save_voice(self, content, ext, *, allow_batch_duplicate=False):
+        saved = intake.save_voice_raw(
+            self.user_id, content, ext, allow_batch_duplicate=allow_batch_duplicate
+        )
+        if saved is None:
+            return None
         self.meta["voice"] = self.meta.get("voice", 0) + 1
         self.meta["bytes"] = self.meta.get("bytes", 0) + len(content)
         self.added_voice += 1
+        return saved
+
+    def reconcile_counts(self):
+        root = intake.draft_dir(self.user_id)
+        photos = root / "photos"
+        photo_files = list(photos.iterdir()) if photos.is_dir() else []
+        voice_files = [
+            path
+            for path in root.glob("voice*.*")
+            if path.name != "voice_hashes.json"
+        ]
+        self.meta["photos"] = len([path for path in photo_files if path.is_file()])
+        self.meta["voice"] = len([path for path in voice_files if path.is_file()])
+        self.meta["bytes"] = sum(
+            path.stat().st_size
+            for path in [*photo_files, *voice_files]
+            if path.is_file()
+        )
 
 
 class _CaseSink:
@@ -263,25 +296,46 @@ class _CaseSink:
     def n_bytes(self):
         return self._n_bytes
 
-    def save_photo(self, content, ext):
-        if intake.append_photo_to_case(self.case_dir, content, ext) is None:
-            return  # то же фото уже в кейсе – не считаем новым
+    def save_photo(self, content, ext, *, allow_batch_duplicate=False):
+        saved = intake.append_photo_to_case(
+            self.case_dir, content, ext, allow_batch_duplicate=allow_batch_duplicate
+        )
+        if saved is None:
+            return None  # то же фото уже в кейсе – не считаем новым
         self._n_photos += 1
         self._n_bytes += len(content)
         self.added_photos += 1
+        return saved
 
-    def save_voice(self, content, ext):
-        intake.append_voice_to_case(self.case_dir, content, ext)
+    def save_voice(self, content, ext, *, allow_batch_duplicate=False):
+        saved = intake.append_voice_to_case(
+            self.case_dir, content, ext, allow_batch_duplicate=allow_batch_duplicate
+        )
+        if saved is None:
+            return None
         self._n_voice += 1
         self._n_bytes += len(content)
         self.added_voice += 1
+        return saved
 
 
 class AttachmentDownloadRetryable(RuntimeError):
     """A transient download failed before any staged attachment was saved."""
 
 
-async def _ingest_attachments(api, sink, attachments, *, fail_on_network=False):
+class AttachmentCommitRetryable(RuntimeError):
+    """A durable manifest makes a partially committed attachment set resumable."""
+
+
+async def _ingest_attachments(
+    api,
+    sink,
+    attachments,
+    *,
+    fail_on_network=False,
+    ingress_store: webhook_ingress.IngressStore | None = None,
+    ingress_event_key: str | None = None,
+):
     """Общий приёмный цикл для черновика и для дослания в кейс – различие
     только в sink. Возвращает (got_content, failed_network, failed_too_big,
     failed_limit, failed_unsupported)."""
@@ -290,7 +344,57 @@ async def _ingest_attachments(api, sink, attachments, *, fail_on_network=False):
     staged = []
     staged_files = staged_photos = staged_bytes = 0
 
-    for att in attachments:
+    existing_attachment_set = None
+    if ingress_store is not None and ingress_event_key is not None:
+        ingress_store.prepare_attachment_set(ingress_event_key, list(attachments))
+        existing_attachment_set = ingress_store.attachment_set(ingress_event_key)
+
+    terminal_positions = set()
+    for item in (existing_attachment_set or {}).get("items", []):
+        state = item.get("state")
+        if state == "committed":
+            reference = item.get("artifact_reference")
+            artifact_hash = item.get("artifact_sha256")
+            target = None
+            if isinstance(reference, str):
+                candidate = (intake.CASES_DIR / reference).resolve(strict=False)
+                cases_root = intake.CASES_DIR.resolve(strict=False)
+                if candidate != cases_root and cases_root in candidate.parents:
+                    target = candidate
+            if (
+                target is None
+                or not target.is_file()
+                or not isinstance(artifact_hash, str)
+                or sha256_file(target) != artifact_hash
+            ):
+                if target is not None and target.is_file():
+                    atomic_unlink(target)
+                if isinstance(item.get("content_sha256"), str) and target is not None:
+                    intake.forget_media_hash_for_artifact(
+                        target, str(item.get("kind")), item["content_sha256"]
+                    )
+                ingress_store.reset_attachment(ingress_event_key, int(item["position"]))
+                continue
+        if state in {
+            "committed",
+            "duplicate",
+            "rejected_unsupported",
+            "rejected_limit",
+            "rejected_too_large",
+        }:
+            terminal_positions.add(int(item["position"]))
+    prior_content_hashes = {
+        item["content_sha256"]
+        for item in (existing_attachment_set or {}).get("items", [])
+        if item.get("content_sha256")
+        and item.get("state") == "committed"
+        and int(item["position"]) in terminal_positions
+    }
+
+    for position, att in enumerate(attachments, start=1):
+        if position in terminal_positions:
+            got_content = True
+            continue
         kind = att.get("type")
         url = (att.get("payload") or {}).get("url")
 
@@ -300,14 +404,26 @@ async def _ingest_attachments(api, sink, attachments, *, fail_on_network=False):
         # пропускались, ни один счётчик отказа не срабатывал.
         if kind not in ("image", "audio") or not url:
             failed_unsupported += 1
+            if ingress_store is not None and ingress_event_key is not None:
+                ingress_store.record_attachment(
+                    ingress_event_key, position, state="rejected_unsupported"
+                )
             continue
 
         if (sink.n_files + staged_files >= intake.MAX_DRAFT_FILES
                 or sink.n_bytes + staged_bytes >= intake.MAX_DRAFT_TOTAL_BYTES):
             failed_limit += 1
+            if ingress_store is not None and ingress_event_key is not None:
+                ingress_store.record_attachment(
+                    ingress_event_key, position, state="rejected_limit"
+                )
             continue
         if kind == "image" and sink.n_photos + staged_photos >= intake.MAX_DRAFT_PHOTOS:
             failed_limit += 1
+            if ingress_store is not None and ingress_event_key is not None:
+                ingress_store.record_attachment(
+                    ingress_event_key, position, state="rejected_limit"
+                )
             continue
 
         try:
@@ -315,11 +431,15 @@ async def _ingest_attachments(api, sink, attachments, *, fail_on_network=False):
         except intake.AttachmentTooLarge:
             _log_best_effort("download_too_large", {"type": kind})
             failed_too_big += 1
+            if ingress_store is not None and ingress_event_key is not None:
+                ingress_store.record_attachment(
+                    ingress_event_key, position, state="rejected_too_large"
+                )
             continue
         except httpx.HTTPError:
             _log_best_effort("download_error", {"type": kind, "category": "http_error"})
             if fail_on_network:
-                for _, staged_file, _, _ in staged:
+                for _, _, staged_file, _, _ in staged:
                     staged_file.close()
                 raise AttachmentDownloadRetryable("attachment_download")
             failed_network += 1
@@ -327,6 +447,10 @@ async def _ingest_attachments(api, sink, attachments, *, fail_on_network=False):
 
         if sink.n_bytes + staged_bytes + len(content) > intake.MAX_DRAFT_TOTAL_BYTES:
             failed_limit += 1
+            if ingress_store is not None and ingress_event_key is not None:
+                ingress_store.record_attachment(
+                    ingress_event_key, position, state="rejected_limit"
+                )
             continue
 
         ctype = ctype.split(";")[0].strip()
@@ -335,47 +459,107 @@ async def _ingest_attachments(api, sink, attachments, *, fail_on_network=False):
         # "jpg")), файл принимался под чужим расширением вместо явного
         # отказа – PIL/ffmpeg могли споткнуться об это уже при сборке кейса,
         # без всякой связи с исходной причиной.
+        content_sha256 = hashlib.sha256(content).hexdigest()
+        allow_batch_duplicate = kind == "audio" and content_sha256 in prior_content_hashes
+        prior_content_hashes.add(content_sha256)
         if kind == "image":
             ext = intake.IMAGE_EXT.get(ctype)
             if ext is None:
                 failed_unsupported += 1
+                if ingress_store is not None and ingress_event_key is not None:
+                    ingress_store.record_attachment(
+                        ingress_event_key, position, state="rejected_unsupported"
+                    )
                 continue
             if fail_on_network:
                 staged_file = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024)
                 staged_file.write(content)
                 staged_file.seek(0)
-                staged.append((kind, staged_file, len(content), ext))
+                staged.append((position, kind, staged_file, len(content), ext))
                 staged_files += 1
                 staged_photos += 1
                 staged_bytes += len(content)
             else:
-                sink.save_photo(content, ext)
+                sink.save_photo(
+                    content, ext, allow_batch_duplicate=allow_batch_duplicate
+                )
         else:
             ext = intake.AUDIO_EXT.get(ctype)
             if ext is None:
                 failed_unsupported += 1
+                if ingress_store is not None and ingress_event_key is not None:
+                    ingress_store.record_attachment(
+                        ingress_event_key, position, state="rejected_unsupported"
+                    )
                 continue
             if fail_on_network:
                 staged_file = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024)
                 staged_file.write(content)
                 staged_file.seek(0)
-                staged.append((kind, staged_file, len(content), ext))
+                staged.append((position, kind, staged_file, len(content), ext))
                 staged_files += 1
                 staged_bytes += len(content)
             else:
-                sink.save_voice(content, ext)
+                sink.save_voice(
+                    content, ext, allow_batch_duplicate=allow_batch_duplicate
+                )
         got_content = True
+        if ingress_store is not None and ingress_event_key is not None:
+            ingress_store.record_attachment(
+                ingress_event_key,
+                position,
+                state="downloaded",
+                content_sha256=content_sha256,
+                size_bytes=len(content),
+                extension=ext,
+            )
 
     try:
-        for kind, staged_file, _, ext in staged:
+        commit_hashes = {
+            item["content_sha256"]
+            for item in (existing_attachment_set or {}).get("items", [])
+            if item.get("content_sha256")
+            and item.get("state") == "committed"
+            and int(item["position"]) in terminal_positions
+        }
+        for position, kind, staged_file, _, ext in staged:
             content = staged_file.read()
-            if kind == "image":
-                sink.save_photo(content, ext)
-            else:
-                sink.save_voice(content, ext)
+            content_sha256 = hashlib.sha256(content).hexdigest()
+            allow_batch_duplicate = kind == "audio" and content_sha256 in commit_hashes
+            commit_hashes.add(content_sha256)
+            try:
+                saved = (
+                    sink.save_photo(
+                        content, ext, allow_batch_duplicate=allow_batch_duplicate
+                    )
+                    if kind == "image"
+                    else sink.save_voice(
+                        content, ext, allow_batch_duplicate=allow_batch_duplicate
+                    )
+                )
+            except Exception as exc:
+                raise AttachmentCommitRetryable("attachment_commit") from exc
+            if ingress_store is not None and ingress_event_key is not None:
+                artifact_reference = None
+                artifact_sha256 = None
+                if saved is not None:
+                    artifact_reference = saved.resolve().relative_to(
+                        intake.CASES_DIR.resolve()
+                    ).as_posix()
+                    artifact_sha256 = sha256_file(saved)
+                ingress_store.record_attachment(
+                    ingress_event_key,
+                    position,
+                    state="committed" if saved is not None else "duplicate",
+                    artifact_reference=artifact_reference,
+                    artifact_sha256=artifact_sha256,
+                )
     finally:
-        for _, staged_file, _, _ in staged:
+        for _, _, staged_file, _, _ in staged:
             staged_file.close()
+
+    if ingress_store is not None and ingress_event_key is not None:
+        ingress_store.complete_attachment_set(ingress_event_key)
 
     return got_content, failed_network, failed_too_big, failed_limit, failed_unsupported
 
@@ -427,7 +611,14 @@ async def _handle_owner_command(text, user_id, api: intake.MaxAPI) -> bool:
     return True
 
 
-async def handle_message_created(body, api: intake.MaxAPI, *, retry_attachment_downloads=False):
+async def handle_message_created(
+    body,
+    api: intake.MaxAPI,
+    *,
+    retry_attachment_downloads=False,
+    ingress_store: webhook_ingress.IngressStore | None = None,
+    ingress_event_key: str | None = None,
+):
     msg = body.get("message") or {}
     sender = msg.get("sender") or {}
     user_id = sender.get("user_id")
@@ -466,7 +657,13 @@ async def handle_message_created(body, api: intake.MaxAPI, *, retry_attachment_d
             intake.begin_case_mutation(recent_case, "append_material")
             sink = _CaseSink(recent_case)
             got_content, fn, ftb, fl, fu = await _ingest_attachments(
-                api, sink, attachments, fail_on_network=retry_attachment_downloads)
+                api,
+                sink,
+                attachments,
+                fail_on_network=retry_attachment_downloads,
+                ingress_store=ingress_store,
+                ingress_event_key=ingress_event_key,
+            )
 
             added_text = False
             if text:
@@ -535,7 +732,14 @@ async def handle_message_created(body, api: intake.MaxAPI, *, retry_attachment_d
         sink = _DraftSink(user_id, meta)
         got_content, failed_network, failed_too_big, failed_limit, failed_unsupported = \
             await _ingest_attachments(
-                api, sink, attachments, fail_on_network=retry_attachment_downloads)
+                api,
+                sink,
+                attachments,
+                fail_on_network=retry_attachment_downloads,
+                ingress_store=ingress_store,
+                ingress_event_key=ingress_event_key,
+            )
+        sink.reconcile_counts()
 
         if text:
             intake.append_text(user_id, text)
@@ -710,14 +914,35 @@ async def handle_message_callback(body, api: intake.MaxAPI):
     await api.send_text(user_id, "Принято в работу.")
 
 
-async def _dispatch_durable_event(body, api: intake.MaxAPI):
+async def _dispatch_durable_event(
+    body,
+    api: intake.MaxAPI,
+    *,
+    store: webhook_ingress.IngressStore | None = None,
+    event_key: str | None = None,
+):
     update_type = body["update_type"]
     if update_type == "bot_started":
         await handle_bot_started(body, api)
     elif update_type == "message_created":
-        await handle_message_created(body, api, retry_attachment_downloads=True)
+        await handle_message_created(
+            body,
+            api,
+            retry_attachment_downloads=True,
+            ingress_store=store,
+            ingress_event_key=event_key,
+        )
     elif update_type == "message_callback":
         await handle_message_callback(body, api)
+
+
+def _durable_event_user_id(payload: dict) -> str | int:
+    update_type = payload.get("update_type")
+    if update_type == "message_created":
+        return ((payload.get("message") or {}).get("sender") or {}).get("user_id", "unknown")
+    if update_type == "message_callback":
+        return ((payload.get("callback") or {}).get("user") or {}).get("user_id", "unknown")
+    return payload.get("user_id", "unknown")
 
 
 async def process_one_ingress_event(
@@ -729,47 +954,80 @@ async def process_one_ingress_event(
         return False
 
     event_ref = claimed.event_key[-12:]
-    try:
-        store.mark_mutation_started(claimed.event_key)
-    except webhook_ingress.IngressStorageError:
-        _log_best_effort(
-            "ingress_processing_error",
-            {"event_ref": event_ref, "category": "mutation_checkpoint_unavailable"},
-        )
-        raise
+    repo_root = intake.CASES_DIR.resolve(strict=False).parent
+    user_id = _durable_event_user_id(claimed.payload)
+    with recovery_snapshot_lock(repo_root, exclusive=False):
+        with ingress_user_lock(intake.CASES_DIR, user_id):
+            try:
+                store.mark_mutation_started(claimed.event_key)
+            except webhook_ingress.IngressStorageError:
+                _log_best_effort(
+                    "ingress_processing_error",
+                    {"event_ref": event_ref, "category": "mutation_checkpoint_unavailable"},
+                )
+                raise
 
-    try:
-        await _dispatch_durable_event(claimed.payload, api)
-    except AttachmentDownloadRetryable:
-        retry_delays = (60, 150, 375)
-        delay = retry_delays[min(claimed.attempt - 1, len(retry_delays) - 1)]
-        state = store.mark_failed_retryable(
-            claimed.event_key,
-            "attachment_download",
-            delay_seconds=delay,
-            max_attempts=INGRESS_MAX_ATTEMPTS,
-        )
-        _log_best_effort(
-            "ingress_processing_result",
-            {"event_ref": event_ref, "state": state, "category": "attachment_download"},
-        )
-    except Exception as exc:
-        store.mark_failed_terminal(claimed.event_key, "ambiguous_processing_error")
-        _log_best_effort(
-            "ingress_processing_result",
-            {
-                "event_ref": event_ref,
-                "state": "failed_terminal",
-                "category": "ambiguous_processing_error",
-                "exception_type": type(exc).__name__,
-            },
-        )
-    else:
-        store.mark_processed(claimed.event_key)
-        _log_best_effort(
-            "ingress_processing_result",
-            {"event_ref": event_ref, "state": "processed", "category": "processed"},
-        )
+            try:
+                await _dispatch_durable_event(
+                    claimed.payload,
+                    api,
+                    store=store,
+                    event_key=claimed.event_key,
+                )
+            except AttachmentDownloadRetryable as exc:
+                category = str(exc)
+                retry_delays = (60, 150, 375)
+                delay = retry_delays[min(claimed.attempt - 1, len(retry_delays) - 1)]
+                state = store.mark_failed_retryable(
+                    claimed.event_key,
+                    category,
+                    delay_seconds=delay,
+                    max_attempts=INGRESS_MAX_ATTEMPTS,
+                )
+                _log_best_effort(
+                    "ingress_processing_result",
+                    {"event_ref": event_ref, "state": state, "category": category},
+                )
+            except AttachmentCommitRetryable as exc:
+                state = store.mark_failed_retryable(
+                    claimed.event_key,
+                    str(exc),
+                    delay_seconds=0,
+                    max_attempts=INGRESS_MAX_ATTEMPTS,
+                )
+                _log_best_effort(
+                    "ingress_processing_result",
+                    {"event_ref": event_ref, "state": state, "category": str(exc)},
+                )
+            except Exception as exc:
+                store.mark_failed_terminal(claimed.event_key, "ambiguous_processing_error")
+                _log_best_effort(
+                    "ingress_processing_result",
+                    {
+                        "event_ref": event_ref,
+                        "state": "failed_terminal",
+                        "category": "ambiguous_processing_error",
+                        "exception_type": type(exc).__name__,
+                    },
+                )
+            else:
+                state = store.event_state(claimed.event_key)
+                if state is None:
+                    raise webhook_ingress.IngressStorageError("event_disappeared")
+                webhook_ingress.commit_business_effect(
+                    intake.CASES_DIR,
+                    event_key=claimed.event_key,
+                    payload_hash=state["payload_hash"],
+                    effect_kind=claimed.event_type,
+                )
+                store.mark_processed(
+                    claimed.event_key,
+                    effect_kind=claimed.event_type,
+                )
+                _log_best_effort(
+                    "ingress_processing_result",
+                    {"event_ref": event_ref, "state": "processed", "category": "processed"},
+                )
     return True
 
 

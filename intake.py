@@ -57,8 +57,12 @@ from state_atomicity import (
     atomic_write_bytes,
     atomic_write_json,
     atomic_write_text,
+    canonical_json_bytes,
     case_tree_lock,
     fsync_directory,
+    recovery_snapshot_lock,
+    sha256_bytes,
+    sha256_file,
 )
 
 HERE = Path(__file__).parent
@@ -394,7 +398,12 @@ def append_text(user_id, text: str):
     atomic_append_text(d / "text.txt", text.strip() + "\n")
 
 
-def _photo_is_duplicate(hashes_path: Path, content: bytes) -> bool:
+def _photo_is_duplicate(
+    hashes_path: Path,
+    content: bytes,
+    *,
+    artifact_count: int | None = None,
+) -> bool:
     """Сверка по хешу исходных байт вложения, не по итоговым файлам на
     диске: в собранном кейсе фото пересжимается сразу после записи
     (resize_one), так что сравнение с уже лежащими файлами не поймало бы
@@ -411,6 +420,11 @@ def _photo_is_duplicate(hashes_path: Path, content: bytes) -> bool:
             raise TypeError("photo_hashes.json должен содержать JSON array строк")
         seen = set(current)
         duplicate = digest in seen
+        if duplicate and artifact_count is not None and len(seen) > artifact_count:
+            # A previous process can die after reserving the content hash but
+            # before publishing its file. Reclaim that incomplete reservation.
+            seen.remove(digest)
+            duplicate = False
         seen.add(digest)
         return sorted(seen)
 
@@ -418,23 +432,68 @@ def _photo_is_duplicate(hashes_path: Path, content: bytes) -> bool:
     return duplicate
 
 
-def save_photo(user_id, content: bytes, ext: str) -> Path | None:
+def forget_media_hash_for_artifact(
+    artifact_path: Path,
+    kind: str,
+    content_sha256: str,
+) -> None:
+    """Release a hash reservation only for a proven corrupt partial artifact."""
+    artifact_path = Path(artifact_path)
+    root = artifact_path.parent.parent if kind == "image" else artifact_path.parent
+    hashes_path = root / ("photo_hashes.json" if kind == "image" else "voice_hashes.json")
+
+    def remove(current):
+        if not isinstance(current, list) or not all(isinstance(item, str) for item in current):
+            raise TypeError("media hashes должен содержать JSON array строк")
+        return sorted(item for item in set(current) if item != content_sha256)
+
+    atomic_update_json(hashes_path, remove, default=[])
+
+
+def save_photo(
+    user_id,
+    content: bytes,
+    ext: str,
+    *,
+    allow_batch_duplicate: bool = False,
+) -> Path | None:
     """None – то же самое по содержимому фото уже в черновике, счётчик
     его не считает и на диск оно не попадает второй раз."""
     d = draft_dir(user_id) / "photos"
     d.mkdir(parents=True, exist_ok=True)
-    if _photo_is_duplicate(draft_dir(user_id) / "photo_hashes.json", content):
+    existing = list(d.glob("*"))
+    if (
+        _photo_is_duplicate(
+            draft_dir(user_id) / "photo_hashes.json",
+            content,
+            artifact_count=len(existing),
+        )
+        and not allow_batch_duplicate
+    ):
         return None
-    n = len(list(d.glob("*"))) + 1
+    n = len(existing) + 1
     p = d / f"{n:03d}.{ext}"
     atomic_write_bytes(p, content, expected_sha256=None)
     return p
 
 
-def save_voice_raw(user_id, content: bytes, ext: str) -> Path:
+def save_voice_raw(
+    user_id,
+    content: bytes,
+    ext: str,
+    *,
+    allow_batch_duplicate: bool = False,
+) -> Path | None:
     d = draft_dir(user_id)
     d.mkdir(parents=True, exist_ok=True)
-    existing = sorted(d.glob("voice*.*"))
+    existing = sorted(path for path in d.glob("voice*.*") if path.name != "voice_hashes.json")
+    if (
+        _photo_is_duplicate(
+            d / "voice_hashes.json", content, artifact_count=len(existing)
+        )
+        and not allow_batch_duplicate
+    ):
+        return None
     stem = "voice" if not existing else f"voice_{len(existing) + 1}"
     p = d / f"{stem}.{ext}"
     atomic_write_bytes(p, content, expected_sha256=None)
@@ -540,16 +599,34 @@ def case_total_bytes(case_dir: Path) -> int:
     return sum(p.stat().st_size for p in case_dir.rglob("*") if p.is_file())
 
 
-def append_photo_to_case(case_dir: Path, content: bytes, ext: str) -> Path | None:
+def append_photo_to_case(
+    case_dir: Path,
+    content: bytes,
+    ext: str,
+    *,
+    allow_batch_duplicate: bool = False,
+) -> Path | None:
     """None – дубль (см. _photo_is_duplicate). photo_hashes.json кейса
     заводится уже при сборке (_collect_photos), так что повтор одного из
     исходных кадров в окне дослания тоже ловится, не только повтор внутри
     самого дослания."""
     d = case_dir / "photos"
     d.mkdir(parents=True, exist_ok=True)
-    if _photo_is_duplicate(case_dir / "photo_hashes.json", content):
+    existing = list(d.glob("*"))
+    duplicate = _photo_is_duplicate(
+        case_dir / "photo_hashes.json",
+        content,
+        artifact_count=len(existing),
+    )
+    if duplicate and not allow_batch_duplicate:
+        for existing_path in existing:
+            if existing_path.is_file() and sha256_file(existing_path) == sha256_bytes(content):
+                extracted = exif_extract.read_one(existing_path)
+                exif_extract.update_case_file(case_dir, {existing_path.name: extracted})
+                resize_one(existing_path)
+                break
         return None
-    n = len(list(d.glob("*"))) + 1
+    n = len(existing) + 1
     p = d / f"{n:03d}.{ext}"
     atomic_write_bytes(p, content, expected_sha256=None)
     extracted = exif_extract.read_one(p)
@@ -560,11 +637,28 @@ def append_photo_to_case(case_dir: Path, content: bytes, ext: str) -> Path | Non
     return p
 
 
-def append_voice_to_case(case_dir: Path, content: bytes, ext: str) -> Path:
+def append_voice_to_case(
+    case_dir: Path,
+    content: bytes,
+    ext: str,
+    *,
+    allow_batch_duplicate: bool = False,
+) -> Path | None:
     """Голосовые в собранном кейсе уже .mp3 (assemble_case конвертирует при
     сборке) – добавляемое может прийти в любом поддерживаемом формате,
     конвертируем сразу, как _ensure_mp3 делает при первичной сборке."""
     existing = sorted(case_dir.glob("voice*.mp3"))
+    duplicate = _photo_is_duplicate(
+        case_dir / "voice_hashes.json", content, artifact_count=len(existing)
+    )
+    if duplicate and not allow_batch_duplicate:
+        for raw in sorted(case_dir.glob("_raw_voice*.*")):
+            if sha256_file(raw) == sha256_bytes(content):
+                suffix = raw.stem.removeprefix("_raw_")
+                _ensure_mp3(raw, case_dir / f"{suffix}.mp3")
+                atomic_unlink(raw)
+                break
+        return None
     stem = "voice" if not existing else f"voice_{len(existing) + 1}"
     raw = case_dir / f"_raw_{stem}.{ext}"
     atomic_write_bytes(raw, content, expected_sha256=None)
@@ -594,12 +688,19 @@ def bump_intake_counts(case_dir: Path, added_photos: int, added_voice: int, adde
     if added_photos:
         m = re.search(r"^(кадров\s*:\s*)(\d+)$", text, re.MULTILINE)
         if m:
-            text = text[:m.start()] + m.group(1) + str(int(m.group(2)) + added_photos) + text[m.end():]
+            text = (
+                text[:m.start()]
+                + m.group(1)
+                + str(case_photo_count(case_dir))
+                + text[m.end():]
+            )
 
     if added_voice:
         m = re.search(r"^(голосовое\s*:\s*)(.*)$", text, re.MULTILINE)
-        if m and m.group(2).strip() == "нет":
-            text = text[:m.start()] + m.group(1) + "есть" + text[m.end():]
+        if m:
+            voice_exists = any(case_dir.glob("voice*.mp3"))
+            value = "есть" if voice_exists else "нет"
+            text = text[:m.start()] + m.group(1) + value + text[m.end():]
 
     if added_text:
         m = re.search(r"^(комментарий\s*:\s*)(.*)$", text, re.MULTILINE)
@@ -695,10 +796,15 @@ def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
 
 
 def _collect_voice(draft: Path, case_dir: Path) -> int:
-    voice_files = sorted(draft.glob("voice*.*"))
+    voice_files = sorted(
+        path for path in draft.glob("voice*.*") if path.name != "voice_hashes.json"
+    )
+    hashes = []
     for i, src in enumerate(voice_files, start=1):
+        hashes.append(hashlib.sha256(src.read_bytes()).hexdigest())
         name = "voice.mp3" if i == 1 else f"voice_{i}.mp3"
         _ensure_mp3(src, case_dir / name)
+    atomic_write_json(case_dir / "voice_hashes.json", sorted(set(hashes)), expected_sha256=None)
     return len(voice_files)
 
 
@@ -759,44 +865,208 @@ def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: in
     return body
 
 
-async def assemble_case(user_id, meta: dict, api: MaxAPI = None, log=None) -> tuple[str, str]:
+ASSEMBLY_SCHEMA = "agro.case-assembly/v1.0"
+
+
+def _assembly_identity(user_id, meta: dict, draft: Path) -> str:
+    files = []
+    if draft.is_dir():
+        for path in sorted(candidate for candidate in draft.rglob("*") if candidate.is_file()):
+            if path.name == "meta.json" or path.name.startswith("."):
+                continue
+            files.append({
+                "path": path.relative_to(draft).as_posix(),
+                "sha256": sha256_file(path),
+            })
+    material = {
+        "user_id": str(user_id),
+        "name": meta.get("name"),
+        "fields": meta.get("fields") or {},
+        "files": files,
+    }
+    return "assembly_" + sha256_bytes(canonical_json_bytes(material))
+
+
+def _assembly_index_path(assembly_id: str) -> Path:
+    return CASES_DIR.parent / ".state" / "case-assembly" / f"{assembly_id}.json"
+
+
+def _assembly_user_path(user_id) -> Path:
+    return CASES_DIR.parent / ".state" / "case-assembly" / "users" / f"{user_id}.json"
+
+
+def _find_assembled_case(assembly_id: str) -> tuple[Path, dict] | None:
+    index = _assembly_index_path(assembly_id)
+    if index.is_file():
+        payload = json.loads(index.read_text(encoding="utf-8"))
+        case_dir = CASES_DIR / payload["case_id"]
+        if case_dir.is_dir():
+            return case_dir, payload
+        raise CorruptStateError(index, "assembly index references a missing case")
+    if CASES_DIR.is_dir():
+        for case_dir in sorted(CASES_DIR.iterdir()):
+            if not case_dir.is_dir() or case_dir.name.startswith(("_", ".")):
+                continue
+            marker = case_dir / "assembly.json"
+            if not marker.is_file():
+                continue
+            payload = json.loads(marker.read_text(encoding="utf-8"))
+            if payload.get("assembly_id") == assembly_id:
+                return case_dir, payload
+    return None
+
+
+def _finish_assembly_recovery(user_id, case_dir: Path, payload: dict) -> tuple[str, str]:
+    case_id = case_dir.name
+    summary = payload.get("summary") or "Материал уже собран ранее."
+    committed = {
+        **payload,
+        "schema": ASSEMBLY_SCHEMA,
+        "assembly_id": payload["assembly_id"],
+        "case_id": case_id,
+        "status": "committed",
+        "committed_at": payload.get("committed_at") or datetime.now().isoformat(),
+    }
+    atomic_write_json(case_dir / "assembly.json", committed)
+    atomic_write_json(_assembly_index_path(payload["assembly_id"]), committed, expected_sha256=None)
+    atomic_write_json(_assembly_user_path(user_id), committed)
+    draft = draft_dir(user_id)
+    if draft.is_dir():
+        shutil.rmtree(draft)
+        fsync_directory(draft.parent)
+    record_last_case(user_id, case_id)
+    return case_id, summary
+
+
+async def assemble_case(
+    user_id,
+    meta: dict,
+    api: MaxAPI = None,
+    log=None,
+    *,
+    fault_hook=None,
+) -> tuple[str, str]:
     log = log or (lambda kind, payload: None)
     d = draft_dir(user_id)
 
     CASES_DIR.mkdir(parents=True, exist_ok=True)
-    staging_dir = CASES_DIR / f".{uuid.uuid4().hex}.casebuild"
-    staging_dir.mkdir(mode=0o700)
+    if not d.is_dir():
+        user_mapping = _assembly_user_path(user_id)
+        if user_mapping.is_file():
+            payload = json.loads(user_mapping.read_text(encoding="utf-8"))
+            case_dir = CASES_DIR / payload["case_id"]
+            if case_dir.is_dir():
+                return _finish_assembly_recovery(user_id, case_dir, payload)
+        raise FileNotFoundError(f"draft is missing for user {user_id}")
 
-    try:
-        photos_n, exif_present = await asyncio.to_thread(
-            _collect_photos, d / "photos", staging_dir / "photos"
-        )
-        voice_n = await asyncio.to_thread(_collect_voice, d, staging_dir)
-        text_path = d / "text.txt"
-        comment_text = text_path.read_text(encoding="utf-8").strip() if text_path.is_file() else ""
+    assembly_id = _assembly_identity(user_id, meta, d)
+    existing = _find_assembled_case(assembly_id)
+    if existing is not None:
+        return _finish_assembly_recovery(user_id, *existing)
+    if fault_hook is not None:
+        fault_hook("before_staging", d)
 
-        atomic_write_text(
-            staging_dir / "intake.md",
-            _render_intake_md(meta, exif_present, photos_n, voice_n, comment_text),
-            expected_sha256=None,
-        )
-    except Exception:
-        shutil.rmtree(staging_dir, ignore_errors=True)
-        raise
+    staging_dir = CASES_DIR / f".{assembly_id}.casebuild"
+    if staging_dir.exists():
+        marker = staging_dir / "assembly.json"
+        try:
+            staged_payload = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise CorruptStateError(staging_dir, "incomplete assembly staging") from exc
+        if (
+            staged_payload.get("assembly_id") != assembly_id
+            or not (staging_dir / "intake.md").is_file()
+        ):
+            raise CorruptStateError(staging_dir, "assembly staging identity mismatch")
+        photos_n = int(staged_payload["photos"])
+        voice_n = int(staged_payload["voice"])
+        comment_present = bool(staged_payload["comment"])
+        summary = staged_payload["summary"]
+    else:
+        staging_dir.mkdir(mode=0o700)
+
+        try:
+            photos_n, exif_present = await asyncio.to_thread(
+                _collect_photos, d / "photos", staging_dir / "photos"
+            )
+            voice_n = await asyncio.to_thread(_collect_voice, d, staging_dir)
+            text_path = d / "text.txt"
+            comment_text = text_path.read_text(encoding="utf-8").strip() if text_path.is_file() else ""
+
+            atomic_write_text(
+                staging_dir / "intake.md",
+                _render_intake_md(meta, exif_present, photos_n, voice_n, comment_text),
+                expected_sha256=None,
+            )
+            comment_present = bool(comment_text)
+            summary = (
+                f"Кадров: {photos_n}. Голосовое: {'есть' if voice_n else 'нет'}. "
+                f"Комментарий: {'есть' if comment_present else 'нет'}."
+            )
+            atomic_write_json(
+                staging_dir / "assembly.json",
+                {
+                    "schema": ASSEMBLY_SCHEMA,
+                    "assembly_id": assembly_id,
+                    "case_id": None,
+                    "user_id": str(user_id),
+                    "status": "staged",
+                    "prepared_at": datetime.now().isoformat(),
+                    "photos": photos_n,
+                    "voice": voice_n,
+                    "comment": comment_present,
+                    "summary": summary,
+                },
+                expected_sha256=None,
+            )
+        except Exception:
+            raise
+
+    if fault_hook is not None:
+        fault_hook("after_staging", staging_dir)
 
     async with _id_lock:
         with case_tree_lock(CASES_DIR):
-            case_id = next_case_id()
-            case_dir = CASES_DIR / case_id
-            if case_dir.exists():
-                raise AtomicWriteConflict(f"case id already exists: {case_dir}")
-            os.rename(staging_dir, case_dir)
-            fsync_directory(CASES_DIR)
+            existing = _find_assembled_case(assembly_id)
+            if existing is not None:
+                case_dir, assembly_payload = existing
+                case_id = case_dir.name
+            else:
+                case_id = next_case_id()
+                case_dir = CASES_DIR / case_id
+                if case_dir.exists():
+                    raise AtomicWriteConflict(f"case id already exists: {case_dir}")
+                os.rename(staging_dir, case_dir)
+                fsync_directory(CASES_DIR)
+                assembly_payload = json.loads(
+                    (case_dir / "assembly.json").read_text(encoding="utf-8")
+                )
+
+    if fault_hook is not None:
+        fault_hook("after_final_rename", case_dir)
+
+    committed = {
+        **assembly_payload,
+        "case_id": case_id,
+        "status": "committed",
+        "committed_at": datetime.now().isoformat(),
+    }
+    atomic_write_json(case_dir / "assembly.json", committed)
+    atomic_write_json(_assembly_index_path(assembly_id), committed, expected_sha256=None)
+    atomic_write_json(_assembly_user_path(user_id), committed)
+
+    if fault_hook is not None:
+        fault_hook("after_mapping", _assembly_index_path(assembly_id))
 
     shutil.rmtree(d, ignore_errors=True)
+    fsync_directory(d.parent)
+    if fault_hook is not None:
+        fault_hook("after_draft_cleanup", d)
     record_last_case(user_id, case_id)
+    if fault_hook is not None:
+        fault_hook("after_last_case", _last_case_marker_path(user_id))
     log("case_assembled", {"case_id": case_id, "user_id": user_id,
-                            "photos": photos_n, "voice": voice_n, "comment": bool(comment_text)})
+                            "photos": photos_n, "voice": voice_n, "comment": comment_present})
 
     # TASK_owner_notifications.md, событие 1: рабочая записка, не отчёт –
     # ссылок на аватарки, текста комментария в сообщении нет, только то, что
@@ -810,12 +1080,10 @@ async def assemble_case(user_id, meta: dict, api: MaxAPI = None, log=None) -> tu
             f"Кейс собран: {case_id}\n"
             f"Отправитель: {meta.get('name') or 'не указано'} (user_id {user_id})\n"
             f"Кадров: {photos_n}. Голосовое: {'есть' if voice_n else 'нет'}. "
-            f"Комментарий: {'есть' if comment_text else 'нет'}.\n"
+            f"Комментарий: {'есть' if comment_present else 'нет'}.\n"
             f"Папка: {case_dir.resolve()}",
             log)
 
-    summary = (f"Кадров: {photos_n}. Голосовое: {'есть' if voice_n else 'нет'}. "
-               f"Комментарий: {'есть' if comment_text else 'нет'}.")
     return case_id, summary
 
 
@@ -1614,12 +1882,13 @@ async def _deliver_once(api: MaxAPI, log):
             continue
 
         try:
-            sending, delivery_artifact = prepare_delivery_attempt(
-                case_dir,
-                approval,
-                recipient_reference=f"max_user_id:{user_id}",
-                operation_action_id=send_request.get("operation_action_id"),
-            )
+            with recovery_snapshot_lock(CASES_DIR.parent, exclusive=False):
+                sending, delivery_artifact = prepare_delivery_attempt(
+                    case_dir,
+                    approval,
+                    recipient_reference=f"max_user_id:{user_id}",
+                    operation_action_id=send_request.get("operation_action_id"),
+                )
         except Exception as exc:
             log("delivery_pre_send_rejected", {
                 "case_id": case_dir.name,
@@ -1631,16 +1900,17 @@ async def _deliver_once(api: MaxAPI, log):
         try:
             token = await api.upload_file(delivery_artifact)
         except Exception as e:
-            try:
-                record_delivery_outcome(
-                    case_dir,
-                    sending,
-                    "PRE_SEND_FAILURE",
-                    reason=type(e).__name__,
-                    provider_metadata=_safe_delivery_metadata(e),
-                )
-            finally:
-                atomic_unlink(case_dir / "SENDING")
+            with recovery_snapshot_lock(CASES_DIR.parent, exclusive=False):
+                try:
+                    record_delivery_outcome(
+                        case_dir,
+                        sending,
+                        "PRE_SEND_FAILURE",
+                        reason=type(e).__name__,
+                        provider_metadata=_safe_delivery_metadata(e),
+                    )
+                finally:
+                    atomic_unlink(case_dir / "SENDING")
             n = _bump_attempts(case_dir, "upload", e)
             log("delivery_error", {
                 "case_id": case_dir.name,
@@ -1658,7 +1928,8 @@ async def _deliver_once(api: MaxAPI, log):
                 api, user_id, token, text="Готовое агрономическое заключение по вашему обращению.", log=log)
             mid = resp.get("message", {}).get("body", {}).get("mid")
             try:
-                write_sent(case_dir, sending, mid)
+                with recovery_snapshot_lock(CASES_DIR.parent, exclusive=False):
+                    write_sent(case_dir, sending, mid)
             except Exception as state_exc:
                 try:
                     record_delivery_outcome(
@@ -1693,8 +1964,9 @@ async def _deliver_once(api: MaxAPI, log):
                 _last_attempt[case_dir.name] = time.monotonic()
                 continue
             try:
-                atomic_unlink(case_dir / "SENDING")
-                atomic_unlink(_attempts_path(case_dir))
+                with recovery_snapshot_lock(CASES_DIR.parent, exclusive=False):
+                    atomic_unlink(case_dir / "SENDING")
+                    atomic_unlink(_attempts_path(case_dir))
             except Exception:
                 log("delivery_cleanup_error", {
                     "case_id": case_dir.name,
@@ -1733,14 +2005,15 @@ async def _deliver_once(api: MaxAPI, log):
                 log("backup_after_sent_error", {"case_id": case_dir.name, "trace": traceback.format_exc()})
         except Exception as e:
             if _definitely_not_sent(e):
-                record_delivery_outcome(
-                    case_dir,
-                    sending,
-                    "PRE_SEND_FAILURE",
-                    reason=type(e).__name__,
-                    provider_metadata=_safe_delivery_metadata(e),
-                )
-                atomic_unlink(case_dir / "SENDING")
+                with recovery_snapshot_lock(CASES_DIR.parent, exclusive=False):
+                    record_delivery_outcome(
+                        case_dir,
+                        sending,
+                        "PRE_SEND_FAILURE",
+                        reason=type(e).__name__,
+                        provider_metadata=_safe_delivery_metadata(e),
+                    )
+                    atomic_unlink(case_dir / "SENDING")
                 n = _bump_attempts(case_dir, "send_connect", type(e).__name__)
                 log("delivery_pre_send_failure", {
                     "case_id": case_dir.name,
@@ -1754,20 +2027,21 @@ async def _deliver_once(api: MaxAPI, log):
                     if isinstance(e, httpx.TimeoutException)
                     else "delivery_ambiguous"
                 )
-                record_delivery_outcome(
-                    case_dir,
-                    sending,
-                    "DELIVERY_AMBIGUOUS",
-                    reason=type(e).__name__,
-                    provider_metadata=_safe_delivery_metadata(e),
-                )
-                write_stuck(
-                    case_dir,
-                    "внешняя отправка начата, но подтверждение MAX не получено. "
-                    "Автоповтор запрещён до ручной сверки",
-                    binding=sending,
-                    category=category,
-                )
+                with recovery_snapshot_lock(CASES_DIR.parent, exclusive=False):
+                    record_delivery_outcome(
+                        case_dir,
+                        sending,
+                        "DELIVERY_AMBIGUOUS",
+                        reason=type(e).__name__,
+                        provider_metadata=_safe_delivery_metadata(e),
+                    )
+                    write_stuck(
+                        case_dir,
+                        "внешняя отправка начата, но подтверждение MAX не получено. "
+                        "Автоповтор запрещён до ручной сверки",
+                        binding=sending,
+                        category=category,
+                    )
                 log("delivery_ambiguous", {
                     "case_id": case_dir.name,
                     "error_type": type(e).__name__,

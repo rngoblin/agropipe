@@ -36,12 +36,15 @@ from state_atomicity import (
     canonical_json_bytes,
     case_tree_lock,
     is_atomic_temporary,
+    recovery_snapshot_lock,
     sha256_bytes,
     sha256_file,
+    state_lock,
 )
 
 
 BACKUP_SCHEMA = "agro.offhost-backup/v1.0"
+RECOVERY_EPOCH_SCHEMA = "agro.recovery-epoch/v1.0"
 RECEIPT_SCHEMA = "agro.offhost-backup-receipt/v1.0"
 STATUS_SCHEMA = "agro.offhost-backup-status/v1.0"
 TOOL_VERSION = "1.0"
@@ -193,6 +196,39 @@ def _sqlite_snapshot(source_path: Path, target_path: Path) -> dict[str, Any]:
         conflicts = target.execute(
             "SELECT COUNT(*) FROM ingress_conflicts"
         ).fetchone()[0]
+        columns = {
+            row[1] for row in target.execute("PRAGMA table_info(ingress_events)")
+        }
+        high_water = target.execute(
+            "SELECT COALESCE(MAX(rowid), 0) FROM ingress_events"
+        ).fetchone()[0]
+        required_effects: list[dict[str, str]] = []
+        processed_without_effect = 0
+        if "effect_required" in columns:
+            required_effects = [
+                {"event_key": row[0], "payload_hash": row[1]}
+                for row in target.execute(
+                    """
+                    SELECT e.event_key, e.payload_hash
+                    FROM ingress_events e
+                    JOIN ingress_effects x ON x.event_key = e.event_key
+                    WHERE e.state = 'processed' AND e.effect_required = 1
+                      AND x.payload_hash = e.payload_hash
+                    ORDER BY e.rowid
+                    """
+                )
+            ]
+            processed_without_effect = target.execute(
+                """
+                SELECT COUNT(*) FROM ingress_events e
+                WHERE e.state = 'processed' AND e.effect_required = 1
+                  AND NOT EXISTS (
+                    SELECT 1 FROM ingress_effects x
+                    WHERE x.event_key = e.event_key
+                      AND x.payload_hash = e.payload_hash
+                  )
+                """
+            ).fetchone()[0]
     finally:
         target.close()
         source.close()
@@ -204,18 +240,67 @@ def _sqlite_snapshot(source_path: Path, target_path: Path) -> dict[str, Any]:
         "states": states,
         "metrics": metrics,
         "conflicts": conflicts,
+        "high_water": int(high_water),
+        "processed_without_effect": int(processed_without_effect),
+        "required_effects": required_effects,
     }
 
 
 def _audit_snapshot(source_path: Path, target_path: Path) -> dict[str, Any]:
     if not source_path.is_file():
         raise BackupError("dashboard_audit_missing", str(source_path))
-    shutil.copy2(source_path, target_path)
+    checkpoint = source_path.with_name(source_path.name + ".checkpoint.json")
+    with state_lock(source_path):
+        shutil.copy2(source_path, target_path)
+        if checkpoint.is_file():
+            shutil.copy2(
+                checkpoint,
+                target_path.with_name(target_path.name + ".checkpoint.json"),
+            )
     target_path.chmod(0o600)
     rows, error = AuditLog(target_path).recent(500)
     if error is not None:
         raise BackupError("dashboard_audit_invalid", error)
-    return {"hash_chain": "valid", "rows": len(rows)}
+    diagnostics = AuditLog(target_path).diagnostics()
+    return {
+        "hash_chain": "valid",
+        "rows": diagnostics["entry_count"],
+        "last_hash": diagnostics["last_hash"],
+    }
+
+
+def _tree_fingerprint(root: Path) -> str:
+    rows = []
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            rows.append(
+                {
+                    "path": path.relative_to(root).as_posix(),
+                    "size": path.stat().st_size,
+                    "sha256": sha256_file(path),
+                }
+            )
+    return sha256_bytes(canonical_json_bytes(rows))
+
+
+def _verify_effect_evidence(cases_root: Path, ingress: dict[str, Any]) -> None:
+    for row in ingress.get("required_effects", []):
+        event_key = row["event_key"]
+        effect_path = (
+            cases_root
+            / "_ingress_effects"
+            / f"{event_key.removeprefix('max:')}.json"
+        )
+        try:
+            effect = json.loads(effect_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise BackupError("SNAPSHOT_INCONSISTENT", event_key[-12:]) from exc
+        if (
+            effect.get("schema") != "agro.ingress-business-effect/v1.0"
+            or effect.get("event_key") != event_key
+            or effect.get("payload_hash") != row["payload_hash"]
+        ):
+            raise BackupError("SNAPSHOT_INCONSISTENT", event_key[-12:])
 
 
 def _git_provenance(repo_root: Path) -> dict[str, Any]:
@@ -283,6 +368,7 @@ def build_plain_bundle(
     backup_id: str,
     created_at: datetime,
     destination_class: str = DESTINATION_CLASS,
+    fault_hook=None,
 ) -> tuple[Path, dict[str, Any], str]:
     repo_root = repo_root.resolve()
     payload = work_dir / "payload"
@@ -292,16 +378,68 @@ def build_plain_bundle(
     state_target.mkdir(parents=True, mode=0o700)
     release_target.mkdir(parents=True, mode=0o700)
 
-    _copy_cases(repo_root / "cases", cases_target)
-    ingress = _sqlite_snapshot(
-        repo_root / ".state" / "webhook_ingress.sqlite3",
-        state_target / "webhook_ingress.sqlite3",
-    )
-    audit = _audit_snapshot(
-        repo_root / ".state" / "dashboard_audit.jsonl",
-        state_target / "dashboard_audit.jsonl",
-    )
     provenance = _git_provenance(repo_root)
+    started_at = utc_now()
+    with recovery_snapshot_lock(repo_root, exclusive=True):
+        _copy_cases(repo_root / "cases", cases_target)
+        if fault_hook is not None:
+            fault_hook("after_cases_copy", cases_target)
+        audit = _audit_snapshot(
+            repo_root / ".state" / "dashboard_audit.jsonl",
+            state_target / "dashboard_audit.jsonl",
+        )
+        if fault_hook is not None:
+            fault_hook("after_audit_snapshot", state_target)
+        ingress = _sqlite_snapshot(
+            repo_root / ".state" / "webhook_ingress.sqlite3",
+            state_target / "webhook_ingress.sqlite3",
+        )
+        if fault_hook is not None:
+            fault_hook("after_sqlite_snapshot", state_target)
+        assembly_state = repo_root / ".state" / "case-assembly"
+        if assembly_state.is_dir():
+            shutil.copytree(
+                assembly_state,
+                state_target / "case-assembly",
+                copy_function=shutil.copy2,
+            )
+        if ingress["processed_without_effect"]:
+            raise BackupError("SNAPSHOT_INCONSISTENT", "ledger effect evidence missing")
+        _verify_effect_evidence(cases_target, ingress)
+        recovery_epoch = {
+            "schema": RECOVERY_EPOCH_SCHEMA,
+            "snapshot_id": backup_id,
+            "status": "complete",
+            "started_at": iso_utc(started_at),
+            "completed_at": iso_utc(utc_now()),
+            "ingress": {
+                "high_water": ingress["high_water"],
+                "states": ingress["states"],
+                "processed_without_effect": ingress["processed_without_effect"],
+                "required_effect_count": len(ingress["required_effects"]),
+            },
+            "case_state_fingerprint": _tree_fingerprint(cases_target),
+            "audit": {
+                "entry_count": audit["rows"],
+                "last_hash": audit["last_hash"],
+            },
+            "source_commit": provenance["commit"],
+            "included_datasets": [
+                "cases_and_drafts",
+                "ingress_ledger_and_effects",
+                "approval_and_delivery_history",
+                "immutable_delivery_spool",
+                "publication_and_build_manifests",
+                "remote_job_journals_and_conflict_evidence",
+                "operator_metadata",
+                "dashboard_audit_and_checkpoint",
+            ],
+        }
+        atomic_write_json(
+            state_target / "recovery_epoch.json", recovery_epoch, mode=0o600
+        )
+        if fault_hook is not None:
+            fault_hook("after_recovery_epoch", state_target)
     release_payload = {
         "schema": "agro.server-a-release/v1.0",
         "commit": provenance["commit"],
@@ -345,6 +483,7 @@ def build_plain_bundle(
         "case_revisions": _case_revisions(cases_target),
         "ingress": ingress,
         "dashboard_audit": audit,
+        "recovery_epoch": recovery_epoch,
         "case_scanner": scanner,
     }
     manifest_path = work_dir / "manifest.json"
@@ -629,22 +768,75 @@ def verify_restored_tree(root: Path, receipt: dict[str, Any]) -> dict[str, Any]:
     if len(actual) != receipt["file_count"]:
         raise BackupError("restored_file_count_mismatch")
 
+    epoch_path = payload_root / "state" / "recovery_epoch.json"
+    try:
+        epoch = json.loads(epoch_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise BackupError("SNAPSHOT_INCONSISTENT", "recovery epoch missing") from exc
+    if (
+        not isinstance(epoch, dict)
+        or epoch.get("schema") != RECOVERY_EPOCH_SCHEMA
+        or epoch.get("status") != "complete"
+        or epoch.get("snapshot_id") != manifest.get("backup_id")
+        or epoch.get("source_commit") != manifest.get("server_commit")
+        or epoch != manifest.get("recovery_epoch")
+    ):
+        raise BackupError("SNAPSHOT_INCONSISTENT", "recovery epoch mismatch")
+    if _tree_fingerprint(payload_root / "cases") != epoch.get("case_state_fingerprint"):
+        raise BackupError("SNAPSHOT_INCONSISTENT", "case fingerprint mismatch")
+
     ingress_path = payload_root / "state" / "webhook_ingress.sqlite3"
     connection = sqlite3.connect(
         f"file:{ingress_path.resolve()}?mode=ro", uri=True, timeout=5
     )
     try:
         quick_check = connection.execute("PRAGMA quick_check").fetchone()[0]
+        high_water = connection.execute(
+            "SELECT COALESCE(MAX(rowid), 0) FROM ingress_events"
+        ).fetchone()[0]
+        states = {
+            row[0]: row[1]
+            for row in connection.execute(
+                "SELECT state, COUNT(*) FROM ingress_events GROUP BY state"
+            )
+        }
+        processed_without_effect = connection.execute(
+            """
+            SELECT COUNT(*) FROM ingress_events e
+            WHERE e.state = 'processed' AND e.effect_required = 1
+              AND NOT EXISTS (
+                SELECT 1 FROM ingress_effects x
+                WHERE x.event_key = e.event_key AND x.payload_hash = e.payload_hash
+              )
+            """
+        ).fetchone()[0]
     finally:
         connection.close()
     if quick_check != "ok":
         raise BackupError("restored_ingress_invalid", str(quick_check))
+    epoch_ingress = epoch.get("ingress") or {}
+    if (
+        int(high_water) != epoch_ingress.get("high_water")
+        or states != epoch_ingress.get("states")
+        or int(processed_without_effect) != 0
+        or epoch_ingress.get("processed_without_effect") != 0
+    ):
+        raise BackupError("SNAPSHOT_INCONSISTENT", "ingress position mismatch")
+    _verify_effect_evidence(payload_root / "cases", manifest.get("ingress") or {})
 
     audit_rows, audit_error = AuditLog(
         payload_root / "state" / "dashboard_audit.jsonl"
     ).recent(500)
     if audit_error is not None:
         raise BackupError("restored_audit_invalid", audit_error)
+    audit_diagnostics = AuditLog(
+        payload_root / "state" / "dashboard_audit.jsonl"
+    ).diagnostics()
+    if (
+        audit_diagnostics["entry_count"] != epoch.get("audit", {}).get("entry_count")
+        or audit_diagnostics["last_hash"] != epoch.get("audit", {}).get("last_hash")
+    ):
+        raise BackupError("SNAPSHOT_INCONSISTENT", "audit position mismatch")
     scanner = case_state.scan_cases(payload_root / "cases")
     if not scanner.get("ok"):
         raise BackupError("restored_case_scan_failed")
@@ -656,6 +848,10 @@ def verify_restored_tree(root: Path, receipt: dict[str, Any]) -> dict[str, Any]:
         "audit_chain": "valid",
         "audit_rows": len(audit_rows),
         "scanner": scanner,
+        "recovery_epoch": epoch,
+        "pending_ingress_events": sum(
+            int(states.get(name, 0)) for name in ("accepted", "failed_retryable")
+        ),
     }
 
 

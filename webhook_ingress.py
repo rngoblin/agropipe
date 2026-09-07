@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from state_atomicity import atomic_write_json
+
 
 EVENT_STATES = (
     "accepted",
@@ -24,6 +26,7 @@ SUPPORTED_EVENT_TYPES = frozenset({"bot_started", "message_created", "message_ca
 SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{5,256}$")
 SCHEMA_VERSION = "2"
 EVENT_KEY_PATTERN = re.compile(r"^max:[0-9a-f]{64}$")
+BUSINESS_EFFECT_SCHEMA = "agro.ingress-business-effect/v1.0"
 
 
 class PayloadValidationError(ValueError):
@@ -54,6 +57,7 @@ class NormalizedEvent:
     payload_hash: str
     payload_json: bytes
     received_at: str
+    serialization_key: str
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,7 @@ class ClaimedEvent:
     event_type: str
     attempt: int
     payload: dict[str, Any]
+    serialization_key: str
 
 
 @dataclass(frozen=True)
@@ -96,6 +101,35 @@ def ingress_state_token(row: Any) -> str:
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def business_effect_path(cases_root: Path, event_key: str) -> Path:
+    if not EVENT_KEY_PATTERN.fullmatch(event_key):
+        raise ValueError("invalid ingress event key")
+    digest = event_key.removeprefix("max:")
+    return Path(cases_root) / "_ingress_effects" / f"{digest}.json"
+
+
+def commit_business_effect(
+    cases_root: Path,
+    *,
+    event_key: str,
+    payload_hash: str,
+    effect_kind: str,
+) -> Path:
+    """Publish independent evidence before the ledger can say processed."""
+    path = business_effect_path(cases_root, event_key)
+    atomic_write_json(
+        path,
+        {
+            "schema": BUSINESS_EFFECT_SCHEMA,
+            "event_key": event_key,
+            "payload_hash": payload_hash,
+            "effect_kind": effect_kind,
+        },
+        mode=0o600,
+    )
+    return path
 
 
 def validate_secret(secret: str | None) -> str:
@@ -152,13 +186,13 @@ def normalize_event(body: Any, received_at: str | None = None) -> NormalizedEven
         message = _required_mapping(body, "message")
         message_body = _required_mapping(message, "body")
         sender = _required_mapping(message, "sender")
-        _required_scalar(sender, "user_id")
+        user_id = _required_scalar(sender, "user_id")
         source_event_id = str(_required_scalar(message_body, "mid"))
         source_identity = source_event_id
     elif event_type == "message_callback":
         callback = _required_mapping(body, "callback")
         callback_user = _required_mapping(callback, "user")
-        _required_scalar(callback_user, "user_id")
+        user_id = _required_scalar(callback_user, "user_id")
         source_event_id = str(_required_scalar(callback, "callback_id"))
         source_identity = source_event_id
     else:
@@ -175,6 +209,7 @@ def normalize_event(body: Any, received_at: str | None = None) -> NormalizedEven
         payload_hash=hashlib.sha256(payload_json).hexdigest(),
         payload_json=payload_json,
         received_at=received_at or utc_now(),
+        serialization_key=str(user_id),
     )
 
 
@@ -294,6 +329,36 @@ class IngressStore:
                         occurred_at TEXT NOT NULL,
                         FOREIGN KEY(event_key) REFERENCES ingress_events(event_key)
                     );
+                    CREATE TABLE IF NOT EXISTS ingress_effects (
+                        event_key TEXT PRIMARY KEY,
+                        payload_hash TEXT NOT NULL,
+                        effect_kind TEXT NOT NULL,
+                        committed_at TEXT NOT NULL,
+                        FOREIGN KEY(event_key) REFERENCES ingress_events(event_key)
+                    );
+                    CREATE TABLE IF NOT EXISTS ingress_attachment_sets (
+                        event_key TEXT PRIMARY KEY,
+                        manifest_hash TEXT NOT NULL,
+                        expected_count INTEGER NOT NULL CHECK (expected_count >= 0),
+                        state TEXT NOT NULL CHECK (state IN ('prepared', 'committing', 'complete')),
+                        updated_at TEXT NOT NULL,
+                        FOREIGN KEY(event_key) REFERENCES ingress_events(event_key)
+                    );
+                    CREATE TABLE IF NOT EXISTS ingress_attachment_items (
+                        event_key TEXT NOT NULL,
+                        position INTEGER NOT NULL CHECK (position >= 1),
+                        source_hash TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        content_sha256 TEXT,
+                        size_bytes INTEGER,
+                        extension TEXT,
+                        state TEXT NOT NULL,
+                        artifact_reference TEXT,
+                        artifact_sha256 TEXT,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY(event_key, position),
+                        FOREIGN KEY(event_key) REFERENCES ingress_events(event_key)
+                    );
                     """
                 )
                 columns = {
@@ -314,10 +379,58 @@ class IngressStore:
                     "last_requeue_action_id": (
                         "ALTER TABLE ingress_events ADD COLUMN last_requeue_action_id TEXT"
                     ),
+                    "effect_required": (
+                        "ALTER TABLE ingress_events ADD COLUMN "
+                        "effect_required INTEGER NOT NULL DEFAULT 0 "
+                        "CHECK (effect_required IN (0, 1))"
+                    ),
+                    "serialization_key": (
+                        "ALTER TABLE ingress_events ADD COLUMN serialization_key TEXT"
+                    ),
                 }
                 for column, statement in migrations.items():
                     if column not in columns:
                         connection.execute(statement)
+                for row in connection.execute(
+                    "SELECT event_key, payload_json FROM ingress_events WHERE serialization_key IS NULL"
+                ).fetchall():
+                    serialization_key = row["event_key"]
+                    if row["payload_json"] is not None:
+                        try:
+                            payload = json.loads(bytes(row["payload_json"]).decode("utf-8"))
+                            update_type = payload.get("update_type")
+                            if update_type == "message_created":
+                                serialization_key = str(
+                                    ((payload.get("message") or {}).get("sender") or {}).get(
+                                        "user_id", row["event_key"]
+                                    )
+                                )
+                            elif update_type == "message_callback":
+                                serialization_key = str(
+                                    ((payload.get("callback") or {}).get("user") or {}).get(
+                                        "user_id", row["event_key"]
+                                    )
+                                )
+                            else:
+                                serialization_key = str(
+                                    payload.get("user_id", row["event_key"])
+                                )
+                        except (UnicodeDecodeError, json.JSONDecodeError):
+                            pass
+                    connection.execute(
+                        "UPDATE ingress_events SET serialization_key = ? WHERE event_key = ?",
+                        (serialization_key, row["event_key"]),
+                    )
+                attachment_columns = {
+                    row["name"]
+                    for row in connection.execute(
+                        "PRAGMA table_info(ingress_attachment_items)"
+                    )
+                }
+                if "artifact_sha256" not in attachment_columns:
+                    connection.execute(
+                        "ALTER TABLE ingress_attachment_items ADD COLUMN artifact_sha256 TEXT"
+                    )
                 connection.execute(
                     "INSERT OR REPLACE INTO ingress_metadata(key, value) VALUES ('schema_version', ?)",
                     (SCHEMA_VERSION,),
@@ -383,8 +496,8 @@ class IngressStore:
                 INSERT INTO ingress_events(
                     event_key, source_event_id, event_type, payload_hash, payload_json,
                     received_at, durable_accepted_at, state, attempt, mutation_started,
-                    result_category, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'accepted', 0, 0, 'accepted', ?)
+                    result_category, updated_at, serialization_key
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'accepted', 0, 0, 'accepted', ?, ?)
                 """,
                 (
                     event.event_key,
@@ -395,6 +508,7 @@ class IngressStore:
                     event.received_at,
                     accepted_at,
                     accepted_at,
+                    event.serialization_key,
                 ),
             )
             self._increment_metric(connection, "accepted")
@@ -429,7 +543,14 @@ class IngressStore:
                     result_category = 'recovered_pre_mutation', updated_at = ?
                 WHERE event_key IN (
                     SELECT event_key FROM ingress_events
-                    WHERE state = 'processing' AND mutation_started = 0
+                    WHERE state = 'processing' AND (
+                        mutation_started = 0
+                        OR EXISTS (
+                            SELECT 1 FROM ingress_attachment_sets s
+                            WHERE s.event_key = ingress_events.event_key
+                              AND s.state != 'complete'
+                        )
+                    )
                     ORDER BY processing_started_at, event_key LIMIT ?
                 )
                 """,
@@ -444,6 +565,11 @@ class IngressStore:
                 WHERE event_key IN (
                     SELECT event_key FROM ingress_events
                     WHERE state = 'processing' AND mutation_started = 1
+                      AND NOT EXISTS (
+                          SELECT 1 FROM ingress_attachment_sets s
+                          WHERE s.event_key = ingress_events.event_key
+                            AND s.state != 'complete'
+                      )
                     ORDER BY processing_started_at, event_key LIMIT ?
                 )
                 """,
@@ -484,11 +610,17 @@ class IngressStore:
             now = utc_now()
             row = connection.execute(
                 """
-                SELECT event_key, event_type, attempt, payload_json
-                FROM ingress_events
-                WHERE state = 'accepted'
-                   OR (state = 'failed_retryable' AND next_attempt_at <= ?)
-                ORDER BY durable_accepted_at, event_key
+                SELECT e.event_key, e.event_type, e.attempt, e.payload_json,
+                       e.serialization_key
+                FROM ingress_events e
+                WHERE (e.state = 'accepted'
+                   OR (e.state = 'failed_retryable' AND e.next_attempt_at <= ?))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM ingress_events active
+                      WHERE active.serialization_key = e.serialization_key
+                        AND active.state = 'processing'
+                  )
+                ORDER BY e.durable_accepted_at, e.event_key
                 LIMIT 1
                 """,
                 (now,),
@@ -504,7 +636,7 @@ class IngressStore:
                 UPDATE ingress_events
                 SET state = 'processing', attempt = ?, processing_started_at = ?,
                     mutation_started = 0, next_attempt_at = NULL,
-                    result_category = 'processing', updated_at = ?
+                    result_category = 'processing', effect_required = 1, updated_at = ?
                 WHERE event_key = ? AND state IN ('accepted', 'failed_retryable')
                 """,
                 (attempt, now, now, row["event_key"]),
@@ -514,7 +646,13 @@ class IngressStore:
                 return None
             self._commit(connection)
             payload = json.loads(bytes(row["payload_json"]).decode("utf-8"))
-            return ClaimedEvent(row["event_key"], row["event_type"], attempt, payload)
+            return ClaimedEvent(
+                row["event_key"],
+                row["event_type"],
+                attempt,
+                payload,
+                row["serialization_key"],
+            )
         except Exception as exc:
             if connection is not None:
                 try:
@@ -558,18 +696,276 @@ class IngressStore:
             (now, event_key),
         )
 
-    def mark_processed(self, event_key: str) -> None:
-        now = utc_now()
-        self._transition(
-            event_key,
-            """
-            UPDATE ingress_events
-            SET state = 'processed', processed_at = ?, result_category = 'processed',
-                updated_at = ?
-            WHERE event_key = ? AND state = 'processing'
-            """,
-            (now, now, event_key),
+    def mark_processed(self, event_key: str, *, effect_kind: str = "dispatch_completed") -> None:
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = self._connect()
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """
+                SELECT payload_hash, effect_required FROM ingress_events
+                WHERE event_key = ? AND state = 'processing'
+                """,
+                (event_key,),
+            ).fetchone()
+            if row is None:
+                raise sqlite3.DatabaseError("invalid ingress state transition")
+            now = utc_now()
+            if int(row["effect_required"]):
+                connection.execute(
+                    """
+                    INSERT INTO ingress_effects(
+                        event_key, payload_hash, effect_kind, committed_at
+                    ) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(event_key) DO UPDATE SET
+                        effect_kind = excluded.effect_kind,
+                        committed_at = excluded.committed_at
+                    WHERE ingress_effects.payload_hash = excluded.payload_hash
+                    """,
+                    (event_key, row["payload_hash"], effect_kind, now),
+                )
+            changed = connection.execute(
+                """
+                UPDATE ingress_events
+                SET state = 'processed', processed_at = ?, result_category = 'processed',
+                    updated_at = ?
+                WHERE event_key = ? AND state = 'processing'
+                """,
+                (now, now, event_key),
+            ).rowcount
+            if changed != 1:
+                raise sqlite3.DatabaseError("invalid ingress state transition")
+            self._commit(connection)
+            self._protect_files()
+        except Exception as exc:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            raise IngressStorageError(_storage_category(exc)) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def prepare_attachment_set(
+        self,
+        event_key: str,
+        descriptors: list[dict[str, str]],
+    ) -> None:
+        normalized = [
+            {
+                "position": index,
+                "kind": str(item.get("type") or "unknown"),
+                "source_hash": hashlib.sha256(
+                    _canonical_json(item)
+                ).hexdigest(),
+            }
+            for index, item in enumerate(descriptors, start=1)
+        ]
+        manifest_hash = hashlib.sha256(_canonical_json({"items": normalized})).hexdigest()
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT manifest_hash FROM ingress_attachment_sets WHERE event_key = ?",
+                (event_key,),
+            ).fetchone()
+            if existing is not None and existing["manifest_hash"] != manifest_hash:
+                raise sqlite3.DatabaseError("attachment manifest changed for durable event")
+            now = utc_now()
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO ingress_attachment_sets(
+                    event_key, manifest_hash, expected_count, state, updated_at
+                ) VALUES (?, ?, ?, 'prepared', ?)
+                """,
+                (event_key, manifest_hash, len(normalized), now),
+            )
+            for item in normalized:
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO ingress_attachment_items(
+                        event_key, position, source_hash, kind, state, updated_at
+                    ) VALUES (?, ?, ?, ?, 'pending', ?)
+                    """,
+                    (
+                        event_key,
+                        item["position"],
+                        item["source_hash"],
+                        item["kind"],
+                        now,
+                    ),
+                )
+            connection.commit()
+        finally:
+            connection.close()
+        self._protect_files()
+
+    def record_attachment(
+        self,
+        event_key: str,
+        position: int,
+        *,
+        state: str,
+        content_sha256: str | None = None,
+        size_bytes: int | None = None,
+        extension: str | None = None,
+        artifact_reference: str | None = None,
+        artifact_sha256: str | None = None,
+    ) -> None:
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            changed = connection.execute(
+                """
+                UPDATE ingress_attachment_items
+                SET state = ?, content_sha256 = COALESCE(?, content_sha256),
+                    size_bytes = COALESCE(?, size_bytes),
+                    extension = COALESCE(?, extension),
+                    artifact_reference = COALESCE(?, artifact_reference),
+                    artifact_sha256 = COALESCE(?, artifact_sha256),
+                    updated_at = ?
+                WHERE event_key = ? AND position = ?
+                """,
+                (
+                    state,
+                    content_sha256,
+                    size_bytes,
+                    extension,
+                    artifact_reference,
+                    artifact_sha256,
+                    utc_now(),
+                    event_key,
+                    position,
+                ),
+            ).rowcount
+            if changed != 1:
+                raise sqlite3.DatabaseError("attachment item is not initialized")
+            connection.execute(
+                """
+                UPDATE ingress_attachment_sets SET state = 'committing', updated_at = ?
+                WHERE event_key = ? AND state != 'complete'
+                """,
+                (utc_now(), event_key),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        self._protect_files()
+
+    def complete_attachment_set(self, event_key: str) -> None:
+        terminal = (
+            "committed",
+            "duplicate",
+            "rejected_unsupported",
+            "rejected_limit",
+            "rejected_too_large",
         )
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """
+                SELECT s.expected_count,
+                       SUM(CASE WHEN i.state IN (?, ?, ?, ?, ?) THEN 1 ELSE 0 END) AS done
+                FROM ingress_attachment_sets s
+                LEFT JOIN ingress_attachment_items i ON i.event_key = s.event_key
+                WHERE s.event_key = ? GROUP BY s.event_key
+                """,
+                (*terminal, event_key),
+            ).fetchone()
+            if row is None or int(row["done"] or 0) != int(row["expected_count"]):
+                raise sqlite3.DatabaseError("attachment set is incomplete")
+            connection.execute(
+                "UPDATE ingress_attachment_sets SET state = 'complete', updated_at = ? WHERE event_key = ?",
+                (utc_now(), event_key),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        self._protect_files()
+
+    def attachment_set(self, event_key: str) -> dict[str, Any] | None:
+        connection = self._connect()
+        try:
+            header = connection.execute(
+                "SELECT * FROM ingress_attachment_sets WHERE event_key = ?",
+                (event_key,),
+            ).fetchone()
+            if header is None:
+                return None
+            items = connection.execute(
+                """
+                SELECT position, source_hash, kind, content_sha256, size_bytes,
+                       extension, state, artifact_reference, artifact_sha256, updated_at
+                FROM ingress_attachment_items WHERE event_key = ? ORDER BY position
+                """,
+                (event_key,),
+            ).fetchall()
+            return {**dict(header), "items": [dict(row) for row in items]}
+        finally:
+            connection.close()
+
+    def reset_attachment(self, event_key: str, position: int) -> None:
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            changed = connection.execute(
+                """
+                UPDATE ingress_attachment_items
+                SET state = 'pending', artifact_reference = NULL,
+                    artifact_sha256 = NULL, updated_at = ?
+                WHERE event_key = ? AND position = ? AND state = 'committed'
+                """,
+                (utc_now(), event_key, position),
+            ).rowcount
+            if changed != 1:
+                raise sqlite3.DatabaseError("committed attachment cannot be reset")
+            connection.execute(
+                "UPDATE ingress_attachment_sets SET state = 'committing', updated_at = ? WHERE event_key = ?",
+                (utc_now(), event_key),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        self._protect_files()
+
+    def recovery_position(self) -> dict[str, Any]:
+        connection = self._connect()
+        try:
+            row = connection.execute(
+                """
+                SELECT COALESCE(MAX(rowid), 0) AS high_water,
+                       SUM(CASE WHEN state = 'processed' AND effect_required = 1
+                                AND NOT EXISTS (
+                                    SELECT 1 FROM ingress_effects x
+                                    WHERE x.event_key = ingress_events.event_key
+                                      AND x.payload_hash = ingress_events.payload_hash
+                                ) THEN 1 ELSE 0 END) AS processed_without_effect
+                FROM ingress_events
+                """
+            ).fetchone()
+            states = {
+                item["state"]: int(item["count"])
+                for item in connection.execute(
+                    "SELECT state, COUNT(*) AS count FROM ingress_events GROUP BY state"
+                )
+            }
+            return {
+                "high_water": int(row["high_water"]),
+                "processed_without_effect": int(row["processed_without_effect"] or 0),
+                "states": states,
+            }
+        finally:
+            connection.close()
+
+    def reconcile_restored_snapshot(self) -> dict[str, int]:
+        """Requeue only claims that provably stopped before business mutation."""
+        position = self.recovery_position()
+        if position["processed_without_effect"]:
+            raise IngressStorageError("SNAPSHOT_INCONSISTENT")
+        return self.recover_interrupted()
 
     def mark_failed_retryable(
         self,

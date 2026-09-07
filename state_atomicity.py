@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import tempfile
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -162,6 +163,78 @@ def case_operation_lock(case_dir: Path) -> Iterator[None]:
     finally:
         fcntl.flock(descriptor, fcntl.LOCK_UN)
         os.close(descriptor)
+
+
+@contextmanager
+def bounded_file_lock(
+    path: Path,
+    *,
+    shared: bool = False,
+    timeout_seconds: float = 10.0,
+) -> Iterator[None]:
+    """Kernel-released interprocess lock with a bounded acquisition wait."""
+    if timeout_seconds < 0:
+        raise ValueError("lock timeout cannot be negative")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    operation = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+    deadline = time.monotonic() + timeout_seconds
+    try:
+        try:
+            os.fchmod(descriptor, 0o600)
+        except OSError:
+            pass
+        while True:
+            try:
+                fcntl.flock(descriptor, operation | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise AtomicWriteConflict(f"timed out waiting for state lock: {path}")
+                time.sleep(min(0.025, max(0.0, deadline - time.monotonic())))
+        yield
+    finally:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
+
+
+@contextmanager
+def recovery_snapshot_lock(
+    repo_root: Path,
+    *,
+    exclusive: bool,
+    timeout_seconds: float = 30.0,
+) -> Iterator[None]:
+    """Shared for business transitions, exclusive for a recovery snapshot."""
+    path = Path(repo_root).resolve(strict=False) / ".state" / "recovery_snapshot.lock"
+    with bounded_file_lock(
+        path,
+        shared=not exclusive,
+        timeout_seconds=timeout_seconds,
+    ):
+        yield
+
+
+@contextmanager
+def ingress_user_lock(
+    cases_root: Path,
+    user_id: str | int,
+    *,
+    timeout_seconds: float = 10.0,
+) -> Iterator[None]:
+    """Serialize one user's draft/case mutation across worker processes."""
+    token = hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()
+    path = (
+        Path(cases_root).resolve(strict=False).parent
+        / ".state"
+        / "ingress-user-locks"
+        / f"{token}.lock"
+    )
+    with bounded_file_lock(path, timeout_seconds=timeout_seconds):
+        yield
 
 
 def fsync_directory(directory: Path) -> None:
