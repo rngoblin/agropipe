@@ -294,7 +294,7 @@ TASK_exif_extract.md: этот шаг переставлен перед дост
 были получаемы).
 
 ```bash
-.venv/bin/python geo.py cases/<id> > cases/<id>/geo.json
+.venv/bin/python geo.py cases/<id>
 cat cases/<id>/geo.json
 ```
 
@@ -409,9 +409,9 @@ cat cases/<id>/geo.json
 Последние три строки – не про текущий кейс, регрессионная проверка на
 всём наборе кейсов: гонять раз на кейс, не после каждой правки промпта.
 
-`template/render.py` сам снимает `cases/<id>/ANALYSIS_STARTED`
-(поставленную шагом 3) сразу после записи `zakluchenie.pdf` – отдельной
-команды для этого нет и не нужно.
+`template/render.py` фиксирует оба PDF и оба HTML одним `publication.json`,
+затем снимает `cases/<id>/ANALYSIS_STARTED`. Если процесс оборвался раньше,
+метка mutation остаётся видимой scanner, а кейс нельзя одобрить.
 
 `CHECK_outbound.py` (TASK_outbound_package.md) собирает исходящий пакет
 для второго сервера по всем восьми реальным кейсам и трём синтетическим
