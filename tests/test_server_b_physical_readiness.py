@@ -223,6 +223,8 @@ def test_firewall_renderer_is_ipv4_scoped_and_does_not_expose_service():
         service_port=8443,
         ssh_port=22,
     )
+    assert "destroy table inet agropipe_server_b" in rendered
+    assert "flush table inet agropipe_server_b" not in rendered
     assert "policy drop" in rendered
     assert "ip saddr 203.0.113.20/32 udp dport 51820 accept" in rendered
     assert "ip saddr 10.77.0.1/32 ip daddr 10.77.0.2 tcp dport 8443 accept" in rendered

@@ -33,7 +33,7 @@ def render(
     ):
         raise RuntimeError("firewall ports are invalid")
     return f"""#!/usr/sbin/nft -f
-flush table inet agropipe_server_b
+destroy table inet agropipe_server_b
 
 table inet agropipe_server_b {{
     chain input {{
