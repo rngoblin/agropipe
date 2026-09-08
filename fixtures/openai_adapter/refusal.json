@@ -1,0 +1,20 @@
+{
+  "id": "resp_synthetic_refusal",
+  "request_id": "req_synthetic_refusal",
+  "status": "completed",
+  "model": "openai-test-model",
+  "output": [
+    {
+      "type": "message",
+      "content": [
+        {"type": "refusal", "refusal": "synthetic refusal text"}
+      ]
+    }
+  ],
+  "usage": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14,
+    "input_tokens_details": {"cached_tokens": 0}
+  }
+}

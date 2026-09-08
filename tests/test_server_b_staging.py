@@ -109,12 +109,15 @@ def _safe_runtime_config(tmp_path, monkeypatch):
 
 
 @pytest.mark.fast
-def test_p1_0_accepts_only_mock_provider(monkeypatch):
+def test_server_b_provider_selection_is_explicit_and_fail_closed(monkeypatch):
     monkeypatch.setenv("AGROPIPE_B_PROVIDER", "mock")
     assert b_service._provider_name() == "mock"
 
     monkeypatch.setenv("AGROPIPE_B_PROVIDER", "openai")
-    with pytest.raises(RuntimeError, match="permits only the mock provider"):
+    assert b_service._provider_name() == "openai"
+
+    monkeypatch.setenv("AGROPIPE_B_PROVIDER", "automatic")
+    with pytest.raises(RuntimeError, match="unsupported Server B provider"):
         b_service._provider_name()
 
 
@@ -306,9 +309,8 @@ def test_check_config_rejects_unassigned_private_interface(monkeypatch):
 
 
 @pytest.mark.fast
-def test_server_b_runtime_has_no_external_provider_adapter_or_api_call():
+def test_server_b_base_runtime_keeps_mock_profile_sdk_free():
     runtime_files = (
-        "server_boundary/b_service.py",
         "server_boundary/server_b.py",
         "server_boundary/network_server.py",
         "llm_execution/executor.py",
@@ -351,7 +353,8 @@ def test_server_b_runtime_has_no_external_provider_adapter_or_api_call():
     )
     service_source = (ROOT / "server_boundary/b_service.py").read_text(encoding="utf-8")
     assert "MockLLMProvider(delay_seconds=config.mock_delay_seconds)" in service_source
-    assert 'if value != "mock"' in service_source
+    assert 'if config.provider_name == "mock"' in service_source
+    assert 'if config.provider_name == "openai"' in service_source
 
 
 @pytest.mark.fast

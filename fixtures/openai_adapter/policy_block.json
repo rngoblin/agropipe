@@ -1,0 +1,13 @@
+{
+  "id": "resp_synthetic_policy",
+  "request_id": "req_synthetic_policy",
+  "status": "incomplete",
+  "model": "openai-test-model",
+  "incomplete_details": {"reason": "content_filter"},
+  "usage": {
+    "input_tokens": 9,
+    "output_tokens": 0,
+    "total_tokens": 9,
+    "input_tokens_details": {"cached_tokens": 0}
+  }
+}

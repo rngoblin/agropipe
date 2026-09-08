@@ -1,0 +1,13 @@
+{
+  "id": "resp_synthetic_incomplete",
+  "request_id": "req_synthetic_incomplete",
+  "status": "incomplete",
+  "model": "openai-test-model",
+  "incomplete_details": {"reason": "max_output_tokens"},
+  "usage": {
+    "input_tokens": 21,
+    "output_tokens": 8,
+    "total_tokens": 29,
+    "input_tokens_details": {"cached_tokens": 4}
+  }
+}
