@@ -1,0 +1,26 @@
+{
+  "schema": "agro.cropcalc/v1.0",
+  "crop_family": null,
+  "yield": {
+    "status": "протокол",
+    "range_kg_ha": null,
+    "components": [],
+    "missing": ["культура вне доступных формул"],
+    "assumptions": [],
+    "formula": "",
+    "note": "Для этого синтетического кейса расчёт урожайности не выполняется."
+  },
+  "vegetation": {
+    "schema": "agro.vegetation/v1.0",
+    "status": "протокол",
+    "gdd": null,
+    "maturity_group": null,
+    "days_to_maturity_range": null,
+    "temperature_limit": null,
+    "harvest_window": null,
+    "limited": false,
+    "assumptions": [],
+    "missing": ["расчёт неприменим"],
+    "note": "Расчёт не выполняется."
+  }
+}
