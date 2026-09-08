@@ -193,6 +193,21 @@ def create_app(
         if not auth.sessions.csrf_valid(session, supplied):
             raise HTTPException(403, "Проверка CSRF не пройдена.")
 
+    def apply_audit_attention(cases: list[data.CaseSummary]) -> None:
+        unresolved, error = audit.unresolved_actions()
+        if error is not None:
+            return
+        affected = {
+            row.get("case_id") for row in unresolved if row.get("case_id")
+        }
+        for case in cases:
+            if case.case_id in affected:
+                case.attention_state = "NEEDS_ATTENTION"
+                case.attention_reasons = tuple(dict.fromkeys((
+                    *case.attention_reasons,
+                    "unresolved_audit_action",
+                )))
+
     @application.middleware("http")
     async def security_boundary(request: Request, call_next):
         path = request.url.path
@@ -338,6 +353,7 @@ def create_app(
     @application.get("/")
     def overview(request: Request):
         cases = data.list_cases()
+        apply_audit_attention(cases)
         drafts = data.list_drafts()
         case_counts = {
             "drafts": len(drafts),
@@ -385,6 +401,7 @@ def create_app(
         notice: str | None = None,
     ):
         all_cases = data.list_cases(include_archived=True)
+        apply_audit_attention(all_cases)
         stage_counts = {s: sum(1 for case in all_cases if case.technical_stage == s) for s in {
             case.technical_stage for case in all_cases
         }}
@@ -460,14 +477,15 @@ def create_app(
         detail = data.case_detail(case_id)
         if detail is None:
             raise HTTPException(404, "Кейс не найден.")
+        unresolved, audit_error = audit.unresolved_actions()
         return render(request, "case_detail.html.j2", {
             "case_id": case_id,
             "detail": detail,
             "notice": notice,
-            "privacy_bundles": [
-                bundle for bundle in privacy_bundles.list_bundles()
-                if bundle.case_id == case_id
-            ],
+            "privacy_bundles": privacy_bundles.list_case_bundles(case_id),
+            "unresolved_audit_actions": [
+                row for row in unresolved if row.get("case_id") == case_id
+            ] if audit_error is None else [],
         })
 
     @application.get("/cases/{case_id}/photo/{filename}")

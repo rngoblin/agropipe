@@ -9,12 +9,11 @@ from pathlib import Path
 from typing import Any, Callable
 
 import case_state
-import intake
 import outbound
 import webhook_ingress
 from artifact_contracts import ArtifactContractError
 from dashboard.audit import AuditIntegrityError, AuditLog, AuditWriteError
-from dashboard.lifecycle import derive_case_lifecycle
+from dashboard.lifecycle import derive_case_lifecycle, read_max_recipient
 from state_atomicity import (
     AtomicStateError,
     AtomicWriteConflict,
@@ -155,6 +154,14 @@ def _state_token(case_dir: Path) -> str:
                 "name": path.relative_to(case_dir).as_posix(),
                 "sha256": sha256_file(path),
             })
+    remote_root = case_dir / "remote_bundles"
+    if remote_root.is_dir():
+        for path in sorted(remote_root.rglob("*.json")):
+            if path.is_file() and not path.is_symlink():
+                rows.append({
+                    "name": path.relative_to(case_dir).as_posix(),
+                    "sha256": sha256_file(path),
+                })
     return sha256_bytes(canonical_json_bytes(rows))
 
 
@@ -596,7 +603,8 @@ class CaseCommandService:
                     "STATE_CONFLICT", "Активная mutation блокирует переход.", 409
                 )
             if target_state == "ARCHIVED" and any(
-                (case_dir / name).is_file() for name in ("SENDING", "STUCK")
+                (case_dir / name).is_file()
+                for name in ("SEND_REQUESTED", "SENDING", "STUCK")
             ):
                 raise CommandError(
                     "STATE_CONFLICT",
@@ -798,7 +806,7 @@ class CaseCommandService:
                     "Одобрен другой PDF. Обновите страницу.",
                     409,
                 )
-            if not intake.read_max_user_id(case_dir / "intake.md"):
+            if not read_max_recipient(case_dir / "intake.md"):
                 raise CommandError(
                     "recipient_missing", "В intake отсутствует допустимый MAX recipient."
                 )
@@ -925,6 +933,33 @@ class CaseCommandService:
                     )
                 except Exception as exc:
                     moved = not case_dir.exists()
+                    intent_recorded = (
+                        case_dir / case_state.DELETION_INTENT_FILENAME
+                    ).is_file()
+                    if not moved and intent_recorded:
+                        try:
+                            self.audit.append(
+                                action_id=action_id,
+                                operator=operator,
+                                action="permanently_delete_test_case",
+                                result="state_changed_audit_incomplete",
+                                case_id=case_id,
+                                old_revision=before.revision,
+                                old_state=before.state,
+                                new_state="DELETION_INTENT_RECORDED",
+                                artifact_hash=before.artifact_sha256,
+                                message_code="delete_interrupted_before_move",
+                            )
+                        except Exception:
+                            pass
+                        return CommandResult(
+                            action_id=action_id,
+                            code="STATE_CHANGED_AUDIT_COMPLETION_FAILED",
+                            state="DELETION_INTENT_RECORDED",
+                            revision=before.revision,
+                            audit_incomplete=True,
+                            outcome="AUDIT_REQUIRED",
+                        )
                     if not moved:
                         self._finish_failure(
                             action_id, operator, "permanently_delete_test_case", before,

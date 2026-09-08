@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Iterable
 
 import case_state
-import intake
 
 
 TECHNICAL_STAGES = {
@@ -68,6 +67,21 @@ def _classification(case_dir: Path) -> str:
     if not path.is_file():
         return "unclassified"
     return case_state.load_operator_metadata(path)["classification"]
+
+
+def read_max_recipient(intake_path: Path) -> int | None:
+    if not intake_path.is_file() or intake_path.is_symlink():
+        return None
+    try:
+        lines = intake_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in lines:
+        key, separator, value = line.partition(":")
+        if separator and key.strip() == "max_user_id":
+            cleaned = value.strip()
+            return int(cleaned) if cleaned.isdigit() else None
+    return None
 
 
 def _marker_matches(case_dir: Path, name: str, kind: str) -> bool:
@@ -139,12 +153,17 @@ def derive_case_lifecycle(
     state_errors: list[str] = []
     try:
         classification = _classification(case_dir)
+        metadata_path = case_dir / case_state.OPERATOR_METADATA_FILENAME
+        if metadata_path.is_file():
+            last_operator = case_state.load_operator_metadata(metadata_path).get(
+                "classified_by"
+            )
     except Exception:
         state_errors.append("operator_metadata_invalid")
     try:
         operator_payload = case_state.load_operator_state(case_dir)
         operator_state = operator_payload["state"]
-        last_operator = operator_payload.get("changed_by")
+        last_operator = operator_payload.get("changed_by") or last_operator
     except Exception:
         state_errors.append("operator_state_invalid")
         operator_state = "ARCHIVED"
@@ -169,7 +188,7 @@ def derive_case_lifecycle(
     sending_current = _marker_matches(case_dir, "SENDING", "sending")
     send_requested = _marker_matches(case_dir, "SEND_REQUESTED", "send_requested")
     ambiguous = (case_dir / "STUCK").is_file()
-    recipient_exists = bool(intake.read_max_user_id(case_dir / "intake.md"))
+    recipient_exists = bool(read_max_recipient(case_dir / "intake.md"))
 
     readiness = (
         ReadinessPredicate(

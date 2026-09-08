@@ -274,6 +274,27 @@ def case_summary(case_dir: Path) -> CaseSummary:
         )
         if (case_dir / name).is_file()
     ]
+    note_directory = case_dir / case_state.OPERATOR_NOTES_DIRNAME
+    if note_directory.is_dir():
+        tracked_times.extend(
+            _mtime(path) for path in note_directory.glob("*.json") if path.is_file()
+        )
+    remote_directory = case_dir / "remote_bundles"
+    if remote_directory.is_dir():
+        tracked_times.extend(
+            _mtime(path) for path in remote_directory.rglob("*.json") if path.is_file()
+        )
+    approval_exact = next(
+        item.satisfied for item in lifecycle.readiness
+        if item.code == "approval_exact"
+    )
+    try:
+        has_superseded_approval = any(
+            row.get("status") == "superseded"
+            for row in case_state.approval_history(case_dir)
+        )
+    except Exception:
+        has_superseded_approval = False
 
     return CaseSummary(
         case_id=case_dir.name,
@@ -308,16 +329,15 @@ def case_summary(case_dir: Path) -> CaseSummary:
         attention_reasons=lifecycle.attention_reasons,
         delivery_state=lifecycle.delivery_state,
         ready_to_send=lifecycle.ready_to_send,
-        publication_state=("COMMITTED" if publication.get("revision") else "MISSING"),
+        publication_state=(
+            "COMMITTED"
+            if lifecycle.current_revision is not None
+            else ("INVALID" if (case_dir / "publication.json").is_file() else "MISSING")
+        ),
         privacy_state=lifecycle.privacy_state,
         approval_state=(
-            "CURRENT"
-            if lifecycle.technical_stage in {"READY_TO_SEND", "SENDING", "SENT"}
-            or (
-                (case_dir / "APPROVED").is_file()
-                and not any(issue["code"] == "approval_binding_mismatch" for issue in state_issues)
-            )
-            else "REQUIRED"
+            "CURRENT" if approval_exact
+            else ("SUPERSEDED" if has_superseded_approval else "REQUIRED")
         ),
         last_operator=lifecycle.last_operator,
     )
@@ -405,12 +425,13 @@ class AttentionBoard:
     stale: list[CaseSummary] = field(default_factory=list)
     abandoned_drafts: list[DraftSummary] = field(default_factory=list)
     corrupt_drafts: list[DraftSummary] = field(default_factory=list)
+    audit_required: list[CaseSummary] = field(default_factory=list)
 
     @property
     def is_empty(self) -> bool:
         return not any([self.corrupt, self.needs_review, self.privacy_review, self.stuck,
                         self.awaiting_approval, self.stale, self.abandoned_drafts,
-                        self.corrupt_drafts])
+                        self.corrupt_drafts, self.audit_required])
 
 
 def attention_board(cases: list[CaseSummary] | None = None,
@@ -427,8 +448,10 @@ def attention_board(cases: list[CaseSummary] | None = None,
             board.privacy_review.append(c)
         if c.stuck_reason is not None:
             board.stuck.append(c)
-        if c.awaiting_approval:
+        if c.awaiting_approval or c.technical_stage == "APPROVAL_REQUIRED":
             board.awaiting_approval.append(c)
+        if "unresolved_audit_action" in c.attention_reasons:
+            board.audit_required.append(c)
         if c.stale:
             board.stale.append(c)
     board.abandoned_drafts = [d for d in drafts if d.abandoned]
@@ -445,6 +468,9 @@ ARTIFACT_FILES = ["extraction.json", "score.json", "cropcalc.json", "geo.json",
 HISTORY_MARKERS = [
     ("NOTIFIED_ASSEMBLED", "принят", None),
     ("ANALYSIS_STARTED", "разбор начат", None),
+    ("extraction.json", "extraction artifact готов", None),
+    ("reasoning.json", "reasoning artifact готов", None),
+    ("case.json", "case artifact собран", None),
     ("publication.json", "публикация собрана", "committed_at"),
     ("NOTIFIED_AWAITING_APPROVAL", "запрошено одобрение", None),
     ("APPROVED", "точная публикация одобрена", "approved_at"),

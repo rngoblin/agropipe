@@ -375,7 +375,7 @@ def delete_archived_test_case(
             "deleted_at": utc_now(),
             "operator": operator,
             "classification": "test",
-            "reason": cleaned_reason,
+            "reason": "operator_requested_test_cleanup",
             "previous_revision_hash": previous_revision_hash,
             "deletion_action_id": operation_action_id,
             "retention_state": "RECOVERABLE_TRASH",
@@ -883,6 +883,8 @@ def prepare_delivery_attempt(
     operation_action_id: str | None = None,
 ) -> tuple[dict[str, Any], Path]:
     with case_operation_lock(case_dir):
+        if load_operator_state(case_dir)["state"] != "ACTIVE":
+            raise AtomicWriteConflict("operator state blocks delivery")
         if not recipient_reference:
             raise AtomicValidationError("delivery attempt requires recipient reference")
         if not marker_matches_current(case_dir, approval):

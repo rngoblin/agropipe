@@ -1877,6 +1877,21 @@ async def _deliver_once(api: MaxAPI, log):
                          f"cases/{case_dir.name}/STUCK", log)
             continue
 
+        from dashboard.lifecycle import derive_case_lifecycle
+
+        lifecycle = derive_case_lifecycle(case_dir)
+        execution_blockers = [
+            predicate.code
+            for predicate in lifecycle.readiness
+            if not predicate.satisfied and predicate.code != "delivery_idle"
+        ]
+        if execution_blockers:
+            log("delivery_readiness_blocked", {
+                "case_id": case_dir.name,
+                "blockers": execution_blockers,
+            })
+            continue
+
         last = _last_attempt.get(case_dir.name)
         if last is not None and (time.monotonic() - last) < RETRY_BACKOFF:
             continue

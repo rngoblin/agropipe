@@ -11,7 +11,12 @@ import dashboard.data as dashboard_data
 from dashboard.audit import AuditLog
 from dashboard.lifecycle import derive_case_lifecycle
 from dashboard.services import CaseCommandService, CommandError, observe_case
-from state_atomicity import atomic_write_bytes, atomic_write_json, atomic_write_text
+from state_atomicity import (
+    atomic_write_bytes,
+    atomic_write_json,
+    atomic_write_text,
+    recovery_snapshot_lock,
+)
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -152,6 +157,23 @@ def test_backend_recomputes_readiness_and_blocks_privacy_hold(control_env):
     assert not (case_dir / "SEND_REQUESTED").exists()
 
 
+def test_canonical_delivery_start_rechecks_operator_state(control_env):
+    cases, _, service = control_env
+    case_dir = _published_case(cases, "delivery_hold_race")
+    _classify(service, case_dir, "client")
+    _approve(service, case_dir)
+    approval = case_state.load_workflow_marker(case_dir / "APPROVED", "approved")
+    _transition(service, case_dir, "ON_HOLD", "ACTIVE")
+    with pytest.raises(Exception, match="operator state blocks delivery"):
+        case_state.prepare_delivery_attempt(
+            case_dir,
+            approval,
+            recipient_reference="max_user_id:4242",
+            operation_action_id="action_synthetic",
+        )
+    assert not (case_dir / "SENDING").exists()
+
+
 def test_archive_excludes_active_queue_and_restore_is_reversible(control_env):
     cases, _, service = control_env
     case_dir = _published_case(cases, "archive_case")
@@ -264,6 +286,40 @@ def test_crash_after_trash_move_leaves_recoverable_intent(control_env):
         and row["message_code"] == "delete_interrupted_after_move"
         for row in rows
     )
+
+
+def test_crash_after_intent_is_not_reported_as_pre_mutation_failure(control_env):
+    cases, audit, service = control_env
+    case_dir = _published_case(cases, "crash_before_move")
+    _classify(service, case_dir, "test")
+    _transition(service, case_dir, "ARCHIVED", "ACTIVE")
+
+    def crash(checkpoint: str, path: Path) -> None:
+        if checkpoint == "after_deletion_intent":
+            raise OSError("synthetic crash")
+
+    service.deletion_fault_hook = crash
+    result = _delete(service, case_dir)
+    assert result.audit_incomplete is True
+    assert result.state == "DELETION_INTENT_RECORDED"
+    assert (case_dir / case_state.DELETION_INTENT_FILENAME).is_file()
+    rows, error = audit.recent()
+    assert error is None
+    related = [row for row in rows if row["action_id"] == result.action_id]
+    assert any(row["message_code"] == "delete_interrupted_before_move" for row in related)
+    assert not any(row["result"] == "failed_before_mutation" for row in related)
+
+
+def test_recovery_snapshot_lock_blocks_test_deletion(control_env):
+    cases, _, service = control_env
+    case_dir = _published_case(cases, "backup_locked")
+    _classify(service, case_dir, "test")
+    _transition(service, case_dir, "ARCHIVED", "ACTIVE")
+    with recovery_snapshot_lock(cases.parent, exclusive=True):
+        with pytest.raises(CommandError) as blocked:
+            _delete(service, case_dir)
+    assert blocked.value.outcome == "STATE_CONFLICT"
+    assert case_dir.is_dir()
 
 
 def test_operator_notes_are_append_only_and_audited(control_env):

@@ -823,3 +823,21 @@ def test_technical_status_has_no_mutation_route(dashboard_env):
     )
     assert response.status_code == 404
     assert observe_case(case_dir).state_token == before.state_token
+
+
+def test_unresolved_audit_action_is_promoted_to_needs_attention(dashboard_env):
+    case_dir = _published_case(dashboard_env["cases"], "audit_attention")
+    dashboard_env["app"].state.audit.start(
+        operator="operator",
+        action="synthetic_interrupted_action",
+        case_id=case_dir.name,
+    )
+    client = dashboard_env["client"]
+    _login(client)
+    listing = client.get("/cases?view=attention")
+    assert listing.status_code == 200
+    assert case_dir.name in listing.text
+    assert "unresolved_audit_action" in listing.text
+    detail = client.get(f"/cases/{case_dir.name}")
+    assert detail.status_code == 200
+    assert "AUDIT REQUIRED" in detail.text
