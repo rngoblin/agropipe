@@ -32,3 +32,8 @@ Runtime layout:
 P1.1 must stay on `AGROPIPE_B_PROVIDER=mock`. OpenAI is a separate gate after a
 real host, mTLS, restart, reconciliation and deletion of temporary content have
 all passed.
+
+P1.2B adds a separate controlled live-evaluation runner without changing that
+service default. See `docs/openai_adapter/P1_2B_SOL_LIVE_RUNBOOK.md`. The API key
+is installed interactively by `provision_openai_eval_key.sh` into a B-only
+evaluation environment file; it is never added to `server-b.env` or Server A.

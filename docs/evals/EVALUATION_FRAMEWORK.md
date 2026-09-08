@@ -141,8 +141,15 @@ The suite contract enforces at least five extraction and five reasoning cases.
 
 Provider-specific pricing belongs only in an explicit versioned suite pricing snapshot. The evaluator must never obtain prices from a provider at runtime.
 
-## Future live-provider workflow
+## Controlled live-provider workflow
 
-The present repository cannot call a live provider through this evaluator. A future controlled adapter may collect a provider response outside the hermetic suite, normalize and sanitize it, attach usage and model metadata, then save it as a recorded fixture. The unchanged replay evaluator can then score it and compare it with another provider/model recording.
+The ordinary `python -m evals` CLI remains hermetic and cannot call a live
+provider. P1.2B adds the separate physical-Server-B-only
+`python -m evals.live_openai` runner. It executes only the same sanitized golden
+inputs through the approved adapter and then applies the unchanged deterministic
+scoring function used by replay. It cannot read `cases/`, cannot run on Server A
+through its CLI guard, and does not change the production provider default.
 
-This preserves a reviewable evidence boundary and avoids coupling evaluation logic to one provider.
+Live outputs remain ignored generated evidence. They are not converted into
+tracked fixtures or committed automatically. This preserves the reviewable
+evidence boundary and avoids coupling the hermetic CLI to one provider.

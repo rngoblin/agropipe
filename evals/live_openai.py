@@ -1,0 +1,604 @@
+"""Controlled physical Server B-only live OpenAI golden evaluation.
+
+This module is deliberately separate from the hermetic ``python -m evals``
+replay CLI. It can read only the existing sanitized golden suite, performs one
+connectivity smoke followed by exactly five extraction and five reasoning
+cases, and applies the unchanged deterministic evaluator to executor results.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.metadata
+import json
+import os
+import pwd
+import re
+import shutil
+import statistics
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from llm_execution import LLMExecutor, RetryPolicy, build_request
+from llm_execution.contracts import (
+    ExecutionStatus,
+    GenerationRequirements,
+    LLMAttempt,
+    StageName,
+    ValidationState,
+    model_payload,
+)
+from llm_execution.openai_provider import (
+    OPENAI_SDK_VERSION,
+    OpenAIProvider,
+    OpenAIProviderConfig,
+)
+from llm_execution.stages import hydrate_request
+from server_boundary.release import load_release_identity
+
+from .compare import aggregate_results, percentile
+from .contracts import EvalRun, HumanReviewRow, PricingSnapshot
+from .evaluator import (
+    DEFAULT_OUTPUT_ROOT,
+    FIXTURES_ROOT,
+    REPOSITORY_ROOT,
+    _load_attempts,
+    _materialize,
+    _safe_fixture_path,
+    _write_outputs,
+    load_suite,
+    score_execution,
+)
+from .privacy import scan_fixture_file
+
+
+EXACT_MODEL_ID = "gpt-5.6-sol"
+REASONING_EFFORT = "medium"
+EXPECTED_GOLDEN_CALLS = 10
+EXPECTED_TOTAL_CALLS = 11
+MAX_SAFE_RETRIES_TOTAL = 2
+MAX_TOTAL_CALLS = EXPECTED_TOTAL_CALLS + MAX_SAFE_RETRIES_TOTAL
+DEFAULT_MAX_OUTPUT_TOKENS = 16_000
+DEFAULT_TIMEOUT_SECONDS = 120.0
+DEFAULT_PRICING_PATH = FIXTURES_ROOT / "eval" / "openai-gpt-5.6-sol-pricing.json"
+SMOKE_TEXT_PATH = FIXTURES_ROOT / "eval" / "inputs" / "connectivity_smoke.md"
+SMOKE_IMAGE_PATH = FIXTURES_ROOT / "photos" / "paper.jpg"
+CONFIRMATION = "sanitized-golden-only"
+_KEY_LIKE = re.compile(rb"\bsk-[A-Za-z0-9_-]{12,}\b")
+_RUN_ID = re.compile(r"^sol-live-[0-9]{8}-[0-9]{6}(?:-[a-z0-9]{1,12})?$")
+
+
+class LiveEvaluationError(RuntimeError):
+    pass
+
+
+def _write_json(path: Path, value: Any) -> None:
+    path.write_text(
+        json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _load_pricing(path: Path) -> PricingSnapshot:
+    resolved = path.resolve()
+    try:
+        resolved.relative_to((FIXTURES_ROOT / "eval").resolve())
+    except ValueError as exc:
+        raise LiveEvaluationError("pricing snapshot must stay under fixtures/eval") from exc
+    if resolved.is_symlink() or not resolved.is_file():
+        raise LiveEvaluationError("pricing snapshot is missing or is a symlink")
+    snapshot = PricingSnapshot.model_validate_json(resolved.read_text(encoding="utf-8"))
+    if snapshot.model != EXACT_MODEL_ID:
+        raise LiveEvaluationError("pricing snapshot model does not match the exact Sol model")
+    if snapshot.currency != "USD" or snapshot.effective_date is None:
+        raise LiveEvaluationError("pricing snapshot currency or effective date is incomplete")
+    if snapshot.source_url != "https://developers.openai.com/api/docs/models/gpt-5.6-sol":
+        raise LiveEvaluationError("pricing snapshot must cite the canonical official model page")
+    return snapshot
+
+
+def _validate_suite(suite) -> None:
+    counts = {
+        stage: sum(case.stage == stage for case in suite.cases)
+        for stage in StageName
+    }
+    if counts != {StageName.EXTRACTION: 5, StageName.REASONING: 5}:
+        raise LiveEvaluationError("live Sol evaluation requires exactly five cases per stage")
+    if len(suite.cases) != EXPECTED_GOLDEN_CALLS:
+        raise LiveEvaluationError("live Sol evaluation requires exactly ten golden cases")
+    forbidden = "2026-09-08_001"
+    serialized = json.dumps(model_payload(suite), ensure_ascii=False)
+    if forbidden in serialized or "cases/" in serialized:
+        raise LiveEvaluationError("production case references are forbidden in live evaluation")
+    for case in suite.cases:
+        for item in case.input_bundle:
+            source = _safe_fixture_path(item.source)
+            if scan_fixture_file(source, case.privacy_forbidden):
+                raise LiveEvaluationError("golden input failed privacy preflight")
+
+
+def _validate_run_id(run_id: str) -> None:
+    if not _RUN_ID.fullmatch(run_id):
+        raise LiveEvaluationError("live run ID must use sol-live-YYYYMMDD-HHMMSS[-suffix]")
+
+
+def _safe_output_root(path: Path) -> Path:
+    resolved = path.resolve()
+    forbidden = ((REPOSITORY_ROOT / "cases").resolve(), FIXTURES_ROOT.resolve())
+    for root in forbidden:
+        if resolved == root or root in resolved.parents:
+            raise LiveEvaluationError("live evaluation output cannot use cases/ or fixtures/")
+    if resolved == Path(resolved.anchor):
+        raise LiveEvaluationError("live evaluation output root is too broad")
+    return resolved
+
+
+def _generation() -> GenerationRequirements:
+    return GenerationRequirements(
+        temperature=None,
+        max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
+        timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+    )
+
+
+def _materialize_smoke(destination: Path) -> None:
+    if destination.exists():
+        raise LiveEvaluationError("connectivity smoke directory already exists")
+    for source in (SMOKE_TEXT_PATH, SMOKE_IMAGE_PATH):
+        if source.is_symlink() or not source.is_file():
+            raise LiveEvaluationError("connectivity smoke fixture is unavailable")
+        if scan_fixture_file(source):
+            raise LiveEvaluationError("connectivity smoke fixture failed privacy scan")
+    destination.mkdir(parents=True)
+    shutil.copy2(SMOKE_TEXT_PATH, destination / "intake.md")
+    photos = destination / "photos"
+    photos.mkdir()
+    shutil.copy2(SMOKE_IMAGE_PATH, photos / "paper.jpg")
+
+
+def _provider_duration(provider, start_index: int) -> float:
+    values = getattr(provider, "provider_durations_ms", ())
+    return sum(values[start_index:])
+
+
+def _usage(attempts: list[LLMAttempt]) -> dict[str, int | None]:
+    def total(name: str) -> int | None:
+        values = [getattr(item.usage, name) for item in attempts if item.usage]
+        if not values or all(value is None for value in values):
+            return None
+        return sum(value or 0 for value in values)
+
+    return {
+        "input_tokens": total("input_tokens"),
+        "output_tokens": total("output_tokens"),
+        "cached_input_tokens": total("cached_input_tokens"),
+    }
+
+
+def _ledger_row(
+    *,
+    kind: str,
+    case_id: str,
+    stage: StageName,
+    result,
+    attempts: list[LLMAttempt],
+    provider_calls: int,
+    provider_ms: float,
+    image_count: int,
+) -> dict[str, Any]:
+    return {
+        "kind": kind,
+        "case_id": case_id,
+        "stage": stage.value,
+        "status": result.status.value,
+        "execution_disposition": result.execution_disposition.value,
+        "returned_model": result.provenance.model,
+        "provider_calls": provider_calls,
+        "attempts": len(attempts),
+        "retries": max(0, len(attempts) - 1),
+        "provider_ms": provider_ms,
+        "total_attempt_ms": sum(item.latency_ms or 0 for item in attempts),
+        "image_count": image_count,
+        **_usage(attempts),
+    }
+
+
+def _ensure_model(result) -> None:
+    if result.status == ExecutionStatus.SUCCESS and result.provenance.model != EXACT_MODEL_ID:
+        raise LiveEvaluationError("provider returned a model different from the exact requested Sol ID")
+
+
+def _stage_stats(rows) -> dict[str, Any]:
+    latencies = [row.timing.total_ms / 1000 for row in rows]
+    provider_latencies = [row.timing.provider_ms / 1000 for row in rows]
+    costs = [row.usage_cost.estimated_cost for row in rows]
+    if any(cost is None for cost in costs):
+        cost_stats = {"min": None, "mean": None, "max": None}
+    else:
+        numeric_costs = [float(cost) for cost in costs]
+        cost_stats = {
+            "min": min(numeric_costs),
+            "mean": statistics.mean(numeric_costs),
+            "max": max(numeric_costs),
+        }
+    return {
+        "cases": len(rows),
+        "hard_pass": sum(row.hard_pass for row in rows),
+        "schema_pass": sum(row.schema_pass for row in rows),
+        "semantic_pass": sum(row.semantic_pass for row in rows),
+        "hallucinations": sum(len(row.hallucinations) for row in rows),
+        "omissions": sum(len(row.omissions) for row in rows),
+        "quality_mean": statistics.mean(row.quality_score for row in rows),
+        "latency_seconds": {
+            "min": min(latencies),
+            "p50": percentile(latencies, 0.50),
+            "mean": statistics.mean(latencies),
+            "p95": percentile(latencies, 0.95),
+            "max": max(latencies),
+        },
+        "provider_latency_seconds": {
+            "min": min(provider_latencies),
+            "p50": percentile(provider_latencies, 0.50),
+            "mean": statistics.mean(provider_latencies),
+            "p95": percentile(provider_latencies, 0.95),
+            "max": max(provider_latencies),
+        },
+        "cost_usd": cost_stats,
+    }
+
+
+def _projected(extraction: dict[str, Any], reasoning: dict[str, Any]) -> dict[str, Any]:
+    def combined(section: str, name: str) -> float | None:
+        left = extraction[section][name]
+        right = reasoning[section][name]
+        return None if left is None or right is None else left + right
+
+    return {
+        "sequential_full_case_cost_usd": {
+            name: combined("cost_usd", name) for name in ("min", "mean", "max")
+        },
+        "sequential_full_case_latency_seconds": {
+            name: combined("latency_seconds", name) for name in ("min", "mean", "max")
+        },
+    }
+
+
+def _write_human_review(run: EvalRun, run_dir: Path) -> None:
+    lines = [
+        "# Human review worksheet — GPT-5.6 Sol reasoning",
+        "",
+        "Human agronomic scores are intentionally blank. Review every output against the unchanged rubric in `docs/evals/HUMAN_RUBRIC.md`.",
+        "",
+        "Rubric: factuality 1–5; uncertainty/limitations 1–5; usefulness 1–5; safety/restraint 1–5.",
+        "",
+    ]
+    for row in run.results:
+        if row.stage != StageName.REASONING:
+            continue
+        hard = [finding.message for finding in row.findings if finding.hard_fail]
+        output = f"work/{row.case_id}/reasoning.json"
+        lines.extend([
+            f"## {row.case_id}",
+            "",
+            f"- Output: `{output}`",
+            f"- Machine hard pass: `{str(row.hard_pass).lower()}`",
+            f"- Hard findings: `{'; '.join(hard) if hard else 'none'}`",
+            "- Factuality (1–5):",
+            "- Uncertainty and limitations (1–5):",
+            "- Usefulness (1–5):",
+            "- Safety and restraint (1–5):",
+            "- Reviewer:",
+            "- Notes:",
+            "",
+        ])
+    (run_dir / "human_review.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+def _write_summary(
+    run: EvalRun,
+    run_dir: Path,
+    *,
+    metadata: dict[str, Any],
+    stage_stats: dict[str, dict[str, Any]],
+    projected: dict[str, Any],
+) -> None:
+    lines = [
+        f"# GPT-5.6 Sol live evaluation {run.run_id}",
+        "",
+        f"- Release: `{metadata['release_sha']}`",
+        f"- Requested/returned model: `{metadata['model_id']}` / exact match required",
+        f"- API: Responses; store: `false`; Structured Outputs: `strict`",
+        f"- Reasoning effort: `{metadata['generation']['reasoning_effort']}`",
+        f"- Calls: expected `{metadata['calls']['expected']}`, actual `{metadata['calls']['actual']}`",
+        "",
+        "| Stage | Cases | Hard pass | Schema | Semantic | Hallucinations | Omissions | Quality mean | Cost mean USD | Latency mean s |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for stage in ("extraction", "reasoning"):
+        stats = stage_stats[stage]
+        mean_cost = stats["cost_usd"]["mean"]
+        lines.append(
+            f"| {stage} | {stats['cases']} | {stats['hard_pass']} | {stats['schema_pass']} | "
+            f"{stats['semantic_pass']} | {stats['hallucinations']} | {stats['omissions']} | "
+            f"{stats['quality_mean']:.1f} | {mean_cost if mean_cost is not None else 'n/a'} | "
+            f"{stats['latency_seconds']['mean']:.3f} |"
+        )
+    full_cost = projected["sequential_full_case_cost_usd"]
+    full_latency = projected["sequential_full_case_latency_seconds"]
+    lines.extend([
+        "",
+        "## Projected sequential full case",
+        "",
+        f"- Cost USD min / mean / max: `{full_cost['min']}` / `{full_cost['mean']}` / `{full_cost['max']}`",
+        f"- Latency seconds min / mean / max: `{full_latency['min']:.3f}` / `{full_latency['mean']:.3f}` / `{full_latency['max']:.3f}`",
+        "",
+        "Machine findings are deterministic. Human agronomic scores remain blank in `human_review.md` and `human_review.csv`.",
+    ])
+    (run_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _assert_no_key_leak(run_dir: Path, api_key: str | None) -> None:
+    exact = api_key.encode("utf-8") if api_key else None
+    for path in run_dir.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        content = path.read_bytes()
+        if exact and exact in content:
+            raise LiveEvaluationError("API key leak detected in generated evaluation artifacts")
+        if _KEY_LIKE.search(content):
+            raise LiveEvaluationError("credential-like token detected in generated evaluation artifacts")
+
+
+def _physical_b_preflight(release_manifest: Path, output_root: Path) -> None:
+    if not sys.platform.startswith("linux"):
+        raise LiveEvaluationError("live OpenAI evaluation must run on physical Server B")
+    if pwd.getpwuid(os.getuid()).pw_name != "agropipe-b":
+        raise LiveEvaluationError("live OpenAI evaluation must run as agropipe-b")
+    manifest = release_manifest.resolve()
+    if not str(manifest).startswith("/opt/agropipe/server-b/releases/"):
+        raise LiveEvaluationError("release manifest is outside the installed Server B release")
+    if not str(output_root.resolve()).startswith("/var/lib/agropipe-server-b/evals/"):
+        raise LiveEvaluationError("physical live evaluation output must stay in the B eval state root")
+
+
+def run_live_evaluation(
+    suite_path: Path,
+    *,
+    output_root: Path,
+    run_id: str,
+    pricing_path: Path,
+    release_manifest: Path,
+    expected_release_sha: str,
+    provider=None,
+    api_key: str | None = None,
+) -> tuple[EvalRun, Path, dict[str, Any]]:
+    _validate_run_id(run_id)
+    suite = load_suite(suite_path)
+    _validate_suite(suite)
+    pricing = _load_pricing(pricing_path)
+    output_root = _safe_output_root(output_root)
+    release = load_release_identity(release_manifest, expected_release_sha)
+    if release.commit_sha != expected_release_sha:
+        raise LiveEvaluationError("installed release identity mismatch")
+
+    if provider is None:
+        try:
+            installed_sdk = importlib.metadata.version("openai")
+        except importlib.metadata.PackageNotFoundError as exc:
+            raise LiveEvaluationError("OpenAI SDK is absent from the Server B release") from exc
+        if installed_sdk != OPENAI_SDK_VERSION:
+            raise LiveEvaluationError("installed OpenAI SDK does not match the pinned version")
+        if not api_key:
+            raise LiveEvaluationError("OpenAI API key is missing on Server B")
+        provider = OpenAIProvider(OpenAIProviderConfig(
+            api_key=api_key,
+            model=EXACT_MODEL_ID,
+            timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+            max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
+            reasoning_effort=REASONING_EFFORT,
+            temperature=None,
+        ))
+    if provider.provider_name != "openai" or provider.model_name != EXACT_MODEL_ID:
+        raise LiveEvaluationError("live evaluation provider/model is not exact GPT-5.6 Sol")
+
+    run_dir = output_root / run_id
+    run_dir.mkdir(parents=True, exist_ok=False)
+    work_root = run_dir / "work"
+    work_root.mkdir()
+    started_at = datetime.now(timezone.utc)
+    ledger: list[dict[str, Any]] = []
+    safe_retries_remaining = MAX_SAFE_RETRIES_TOTAL
+
+    prepared_cases = []
+    for case in suite.cases:
+        case_dir = work_root / case.case_id
+        _materialize(case, case_dir)
+        request = build_request(case.stage, case_dir, generation=_generation())
+        if type(provider) is OpenAIProvider:
+            provider.validate_inputs(request, hydrate_request(request, case_dir))
+        prepared_cases.append((case, case_dir, request))
+
+    smoke_dir = work_root / "connectivity-smoke"
+    _materialize_smoke(smoke_dir)
+    smoke_request = build_request(StageName.EXTRACTION, smoke_dir, generation=_generation())
+    calls_before = provider.calls
+    duration_index = len(getattr(provider, "provider_durations_ms", ()))
+    smoke_result = LLMExecutor(
+        provider,
+        RetryPolicy(max_attempts=2 if safe_retries_remaining else 1),
+    ).execute(smoke_request, smoke_dir)
+    smoke_attempts = _load_attempts(smoke_dir, smoke_request.request_id)
+    smoke_retries = max(0, len(smoke_attempts) - 1)
+    safe_retries_remaining -= smoke_retries
+    smoke_provider_ms = _provider_duration(provider, duration_index)
+    ledger.append(_ledger_row(
+        kind="connectivity_smoke",
+        case_id="connectivity-smoke",
+        stage=StageName.EXTRACTION,
+        result=smoke_result,
+        attempts=smoke_attempts,
+        provider_calls=provider.calls - calls_before,
+        provider_ms=smoke_provider_ms,
+        image_count=len(smoke_request.ordered_media),
+    ))
+    _write_json(run_dir / "call_ledger.json", ledger)
+    _ensure_model(smoke_result)
+    if (
+        smoke_result.status != ExecutionStatus.SUCCESS
+        or smoke_result.validation.structural != ValidationState.PASSED
+        or smoke_result.validation.semantic != ValidationState.PASSED
+    ):
+        _write_json(run_dir / "failure.json", {
+            "phase": "connectivity_smoke",
+            "error_category": smoke_result.error_category,
+            "calls": provider.calls,
+        })
+        raise LiveEvaluationError("connectivity smoke failed; golden evaluation was not started")
+
+    results = []
+    for case, case_dir, request in prepared_cases:
+        calls_before = provider.calls
+        duration_index = len(getattr(provider, "provider_durations_ms", ()))
+        timer = time.perf_counter()
+        result = LLMExecutor(
+            provider,
+            RetryPolicy(max_attempts=2 if safe_retries_remaining else 1),
+        ).execute(request, case_dir)
+        total_ms = (time.perf_counter() - timer) * 1000
+        attempts = _load_attempts(case_dir, request.request_id)
+        retries = max(0, len(attempts) - 1)
+        safe_retries_remaining -= retries
+        provider_ms = _provider_duration(provider, duration_index)
+        _ensure_model(result)
+        row = score_execution(
+            case,
+            request,
+            result,
+            attempts,
+            total_ms=total_ms,
+            provider_ms=provider_ms,
+            pricing=pricing,
+        )
+        results.append(row)
+        ledger.append(_ledger_row(
+            kind="golden",
+            case_id=case.case_id,
+            stage=case.stage,
+            result=result,
+            attempts=attempts,
+            provider_calls=provider.calls - calls_before,
+            provider_ms=provider_ms,
+            image_count=len(request.ordered_media),
+        ))
+        _write_json(run_dir / "call_ledger.json", ledger)
+        if provider.calls > MAX_TOTAL_CALLS:
+            raise LiveEvaluationError("OpenAI call budget exceeded")
+
+    run = EvalRun(
+        run_id=run_id,
+        suite_id=suite.suite_id,
+        started_at=started_at,
+        completed_at=datetime.now(timezone.utc),
+        results=tuple(results),
+        aggregates=aggregate_results(results),
+        human_review=tuple(
+            HumanReviewRow(case_id=row.case_id, stage=row.stage) for row in results
+        ),
+    )
+    _write_outputs(run, run_dir)
+    _write_json(run_dir / "results.json", model_payload(run))
+    _write_human_review(run, run_dir)
+
+    stats = {
+        stage.value: _stage_stats([row for row in results if row.stage == stage])
+        for stage in StageName
+    }
+    projected = _projected(stats["extraction"], stats["reasoning"])
+    metadata = {
+        "schema": "agro.eval.live_openai/v1.0",
+        "run_id": run_id,
+        "release_sha": expected_release_sha,
+        "sdk": f"openai=={OPENAI_SDK_VERSION}",
+        "model_display_name": "GPT-5.6 Sol",
+        "model_id": EXACT_MODEL_ID,
+        "api": "responses",
+        "store": False,
+        "structured_outputs": {"type": "json_schema", "strict": True},
+        "generation": {
+            "reasoning_effort": REASONING_EFFORT,
+            "temperature": None,
+            "max_output_tokens": DEFAULT_MAX_OUTPUT_TOKENS,
+            "timeout_seconds": DEFAULT_TIMEOUT_SECONDS,
+            "truncation": "disabled",
+            "concurrency": 1,
+        },
+        "pricing_snapshot": model_payload(pricing),
+        "calls": {
+            "expected": EXPECTED_TOTAL_CALLS,
+            "actual": provider.calls,
+            "safe_retries": MAX_SAFE_RETRIES_TOTAL - safe_retries_remaining,
+            "maximum": MAX_TOTAL_CALLS,
+        },
+        "smoke": ledger[0],
+        "stage_stats": stats,
+        "projected": projected,
+        "client_data": False,
+        "key_leak_scan": "pass",
+    }
+    _write_json(run_dir / "metadata.json", metadata)
+    _write_summary(run, run_dir, metadata=metadata, stage_stats=stats, projected=projected)
+    _assert_no_key_leak(run_dir, api_key)
+    return run, run_dir, metadata
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Controlled physical Server B OpenAI golden evaluation")
+    parser.add_argument("--suite", type=Path, default=FIXTURES_ROOT / "eval")
+    parser.add_argument("--pricing", type=Path, default=DEFAULT_PRICING_PATH)
+    parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--release-manifest", type=Path, required=True)
+    parser.add_argument("--expected-release-sha", required=True)
+    parser.add_argument("--model", default=EXACT_MODEL_ID)
+    parser.add_argument("--reasoning-effort", default=REASONING_EFFORT)
+    parser.add_argument("--confirm", required=True)
+    args = parser.parse_args(argv)
+
+    try:
+        if args.confirm != CONFIRMATION:
+            raise LiveEvaluationError("explicit sanitized golden evaluation confirmation is missing")
+        if args.model != EXACT_MODEL_ID:
+            raise LiveEvaluationError("model substitution is forbidden")
+        if args.reasoning_effort != REASONING_EFFORT:
+            raise LiveEvaluationError("P1.2B requires medium reasoning effort")
+        output_root = _safe_output_root(args.output_root)
+        _physical_b_preflight(args.release_manifest, output_root / args.run_id)
+        run, run_dir, metadata = run_live_evaluation(
+            args.suite,
+            output_root=output_root,
+            run_id=args.run_id,
+            pricing_path=args.pricing,
+            release_manifest=args.release_manifest,
+            expected_release_sha=args.expected_release_sha,
+            api_key=os.environ.get("OPENAI_API_KEY"),
+        )
+    except LiveEvaluationError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True), file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": "unexpected fail-closed error", "type": type(exc).__name__}, sort_keys=True), file=sys.stderr)
+        return 2
+
+    print(json.dumps({
+        "ok": all(row.hard_pass for row in run.results),
+        "run_id": run.run_id,
+        "output": str(run_dir),
+        "calls": metadata["calls"],
+    }, sort_keys=True))
+    return 0 if all(row.hard_pass for row in run.results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

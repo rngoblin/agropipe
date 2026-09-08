@@ -187,6 +187,7 @@ def test_dependency_isolation_and_exact_sdk_pin():
 @pytest.mark.fast
 def test_runtime_openai_occurrences_are_confined_to_server_b_adapter_and_config():
     allowed = {
+        Path("evals/live_openai.py"),
         Path("llm_execution/openai_provider.py"),
         Path("server_boundary/b_service.py"),
     }

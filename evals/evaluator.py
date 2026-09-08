@@ -176,59 +176,18 @@ def _load_attempts(case_dir: Path, request_id: str) -> list[LLMAttempt]:
     return [LLMAttempt.model_validate_json(path.read_text(encoding="utf-8")) for path in paths]
 
 
-def evaluate_case(
+def score_execution(
     case: EvalCase,
-    work_root: Path,
+    request,
+    result,
+    attempts: list[LLMAttempt],
     *,
+    total_ms: float,
+    provider_ms: float,
     pricing: PricingSnapshot | None = None,
-    mock_provider: MockLLMProvider | None = None,
-    retry_policy: RetryPolicy | None = None,
+    fallback_usage: TokenUsage | None = None,
 ) -> EvalStageResult:
-    case_dir = work_root / case.case_id
-    _materialize(case, case_dir)
-    response_path = _safe_fixture_path(case.recorded_response.source)
-    fixture_privacy = scan_fixture_file(response_path, case.privacy_forbidden)
-    if fixture_privacy:
-        raise EvalSafetyError(
-            f"privacy scan failed for {case.recorded_response.source}: {fixture_privacy}"
-        )
-    if case.reference_answer:
-        reference_path = _safe_fixture_path(case.reference_answer)
-        reference_privacy = scan_fixture_file(reference_path, case.privacy_forbidden)
-        if reference_privacy:
-            raise EvalSafetyError(
-                f"privacy scan failed for {case.reference_answer}: {reference_privacy}"
-            )
-
-    total_started = time.perf_counter()
-    request = build_request(case.stage, case_dir)
-    usage = TokenUsage(
-        input_tokens=case.recorded_response.input_tokens,
-        output_tokens=case.recorded_response.output_tokens,
-        total_tokens=(
-            case.recorded_response.input_tokens + case.recorded_response.output_tokens
-            if case.recorded_response.input_tokens is not None
-            and case.recorded_response.output_tokens is not None
-            else None
-        ),
-        cached_input_tokens=case.recorded_response.cached_input_tokens,
-    )
-    if mock_provider is not None and type(mock_provider) is not MockLLMProvider:
-        raise EvalSafetyError("only the repository MockLLMProvider is accepted as an override")
-    provider = mock_provider or ReplayProvider(
-        response_path,
-        provider=case.recorded_response.provider,
-        model=case.recorded_response.model,
-        usage=usage,
-    )
-    result = LLMExecutor(
-        provider,
-        retry_policy or RetryPolicy(max_attempts=1),
-    ).execute(request, case_dir)
-    total_ms = (time.perf_counter() - total_started) * 1000
-    attempts = _load_attempts(case_dir, request.request_id)
-    provider_ms = sum(getattr(provider, "provider_durations_ms", ()))
-
+    """Apply the unchanged deterministic rubric to an executed provider result."""
     findings: list[EvalFinding] = []
     hallucinations: list[EvalFinding] = []
     omissions: list[EvalFinding] = []
@@ -348,7 +307,7 @@ def evaluate_case(
             group=group,
         ))
 
-    last_usage = attempts[-1].usage if attempts else usage
+    last_usage = attempts[-1].usage if attempts else fallback_usage
     input_tokens = sum(item.usage.input_tokens or 0 for item in attempts if item.usage) or (
         None if not attempts or all(item.usage is None or item.usage.input_tokens is None for item in attempts) else 0
     )
@@ -358,6 +317,10 @@ def evaluate_case(
     cached_tokens = sum(item.usage.cached_input_tokens or 0 for item in attempts if item.usage) or (
         None if not attempts or all(item.usage is None or item.usage.cached_input_tokens is None for item in attempts) else 0
     )
+    if not attempts and fallback_usage is not None:
+        input_tokens = fallback_usage.input_tokens
+        output_tokens = fallback_usage.output_tokens
+        cached_tokens = fallback_usage.cached_input_tokens
     aggregate_usage = TokenUsage(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
@@ -404,6 +367,71 @@ def evaluate_case(
             pricing_snapshot_id=snapshot_id,
         ),
         output_reference=result.output_artifact_reference,
+    )
+
+
+def evaluate_case(
+    case: EvalCase,
+    work_root: Path,
+    *,
+    pricing: PricingSnapshot | None = None,
+    mock_provider: MockLLMProvider | None = None,
+    retry_policy: RetryPolicy | None = None,
+) -> EvalStageResult:
+    case_dir = work_root / case.case_id
+    _materialize(case, case_dir)
+    response_path = _safe_fixture_path(case.recorded_response.source)
+    fixture_privacy = scan_fixture_file(response_path, case.privacy_forbidden)
+    if fixture_privacy:
+        raise EvalSafetyError(
+            f"privacy scan failed for {case.recorded_response.source}: {fixture_privacy}"
+        )
+    if case.reference_answer:
+        reference_path = _safe_fixture_path(case.reference_answer)
+        reference_privacy = scan_fixture_file(reference_path, case.privacy_forbidden)
+        if reference_privacy:
+            raise EvalSafetyError(
+                f"privacy scan failed for {case.reference_answer}: {reference_privacy}"
+            )
+
+    total_started = time.perf_counter()
+    request = build_request(case.stage, case_dir)
+    usage = TokenUsage(
+        input_tokens=case.recorded_response.input_tokens,
+        output_tokens=case.recorded_response.output_tokens,
+        total_tokens=(
+            case.recorded_response.input_tokens + case.recorded_response.output_tokens
+            if case.recorded_response.input_tokens is not None
+            and case.recorded_response.output_tokens is not None
+            else None
+        ),
+        cached_input_tokens=case.recorded_response.cached_input_tokens,
+    )
+    if mock_provider is not None and type(mock_provider) is not MockLLMProvider:
+        raise EvalSafetyError("only the repository MockLLMProvider is accepted as an override")
+    provider = mock_provider or ReplayProvider(
+        response_path,
+        provider=case.recorded_response.provider,
+        model=case.recorded_response.model,
+        usage=usage,
+    )
+    result = LLMExecutor(
+        provider,
+        retry_policy or RetryPolicy(max_attempts=1),
+    ).execute(request, case_dir)
+    total_ms = (time.perf_counter() - total_started) * 1000
+    attempts = _load_attempts(case_dir, request.request_id)
+    provider_ms = sum(getattr(provider, "provider_durations_ms", ()))
+
+    return score_execution(
+        case,
+        request,
+        result,
+        attempts,
+        total_ms=total_ms,
+        provider_ms=provider_ms,
+        pricing=pricing,
+        fallback_usage=usage,
     )
 
 

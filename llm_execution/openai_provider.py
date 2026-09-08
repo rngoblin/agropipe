@@ -9,6 +9,7 @@ import base64
 import json
 import math
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -232,6 +233,7 @@ class OpenAIProvider:
         self.config = config
         self._client = client
         self.calls = 0
+        self.provider_durations_ms: list[float] = []
 
     @property
     def model_name(self) -> str:
@@ -358,6 +360,10 @@ class OpenAIProvider:
         if payload.get("store") is not False:
             raise AssertionError("OpenAI Responses requests must set store=false")
         return payload, timeout_seconds
+
+    def validate_inputs(self, request: LLMRequest, inputs: ProviderInputs) -> None:
+        """Run the complete local request preflight without contacting OpenAI."""
+        self._request_payload(request, inputs)
 
     def _failure(
         self,
@@ -626,9 +632,12 @@ class OpenAIProvider:
             )
 
         self.calls += 1
+        started = time.perf_counter()
         try:
             client = self._client_for_request(timeout_seconds)
             response = client.responses.create(**payload)
         except Exception as exc:
             return self._normalize_exception(exc, len(inputs.ordered_media))
+        finally:
+            self.provider_durations_ms.append((time.perf_counter() - started) * 1000)
         return self._normalize_response(response, len(inputs.ordered_media))

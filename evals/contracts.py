@@ -5,7 +5,7 @@ They describe evaluation inputs, deterministic checks, findings and aggregates.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from typing import Annotated, Any, Literal
 
@@ -136,6 +136,9 @@ class EvalCase(FrozenModel):
 class PricingSnapshot(FrozenModel):
     snapshot_id: SafeId
     currency: str = Field(min_length=3, max_length=3)
+    model: str | None = None
+    effective_date: date | None = None
+    source_url: str | None = None
     input_per_million: float = Field(ge=0)
     output_per_million: float = Field(ge=0)
     cached_input_per_million: float | None = Field(default=None, ge=0)
