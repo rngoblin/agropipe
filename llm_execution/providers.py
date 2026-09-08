@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import copy
 import json
+import math
+import time
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -102,12 +104,20 @@ class MockLLMProvider:
     provider_name = "mock"
     model_name = "sanitized-fixture-v1"
 
-    def __init__(self, scenarios: MockScenario | list[MockScenario] = MockScenario.SUCCESS):
+    def __init__(
+        self,
+        scenarios: MockScenario | list[MockScenario] = MockScenario.SUCCESS,
+        *,
+        delay_seconds: float = 0.0,
+    ):
         if isinstance(scenarios, MockScenario):
             scenarios = [scenarios]
         if not scenarios:
             raise ValueError("at least one mock scenario is required")
+        if not math.isfinite(delay_seconds) or not 0 <= delay_seconds <= 30:
+            raise ValueError("mock delay must be between 0 and 30 seconds")
         self._scenarios = list(scenarios)
+        self.delay_seconds = delay_seconds
         self.calls = 0
 
     def _next_scenario(self) -> MockScenario:
@@ -127,6 +137,8 @@ class MockLLMProvider:
         return json.loads(path.read_text(encoding="utf-8"))
 
     def execute(self, request: LLMRequest, inputs: ProviderInputs) -> ProviderResponse:
+        if self.delay_seconds:
+            time.sleep(self.delay_seconds)
         scenario = self._next_scenario()
         raw = {
             "mock_scenario": scenario.value,

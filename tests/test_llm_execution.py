@@ -128,6 +128,19 @@ def test_mock_extraction_passes_both_validators_and_writes_artifact(tmp_path):
     assert (attempt_dirs[0] / "validated_output.json").is_file()
 
 
+@pytest.mark.fast
+def test_mock_provider_optional_staging_delay_preserves_output(tmp_path, monkeypatch):
+    delays = []
+    monkeypatch.setattr("llm_execution.providers.time.sleep", delays.append)
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+
+    result = LLMExecutor(MockLLMProvider(delay_seconds=0.25)).execute(request, case_dir)
+
+    assert result.status == ExecutionStatus.SUCCESS
+    assert delays == [0.25]
+
+
 @pytest.mark.integration
 def test_mock_reasoning_passes_both_validators_and_writes_artifact(tmp_path):
     case_dir = _reasoning_case(tmp_path)

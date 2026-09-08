@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import math
 import os
 import platform
 import shutil
@@ -44,6 +45,7 @@ class RuntimeConfig:
     signing_key_id: str
     signing_secret: bytes
     provider_name: str
+    mock_delay_seconds: float
     host: str
     port: int
     release_manifest: Path
@@ -144,6 +146,16 @@ def _provider_name() -> str:
     return value
 
 
+def _mock_delay_seconds() -> float:
+    try:
+        value = float(os.environ.get("AGROPIPE_B_MOCK_DELAY_SECONDS", "0"))
+    except ValueError as exc:
+        raise RuntimeError("AGROPIPE_B_MOCK_DELAY_SECONDS must be numeric") from exc
+    if not math.isfinite(value) or not 0 <= value <= 30:
+        raise RuntimeError("AGROPIPE_B_MOCK_DELAY_SECONDS must be between 0 and 30")
+    return value
+
+
 def _limits() -> BoundaryLimits:
     return BoundaryLimits(
         max_request_bytes=_positive_int("AGROPIPE_B_MAX_REQUEST_MIB", 12) * MIB,
@@ -180,6 +192,7 @@ def _runtime_config() -> RuntimeConfig:
         signing_key_id=_required("AGROPIPE_B_SIGNING_KEY_ID"),
         signing_secret=signing_secret,
         provider_name=_provider_name(),
+        mock_delay_seconds=_mock_delay_seconds(),
         host=_private_bind_host(),
         port=_positive_int("AGROPIPE_B_PORT", 8443),
         release_manifest=_absolute_path("AGROPIPE_B_RELEASE_MANIFEST"),
@@ -375,6 +388,7 @@ def _safe_config_status(config: RuntimeConfig, validated: dict) -> dict:
     return {
         "ok": True,
         "provider": config.provider_name,
+        "mock_delay_seconds": config.mock_delay_seconds,
         "host": config.host,
         "port": config.port,
         "python": platform.python_version(),
@@ -462,11 +476,12 @@ def main(argv: list[str] | None = None) -> int:
     recovered = state_store.recover_running(datetime.now(timezone.utc))
     if recovered:
         _metadata_log({"status": "recovered_ambiguous", "jobs": recovered})
-    provider = MockLLMProvider()
+    provider = MockLLMProvider(delay_seconds=config.mock_delay_seconds)
     _metadata_log({
         "status": "starting",
         "provider": provider.provider_name,
         "model": provider.model_name,
+        "mock_delay_seconds": config.mock_delay_seconds,
     })
     service = ServerBService(
         a_verification_keys=config.a_verification_keys,

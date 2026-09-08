@@ -96,6 +96,7 @@ def _safe_runtime_config(tmp_path, monkeypatch):
         signing_key_id="b-test",
         signing_secret=b"b" * 32,
         provider_name="mock",
+        mock_delay_seconds=0,
         host="127.0.0.1",
         port=8443,
         release_manifest=release_manifest,
@@ -115,6 +116,21 @@ def test_p1_0_accepts_only_mock_provider(monkeypatch):
     monkeypatch.setenv("AGROPIPE_B_PROVIDER", "openai")
     with pytest.raises(RuntimeError, match="permits only the mock provider"):
         b_service._provider_name()
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("value", ["-0.01", "30.01", "nan", "inf", "not-a-number"])
+def test_p1_1_mock_delay_is_fail_closed(monkeypatch, value):
+    monkeypatch.setenv("AGROPIPE_B_MOCK_DELAY_SECONDS", value)
+    with pytest.raises(RuntimeError, match="MOCK_DELAY_SECONDS"):
+        b_service._mock_delay_seconds()
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("value,expected", [("0", 0.0), ("0.25", 0.25), ("30", 30.0)])
+def test_p1_1_mock_delay_accepts_bounded_staging_values(monkeypatch, value, expected):
+    monkeypatch.setenv("AGROPIPE_B_MOCK_DELAY_SECONDS", value)
+    assert b_service._mock_delay_seconds() == expected
 
 
 @pytest.mark.fast
@@ -176,6 +192,7 @@ def test_server_b_unit_has_required_hardening_and_preflight():
 def test_server_b_env_example_contains_no_usable_secret():
     example = (ROOT / "deploy/server-b/server-b.env.example").read_text(encoding="utf-8")
     assert "AGROPIPE_B_PROVIDER=mock" in example
+    assert "AGROPIPE_B_MOCK_DELAY_SECONDS=0" in example
     assert "AGROPIPE_B_ENV_FILE=/etc/agropipe/server-b/server-b.env" in example
     assert "AGROPIPE_B_HOST=127.0.0.1" in example
     assert "AGROPIPE_B_ALLOW_LOOPBACK=0" in example
@@ -333,7 +350,7 @@ def test_server_b_runtime_has_no_external_provider_adapter_or_api_call():
         requirements,
     )
     service_source = (ROOT / "server_boundary/b_service.py").read_text(encoding="utf-8")
-    assert "MockLLMProvider()" in service_source
+    assert "MockLLMProvider(delay_seconds=config.mock_delay_seconds)" in service_source
     assert 'if value != "mock"' in service_source
 
 
