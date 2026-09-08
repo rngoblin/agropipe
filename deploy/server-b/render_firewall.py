@@ -12,17 +12,25 @@ def render(
     b_address: str,
     a_source: str,
     admin_source: str,
+    wireguard_source: str,
     service_port: int,
     ssh_port: int,
+    wireguard_port: int = 51820,
 ) -> str:
     b_ip = ipaddress.ip_address(b_address)
     a_network = ipaddress.ip_network(a_source, strict=False)
     admin_network = ipaddress.ip_network(admin_source, strict=False)
+    wireguard_network = ipaddress.ip_network(wireguard_source, strict=False)
     if b_ip.version != 4 or not b_ip.is_private or b_ip.is_loopback:
         raise RuntimeError("B address must be a non-loopback private IPv4 address")
-    if a_network.version != 4 or admin_network.version != 4:
+    if any(
+        network.version != 4
+        for network in (a_network, admin_network, wireguard_network)
+    ):
         raise RuntimeError("firewall sources must be explicit IPv4 networks")
-    if not 1 <= service_port <= 65535 or not 1 <= ssh_port <= 65535:
+    if not all(
+        1 <= port <= 65535 for port in (service_port, ssh_port, wireguard_port)
+    ):
         raise RuntimeError("firewall ports are invalid")
     return f"""#!/usr/sbin/nft -f
 flush table inet agropipe_server_b
@@ -33,6 +41,7 @@ table inet agropipe_server_b {{
         iifname \"lo\" accept
         ct state established,related accept
         ip saddr {admin_network.with_prefixlen} tcp dport {ssh_port} accept
+        ip saddr {wireguard_network.with_prefixlen} udp dport {wireguard_port} accept
         ip saddr {a_network.with_prefixlen} ip daddr {b_ip} tcp dport {service_port} accept
     }}
 
@@ -48,8 +57,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--b-address", required=True)
     parser.add_argument("--a-source", required=True)
     parser.add_argument("--admin-source", required=True)
+    parser.add_argument("--wireguard-source", required=True)
     parser.add_argument("--service-port", type=int, default=8443)
     parser.add_argument("--ssh-port", type=int, default=22)
+    parser.add_argument("--wireguard-port", type=int, default=51820)
     parser.add_argument("--output", required=True)
     args = parser.parse_args(argv)
     target = Path(args.output)
@@ -59,8 +70,10 @@ def main(argv: list[str] | None = None) -> int:
         b_address=args.b_address,
         a_source=args.a_source,
         admin_source=args.admin_source,
+        wireguard_source=args.wireguard_source,
         service_port=args.service_port,
         ssh_port=args.ssh_port,
+        wireguard_port=args.wireguard_port,
     )
     target.write_text(content, encoding="utf-8")
     target.chmod(0o600)

@@ -187,7 +187,8 @@ sudo install -o agropipe-b -g agropipe-b -m 0600 preflight-client.key \
 До старта сервиса:
 
 ```bash
-sudo -u agropipe-b /opt/agropipe/server-b/current/.venv/bin/python \
+cd /opt/agropipe/server-b/current
+sudo -u agropipe-b .venv/bin/python \
   -m server_boundary.tls_preflight handshake \
   --certificate /etc/agropipe/server-b/tls/server.crt \
   --private-key /etc/agropipe/server-b/tls/server.key \
@@ -294,6 +295,8 @@ python3 deploy/server-b/render_firewall.py \
   --b-address 10.77.0.2 \
   --a-source 10.77.0.1/32 \
   --admin-source REPLACE_WITH_ADMIN_CIDR \
+  --wireguard-source REPLACE_WITH_SERVER_A_PUBLIC_CIDR \
+  --wireguard-port 51820 \
   --service-port 8443 \
   --ssh-port 22 \
   --output /secure-transfer/agropipe-server-b.nft
@@ -393,8 +396,10 @@ curl --fail --silent --show-error \
 Runner запускается на A из exact release. Создать новый пустой work root вне
 `cases/`. Передать заполненный jurisdiction record и закрытый `a-hmac.env`:
 
+Из корня точной release-копии на A:
+
 ```bash
-/opt/agropipe/server-b/current/.venv/bin/python \
+PYTHONPATH=. .venv/bin/python \
   deploy/server-b/p1_1_acceptance.py initial \
   --host 10.77.0.2 \
   --port 8443 \
