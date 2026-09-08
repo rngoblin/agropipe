@@ -792,3 +792,34 @@ def test_corrupt_audit_chain_blocks_dashboard_mutation_but_diagnostics_render(
     diagnostics = client.get("/audit")
     assert diagnostics.status_code == 200
     assert "Audit integrity failure" in diagnostics.text
+
+
+def test_live_refresh_is_read_only_authenticated_and_does_not_repeat_post(dashboard_env):
+    case_dir = _published_case(dashboard_env["cases"], "live_refresh")
+    client = dashboard_env["client"]
+    assert client.get("/cases", follow_redirects=False).status_code == 303
+    _login(client)
+    before = observe_case(case_dir)
+    listing = client.get("/cases")
+    assert listing.status_code == 200
+    assert 'http-equiv="refresh" content="7"' in listing.text
+    assert observe_case(case_dir).state_token == before.state_token
+    overview = client.get("/")
+    assert 'http-equiv="refresh" content="7"' in overview.text
+    assert observe_case(case_dir).state_token == before.state_token
+    assert 'http-equiv="refresh"' not in client.get(f"/cases/{case_dir.name}").text
+    dashboard_env["clock"].value += 61
+    assert client.get("/cases", follow_redirects=False).status_code == 303
+
+
+def test_technical_status_has_no_mutation_route(dashboard_env):
+    case_dir = _published_case(dashboard_env["cases"], "no_status_edit")
+    client = dashboard_env["client"]
+    _login(client)
+    before = observe_case(case_dir)
+    response = client.post(
+        f"/cases/{case_dir.name}/status",
+        data={"csrf_token": _csrf(client), "status": "SENT"},
+    )
+    assert response.status_code == 404
+    assert observe_case(case_dir).state_token == before.state_token

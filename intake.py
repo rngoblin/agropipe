@@ -39,6 +39,7 @@ from case_state import (
     begin_case_mutation,
     current_case_binding,
     finish_case_mutation,
+    is_case_id_tombstoned,
     load_operator_metadata,
     load_workflow_marker,
     marker_matches_current,
@@ -544,7 +545,10 @@ def next_case_id() -> str:
     nums = [int(m.group(1)) for name in
             (p.name for p in CASES_DIR.glob(f"{today}_*") if p.is_dir())
             if (m := pattern.match(name))]
-    return f"{today}_{(max(nums) + 1) if nums else 1:03d}"
+    next_number = (max(nums) + 1) if nums else 1
+    while is_case_id_tombstoned(CASES_DIR, f"{today}_{next_number:03d}"):
+        next_number += 1
+    return f"{today}_{next_number:03d}"
 
 
 def cases_today_for_user(user_id) -> int:

@@ -20,6 +20,7 @@ import outcome
 import case_state
 from safe_errors import safe_error_category
 from dashboard import services
+from dashboard.lifecycle import derive_case_lifecycle
 
 STAGE_ORDER = [
     "черновик", "принят", "в разборе", "собран", "одобрен",
@@ -180,8 +181,19 @@ class CaseSummary:
     classification: str
     created_at: datetime | None
     updated_at: datetime | None
+    updated_age_hours: float | None
     revision: str | None
     confidence: int | None
+    technical_stage: str
+    operator_state: str
+    attention_state: str
+    attention_reasons: tuple[str, ...]
+    delivery_state: str
+    ready_to_send: bool
+    publication_state: str
+    privacy_state: str
+    approval_state: str
+    last_operator: str | None
 
 
 def _client_label(fields: dict) -> str | None:
@@ -190,7 +202,8 @@ def _client_label(fields: dict) -> str | None:
 
 def case_summary(case_dir: Path) -> CaseSummary:
     stage, since = case_stage(case_dir)
-    state_issues = [issue.as_dict() for issue in case_state.validate_case_state(case_dir)]
+    issue_objects = case_state.validate_case_state(case_dir)
+    state_issues = [issue.as_dict() for issue in issue_objects]
     try:
         operator_metadata = services.load_operator_metadata(case_dir)
         classification = (
@@ -206,6 +219,7 @@ def case_summary(case_dir: Path) -> CaseSummary:
             "detail": safe_error_category(type(exc).__name__),
             "operator_action": "restore or reclassify only after inspecting the evidence",
         })
+    lifecycle = derive_case_lifecycle(case_dir, issues=issue_objects)
     if any(issue["severity"] == "CRITICAL" for issue in state_issues):
         stage, since = "повреждён", _mtime(case_dir)
     hours = age_hours(since)
@@ -255,6 +269,8 @@ def case_summary(case_dir: Path) -> CaseSummary:
             "intake.md", "extraction.json", "reasoning.json", "publication.json",
             "APPROVED", "SEND_REQUESTED", "SENDING", "SENT", "STUCK",
             services.OPERATOR_METADATA_FILENAME,
+            case_state.OPERATOR_STATE_FILENAME,
+            outbound.PRIVACY_REVIEWED_FILENAME,
         )
         if (case_dir / name).is_file()
     ]
@@ -281,8 +297,29 @@ def case_summary(case_dir: Path) -> CaseSummary:
         classification=classification,
         created_at=_mtime(case_dir / "intake.md") or _mtime(case_dir),
         updated_at=max((value for value in tracked_times if value), default=since),
+        updated_age_hours=age_hours(
+            max((value for value in tracked_times if value), default=since)
+        ),
         revision=revision,
         confidence=confidence,
+        technical_stage=lifecycle.technical_stage,
+        operator_state=lifecycle.operator_state,
+        attention_state=lifecycle.attention_state,
+        attention_reasons=lifecycle.attention_reasons,
+        delivery_state=lifecycle.delivery_state,
+        ready_to_send=lifecycle.ready_to_send,
+        publication_state=("COMMITTED" if publication.get("revision") else "MISSING"),
+        privacy_state=lifecycle.privacy_state,
+        approval_state=(
+            "CURRENT"
+            if lifecycle.technical_stage in {"READY_TO_SEND", "SENDING", "SENT"}
+            or (
+                (case_dir / "APPROVED").is_file()
+                and not any(issue["code"] == "approval_binding_mismatch" for issue in state_issues)
+            )
+            else "REQUIRED"
+        ),
+        last_operator=lifecycle.last_operator,
     )
 
 
@@ -300,8 +337,11 @@ def list_case_dirs() -> list[Path]:
     )
 
 
-def list_cases() -> list[CaseSummary]:
-    return [case_summary(d) for d in list_case_dirs()]
+def list_cases(*, include_archived: bool = False) -> list[CaseSummary]:
+    rows = [case_summary(d) for d in list_case_dirs()]
+    if include_archived:
+        return rows
+    return [row for row in rows if row.operator_state != "ARCHIVED"]
 
 
 @dataclass
@@ -455,6 +495,63 @@ def case_history(case_dir: Path) -> list[dict]:
             when = _mtime(path)
         if when is not None:
             out.append({"label": label, "when": when, "authoritative": authoritative})
+    try:
+        operator_state = case_state.load_operator_state(case_dir)
+        for row in operator_state["history"]:
+            when = _parse_event_time(row.get("at"))
+            if when is not None:
+                out.append({
+                    "label": f"operator state → {row['state']}: {row['reason']}",
+                    "when": when,
+                    "authoritative": True,
+                    "operator": row["by"],
+                })
+    except Exception:
+        pass
+    try:
+        for row in case_state.approval_history(case_dir):
+            when = _parse_event_time(row.get("recorded_at"))
+            if when is not None:
+                out.append({
+                    "label": f"approval {row.get('status', 'event')}",
+                    "when": when,
+                    "authoritative": True,
+                    "operator": row.get("approved_by"),
+                })
+    except Exception:
+        pass
+    delivery_dir = case_dir / case_state.DELIVERY_HISTORY_DIRNAME
+    if delivery_dir.is_dir():
+        for path in sorted(delivery_dir.glob("*.json")):
+            payload = _read_json(path)
+            if not isinstance(payload, dict) or payload.get("_parse_error"):
+                continue
+            when = _parse_event_time(
+                payload.get("recorded_at")
+                or payload.get("at")
+                or payload.get("started_at")
+                or payload.get("sent_at")
+            )
+            if when is not None:
+                out.append({
+                    "label": "delivery event " + str(
+                        payload.get("status") or payload.get("kind") or path.stem
+                    ),
+                    "when": when,
+                    "authoritative": True,
+                })
+    try:
+        for row in case_state.operator_notes(case_dir):
+            when = _parse_event_time(row["created_at"])
+            if when is not None:
+                out.append({
+                    "label": "operator note added",
+                    "when": when,
+                    "authoritative": True,
+                    "operator": row["operator"],
+                })
+    except Exception:
+        pass
     out.sort(key=lambda row: row["when"])
     return out
 
@@ -502,6 +599,29 @@ def _safe_workflow_marker(case_dir: Path, name: str, kind: str) -> dict | None:
     path = case_dir / name
     if not path.is_file():
         return None
+
+
+def delivery_history(case_dir: Path) -> list[dict]:
+    rows = []
+    directory = case_dir / case_state.DELIVERY_HISTORY_DIRNAME
+    if not directory.is_dir():
+        return rows
+    for path in sorted(directory.glob("*.json")):
+        payload = _read_json(path)
+        if not isinstance(payload, dict) or payload.get("_parse_error"):
+            continue
+        for event in payload.get("events", []):
+            if not isinstance(event, dict):
+                continue
+            rows.append({
+                "attempt_id": payload.get("attempt_id") or path.stem,
+                "category": event.get("category") or "unknown",
+                "recorded_at": _parse_event_time(event.get("recorded_at")),
+                "operator": event.get("operator"),
+                "reason": event.get("reason"),
+            })
+    rows.sort(key=lambda row: row["recorded_at"] or datetime.min)
+    return rows
     try:
         return case_state.load_workflow_marker(path, kind)
     except Exception:
@@ -540,6 +660,7 @@ def case_detail(case_id: str) -> dict | None:
     except Exception:
         outcome_data = None
     observation = services.observe_case(case_dir)
+    lifecycle = derive_case_lifecycle(case_dir)
     audio = case_audio(case_dir)
     workflow = {
         "approval": _safe_workflow_marker(case_dir, "APPROVED", "approved"),
@@ -550,6 +671,10 @@ def case_detail(case_id: str) -> dict | None:
         "sent": _safe_workflow_marker(case_dir, "SENT", "sent"),
         "stuck": _safe_workflow_marker(case_dir, "STUCK", "stuck"),
     }
+    try:
+        notes = case_state.operator_notes(case_dir)
+    except Exception:
+        notes = []
     return {
         "summary": summary,
         "intake_md": _read_text(case_dir / "intake.md"),
@@ -567,11 +692,14 @@ def case_detail(case_id: str) -> dict | None:
         "publication": publication,
         "publication_error": publication_error,
         "observation": observation,
+        "lifecycle": lifecycle,
         "workflow": workflow,
         "approval_history": case_state.approval_history(case_dir),
         "history": case_history(case_dir),
         "notes": _read_text(case_dir / "NOTES.md"),
+        "operator_notes": notes,
         "delivery_attempts": attempts,
+        "delivery_history": delivery_history(case_dir),
         "outcome": outcome_data,
     }
 

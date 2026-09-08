@@ -2,143 +2,102 @@
 {% block title %}{{ case_id }} · Agropipe{% endblock %}
 {% block content %}
 <div class="page-heading">
-  <div><p class="eyebrow">CASE DETAIL</p><h1>{{ case_id }}</h1></div>
-  <div class="case-badges"><span class="badge badge-{{ detail.summary.classification }}">{{ detail.summary.classification|upper }}</span><span class="badge badge-stage">{{ detail.summary.stage_code }}</span></div>
+  <div><p class="eyebrow">CASE COMMAND CENTER</p><h1>{{ case_id }}</h1></div>
+  <div class="case-badges"><span class="badge badge-{{ detail.summary.classification }}">{{ detail.summary.classification|upper }}</span><span class="badge badge-stage">{{ detail.lifecycle.technical_stage }}</span><span class="badge badge-{{ 'warn' if detail.lifecycle.operator_state == 'ON_HOLD' else ('corrupt' if detail.lifecycle.operator_state == 'ARCHIVED' else 'ok') }}">{{ detail.lifecycle.operator_state }}</span>{% if detail.lifecycle.attention_state == 'NEEDS_ATTENTION' %}<span class="badge badge-corrupt">NEEDS ATTENTION</span>{% endif %}</div>
 </div>
-{% if notice %}<div class="alert alert-ok">✓ Действие принято: {{ notice }}</div>{% endif %}
+{% if notice %}<div class="alert alert-ok"><strong>Действие завершено</strong><span>{{ notice }}</span></div>{% endif %}
 
 {% if detail.summary.state_issues %}
 <section class="panel danger-panel"><h2>Целостность · требуется внимание</h2>
 {% for issue in detail.summary.state_issues %}<div class="finding"><strong>{{ issue.severity }} · {{ issue.code }}</strong><span>{{ issue.artifact }} · {{ issue.detail }}</span><small>{{ issue.operator_action }}</small></div>{% endfor %}
 </section>
 {% endif %}
-{% if detail.summary.stuck_reason %}<div class="alert alert-error"><strong>STUCK · автоповтор запрещён</strong><span>{{ detail.summary.stuck_reason }}</span><span>Сверьте факт доставки с получателем. Простого Retry в консоли нет.</span></div>{% endif %}
+{% if detail.summary.stuck_reason %}<div class="alert alert-error"><strong>DELIVERY AMBIGUOUS · автоповтор запрещён</strong><span>{{ detail.summary.stuck_reason }}</span><span>Допустима только внешняя сверка и MARK_DELIVERED для разрешённой категории.</span></div>{% endif %}
+
+<section class="panel primary-action">
+  <p class="eyebrow">NEXT SAFE ACTION</p>
+  {% if detail.lifecycle.operator_state == 'ARCHIVED' %}
+    <h2>Кейс находится в архиве</h2>
+    <form method="post" action="/cases/{{ case_id|urlencode }}/restore" class="action-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="expected_operator_state" value="ARCHIVED"><input type="hidden" name="confirm" value="restore">
+      <label>Причина восстановления<input required maxlength="500" name="reason" value="Возврат в рабочую очередь"></label><button class="button button-primary" type="submit">Restore from archive</button>
+    </form>
+  {% elif detail.lifecycle.operator_state == 'ON_HOLD' %}
+    <h2>Отправка приостановлена оператором</h2>
+    <form method="post" action="/cases/{{ case_id|urlencode }}/resume" class="action-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="expected_operator_state" value="ON_HOLD"><input type="hidden" name="confirm" value="resume">
+      <label>Причина resume<input required maxlength="500" name="reason" value="Проверка завершена"></label><button class="button button-primary" type="submit">Resume</button>
+    </form>
+  {% elif detail.summary.privacy_state == 'REPORT_REVIEW_REQUIRED' %}
+    <h2>Privacy review required</h2><p>Проверьте причины и исходные данные. Backend зафиксирует exact reviewed text signature.</p>
+    <form method="post" action="/cases/{{ case_id|urlencode }}/privacy-review-clear" class="action-form action-critical">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="expected_operator_state" value="ACTIVE"><input type="hidden" name="confirm" value="clear_privacy_review"><button class="button button-primary" type="submit">Подтвердить privacy review</button>
+    </form>
+  {% elif detail.summary.privacy_state in ['REVIEW_REQUIRED','STALE','INVALID'] %}
+    <h2>Exact Server B privacy clearance: {{ detail.summary.privacy_state }}</h2><p>Откройте current bundle, выполните human review или подготовьте новый bundle для текущей source revision.</p>{% if privacy_bundles %}<a class="button button-primary" href="/privacy/{{ case_id|urlencode }}/{{ privacy_bundles[0].bundle_id }}">Review privacy</a>{% endif %}
+  {% elif detail.lifecycle.delivery_state == 'AMBIGUOUS' %}
+    <h2>Нужна внешняя сверка доставки</h2>
+    {% if detail.workflow.sending and detail.workflow.stuck.category in ['delivery_ambiguous', 'delivery_timeout_ambiguous', 'sent_commit_failed'] %}
+    <form method="post" action="/cases/{{ case_id|urlencode }}/mark-delivered" class="action-form action-critical">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="expected_revision" value="{{ detail.workflow.sending.case_revision }}"><input type="hidden" name="expected_artifact_sha256" value="{{ detail.workflow.sending.artifact_sha256 }}"><input type="hidden" name="expected_attempt_id" value="{{ detail.workflow.sending.attempt_id }}"><input type="hidden" name="confirm" value="mark_delivered">
+      <label>Доказательство внешней сверки<input required maxlength="500" name="reason" placeholder="Получатель подтвердил exact delivery"></label><button class="button button-primary" type="submit">MARK_DELIVERED без resend</button>
+    </form>
+    {% else %}<p>Текущая ambiguity category не допускает Mark Delivered из Dashboard.</p>{% endif %}
+  {% elif detail.lifecycle.technical_stage == 'APPROVAL_REQUIRED' and detail.publication and detail.summary.classification == 'client' %}
+    <h2>Проверьте и одобрите текущий отчёт</h2>
+    <form method="post" action="/cases/{{ case_id|urlencode }}/approve" class="action-form action-critical">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="expected_revision" value="{{ detail.publication.revision }}"><input type="hidden" name="expected_artifact_sha256" value="{{ detail.zakluchenie_pdf.sha256 }}"><input type="hidden" name="confirm" value="approve">
+      <p class="confirm-copy">Exact revision <span class="mono">{{ detail.publication.revision|short_hash }}</span> · PDF <span class="mono">{{ detail.zakluchenie_pdf.sha256|short_hash }}</span></p><button class="button button-primary" type="submit">Approve current report</button>
+    </form>
+  {% elif detail.lifecycle.ready_to_send %}
+    <h2>READY TO SEND</h2>
+    <form method="post" action="/cases/{{ case_id|urlencode }}/send" class="action-form action-critical">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="expected_revision" value="{{ detail.observation.revision }}"><input type="hidden" name="expected_artifact_sha256" value="{{ detail.observation.artifact_sha256 }}"><input type="hidden" name="confirm" value="send">
+      <p class="confirm-copy">MAX {{ detail.summary.max_user_id }} · revision {{ detail.observation.revision|short_hash }} · PDF {{ detail.observation.artifact_sha256|short_hash }}</p><button class="button button-primary" type="submit">Send exact report</button>
+    </form>
+  {% elif detail.lifecycle.delivery_state == 'SENDING' %}<h2>Delivery in progress</h2><p>Новая отправка и blind retry недоступны.</p>
+  {% elif detail.lifecycle.delivery_state in ['SENT','CONFIRMED_MANUALLY'] %}<h2>{{ detail.lifecycle.delivery_state }}</h2><p>Доставка завершена. Повторная отправка недоступна.</p>
+  {% else %}<h2>{{ detail.lifecycle.technical_stage }}</h2><p>Следующее действие появится после выполнения обязательных contracts. Технический статус вручную не редактируется.</p>{% endif %}
+</section>
 
 <section class="case-overview">
   <dl class="kv">
-    <dt>Тип</dt><dd>{{ detail.summary.classification }}</dd>
-    <dt>Стадия</dt><dd>{{ detail.summary.stage_code }} · {{ detail.summary.stage }}</dd>
-    <dt>Revision</dt><dd class="mono">{{ detail.observation.revision or '–' }}</dd>
-    <dt>PDF SHA-256</dt><dd class="mono">{{ detail.observation.artifact_sha256 or '–' }}</dd>
-    <dt>Отправитель</dt><dd>{{ detail.summary.client or '–' }}</dd>
-    <dt>MAX recipient</dt><dd>{{ detail.summary.max_user_id or '–' }}</dd>
-    <dt>Культура</dt><dd>{{ detail.summary.culture or '–' }}</dd>
-    <dt>Регион</dt><dd>{{ detail.summary.region or '–' }}</dd>
-    <dt>Confidence</dt><dd>{% if detail.summary.confidence is not none %}{{ detail.summary.confidence }}%{% else %}–{% endif %}</dd>
+    <dt>Technical stage</dt><dd>{{ detail.lifecycle.technical_stage }}</dd><dt>Operator state</dt><dd>{{ detail.lifecycle.operator_state }}</dd><dt>Delivery</dt><dd>{{ detail.lifecycle.delivery_state }}</dd><dt>Revision</dt><dd class="mono">{{ detail.observation.revision or '–' }}</dd><dt>PDF SHA-256</dt><dd class="mono">{{ detail.observation.artifact_sha256 or '–' }}</dd><dt>MAX recipient</dt><dd>{{ detail.summary.max_user_id or '–' }}</dd><dt>Культура</dt><dd>{{ detail.summary.culture or '–' }}</dd><dt>Регион</dt><dd>{{ detail.summary.region or '–' }}</dd><dt>Last operator</dt><dd>{{ detail.lifecycle.last_operator or '–' }}</dd>
   </dl>
-  <div class="classification-box">
-    <h2>Классификация</h2>
-    <p class="muted">Явная метка. Имя кейса не используется как эвристика.</p>
-    <form method="post" action="/cases/{{ case_id|urlencode }}/classify" class="action-form">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}">
-      <input type="hidden" name="confirm" value="classify">
-      <select name="classification" aria-label="Тип кейса"><option value="test">TEST / SMOKE</option><option value="client">CLIENT / PRODUCTION</option></select>
-      <button type="submit" class="button">Зафиксировать тип</button>
-    </form>
+  <div class="classification-box"><h2>Classification</h2><p class="muted">Явная business-метка. Она не заменяет technical state.</p>
+    {% if detail.lifecycle.operator_state != 'ARCHIVED' %}<form method="post" action="/cases/{{ case_id|urlencode }}/classify" class="action-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="confirm" value="classify"><select name="classification"><option value="test">TEST</option><option value="client">CLIENT</option></select><button class="button" type="submit">Зафиксировать тип</button></form>{% endif %}
   </div>
 </section>
 
 <section class="stage-strip" aria-label="Этапы конвейера">
-  {% for code, label in [('ready_for_analysis','Intake'),('extraction_ready','Extraction'),('reasoning_ready','Reasoning'),('report_ready','Report'),('approved','Approval'),('send_requested','Send'),('sent','Delivered')] %}
-  <div class="stage-node {{ 'current' if detail.summary.stage_code == code }}"><span>{{ loop.index }}</span><strong>{{ label }}</strong></div>
-  {% endfor %}
+  {% for label in ['Intake','Analysis','Report','Privacy','Approval','Delivery'] %}<div class="stage-node {{ 'current' if (label == 'Delivery' and detail.lifecycle.technical_stage in ['READY_TO_SEND','SENDING','SENT','DELIVERY_AMBIGUOUS']) or (label == 'Approval' and detail.lifecycle.technical_stage == 'APPROVAL_REQUIRED') or (label == 'Privacy' and detail.lifecycle.technical_stage == 'PRIVACY_REVIEW_REQUIRED') or (label == 'Report' and detail.lifecycle.technical_stage in ['REPORT_PENDING','REPORT_READY']) or (label == 'Analysis' and detail.lifecycle.technical_stage in ['ANALYSIS_PENDING','ANALYSIS_READY']) or (label == 'Intake' and detail.lifecycle.technical_stage == 'INTAKE_READY') }}"><span>{{ loop.index }}</span><strong>{{ label }}</strong></div>{% endfor %}
 </section>
-
-<div class="alert alert-wait"><strong>LLM execution unavailable · Server B not configured</strong><span>Extraction и reasoning выполняются текущим ручным процессом. Ложной кнопки Run AI нет.</span></div>
+<div class="alert alert-wait"><strong>LLM execution unavailable · MANUAL / LLM NOT CONNECTED</strong><span>Server B status: NOT_CONFIGURED. Dashboard не выполняет внешние API calls.</span></div>
 
 <section class="split-grid">
-  <div class="panel">
-    <h2>Отчёт и публикация</h2>
-    {% if detail.publication %}
-    <dl class="kv">
-      <dt>Committed</dt><dd>{{ detail.publication.committed_at }}</dd>
-      <dt>Revision</dt><dd class="mono">{{ detail.publication.revision }}</dd>
-      <dt>Case hash</dt><dd class="mono">{{ detail.publication.case_sha256 }}</dd>
-    </dl>
-    <div class="document-links">
-      {% if detail.zakluchenie_pdf %}<a class="button button-dark" target="_blank" href="/cases/{{ case_id|urlencode }}/artifact/{{ detail.zakluchenie_pdf.filename|urlencode }}?revision={{ detail.publication.revision|urlencode }}">Открыть exact PDF</a>{% endif %}
-      {% if detail.list_pdf %}<a class="button" target="_blank" href="/cases/{{ case_id|urlencode }}/artifact/{{ detail.list_pdf.filename|urlencode }}?revision={{ detail.publication.revision|urlencode }}">Лист решения</a>{% endif %}
-    </div>
-    {% elif detail.publication_error %}<div class="alert alert-error">publication.json не прошёл проверку. Одобрение заблокировано.</div>
-    {% else %}<p class="muted">Committed publication пока нет. Report build выполняется существующим ручным рунбуком.</p>{% endif %}
-  </div>
-  <div class="panel">
-    <h2>Approval</h2>
-    {% if detail.workflow.approval %}
-    <div class="binding-card"><strong>Одобрено {{ detail.workflow.approval.approved_at }}</strong><span>revision {{ detail.workflow.approval.case_revision|short_hash }}</span><span>PDF {{ detail.workflow.approval.artifact_sha256|short_hash }}</span><span>mode {{ detail.workflow.approval.delivery_mode or 'automatic' }}</span></div>
-    {% elif detail.publication %}
-    <p>Backend повторно проверит committed publication, revision, PDF hash, mutation state и blockers.</p>
-    <form method="post" action="/cases/{{ case_id|urlencode }}/approve" class="action-form action-critical">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}">
-      <input type="hidden" name="expected_revision" value="{{ detail.publication.revision }}">
-      <input type="hidden" name="expected_artifact_sha256" value="{{ detail.zakluchenie_pdf.sha256 }}">
-      <input type="hidden" name="confirm" value="approve">
-      <p class="confirm-copy">Approve revision <span class="mono">{{ detail.publication.revision|short_hash }}</span> / PDF <span class="mono">{{ detail.zakluchenie_pdf.sha256|short_hash }}</span></p>
-      <button type="submit" class="button button-primary">Одобрить точную публикацию</button>
-    </form>
-    {% else %}<p class="muted">Одобрять пока нечего.</p>{% endif %}
-    {% if detail.approval_history %}<details><summary>История approval</summary>{% for row in detail.approval_history %}<div class="binding-card"><strong>{{ row.status|upper }} · {{ row.approval_id }}</strong><span>revision {{ row.case_revision|short_hash }}</span><span>PDF {{ row.artifact_sha256|short_hash }}</span><span>{{ row.recorded_at }}</span></div>{% endfor %}</details>{% endif %}
+  <div class="panel"><h2>Derived readiness</h2><p class="muted">READY_TO_SEND не хранится и не редактируется. Backend вычисляет его заново перед send.</p><ul class="checklist">{% for predicate in detail.lifecycle.readiness %}<li class="{{ 'pass' if predicate.satisfied else 'fail' }}"><strong>{{ '✓' if predicate.satisfied else '!' }} {{ predicate.code }}</strong><span>{{ predicate.label }}</span></li>{% endfor %}</ul></div>
+  <div class="panel"><h2>Operator controls</h2>
+    {% if detail.lifecycle.operator_state != 'ARCHIVED' and detail.lifecycle.operator_state != 'ON_HOLD' %}<form method="post" action="/cases/{{ case_id|urlencode }}/hold" class="stack-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="expected_operator_state" value="ACTIVE"><input type="hidden" name="confirm" value="hold"><label>Причина hold<input required maxlength="500" name="reason"></label><button class="button" type="submit">Put on hold</button></form>{% endif %}
+    {% if detail.lifecycle.operator_state != 'ARCHIVED' %}<form method="post" action="/cases/{{ case_id|urlencode }}/archive" class="stack-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="expected_operator_state" value="{{ detail.lifecycle.operator_state }}"><input type="hidden" name="confirm" value="archive"><label>Причина archive<input required maxlength="500" name="reason"></label><button class="button" type="submit">Archive case</button></form>{% endif %}
   </div>
 </section>
 
-<section class="panel">
-  <h2>Delivery</h2>
-  <dl class="kv">
-    <dt>Получатель</dt><dd>{{ detail.summary.max_user_id or 'не задан' }}</dd>
-    <dt>Артефакт</dt><dd>{{ detail.observation.artifact or '–' }}</dd>
-    <dt>Revision</dt><dd class="mono">{{ detail.observation.revision|short_hash }}</dd>
-    <dt>Попытка</dt><dd>{% if detail.workflow.sending %}{{ detail.workflow.sending.attempt_id }}{% elif detail.delivery_attempts %}{{ detail.delivery_attempts.count }}{% else %}не начата{% endif %}</dd>
-    <dt>Состояние</dt><dd>{{ detail.summary.stage_code }}</dd>
-  </dl>
-  {% if detail.workflow.sent %}<div class="alert alert-ok"><strong>✓ SENT</strong><span>{{ detail.workflow.sent.sent_at }} · attempt {{ detail.workflow.sent.attempt_id }}</span></div>
-  {% elif detail.workflow.stuck %}<div class="alert alert-error"><strong>STUCK · {{ detail.workflow.stuck.category }}</strong><span>{{ detail.workflow.stuck.reason }}</span><span>Новая отправка в этой версии запрещена.</span></div>
-    {% if detail.workflow.sending and detail.workflow.stuck.category in ['delivery_ambiguous', 'delivery_timeout_ambiguous', 'sent_commit_failed'] %}
-    <form method="post" action="/cases/{{ case_id|urlencode }}/mark-delivered" class="action-form action-critical">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}">
-      <input type="hidden" name="expected_revision" value="{{ detail.workflow.sending.case_revision }}">
-      <input type="hidden" name="expected_artifact_sha256" value="{{ detail.workflow.sending.artifact_sha256 }}">
-      <input type="hidden" name="expected_attempt_id" value="{{ detail.workflow.sending.attempt_id }}">
-      <input type="hidden" name="confirm" value="mark_delivered">
-      <label>Результат внешней сверки<input required name="reason" placeholder="Например: получатель подтвердил получение"></label>
-      <p class="confirm-copy">MARK_DELIVERED без новой отправки · attempt {{ detail.workflow.sending.attempt_id }} · PDF {{ detail.workflow.sending.artifact_sha256|short_hash }}</p>
-      <button type="submit" class="button button-primary">Подтвердить доставленным</button>
-    </form>
-    {% endif %}
-  {% elif detail.workflow.send_request %}<div class="alert alert-wait"><strong>Отправка поставлена в существующий delivery loop</strong><span>Повторный POST не создаст второй request.</span></div>
-  {% elif detail.workflow.approval %}
-    {% if detail.summary.classification == 'client' %}
-    <form method="post" action="/cases/{{ case_id|urlencode }}/send" class="action-form action-critical">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}">
-      <input type="hidden" name="expected_revision" value="{{ detail.observation.revision }}">
-      <input type="hidden" name="expected_artifact_sha256" value="{{ detail.observation.artifact_sha256 }}">
-      <input type="hidden" name="confirm" value="send">
-      <p class="confirm-copy">Send exact PDF {{ detail.observation.artifact }} / {{ detail.observation.artifact_sha256|short_hash }} to MAX {{ detail.summary.max_user_id or '–' }}</p>
-      <button type="submit" class="button button-primary">Поставить в отправку</button>
-    </form>
-    {% else %}<div class="alert alert-warn"><strong>Send заблокирован</strong><span>Сначала явно классифицируйте кейс как CLIENT. TEST-кейс через web UI не отправляется.</span></div>{% endif %}
-  {% else %}<p class="muted">Send появится после exact approval.</p>{% endif %}
+<section class="split-grid">
+  <div class="panel"><h2>Publication</h2>{% if detail.publication %}<dl class="kv"><dt>Validation</dt><dd>PASS</dd><dt>Committed</dt><dd>{{ detail.publication.committed_at }}</dd><dt>Revision</dt><dd class="mono">{{ detail.publication.revision }}</dd><dt>Case hash</dt><dd class="mono">{{ detail.publication.case_sha256 }}</dd><dt>Build manifest</dt><dd class="mono">{{ detail.publication.build_input_manifest_sha256 or 'not recorded' }}</dd></dl><div class="document-links">{% if detail.zakluchenie_pdf %}<a class="button button-dark" target="_blank" href="/cases/{{ case_id|urlencode }}/artifact/{{ detail.zakluchenie_pdf.filename|urlencode }}?revision={{ detail.publication.revision|urlencode }}">Открыть exact PDF</a>{% endif %}{% if detail.list_pdf %}<a class="button" target="_blank" href="/cases/{{ case_id|urlencode }}/artifact/{{ detail.list_pdf.filename|urlencode }}?revision={{ detail.publication.revision|urlencode }}">Лист решения</a>{% endif %}</div>{% elif detail.publication_error %}<div class="alert alert-error">Publication invalid. Approval и send заблокированы.</div>{% else %}<p class="muted">Committed publication пока нет.</p>{% endif %}</div>
+  <div class="panel"><h2>Approval</h2>{% if detail.workflow.approval %}<div class="binding-card"><strong>CURRENT · {{ detail.workflow.approval.approved_at }}</strong><span>revision {{ detail.workflow.approval.case_revision|short_hash }}</span><span>PDF {{ detail.workflow.approval.artifact_sha256|short_hash }}</span><span>OPERATOR_SEND_REQUIRED</span></div>{% else %}<p>{{ detail.summary.approval_state }}</p>{% endif %}{% if detail.approval_history %}<details><summary>Approval history · {{ detail.approval_history|length }}</summary>{% for row in detail.approval_history %}<div class="binding-card"><strong>{{ row.status|upper }} · {{ row.approval_id }}</strong><span>revision {{ row.case_revision|short_hash }} · PDF {{ row.artifact_sha256|short_hash }}</span><span>{{ row.recorded_at }}</span>{% if row.status == 'superseded' %}<span>Previous approval superseded by newer report.</span>{% endif %}</div>{% endfor %}</details>{% endif %}</div>
 </section>
 
-<section class="panel"><h2>Timeline</h2>
-{% if detail.history %}<ol class="timeline">{% for row in detail.history %}<li><time>{{ row.when|dt }}</time><strong>{{ row.label }}</strong>{% if not row.authoritative %}<small>время приблизительное · filesystem fallback</small>{% endif %}</li>{% endfor %}</ol>{% else %}<p class="muted">Authoritative events пока отсутствуют.</p>{% endif %}
-</section>
+<section class="panel"><h2>Privacy</h2><p>Report delivery gate: <strong>{{ detail.summary.privacy_state }}</strong></p>{% if detail.summary.privacy_review_reasons %}<ul>{% for reason in detail.summary.privacy_review_reasons %}<li>{{ reason }}</li>{% endfor %}</ul>{% endif %}{% for bundle in privacy_bundles %}<div class="binding-card"><strong>Server B bundle · {{ bundle.clearance_state }}</strong><span>{{ bundle.stage }} · policy {{ bundle.policy_version }} · hash {{ bundle.bundle_sha256|short_hash }}</span><a href="/privacy/{{ case_id|urlencode }}/{{ bundle.bundle_id }}">Review privacy bundle</a></div>{% else %}<p class="muted">Server B outbound bundles отсутствуют. Их clearance не подменяет report delivery privacy marker.</p>{% endfor %}</section>
 
-<section class="panel"><h2>Intake</h2>
-<div class="subgrid"><div><h3>Исходные данные</h3>{% if detail.intake_md %}<pre class="raw">{{ detail.intake_md }}</pre>{% else %}<p class="muted">intake.md отсутствует.</p>{% endif %}</div>
-<div><h3>Голос и transcript</h3>{% for voice in detail.audio %}<div class="audio-row"><strong>{{ voice.name }}</strong><small>{{ voice.size_bytes }} bytes</small><audio controls preload="none" src="/cases/{{ case_id|urlencode }}/audio/{{ voice.index }}"></audio></div>{% else %}<p class="muted">Локального audio artifact нет.</p>{% endfor %}{% if detail.voice_transcript %}<pre class="raw">{{ detail.voice_transcript }}</pre>{% else %}<p class="muted">Transcript отсутствует.</p>{% endif %}</div></div>
-</section>
+<section class="panel"><h2>Delivery</h2><dl class="kv"><dt>State</dt><dd>{{ detail.lifecycle.delivery_state }}</dd><dt>Recipient</dt><dd>{{ detail.summary.max_user_id or 'не задан' }}</dd><dt>Artifact</dt><dd>{{ detail.observation.artifact or '–' }}</dd><dt>Revision</dt><dd class="mono">{{ detail.observation.revision|short_hash }}</dd></dl>{% if detail.delivery_history %}<div class="table-wrap"><table><thead><tr><th>Время</th><th>Attempt</th><th>Event</th><th>Operator / reason</th></tr></thead><tbody>{% for row in detail.delivery_history %}<tr><td>{{ row.recorded_at|dt }}</td><td class="mono">{{ row.attempt_id }}</td><td>{{ row.category }}</td><td>{{ row.operator or 'system' }}<small>{{ row.reason or '–' }}</small></td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">Попыток доставки нет.</p>{% endif %}</section>
 
-<section class="panel"><h2>Media · {{ detail.photos|length }} кадров</h2>
-{% if detail.photos %}<div class="photo-grid">{% for name in detail.photos %}<figure><a href="/cases/{{ case_id|urlencode }}/photo/{{ name|urlencode }}" target="_blank"><img src="/cases/{{ case_id|urlencode }}/thumb/{{ name|urlencode }}" alt="Кадр {{ loop.index }}" loading="lazy"></a><figcaption>{{ loop.index }} · {{ name }}</figcaption></figure>{% endfor %}</div>{% else %}<p class="muted">Кадров нет.</p>{% endif %}
-</section>
+<section class="panel"><h2>Timeline</h2>{% if detail.history %}<ol class="timeline">{% for row in detail.history %}<li><time>{{ row.when|dt }}</time><strong>{{ row.label }}</strong>{% if row.operator %}<small>operator {{ row.operator }}</small>{% elif not row.authoritative %}<small>время приблизительное · filesystem fallback</small>{% endif %}</li>{% endfor %}</ol>{% else %}<p class="muted">События отсутствуют.</p>{% endif %}</section>
 
-<section class="panel"><h2>Inputs, reasoning и technical artifacts</h2>
-{% for name in detail.artifact_names %}<details><summary>{{ name }}</summary><pre>{{ detail.artifacts[name]|tojson(indent=2) }}</pre></details>{% else %}<p class="muted">Extraction, score, geo, weather, cropcalc, reasoning и case artifacts пока отсутствуют.</p>{% endfor %}
-</section>
+<section class="panel"><h2>Operator notes · append-only</h2><form method="post" action="/cases/{{ case_id|urlencode }}/note" class="stack-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="confirm" value="add_note"><label>Новая заметка<textarea required maxlength="2000" name="note" rows="3"></textarea></label><button class="button" type="submit">Добавить заметку</button></form>{% for note in detail.operator_notes|reverse %}<div class="note-card"><strong>{{ note.created_at }} · {{ note.operator }}</strong><p>{{ note.note }}</p></div>{% else %}<p class="muted">Заметок пока нет.</p>{% endfor %}{% if detail.notes %}<details><summary>Legacy NOTES.md</summary><pre class="raw">{{ detail.notes }}</pre></details>{% endif %}</section>
 
-{% if detail.notes %}<section class="panel"><h2>Операторские заметки</h2><pre class="raw">{{ detail.notes }}</pre></section>{% endif %}
+{% if detail.lifecycle.operator_state == 'ARCHIVED' %}<section class="panel danger-panel"><h2>High-risk retention action</h2>{% if detail.summary.classification == 'test' %}<p>TEST case будет перемещён в recoverable trash. Фактический purge bytes не выполняется.</p><form method="post" action="/cases/{{ case_id|urlencode }}/permanent-delete" class="stack-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="expected_operator_state" value="ARCHIVED"><input type="hidden" name="confirm" value="permanent_delete_test"><label>Введите точный Case ID<input required name="case_id_confirmation" autocomplete="off"></label><label>Причина<input required maxlength="500" name="reason"></label><button class="button button-danger" type="submit">Permanently delete TEST case</button></form>{% else %}<div class="alert alert-warn"><strong>POLICY_BLOCKED</strong><span>Client case permanent deletion requires retention policy.</span></div>{% endif %}</section>{% endif %}
+
+<section class="panel"><h2>Intake and media</h2><div class="subgrid"><div><h3>Исходные данные</h3>{% if detail.intake_md %}<pre class="raw">{{ detail.intake_md }}</pre>{% else %}<p class="muted">intake.md отсутствует.</p>{% endif %}</div><div><h3>Голос</h3>{% for voice in detail.audio %}<div class="audio-row"><strong>{{ voice.name }}</strong><audio controls preload="none" src="/cases/{{ case_id|urlencode }}/audio/{{ voice.index }}"></audio></div>{% else %}<p class="muted">Audio нет.</p>{% endfor %}{% if detail.voice_transcript %}<pre class="raw">{{ detail.voice_transcript }}</pre>{% endif %}</div></div>{% if detail.photos %}<div class="photo-grid">{% for name in detail.photos %}<figure><a href="/cases/{{ case_id|urlencode }}/photo/{{ name|urlencode }}" target="_blank"><img src="/cases/{{ case_id|urlencode }}/thumb/{{ name|urlencode }}" alt="Кадр {{ loop.index }}" loading="lazy"></a><figcaption>{{ loop.index }} · {{ name }}</figcaption></figure>{% endfor %}</div>{% endif %}</section>
+
+<section class="panel"><h2>Technical artifacts</h2>{% for name in detail.artifact_names %}<details><summary>{{ name }}</summary><pre>{{ detail.artifacts[name]|tojson(indent=2) }}</pre></details>{% else %}<p class="muted">Artifacts пока отсутствуют.</p>{% endfor %}</section>
 {% endblock %}

@@ -1,0 +1,290 @@
+"""Single derived case lifecycle view for the operator dashboard."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable
+
+import case_state
+import intake
+
+
+TECHNICAL_STAGES = {
+    "INTAKE_READY",
+    "ANALYSIS_PENDING",
+    "ANALYSIS_READY",
+    "REPORT_PENDING",
+    "REPORT_READY",
+    "PRIVACY_REVIEW_REQUIRED",
+    "APPROVAL_REQUIRED",
+    "READY_TO_SEND",
+    "SENDING",
+    "SENT",
+    "DELIVERY_AMBIGUOUS",
+    "ERROR",
+}
+DELIVERY_STATES = {
+    "NOT_READY",
+    "READY_TO_SEND",
+    "SENDING",
+    "SENT",
+    "AMBIGUOUS",
+    "CONFIRMED_MANUALLY",
+}
+
+
+@dataclass(frozen=True)
+class ReadinessPredicate:
+    code: str
+    satisfied: bool
+    label: str
+
+
+@dataclass(frozen=True)
+class CaseLifecycle:
+    technical_stage: str
+    operator_state: str
+    attention_state: str
+    attention_reasons: tuple[str, ...]
+    delivery_state: str
+    classification: str
+    readiness: tuple[ReadinessPredicate, ...]
+    current_revision: str | None
+    artifact_sha256: str | None
+    last_operator: str | None
+    privacy_state: str
+
+    @property
+    def ready_to_send(self) -> bool:
+        return bool(self.readiness) and all(item.satisfied for item in self.readiness)
+
+    @property
+    def blocking_predicates(self) -> tuple[ReadinessPredicate, ...]:
+        return tuple(item for item in self.readiness if not item.satisfied)
+
+
+def _classification(case_dir: Path) -> str:
+    path = case_dir / case_state.OPERATOR_METADATA_FILENAME
+    if not path.is_file():
+        return "unclassified"
+    return case_state.load_operator_metadata(path)["classification"]
+
+
+def _marker_matches(case_dir: Path, name: str, kind: str) -> bool:
+    path = case_dir / name
+    if not path.is_file():
+        return False
+    try:
+        return case_state.marker_matches_current(
+            case_dir, case_state.load_workflow_marker(path, kind)
+        )
+    except Exception:
+        return False
+
+
+def remote_privacy_state(case_dir: Path) -> tuple[str, bool]:
+    """Validate current exact Server B bundle clearance when bundles exist."""
+    root = Path(case_dir) / "remote_bundles"
+    if not root.is_dir():
+        return "NOT_REQUIRED", True
+    directories = [
+        path for path in root.iterdir()
+        if path.is_dir() and not path.is_symlink() and len(path.name) == 64
+    ]
+    if not directories:
+        return "NOT_REQUIRED", True
+    from llm_execution import build_request
+    from server_boundary.bundle import OutboundBundleStore, verify_clearance
+
+    store = OutboundBundleStore(case_dir)
+    current_bundles = 0
+    current_cleared = False
+    invalid = False
+    for directory in directories:
+        try:
+            bundle = store.load("sha256:" + directory.name)
+            current_revision = build_request(
+                bundle.manifest.stage.value, case_dir
+            ).case_revision
+            if current_revision != bundle.manifest.source_revision_hash:
+                continue
+            current_bundles += 1
+            if not (directory / "privacy_clearance.json").is_file():
+                continue
+            clearance = store.load_clearance(bundle.manifest.bundle_sha256)
+            verify_clearance(bundle, clearance)
+            if clearance.review_type == "human-reviewed":
+                current_cleared = True
+        except Exception:
+            invalid = True
+    if current_cleared:
+        return "CLEARED", True
+    if current_bundles:
+        return ("INVALID" if invalid else "REVIEW_REQUIRED"), False
+    return ("INVALID" if invalid else "STALE"), False
+
+
+def derive_case_lifecycle(
+    case_dir: Path,
+    *,
+    issues: Iterable[case_state.StateIssue] | None = None,
+) -> CaseLifecycle:
+    """Compute technical state without persisting a mutable workflow status."""
+    case_dir = Path(case_dir)
+    classification = "corrupt"
+    operator_state = "ACTIVE"
+    last_operator = None
+    publication = None
+    binding = None
+    state_errors: list[str] = []
+    try:
+        classification = _classification(case_dir)
+    except Exception:
+        state_errors.append("operator_metadata_invalid")
+    try:
+        operator_payload = case_state.load_operator_state(case_dir)
+        operator_state = operator_payload["state"]
+        last_operator = operator_payload.get("changed_by")
+    except Exception:
+        state_errors.append("operator_state_invalid")
+        operator_state = "ARCHIVED"
+    try:
+        publication = case_state.load_publication(case_dir)
+        binding = case_state.current_case_binding(case_dir) if publication else None
+    except Exception:
+        state_errors.append("publication_invalid")
+
+    issue_rows = list(issues) if issues is not None else case_state.validate_case_state(case_dir)
+    blocking_issues = [
+        item for item in issue_rows if item.severity in {"CRITICAL", "HIGH"}
+    ]
+    state_errors.extend(item.code for item in blocking_issues)
+    mutation_clear = not (case_dir / case_state.MUTATION_FILENAME).is_file()
+    report_privacy_clear = not (case_dir / "PRIVACY_REVIEW_REQUIRED").is_file()
+    remote_privacy, remote_privacy_clear = remote_privacy_state(case_dir)
+    privacy_clear = report_privacy_clear and remote_privacy_clear
+    review_clear = not (case_dir / "NEEDS_REVIEW").is_file()
+    approval_current = _marker_matches(case_dir, "APPROVED", "approved")
+    sent_current = _marker_matches(case_dir, "SENT", "sent")
+    sending_current = _marker_matches(case_dir, "SENDING", "sending")
+    send_requested = _marker_matches(case_dir, "SEND_REQUESTED", "send_requested")
+    ambiguous = (case_dir / "STUCK").is_file()
+    recipient_exists = bool(intake.read_max_user_id(case_dir / "intake.md"))
+
+    readiness = (
+        ReadinessPredicate(
+            "classification_client",
+            classification == "client",
+            "Кейс явно классифицирован как CLIENT",
+        ),
+        ReadinessPredicate(
+            "publication_committed",
+            publication is not None and binding is not None,
+            "Текущая publication committed и её hashes валидны",
+        ),
+        ReadinessPredicate(
+            "approval_exact",
+            approval_current,
+            "Approval относится к exact current publication",
+        ),
+        ReadinessPredicate(
+            "privacy_clear",
+            privacy_clear,
+            "Обязательная privacy review завершена",
+        ),
+        ReadinessPredicate(
+            "manual_review_clear",
+            review_clear,
+            "Обязательная ручная review завершена",
+        ),
+        ReadinessPredicate(
+            "mutation_clear",
+            mutation_clear,
+            "Нет активной case mutation",
+        ),
+        ReadinessPredicate(
+            "operator_active",
+            operator_state == "ACTIVE",
+            "Operator state ACTIVE",
+        ),
+        ReadinessPredicate(
+            "recipient_present",
+            recipient_exists,
+            "В intake есть допустимый MAX recipient",
+        ),
+        ReadinessPredicate(
+            "delivery_idle",
+            not any((sent_current, sending_current, send_requested, ambiguous)),
+            "Нет активной, завершённой или неоднозначной доставки",
+        ),
+        ReadinessPredicate(
+            "scanner_clear",
+            not blocking_issues and not state_errors,
+            "Scanner не нашёл CRITICAL или HIGH",
+        ),
+    )
+    ready = all(item.satisfied for item in readiness)
+
+    if sent_current:
+        sent = case_state.load_workflow_marker(case_dir / "SENT", "sent")
+        delivery_state = (
+            "CONFIRMED_MANUALLY"
+            if sent.get("confirmation_method") == "operator_reconciliation"
+            else "SENT"
+        )
+        technical_stage = "SENT"
+    elif ambiguous:
+        delivery_state = "AMBIGUOUS"
+        technical_stage = "DELIVERY_AMBIGUOUS"
+    elif sending_current or send_requested:
+        delivery_state = "SENDING"
+        technical_stage = "SENDING"
+    elif ready:
+        delivery_state = "READY_TO_SEND"
+        technical_stage = "READY_TO_SEND"
+    else:
+        delivery_state = "NOT_READY"
+        if state_errors:
+            technical_stage = "ERROR"
+        elif not (case_dir / "intake.md").is_file():
+            technical_stage = "ERROR"
+        elif publication is None:
+            if (case_dir / "reasoning.json").is_file():
+                technical_stage = "REPORT_PENDING"
+            elif (case_dir / "extraction.json").is_file():
+                technical_stage = "ANALYSIS_READY"
+            elif (case_dir / "ANALYSIS_STARTED").is_file():
+                technical_stage = "ANALYSIS_PENDING"
+            else:
+                technical_stage = "INTAKE_READY"
+        elif not privacy_clear or not review_clear:
+            technical_stage = "PRIVACY_REVIEW_REQUIRED"
+        elif not approval_current:
+            technical_stage = "APPROVAL_REQUIRED"
+        else:
+            technical_stage = "REPORT_READY"
+
+    attention_reasons = list(dict.fromkeys(state_errors))
+    if not report_privacy_clear:
+        attention_reasons.append("privacy_review_required")
+    if not remote_privacy_clear:
+        attention_reasons.append("remote_privacy_" + remote_privacy.lower())
+    if not review_clear:
+        attention_reasons.append("manual_review_required")
+    if ambiguous:
+        attention_reasons.append("delivery_ambiguous")
+    return CaseLifecycle(
+        technical_stage=technical_stage,
+        operator_state=operator_state,
+        attention_state="NEEDS_ATTENTION" if attention_reasons else "CLEAR",
+        attention_reasons=tuple(dict.fromkeys(attention_reasons)),
+        delivery_state=delivery_state,
+        classification=classification,
+        readiness=readiness,
+        current_revision=binding["case_revision"] if binding else None,
+        artifact_sha256=binding["artifact_sha256"] if binding else None,
+        last_operator=last_operator,
+        privacy_state=(
+            "REPORT_REVIEW_REQUIRED" if not report_privacy_clear else remote_privacy
+        ),
+    )

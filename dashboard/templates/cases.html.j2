@@ -1,39 +1,60 @@
 {% extends "base.html.j2" %}
 {% block title %}Кейсы · Agropipe{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">CASES</p><h1>Кейсы</h1></div><span>{{ cases|length }} из {{ total_count }}</span></div>
+<div class="page-heading">
+  <div><p class="eyebrow">LIVE CASE QUEUE · READ-ONLY REFRESH 7 S</p><h1>Кейсы</h1></div>
+  <span>{{ filtered_count }} из {{ total_count }}</span>
+</div>
+{% if notice %}<div class="alert alert-ok"><strong>Действие завершено</strong><span>{{ notice }}</span></div>{% endif %}
+
+<div class="filters" aria-label="Рабочие представления">
+  {% for code, label in [('active','Active'),('attention','Needs Attention'),('ready','Ready to Send'),('privacy','Awaiting Privacy'),('approval','Awaiting Approval'),('sending','Sending'),('delivery_problem','Delivery Problem'),('sent','Sent'),('on_hold','On Hold'),('archived','Archived'),('test','Test'),('all','All')] %}
+  <a class="{{ 'active' if active_view == code }}" href="/cases?view={{ code }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
 <form method="get" action="/cases" class="filter-bar">
-  <label>Поиск<input type="search" name="q" value="{{ query }}" placeholder="ID, культура, регион"></label>
-  <label>Стадия<select name="stage"><option value="">Все</option>
-    {% for code in stage_counts %}<option value="{{ code }}" {{ 'selected' if active_stage == code }}>{{ code }} · {{ stage_counts[code] }}</option>{% endfor %}
+  <input type="hidden" name="view" value="{{ active_view }}">
+  <label>Безопасный поиск<input type="search" name="q" value="{{ query }}" placeholder="Case ID, культура, регион"></label>
+  <label>Техническая стадия<select name="stage"><option value="">Все</option>
+    {% for code in stage_counts|sort %}<option value="{{ code }}" {{ 'selected' if active_stage == code }}>{{ code }} · {{ stage_counts[code] }}</option>{% endfor %}
   </select></label>
   <label>Тип<select name="classification"><option value="">Все</option><option value="test" {{ 'selected' if active_classification == 'test' }}>TEST</option><option value="client" {{ 'selected' if active_classification == 'client' }}>CLIENT</option><option value="unclassified" {{ 'selected' if active_classification == 'unclassified' }}>UNCLASSIFIED</option></select></label>
-  <label>Сортировка<select name="sort"><option value="updated" {{ 'selected' if sort == 'updated' }}>Обновлён</option><option value="created" {{ 'selected' if sort == 'created' }}>Создан</option><option value="id" {{ 'selected' if sort == 'id' }}>ID</option></select></label>
+  <label>Сортировка<select name="sort"><option value="attention" {{ 'selected' if sort == 'attention' }}>Attention → Ready → Active</option><option value="newest" {{ 'selected' if sort == 'newest' }}>Newest</option><option value="oldest_waiting" {{ 'selected' if sort == 'oldest_waiting' }}>Oldest waiting</option><option value="last_activity" {{ 'selected' if sort == 'last_activity' }}>Last activity</option><option value="stage" {{ 'selected' if sort == 'stage' }}>Stage</option></select></label>
   <button class="button" type="submit">Применить</button>
 </form>
+
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Кейс</th><th>Тип</th><th>Культура / регион</th><th>Стадия</th><th>Revision</th><th>Confidence</th><th>Обновлён</th><th>Сигнал</th></tr></thead>
+  <thead><tr><th>Кейс</th><th>Тип</th><th>Создан / активность</th><th>Культура / регион</th><th>Technical</th><th>Operator</th><th>Publication / privacy</th><th>Approval / delivery</th><th>Attention</th></tr></thead>
   <tbody>
   {% for c in cases %}
   <tr>
-    <td><a href="/cases/{{ c.case_id|urlencode }}"><strong>{{ c.case_id }}</strong></a><small>{{ c.client or 'Отправитель не указан' }}</small></td>
+    <td><a href="/cases/{{ c.case_id|urlencode }}"><strong>{{ c.case_id }}</strong></a><small>rev {{ c.revision|short_hash }}</small></td>
     <td><span class="badge badge-{{ c.classification }}">{{ c.classification|upper }}</span></td>
+    <td>{{ c.created_at|dt }}<small>обновлён {{ c.updated_age_hours|humanage }} назад</small></td>
     <td>{{ c.culture or '–' }}<small>{{ c.region or 'Регион не указан' }}</small></td>
-    <td><span class="status-text">{{ c.stage_code }}</span><small>{{ c.stage }}</small></td>
-    <td class="mono">{{ c.revision|short_hash }}</td>
-    <td>{% if c.confidence is not none %}{{ c.confidence }}%{% else %}–{% endif %}</td>
-    <td>{{ c.updated_at|dt }}</td>
-    <td>{% if c.state_issues %}<span class="badge badge-corrupt">CORRUPT</span>{% elif c.stuck_reason %}<span class="badge badge-stuck">STUCK</span>{% elif c.awaiting_approval %}<span class="badge badge-wait">WAITING</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+    <td><span class="badge badge-stage">{{ c.technical_stage }}</span></td>
+    <td><strong>{{ c.operator_state }}</strong><small>{{ c.last_operator or 'без operator action' }}</small></td>
+    <td>{{ c.publication_state }}<small>privacy {{ c.privacy_state }}</small></td>
+    <td>{{ c.approval_state }}<small>{{ c.delivery_state }}</small></td>
+    <td>{% if c.state_issues %}<span class="badge badge-corrupt">CORRUPT</span><small>{{ c.attention_reasons|join(', ') }}</small>{% elif c.attention_state == 'NEEDS_ATTENTION' %}<span class="badge badge-corrupt">NEEDS ATTENTION</span><small>{{ c.attention_reasons|join(', ') }}</small>{% elif c.ready_to_send %}<span class="badge badge-ok">READY</span>{% else %}<span class="muted">–</span>{% endif %}</td>
   </tr>
-  {% else %}<tr><td colspan="8" class="muted">Ничего не найдено.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="9" class="muted">Ничего не найдено.</td></tr>{% endfor %}
   </tbody>
 </table>
 </div>
+
+{% if pages > 1 %}<nav class="pagination" aria-label="Страницы">
+  {% if page > 1 %}<a href="/cases?view={{ active_view }}&stage={{ active_stage or '' }}&classification={{ active_classification or '' }}&q={{ query|urlencode }}&sort={{ sort }}&page={{ page - 1 }}">Назад</a>{% endif %}
+  <span>Страница {{ page }} из {{ pages }}</span>
+  {% if page < pages %}<a href="/cases?view={{ active_view }}&stage={{ active_stage or '' }}&classification={{ active_classification or '' }}&q={{ query|urlencode }}&sort={{ sort }}&page={{ page + 1 }}">Вперёд</a>{% endif %}
+</nav>{% endif %}
+
 {% if drafts %}
-<h2>Черновики intake</h2>
-<div class="table-wrap"><table><thead><tr><th>Отправитель</th><th>Фото</th><th>Голос</th><th>Тексты</th><th>Последняя активность</th></tr></thead><tbody>
-{% for d in drafts %}<tr><td>{{ d.name or ('user_id ' + d.user_id) }}</td><td>{{ d.photos }}</td><td>{{ d.voice }}</td><td>{{ d.texts }}</td><td>{{ d.last_activity|dt }}{% if d.abandoned %} <span class="badge badge-warn">БРОШЕН</span>{% endif %}</td></tr>{% endfor %}
+<h2>Active drafts</h2>
+<div class="table-wrap"><table><thead><tr><th>Safe reference</th><th>Сообщения</th><th>Media</th><th>Последняя активность</th><th>Assembly</th><th>Ошибки</th></tr></thead><tbody>
+{% for d in drafts %}<tr><td>draft {{ d.user_id }}</td><td>{{ d.texts }}</td><td>{{ d.photos }} фото · {{ d.voice }} voice</td><td>{{ d.last_activity|dt }}<small>{{ d.idle_hours|humanage }} назад</small></td><td>{{ 'ABANDONED' if d.abandoned else 'COLLECTING' }}</td><td>{% if d.state_issues %}<span class="badge badge-corrupt">{{ d.state_issues|length }}</span>{% else %}–{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 {% endif %}
 {% endblock %}
