@@ -230,6 +230,8 @@ class LLMAttempt(FrozenModel):
 class ResultProvenance(FrozenModel):
     provider: str
     model: str
+    provider_request_id: str | None = None
+    usage: TokenUsage | None = None
     prompt_id: str
     prompt_version: str
     prompt_hash: HashValue

@@ -264,9 +264,16 @@ class LLMExecutor:
 
         finished_at = datetime.now(timezone.utc)
         latency_ms = (time.monotonic() - timer) * 1000
+        provider_request_id = None
+        if response.sanitized_response is not None:
+            candidate = response.sanitized_response.get("provider_request_id")
+            if isinstance(candidate, str):
+                provider_request_id = candidate
         provenance = ResultProvenance(
             provider=response.provider,
             model=response.model,
+            provider_request_id=provider_request_id,
+            usage=response.usage,
             prompt_id=request.prompt_id,
             prompt_version=request.prompt_version,
             prompt_hash=request.prompt_hash,

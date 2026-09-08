@@ -1,0 +1,3 @@
+# Optional Server B OpenAI profile. Keep the Mock-only base profile independent.
+-r requirements-server-b.txt
+openai==3.8.0

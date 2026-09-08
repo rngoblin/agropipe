@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
+import importlib.util
 import ipaddress
 import json
 import math
@@ -18,6 +20,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from llm_execution import MockLLMProvider
+from llm_execution.openai_provider import (
+    OPENAI_SDK_VERSION,
+    OpenAIProvider,
+    OpenAIProviderConfig,
+)
 from safe_errors import sanitize_log_record
 
 from .durable_store import SQLiteBJobStore
@@ -54,6 +61,7 @@ class RuntimeConfig:
     require_ntp_sync: bool
     certificate_warning_days: int
     certificate_critical_days: int
+    openai_config: OpenAIProviderConfig | None = None
 
 
 def _required(name: str) -> str:
@@ -141,8 +149,8 @@ def _validate_bind_is_assigned(host: str) -> None:
 
 def _provider_name() -> str:
     value = os.environ.get("AGROPIPE_B_PROVIDER", "mock").strip().lower()
-    if value != "mock":
-        raise RuntimeError("P1.0 permits only the mock provider")
+    if value not in {"mock", "openai"}:
+        raise RuntimeError("unsupported Server B provider")
     return value
 
 
@@ -170,6 +178,69 @@ def _limits() -> BoundaryLimits:
     )
 
 
+def _optional_float(name: str) -> float | None:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"environment value must be numeric: {name}") from exc
+    if not math.isfinite(value):
+        raise RuntimeError(f"environment value must be finite: {name}")
+    return value
+
+
+def _openai_provider_config(
+    provider_name: str,
+    limits: BoundaryLimits,
+) -> OpenAIProviderConfig | None:
+    if provider_name == "mock":
+        return None
+    if limits.execution_timeout_seconds - limits.max_provider_timeout_seconds < 5:
+        raise RuntimeError("OpenAI timeout requires at least five seconds of outer margin")
+    try:
+        return OpenAIProviderConfig(
+            api_key=_required("OPENAI_API_KEY"),
+            model=_required("AGROPIPE_B_OPENAI_MODEL"),
+            timeout_seconds=limits.max_provider_timeout_seconds,
+            max_output_tokens=_positive_int("AGROPIPE_B_OPENAI_MAX_OUTPUT_TOKENS", 16000),
+            reasoning_effort=(
+                os.environ.get("AGROPIPE_B_OPENAI_REASONING_EFFORT") or None
+            ),
+            temperature=_optional_float("AGROPIPE_B_OPENAI_TEMPERATURE"),
+        )
+    except ValueError as exc:
+        raise RuntimeError(f"OpenAI provider configuration is invalid: {exc}") from exc
+
+
+def _validate_provider_config(config: RuntimeConfig) -> None:
+    if config.provider_name == "mock":
+        if config.openai_config is not None:
+            raise RuntimeError("Mock provider cannot carry OpenAI configuration")
+        return
+    if config.provider_name != "openai" or config.openai_config is None:
+        raise RuntimeError("OpenAI provider configuration is incomplete")
+    if not config.openai_config.api_key:
+        raise RuntimeError("OpenAI provider API key is missing")
+    if importlib.util.find_spec("openai") is None:
+        raise RuntimeError("OpenAI provider SDK is not installed")
+    try:
+        installed = importlib.metadata.version("openai")
+    except importlib.metadata.PackageNotFoundError as exc:
+        raise RuntimeError("OpenAI provider SDK is not installed") from exc
+    if installed != OPENAI_SDK_VERSION:
+        raise RuntimeError("OpenAI provider SDK version does not match the pinned profile")
+
+
+def _build_provider(config: RuntimeConfig):
+    if config.provider_name == "mock":
+        return MockLLMProvider(delay_seconds=config.mock_delay_seconds)
+    if config.provider_name == "openai" and config.openai_config is not None:
+        return OpenAIProvider(config.openai_config)
+    raise RuntimeError("configured Server B provider is unavailable")
+
+
 def _runtime_config() -> RuntimeConfig:
     try:
         signing_secret = bytes.fromhex(_required("AGROPIPE_B_SIGNING_SECRET_HEX"))
@@ -177,8 +248,10 @@ def _runtime_config() -> RuntimeConfig:
         raise RuntimeError("Server B signing secret is not valid hex") from exc
     if len(signing_secret) < 32:
         raise RuntimeError("Server B signing secret must contain at least 256 bits")
+    limits = _limits()
+    provider_name = _provider_name()
     return RuntimeConfig(
-        limits=_limits(),
+        limits=limits,
         environment_file=_absolute_path("AGROPIPE_B_ENV_FILE"),
         hmac_file=_absolute_path("AGROPIPE_B_HMAC_FILE"),
         temporary_root=_absolute_path("AGROPIPE_B_TEMP"),
@@ -191,7 +264,7 @@ def _runtime_config() -> RuntimeConfig:
         a_verification_keys=_keyring("AGROPIPE_A_HMAC_KEYS"),
         signing_key_id=_required("AGROPIPE_B_SIGNING_KEY_ID"),
         signing_secret=signing_secret,
-        provider_name=_provider_name(),
+        provider_name=provider_name,
         mock_delay_seconds=_mock_delay_seconds(),
         host=_private_bind_host(),
         port=_positive_int("AGROPIPE_B_PORT", 8443),
@@ -201,6 +274,7 @@ def _runtime_config() -> RuntimeConfig:
         require_ntp_sync=_boolean("AGROPIPE_B_REQUIRE_NTP_SYNC"),
         certificate_warning_days=_positive_int("AGROPIPE_B_CERT_WARNING_DAYS", 30),
         certificate_critical_days=_positive_int("AGROPIPE_B_CERT_CRITICAL_DAYS", 7),
+        openai_config=_openai_provider_config(provider_name, limits),
     )
 
 
@@ -313,6 +387,7 @@ def _ntp_status(required: bool) -> str:
 
 
 def _validate_runtime_paths(config: RuntimeConfig) -> dict:
+    _validate_provider_config(config)
     _validate_secret_file(config.environment_file, "AGROPIPE_B_ENV_FILE")
     _validate_secret_file(config.hmac_file, "AGROPIPE_B_HMAC_FILE")
     _validate_secret_file(config.tls_private_key, "AGROPIPE_B_TLS_KEY")
@@ -385,9 +460,20 @@ def _validate_runtime_paths(config: RuntimeConfig) -> dict:
 def _safe_config_status(config: RuntimeConfig, validated: dict) -> dict:
     certificate: CertificateStatus = validated["certificate"]
     release: ReleaseIdentity = validated["release"]
+    provider_config = (
+        {
+            "credentials": "present",
+            "model": config.openai_config.model,
+            "sdk": "installed",
+            "store": False,
+        }
+        if config.openai_config is not None
+        else {"mode": "mock", "sdk": "not-required"}
+    )
     return {
         "ok": True,
         "provider": config.provider_name,
+        "provider_config": provider_config,
         "mock_delay_seconds": config.mock_delay_seconds,
         "host": config.host,
         "port": config.port,
@@ -426,7 +512,10 @@ def _runtime_readiness(config: RuntimeConfig, state_store: SQLiteBJobStore) -> d
             database["ok"]
             and directories_ok
             and free_bytes >= config.minimum_free_bytes
-            and config.provider_name == "mock"
+            and (
+                config.provider_name == "mock"
+                or (config.provider_name == "openai" and config.openai_config is not None)
+            )
         ),
         "database": database,
         "directories": "ready" if directories_ok else "unavailable",
@@ -476,12 +565,14 @@ def main(argv: list[str] | None = None) -> int:
     recovered = state_store.recover_running(datetime.now(timezone.utc))
     if recovered:
         _metadata_log({"status": "recovered_ambiguous", "jobs": recovered})
-    provider = MockLLMProvider(delay_seconds=config.mock_delay_seconds)
+    provider = _build_provider(config)
     _metadata_log({
         "status": "starting",
         "provider": provider.provider_name,
         "model": provider.model_name,
-        "mock_delay_seconds": config.mock_delay_seconds,
+        "mock_delay_seconds": (
+            config.mock_delay_seconds if config.provider_name == "mock" else None
+        ),
     })
     service = ServerBService(
         a_verification_keys=config.a_verification_keys,
