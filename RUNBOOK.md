@@ -448,21 +448,18 @@ TEMPLATE_VERSION=v1 .venv/bin/python template/render.py cases/<id>/case.json   #
 .venv/bin/python template/render.py cases/<id>/case.json                      # v2, по умолчанию
 ```
 
-`zakluchenie.html.j2` – текущий (v2, вёрстка по брифам v3/v3.1, перенесена
-из `experiments/visual-v2/`). `zakluchenie_v1.html.j2` – прежний, оставлен
-как запасной, никуда не делся. Откат – это одна переменная окружения, не
-git-операция и не редактирование кода.
+`zakluchenie.html.j2` – единственный текущий canonical v2, принятый из
+последнего polished reference layout и адаптированный к полному production
+contract. Provenance и SHA-256 закреплены в `template/canonical_template.json`.
+`zakluchenie_v1.html.j2` – прежний runtime-макет, оставленный только как
+явный rollback. Откат – одна переменная окружения, не Git-операция и не
+редактирование кода.
 
-Визуальная проверка новых правок шаблона – в песочнице
-`experiments/visual-v2/`, не на реальных кейсах: `.venv/bin/python
-experiments/visual-v2/render.py` рендерит все фикстуры
-`experiments/visual-v2/fixtures/*.json` в `experiments/visual-v2/out/` –
-обоими шаблонами, `_v1.pdf` (запасной) и `_v2.pdf` (текущий), без сети,
-без каскада усечения (честный паритет текста между версиями). Шрифты –
-`template/fonts/` (используется через `base_url` в `template/render.py`,
-см. RECON.md песочницы §2), та же папка продублирована в
-`experiments/visual-v2/fonts/` для автономности песочницы – при правке
-шрифтов менять обе или синхронизировать.
+Визуальную проверку current v2 выполнять только штатным `template/render.py`
+на disposable копии fixture/case, затем открыть все страницы PDF. Проверки
+`template/CHECK_executor.py`, `template/CHECK_artifacts.py` и render-профиль
+регрессии используют тот же production renderer. PDF specimens с реальными
+фотографиями являются generated local artifacts и в Git не добавляются.
 
 **Порог усечения – 6 страниц** (`SOFT_CEIL` в `template/render.py`), не 5:
 поднят вместе с исключением «Расчёта достоверности» из каскада ниже
@@ -510,7 +507,21 @@ v1 5 стр. без усечения, v2 7 стр., усечение исчер�
   на полное заключение;
 - сверить: всё, что в листе, дословно есть в полном.
 
-## Исходящий пакет для второго сервера
+## Межсерверное выполнение A↔B
+
+**Актуальный контракт:** `server_boundary/` реализует authenticated transport,
+durable state обеих сторон, pseudonymous job/result binding, idempotency,
+recovery, bundle privacy/media validation и Mock-only Server B worker. Physical
+Server B пока не развёрнут, real provider не подключён. Transport/recovery
+описаны в `docs/server_boundary/`, physical runbook – в
+`docs/server_b_staging/P1_1_PHYSICAL_DEPLOYMENT_RUNBOOK.md`. Эти шаги не входят
+в обычный прогон и не запускаются автоматически.
+
+Ниже сохранено описание раннего локального `outbound.py` как историческая
+предпосылка privacy allowlist. Оно не является инструкцией запуска transport и
+не заменяет текущий `server_boundary/` contract.
+
+### Historical local outbound package
 
 Второй сервер (вне РФ) пока не арендован – эти шаги не часть текущего
 прогона, `outbound.py`/`CHECK_outbound.py` существуют заранее
@@ -840,8 +851,10 @@ sudo systemctl status agropipe-dashboard   # active (running)?
 ss -tlnp | grep 8080   # должен показать 127.0.0.1:8080, не 0.0.0.0:8080
 ```
 
-Полное развёртывание, auth, rollback и операторские действия описаны в
-`docs/dashboard_v2/DEPLOYMENT.md` и `docs/dashboard_v2/OPERATOR_GUIDE.md`.
+Полное развёртывание и базовый auth описаны в `docs/dashboard_v2/DEPLOYMENT.md`.
+Текущие operator actions, derived state и deletion policy находятся в
+`docs/dashboard_v3/OPERATOR_WORKFLOW.md`, `docs/dashboard_v3/CASE_CONTROL_MODEL.md`
+и `docs/dashboard_v3/DELETION_ARCHIVE_POLICY.md`.
 
 **Локальный запуск без systemd** требует явных тестовых auth-переменных и
 перенаправления state в sandbox. Для обычной проверки использовать:
@@ -856,11 +869,12 @@ ss -tlnp | grep 8080   # должен показать 127.0.0.1:8080, не 0.0.
 проект когда-то переехал с Desktop). Через `-m` путь резолвится заново при
 каждом запуске.
 
-`CHECK_dashboard.py` – регрессия панели: ни одного POST-маршрута, ни одной
-операции записи в `cases/` (кеш превью кадров живёт в `dashboard/.cache/`,
-вне `cases/` – см. докстринг `dashboard/thumbs.py`), классификация всех семи
-стадий, отказ на попытке обхода пути (`..` в идентификаторе кейса или имени
-кадра). Гонять после любой правки `dashboard/`.
+Dashboard v3 не является read-only: разрешённые POST-actions выполняются только
+через validated service layer, CSRF, audit и case operation locks. Hold/Resume,
+Archive/Restore, approval, guarded send и TEST deletion покрыты
+`tests/test_dashboard_case_control.py`; CLIENT deletion и blind resend
+блокируются. `CHECK_dashboard.py` сохраняет базовые read-path и path-traversal
+регрессии. После любой правки `dashboard/` запускать оба слоя тестов.
 
 ---
 

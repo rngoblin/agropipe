@@ -293,6 +293,98 @@ def _colophon_footer(footer: str) -> str:
     return (rest[:1].lower() + rest[1:]) if rest else rest
 
 
+def _canonical_report_view(data: dict, t: dict) -> dict:
+    """Build presentation-only values for the canonical v2 report.
+
+    The view is derived exclusively from validated ``case.json`` data and
+    localization constants.  It must not add diagnostic facts or mutate the
+    authoritative case payload.
+    """
+    objects = data.get("objects") or []
+    versions = objects[0].get("versions", []) if objects else []
+    lead = versions[0] if versions else {
+        "name": data.get("verdict", {}).get("diagnosis") or t["diagnosis"],
+        "p": None,
+    }
+
+    window = (data.get("verdict", {}).get("window") or "").strip()
+    deadline_title, separator, deadline_reason = window.partition(".")
+    if not separator:
+        deadline_title, deadline_reason = window, ""
+
+    missing = data.get("not_checked") or []
+    survey = data.get("survey") or []
+    limitations = []
+    if missing and missing[0].get("what"):
+        limitations.append(missing[0]["what"].strip())
+    if survey and survey[0].get("what"):
+        limitations.append(survey[0]["what"].strip())
+    confidence_note = (
+        t["canonical_key_limitations"] + ": " + "; ".join(limitations) + "."
+        if limitations
+        else t["canonical_limitations_in_section"]
+    )
+
+    crop_rows = data.get("crop") or []
+    crop_state_names = {value.casefold() for value in t["canonical_crop_state_params"]}
+    crop_state_rows = [
+        row for row in crop_rows
+        if (row.get("param") or "").strip().casefold() in crop_state_names
+    ]
+    context_rows = [
+        row for row in crop_rows
+        if (row.get("param") or "").strip().casefold() not in crop_state_names
+    ]
+    photos = data.get("photos") or []
+    photo_ids = [photo.get("id") for photo in photos if photo.get("id")]
+    if photo_ids:
+        photo_range = photo_ids[0] if len(photo_ids) == 1 else f"{photo_ids[0]}–{photo_ids[-1]}"
+        material_source = f"{t['canonical_photo_materials']} {photo_range}"
+    else:
+        material_source = t["canonical_request_materials"]
+
+    meta = data.get("meta") or {}
+    source_rows = [
+        {
+            "param": t["canonical_case_source"],
+            "value": material_source,
+            "basis": t["canonical_case_source_basis"],
+        },
+        {
+            "param": t["canonical_context"],
+            "value": (
+                f"{t['survey_word'].casefold()} {meta.get('date_survey') or '–'} · "
+                f"{t['intake_word'].casefold()} {meta.get('date_intake') or '–'}"
+            ),
+            "basis": t["canonical_context_basis"],
+        },
+        *context_rows,
+    ]
+
+    confidence_band = t["confidence_band"].get(
+        data.get("verdict", {}).get("confidence_band"),
+        data.get("verdict", {}).get("confidence_band") or "–",
+    )
+    passed_values = {"пройдена", "passed", str(t["passed_label"]).casefold()}
+    discrepancies = [
+        row for row in (data.get("consistency") or [])
+        if str(row.get("result") or "").strip().casefold() not in passed_values
+    ]
+    return {
+        "lead": lead,
+        "alternatives": versions[1:],
+        "confidence_band_short": confidence_band.split(".", 1)[0],
+        "confidence_note": confidence_note,
+        "deadline_title": deadline_title,
+        "deadline_reason": deadline_reason.strip(),
+        "source_rows": source_rows,
+        "crop_state_rows": crop_state_rows,
+        "analyst": t["analyst_name"],
+        "status": t["not_approved"].strip(". "),
+        "discrepancies": discrepancies,
+    }
+
+
 def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
     _validate_case(base_data, case_path)
@@ -318,6 +410,7 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
         base_data["page_footer"] = _page_footer_line(base_data)
         base_data["colophon_footer"] = _colophon_footer(base_data.get("footer", ""))
         base_data["technology"] = _collapse_technology(base_data.get("technology", []))
+        base_data["view"] = _canonical_report_view(base_data, t)
 
     # Общее правило (AUDIT3_adversarial.md, п.8.2): ни одно значение не выводится
     # сырым. None не должен утекать в вёрстку ни строкой "None" (test_02, реальный
@@ -342,7 +435,14 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
         # только когда усечение реально что-то убрало (см. ниже, п.375-376),
         # обычный документ (без усечения) никогда не проходит через ту
         # ветку – раньше это тихо читалось как пусто, теперь нужен явный [].
-        data = {**base_data, "t": t, "target": "print", "omitted_sections": [], **overrides}
+        data = {
+            **base_data,
+            "t": t,
+            "report_lang": lang,
+            "target": "print",
+            "omitted_sections": [],
+            **overrides,
+        }
         html = template.render(**data)
         doc = HTML(string=html, base_url=str(HERE)).render()
         return html, doc

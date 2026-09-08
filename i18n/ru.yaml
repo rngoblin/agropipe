@@ -267,6 +267,66 @@ footer_conditional: рекомендации условны
 footer_not_a_basis: документ не является основанием для назначения обработки
 omitted_sections_prefix: "для объёма опущены разделы:"
 
+# Canonical report template v2.  These labels belong to the presentation
+# layer; case facts continue to come only from validated case.json.
+canonical_primary_version: Основная диагностическая версия
+canonical_alternatives: Альтернативы
+canonical_risk_value: Риск / значение
+canonical_action_now: Что делать сейчас
+canonical_timing_treatment: Срок / обработка
+canonical_final_conclusion: Итоговое заключение
+canonical_source_data: Исходные данные
+canonical_recorded_signs: Зафиксированные признаки
+canonical_diagnostic_versions: Диагностические версии
+canonical_required_actions: Необходимые действия
+canonical_accounting_control: Учёт и контроль
+canonical_protection_technology: Защита и технология применения
+canonical_economic_assessment: Экономическая оценка
+canonical_limits_data: Ограничения и необходимые данные
+canonical_limits_actions: Ограничения и недопустимые действия
+canonical_data_to_refine: Данные, необходимые для уточнения
+canonical_report_confidence: Достоверность заключения
+canonical_report_passport: Паспорт заключения
+canonical_farm_missing: Данные хозяйства и поля не предоставлены
+canonical_normative_check: Требует нормативной проверки
+canonical_current: Сейчас
+canonical_parameter: Параметр
+canonical_value: Значение
+canonical_basis: Основание
+canonical_for: За
+canonical_against: Против
+canonical_probability_note: Вероятность отражает относительную диагностическую оценку по доступным материалам и не является статистической частотой встречаемости.
+canonical_indicator: Показатель
+canonical_how_count: Как считать
+canonical_threshold: Порог / признак
+canonical_active_ingredient: Действующее вещество
+canonical_limitation: Ограничение
+canonical_feature: Признак
+canonical_weight: Вес
+canonical_received: Получено
+canonical_total: Итого
+canonical_examined_absent: Осмотрено, признаков не обнаружено
+canonical_not_examined: Не осмотрено
+canonical_prepared: Подготовлено
+canonical_attention: Внимание
+canonical_document: Документ
+canonical_status: Статус
+canonical_source: Источник
+canonical_approval: Утверждение
+canonical_not_completed: не выполнено
+canonical_without_visit: без выезда
+canonical_next_season: для следующего сева
+canonical_insufficient_data: исходных данных недостаточно
+canonical_key_limitations: Ключевые ограничения
+canonical_limitations_in_section: Ключевые ограничения исходных данных указаны в разделе ограничений.
+canonical_crop_state_params: [Культура, Фаза, Состояние посева]
+canonical_photo_materials: Фотоматериалы
+canonical_request_materials: Материалы обращения
+canonical_case_source: Кейс / источник
+canonical_case_source_basis: идентификатор и состав предоставленных материалов
+canonical_context: Контекст
+canonical_context_basis: дистанционный разбор, без выезда на поле
+
 full_report_note_1: "Полное заключение на"
 full_report_note_2_line1: "стр. прилагается отдельным файлом,"
 full_report_note_2_line2: "лист без него не выпускается."

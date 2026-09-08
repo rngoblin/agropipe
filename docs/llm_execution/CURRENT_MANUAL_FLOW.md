@@ -1,12 +1,18 @@
-# Текущий ручной LLM flow
+# Ручной LLM flow – fallback и историческая основа
+
+> Этот документ описывает manual flow, от которого был выведен P0.4 execution
+> contract. Текущий machine contract находится в `EXECUTION_CONTRACT.md`, а
+> межсерверное выполнение – в `../server_boundary/`. Пока physical Server B и
+> real provider не подключены, описанная ручная последовательность остаётся
+> допустимым fallback, но утверждения «до P0.4» ниже являются историческими.
 
 ## Граница наблюдения
 
 Этот документ фиксирует фактический поддерживаемый процесс до P0.4 по
 `RUNBOOK.md`, `CLAUDE.md`, prompts и checkers. Команды оператора `/clear`,
 `/compact` и выбор Sonnet или Opus относятся к конкретному интерактивному
-инструменту. Они не являются domain contract и не входят в программный
-execution layer.
+инструменту того периода. Они не являются текущим domain contract, provider
+requirement или частью программного execution layer.
 
 До P0.4 LLM runtime в коде отсутствует. Интерактивный assistant читает файлы,
 человек или assistant записывает JSON в папку кейса, затем отдельная команда

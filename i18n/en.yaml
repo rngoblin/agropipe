@@ -232,6 +232,65 @@ footer_conditional: recommendations are conditional
 footer_not_a_basis: document is not a basis for prescribing treatment
 omitted_sections_prefix: "sections omitted for length:"
 
+# Canonical report template v2 presentation labels.
+canonical_primary_version: Leading diagnostic hypothesis
+canonical_alternatives: Alternatives
+canonical_risk_value: Risk / significance
+canonical_action_now: Action now
+canonical_timing_treatment: Timing / treatment
+canonical_final_conclusion: Final conclusion
+canonical_source_data: Source data
+canonical_recorded_signs: Recorded signs
+canonical_diagnostic_versions: Diagnostic hypotheses
+canonical_required_actions: Required actions
+canonical_accounting_control: Sampling and control
+canonical_protection_technology: Protection and application technology
+canonical_economic_assessment: Economic assessment
+canonical_limits_data: Limitations and required data
+canonical_limits_actions: Limitations and prohibited actions
+canonical_data_to_refine: Data required for clarification
+canonical_report_confidence: Report confidence
+canonical_report_passport: Report passport
+canonical_farm_missing: Farm and field data were not provided
+canonical_normative_check: Regulatory verification required
+canonical_current: Now
+canonical_parameter: Parameter
+canonical_value: Value
+canonical_basis: Basis
+canonical_for: For
+canonical_against: Against
+canonical_probability_note: Probability is a relative diagnostic assessment based on the available material, not a statistical frequency.
+canonical_indicator: Indicator
+canonical_how_count: How to count
+canonical_threshold: Threshold / sign
+canonical_active_ingredient: Active ingredient
+canonical_limitation: Limitation
+canonical_feature: Feature
+canonical_weight: Weight
+canonical_received: Awarded
+canonical_total: Total
+canonical_examined_absent: Examined, signs not found
+canonical_not_examined: Not examined
+canonical_prepared: Prepared
+canonical_attention: Attention
+canonical_document: Document
+canonical_status: Status
+canonical_source: Source
+canonical_approval: Approval
+canonical_not_completed: not completed
+canonical_without_visit: no site visit
+canonical_next_season: for the next season
+canonical_insufficient_data: insufficient source data
+canonical_key_limitations: Key limitations
+canonical_limitations_in_section: Key source-data limitations are listed in the limitations section.
+canonical_crop_state_params: [Crop, Growth stage, Condition]
+canonical_photo_materials: Photo material
+canonical_request_materials: Submitted material
+canonical_case_source: Case / source
+canonical_case_source_basis: identifier and composition of the submitted material
+canonical_context: Context
+canonical_context_basis: remote review, no site visit
+
 full_report_note_1: "The full report,"
 full_report_note_2_line1: "page(s), is attached as a separate file;"
 full_report_note_2_line2: "the decision sheet is not issued without it."

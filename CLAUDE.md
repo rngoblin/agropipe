@@ -5,8 +5,8 @@
 
 ## Что это
 
-Конвейер, превращающий фото с поля, голосовое и анкету в агрономическое заключение
-на 3–5 страниц A4. Два прохода модели, всё остальное – детерминированный код.
+Конвейер, превращающий фото с поля, голосовое и анкету в агрономическое заключение.
+Два прохода модели изолированы контрактами, всё остальное – детерминированный код.
 
 ```
 материалы → EXTRACTION → extraction.json → CHECK_EXTRACTION → SCORE
@@ -16,9 +16,11 @@
        reasoning.json → CHECK_REASONING → build_case.py → render.py → PDF
 ```
 
-Первый проход видит кадры и не видит версий. Второй видит версии и не видит кадров.
-Разделение физическое, не стилистическое: оно не даёт модели подгонять описание
-под уже придуманный диагноз.
+Первый проход видит кадры и не видит версий. Второй видит validated extraction и
+не видит client identity. Server A provider-blind и хранит identity/state/render/
+delivery; подготовленный Server B contract выполняет только EXTRACTION и REASONING
+по минимизированному пакету. Физический Server B ещё не развёрнут, поэтому текущий
+production analysis остаётся manual workflow.
 
 ---
 
@@ -81,8 +83,8 @@
    каждый следующий ответ. `/clear` перед крупным шагом, `/compact` между мелкими.
    Второму проходу кадры не нужны вообще – это не только экономия, но и соблюдение
    архитектуры.
-2. **Модель.** Для прогона – Sonnet: там нет решений, есть исполнение процедуры.
-   Opus держим для разработки.
+2. **Модель.** Provider и модель выбираются оператором вне Server A. Runtime
+   Server A не содержит OpenAI/Anthropic SDK, credentials или прямых LLM-вызовов.
 3. **Лишние вызовы.** Смотри список запретов режима ПРОГОН.
 4. **Размер кадров.** Ужимаются на шаге 0 рунбука. Если этого не сделано –
    загрузка и обработка растягиваются кратно.
@@ -106,6 +108,7 @@ AUTOMATIZATION/
   CLAUDE.md
   RUNBOOK.md     порядок прогона кейса
   TAILS.md       известные хвосты, список открытых
+  PROJECT_CONTEXT.md  короткий актуальный архитектурный handoff
   setup.sh       первичная настройка окружения
   build_case.py  reasoning.json + score.json -> case.json
   bot.py         вебхук MAX: приём материала, кнопка отправки, доставка PDF
@@ -129,10 +132,14 @@ AUTOMATIZATION/
   reasoning/     REASONING_2.0.md, CHECK_REASONING.py, SCORE.py
   screening/     отдельный вход «ответ за минуту» до полного конвейера (TASK_screening.md)
   i18n/          ru.yaml/en.yaml, TRANSLATE_2.0.md, CHECK_EN.py – английская версия документа
-  template/      zakluchenie.html.j2 (полное заключение), list.html.j2 (лист
-                 решения, та же case.json, другая вёрстка), render.py,
-                 case_sample.json, fonts/, TEMPLATE_MAX.pdf и TEMPLATE_MIN.pdf –
-                 образцы вёрстки
+  template/      zakluchenie.html.j2 (canonical v2 полное заключение),
+                 zakluchenie_v1.html.j2 (только rollback), list.html.j2 (лист
+                 решения, та же case.json), render.py, canonical_template.json,
+                 case_sample.json и fonts/
+  evals/         provider-neutral offline replay/evaluation harness
+  server_boundary/ authenticated pseudonymous A↔B execution boundary,
+                 durable stores, transport and Mock worker
+  dashboard/     authenticated operator control plane и case-control actions
   fixtures/      эталоны для проверок, версионируются
   cases/         по одной папке на кейс, в git не едет
   refbook/       справочники. Пока две культуры (кукуруза, подсолнечник),

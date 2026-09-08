@@ -1,1026 +1,477 @@
-<!DOCTYPE html>
-<html lang="ru">
+<!doctype html>
+<html lang="{{ report_lang }}">
 <head>
 <meta charset="utf-8">
-<title>{{ meta.title }}</title>
+<title>{{ t.doc_title_full }} · {{ meta.case_id }}</title>
+<meta name="author" content="{{ meta.executor }}">
+<meta name="subject" content="{{ t.doc_title_full }}">
 <style>
-@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Regular.woff') format('woff'); font-weight:400; }
-@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Medium.woff') format('woff'); font-weight:500; }
-@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-SemiBold.woff') format('woff'); font-weight:600; }
-@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Italic.woff') format('woff'); font-weight:400; font-style:italic; }
-@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-Regular.woff') format('woff'); font-weight:400; }
-@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-Medium.woff') format('woff'); font-weight:500; }
-@font-face { font-family:'PlexM'; src:url('fonts/IBMPlexMono-SemiBold.woff') format('woff'); font-weight:600; }
+@font-face{font-family:Plex;src:url('fonts/IBMPlexSans-Regular.woff') format('woff');font-weight:400}
+@font-face{font-family:Plex;src:url('fonts/IBMPlexSans-Medium.woff') format('woff');font-weight:500}
+@font-face{font-family:Plex;src:url('fonts/IBMPlexSans-SemiBold.woff') format('woff');font-weight:600}
+@font-face{font-family:PlexMono;src:url('fonts/IBMPlexMono-Regular.woff') format('woff');font-weight:400}
+@font-face{font-family:PlexMono;src:url('fonts/IBMPlexMono-Medium.woff') format('woff');font-weight:500}
 
-/* ---------- §3 токены. Единственное место с hex-цветами в файле. ---------- */
 :root{
-  --ink:#000000; --ink-2:#5A5F5C; --ink-3:#8C918D;
-  --rule:#D8DAD6; --field:#F2F4F1;
-  --green:#24503F; --green-mid:#3D7A5F; --green-tint:#DDE8E1;
-  --amber:#8A6A1F; --brick:#8E2F26;
-
-  /* v3 п.2: единая шкала отступов – ЛЮБОЙ margin/padding в файле равен
-     одному из этих трёх токенов или нулю, третьего не дано (проверяется
-     grep'ом, см. низ файла). Каждое старое mm-значение переведено в pt и
-     округлено до ближайшего токена (границы округления – 2/6/12pt, то
-     есть середины между соседними ступенями 0-4-8-16). @page margin –
-     физическая геометрия страницы (см. п.1), не типографический ритм,
-     из этого правила исключена сознательно. */
-  --s1:4pt; --s2:8pt; --s3:16pt;
-
-  /* v3 п.3: кегли на ступень ниже, литералами (rem-индирекция от
-     html{font-size:9pt} снята – она обслуживала только эти токены, нигде
-     больше в файле rem не встречается). Крупных элементов в документе
-     ровно два – заголовок документа (--fs-5) и число достоверности
-     (--fs-7); всё остальное не выше --fs-2 (11pt). Интерлиньяж –
-     body{line-height:12pt} (п.2) для fs-0/fs-1, явные 16pt на местах
-     с --fs-2 (см. .sec-h, .lead p) – своя пара кегль/интерлиньяж, как в
-     задании ("11/16"). */
-  --fs-0:8pt;   /* 8pt  – обоснования по версиям (обоснование по версиям) */
-  --fs-1:9.5pt; /* 9.5pt – основной текст, таблицы, списки */
-  --fs-2:11pt;  /* 11pt – заголовки разделов, диагноз и потолок для прочих акцентов */
-  --fs-5:15pt;  /* 15pt – заголовок документа (1-й из двух крупных элементов) */
-  --fs-7:32pt;  /* 32pt – число достоверности (2-й из двух крупных элементов) */
+  --ink:#1d211f;
+  --ink-2:#505854;
+  --muted:#7b827f;
+  --line:#c9cfcb;
+  --line-dark:#8f9893;
+  --paper:#ffffff;
+  --wash:#f3f5f3;
+  --green:#1f5946;
+  --green-wash:#e7eeea;
+  --brick:#9b3d32;
+  --brick-wash:#f5eae7;
+  --ochre:#8c651c;
+  --ochre-wash:#f6f1e7;
 }
 
-@page {
+@page{
   size:A4;
-  /* v3 п.1: поля равные 16mm со всех сторон – маргиналия с абсолютным
-     позиционированием (левое поле-гуттер 36mm) убрана целиком, номер
-     раздела и метки сверки теперь в потоке документа, левого запаса под
-     них больше не требуется (закрывает RECON.md находку №5 – .marg вне
-     потока не фрагментировался вместе с заголовком на разрыве страницы). */
-  margin:16mm;
-  @bottom-right{ content:counter(page) " / " counter(pages);
-                 font-family:'PlexM'; font-size:7pt; color:var(--ink-3); }
-  /* BRIEF_v3_2 п.3: латинский слаг кейса – техническая метка, клиенту не
-     адресована; в футере заменён человеко-читаемой строкой "культура ·
-     населённый пункт (или регион) · дата" (page_footer, посчитана в
-     render.py). Документ печатают и подшивают – страницы должны
-     опознаваться поодиночке, поэтому строка остаётся, просто не кодом. */
-  @bottom-left{ content:"{{ page_footer }}";
-                font-family:'Plex'; font-size:7pt; color:var(--ink-3); letter-spacing:.02em; }
+  margin:12mm 16mm 15mm;
+  @bottom-left{
+    content:"{{ page_footer }} · {{ t.version_word_lc }} {{ meta.version }} · {{ view.status }}";
+    font-family:PlexMono;
+    font-size:6.8pt;
+    color:#a1a7a4;
+    border-top:.35pt solid #d8dcda;
+    padding-top:2.3mm;
+  }
+  @bottom-right{
+    content:counter(page) " / " counter(pages);
+    font-family:PlexMono;
+    font-size:6.8pt;
+    color:#8c9390;
+    border-top:.35pt solid #d8dcda;
+    padding-top:2.3mm;
+  }
 }
 
-/* ---------- §8 "Второй таргет": печать / веб одним классом и переменной
-   target из render.py, не вторым шаблоном ---------- */
-{% if target == 'web' %}
-@page{ size:210mm 2000mm; margin:16mm; }
-{% endif %}
-/* фото крупнее и полоса шире для скриншота на лендинг – §8: "шире поля,
-   крупнее фото". Ширина поля меняется через @page выше, фото – здесь,
-   через .target-web на body, а не через ещё один @if внутри разметки. */
-.target-web .ph{ width:85mm; }
-.target-web .ph .img, .target-web .ph img{ height:58mm; }
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--paper)}
+body{font-family:Plex,Arial,sans-serif;color:var(--ink);font-size:8.55pt;line-height:1.31}
+p{margin:0 0 2.2mm}
+strong{font-weight:600}
+.mono{font-family:PlexMono,monospace}
+.muted{color:var(--muted)}
+.small{font-size:7.35pt;line-height:1.28}
+.caps{font-family:PlexMono,monospace;font-size:6.7pt;line-height:1.2;letter-spacing:.075em;text-transform:uppercase;color:var(--muted)}
+.page{break-after:page}
+.page:last-child{break-after:auto}
+.block{break-inside:avoid}
 
-*{ box-sizing:border-box; margin:0; padding:0; }
-body{ font-family:'Plex'; font-size:var(--fs-1); line-height:12pt; color:var(--ink);
-      -weasy-hyphens:none; font-variant-numeric:tabular-nums; }
-.num{ font-variant-numeric:tabular-nums; font-weight:600; }
-/* FIX v2.1 §4: любая mono-строка – nowrap, не переносится словами без
-   пробелов; не влезает – кегль уменьшают в конкретном месте, не рвут. */
-.mono{ font-family:'PlexM'; white-space:nowrap; overflow:visible; }
-.block{ break-inside:avoid; page-break-inside:avoid; }
-/* FIX v3.1 п.3: треть страницы пустовала на страницах 3 и 5 – таблицы
-   разделов 08 и 12 целиком уезжали на следующую страницу вместо того,
-   чтобы разрезаться по строкам в остатке текущей. table{break-inside:
-   auto} – явно, не полагаясь на отсутствие правила по умолчанию; avoid
-   остаётся только на <tr> (одна строка не рвётся пополам) и на
-   заголовке раздела (не остаётся последней строкой на странице). thead
-   повторяется на продолжении (table-header-group) – без этого вторая
-   часть длинной таблицы шла бы без подписей колонок. */
-table{ break-inside:auto; page-break-inside:auto; }
-thead{ display:table-header-group; }
-tr{ break-inside:avoid; page-break-inside:avoid; }
-li{ break-inside:avoid; }
-.sec-h{ break-after:avoid; page-break-after:avoid; }
-.prose{ max-width:80ch; }
+.masthead{display:table;width:100%;table-layout:fixed;border-bottom:1.2pt solid var(--ink);padding-bottom:4mm;margin-bottom:4.5mm}
+.masthead-main,.masthead-meta{display:table-cell;vertical-align:top}
+.masthead-main{width:62%;padding-right:8mm}
+.masthead-meta{width:38%;font-size:7.55pt}
+h1{font-size:18.2pt;line-height:1.05;margin:0 0 1.8mm;font-weight:600;letter-spacing:-.018em}
+.subtitle{font-size:9.7pt;color:var(--ink-2)}
+.meta-line{display:table;width:100%;margin-bottom:.8mm}
+.meta-line span{display:table-cell}
+.meta-line .key{width:37%;color:var(--muted)}
+.status{display:inline-block;color:var(--brick);border-top:1.5pt solid var(--brick);padding-top:1.2mm;margin-bottom:2.2mm;font-family:PlexMono;font-size:6.9pt;letter-spacing:.06em;text-transform:uppercase;font-weight:500}
 
-/* FIX v2.1 §11: 13.5pt между разделами, не больше (было 5.2mm ≈ 14.7pt) */
-.sec{ margin-top:var(--s3); }
-.sec:first-of-type{ margin-top:0; }
-/* v3 п.1: номер раздела больше не маргиналия вне потока – инлайн-элемент
-   внутри .sec-h, первым перед заголовком (закрывает RECON.md находку №5:
-   раньше .marg, position:absolute от .sec, не фрагментировался вместе с
-   заголовком на разрыве страницы – "07" оставался на предыдущей странице,
-   сам заголовок и таблица уезжали на следующую; в потоке этот класс
-   расхождений исчезает структурно, не точечным фиксом). */
-.marg-num{ font-size:var(--fs-2); font-weight:500; color:var(--green); }
+.summary-top,.summary-bottom{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:2.4mm;margin:-2.4mm 0 0 -2.4mm;width:calc(100% + 4.8mm)}
+.summary-top{margin-bottom:0}
+.summary-card{vertical-align:top;border:.24pt solid #dfe4e1;padding:3.7mm 3.5mm 3.8mm;background:#fff}
+.summary-card.primary{width:52%;border-top:1.6pt solid var(--green)}
+.summary-card.confidence{width:22%;border-top:1.6pt solid var(--brick)}
+.summary-card.applicability{width:26%;border-top:1.6pt solid var(--green)}
+.summary-bottom .risk{width:31%;border-top:1.25pt solid var(--line-dark)}
+.summary-bottom .action{width:38%;border-top:1.25pt solid var(--green)}
+.summary-bottom .deadline{width:31%;border-top:1.25pt solid var(--brick)}
+.summary-card .label{font-family:PlexMono;font-size:6.55pt;letter-spacing:.075em;text-transform:uppercase;color:var(--muted);font-weight:500;margin-bottom:2.2mm}
+.lead-name{font-size:14.1pt;line-height:1.08;font-weight:600;margin-bottom:1.7mm}
+.lead-pct{font-family:PlexMono;font-size:23.5pt;line-height:.98;color:var(--green);font-weight:500;margin-bottom:2.5mm}
+.alternatives{font-size:7.5pt;color:var(--ink-2);border-top:.4pt solid var(--line);padding-top:2mm}
+.score{font-family:PlexMono;font-size:25pt;line-height:.95;color:var(--brick);font-weight:500;margin-bottom:1.6mm}
+.score span{font-size:8pt;color:var(--muted);font-weight:400}
+.band{font-size:9.4pt;color:var(--brick);font-weight:500;margin-bottom:2mm}
+.appl{font-size:13pt;color:var(--green);font-weight:600;line-height:1.05;margin:0 0 2mm}
+.appl-note{font-size:8pt;color:var(--ink-2)}
+.card-main{font-size:9.8pt;line-height:1.22;font-weight:500;margin-bottom:1.8mm}
+.card-copy{font-size:7.75pt;color:var(--ink-2);line-height:1.3}
 
-/* ---------- заголовки разделов: §3 "Заглавные буквы" – без капса, вес 600 ---------- */
-.sec-h{ display:flex; align-items:baseline; gap:2.4mm; line-height:16pt;
-        border-bottom:.75pt solid var(--rule); padding-bottom:var(--s1); margin-bottom:var(--s2); }
-.sec-t{ font-size:var(--fs-2); font-weight:600; color:var(--ink); letter-spacing:0; }
-.sec-note{ font-size:var(--fs-1); color:var(--ink-3); margin-left:auto; }
-/* BRIEF_v3_2 п.1: оговорки, ограничивающие применение (не украшение, юридическая
-   рамка) – первая строка под заголовком раздела, тем же по духу стилем, что
-   .ver-src.memory (amber, некрупно, полужирным). Не путать с .sec-note выше –
-   та растёт из служебного комментария о механике продукта и убирается целиком,
-   эта переносится, текст не выдуман заново. */
-.sec-caveat{ font-size:8pt; font-weight:600; color:var(--amber); margin-bottom:var(--s2); }
+.conclusion{margin-top:5.2mm;border-top:1.1pt solid var(--ink);padding-top:3.6mm}
+.conclusion-title{font-size:11.25pt;font-weight:600;margin-bottom:2.7mm}
+.conclusion-body{column-count:2;column-gap:7mm;column-rule:.3pt solid var(--line);font-size:8.55pt;line-height:1.4}
+.conclusion-body p{break-inside:avoid;margin:0 0 2.5mm}
 
-/* ---------- шапка ---------- */
-.masthead{ margin-bottom:var(--s3); }
-.masthead h1{ font-size:var(--fs-5); font-weight:600; }
-.masthead .sub{ font-size:var(--fs-2); color:var(--ink-2); margin-top:var(--s1); font-weight:400; }
-/* FIX v3.1 п.8: единственная толстая линия документа – между шапкой и
-   "Диагнозом" на первой странице (.masthead в разметке ровно один раз,
-   на продолжениях не повторяется – это не @page-элемент). Остальные
-   линейки в файле – 0.5pt var(--rule) (grep подтверждает: толщина этой
-   линии и var(--ink) внутри border-свойства встречаются в CSS ровно по
-   разу – именно поэтому число не повторено здесь текстом). Отступ
-   снизу – var(--s3) через .masthead{margin-bottom} (уже
-   было, менять не пришлось: .masthead – последний блок перед .lead,
-   его нижний отступ и есть отступ "под линией"). */
-.masthead .rule{ border-bottom:1.5pt solid var(--ink); margin-top:var(--s2); }
-/* FIX v2.1 §5: ключ–значение слева направо, значения в одну колонку по
-   левому краю (не весь блок вправо-выровнен построчно, как было) */
-.mh-marg-row{ display:flex; margin-bottom:var(--s1); }
-.mh-marg-row:last-child{ margin-bottom:0; }
-.mh-marg .k{ width:17mm; flex:none; font-size:8.5pt; color:var(--ink-3); text-align:left; }
-.mh-marg .v{ font-family:'PlexM'; font-size:8.5pt; color:var(--ink); text-align:left; }
-/* FIX v2.1 §5: "в пределах срока применения" – последней строкой в этом
-   же блоке, не отдельной подписью под подзаголовком; проза, не mono */
-.mh-urgency{ font-family:'Plex'; font-size:8.5pt; color:var(--ink); margin-top:var(--s1); text-align:left; }
+.section{margin-top:4.5mm}
+.section:first-child{margin-top:0}
+.section-head{display:table;width:100%;border-bottom:.75pt solid var(--ink);padding-bottom:1.35mm;margin-bottom:2.5mm;break-after:avoid}
+.section-num,.section-title,.section-note{display:table-cell;vertical-align:baseline}
+.section-num{width:9mm;color:var(--green);font-family:PlexMono;font-weight:500;font-size:8pt}
+.section-title{font-size:10.7pt;font-weight:600}
+.section-note{text-align:right;font-family:PlexMono;font-size:6.6pt;letter-spacing:.035em;color:var(--muted)}
 
-/* ---------- ВЫВОД: единственный крупный блок прозы на первой странице ---------- */
-.lead{ margin:var(--s2) 0 var(--s3); }
-.lead .cap{ font-size:8.5pt; font-weight:600; color:var(--ink-3); margin-bottom:var(--s1); }
-/* FIX v2.1 §1/§6: диагноз – абзац с числами, не заголовок, вынесен из
-   рядов версий отдельным блоком. v3 п.3: кегль 11/16, обычный вес (было
-   15pt/600) – диагноз больше не входит в число "крупных элементов",
-   их в документе ровно два: заголовок документа (15pt, .masthead h1) и
-   число достоверности (32pt, .scale-cur); диагноз – наравне с
-   заголовками разделов (var(--fs-2)), не крупнее. */
-.lead p{ font-size:var(--fs-2); font-weight:400; line-height:16pt; max-width:62ch; }
-.lead .who{ font-size:var(--fs-2); color:var(--ink-2); margin-top:var(--s1); }
+.notice{padding:2.5mm 3mm;background:var(--wash);border-left:1.4pt solid var(--line-dark)}
+.notice .label{color:var(--muted);font-size:6.65pt;font-family:PlexMono;text-transform:uppercase;letter-spacing:.06em;margin-bottom:1.2mm}
+.notice.warning{background:var(--ochre-wash);border-color:var(--ochre)}
+.notice.warning .label{color:var(--ochre)}
+.notice.restrict{background:var(--brick-wash);border-color:var(--brick)}
+.notice.restrict .label{color:var(--brick)}
 
-/* ---------- FIX v3.1 п.1: ряды версий – одна <tr> на версию, не три
-   div-этажа (название / бар+процент / разрыв отдельной строкой). Колонки
-   45/40/15% (40/40/20%, когда у объекта больше одной версии – тогда в
-   третьей колонке появляется ещё и подпись разрыва, ей нужно больше
-   места; ширина фиксирована через <colgroup> на всю таблицу объекта,
-   как требует table-layout:fixed – менять по строке нельзя). Глобальные
-   правила для table/td (border-bottom, вертикальный padding) отменены
-   явно – это не строка данных, а декоративный бар. break-inside:avoid
-   остаётся на каждой версии (tr.ver), не на объекте целиком – иначе
-   объект с длинным рядом версий не помещается в остаток первой страницы
-   и утягивает всю секцию на страницу 2 (FIX_visual_v2_1.md §1). ---------- */
-.obj{ margin-bottom:var(--s2); }
-.obj:last-child{ margin-bottom:0; }
-.obj-h{ font-size:8.5pt; font-weight:600; color:var(--ink-3); margin-bottom:var(--s1);
-        display:flex; align-items:baseline; gap:2mm; }
-.obj-h .gap-note{ font-size:8pt; font-weight:400; color:var(--ink-3); }
-.ver-table{ width:100%; table-layout:fixed; border-collapse:collapse; }
-.ver-table td{ border-bottom:none; padding:0; vertical-align:top; }
-.ver-table tr.ver{ break-inside:avoid; page-break-inside:avoid; }
-.ver-nm-cell{ font-size:var(--fs-1); font-weight:400; padding-right:var(--s1); }
-tr.lead-v .ver-nm-cell{ font-weight:600; }
-.bar-cell{ padding-right:var(--s1); }
-.bar-track{ position:relative; height:6pt; background:var(--field); }
-.bar-track .tick50{ position:absolute; left:50%; top:0; width:0; height:100%; border-left:.5pt solid var(--rule); }
-.bar-fill{ position:absolute; left:0; top:0; height:100%; background:var(--ink-3); }
-tr.lead-v .bar-fill{ background:var(--ink); }
-/* число: тот же кегль у лидера и у остальных ("размер числа у лидера
-   не увеличивать", FIX v3.1 п.1) – разница только весом */
-.num-cell{ text-align:right; font-variant-numeric:tabular-nums; font-size:var(--fs-1);
-           font-weight:400; }
-tr.lead-v .num-cell{ font-weight:600; }
-/* разрыв с ближайшей альтернативой – TASK_v3_1 A1: своя строка (td
-   colspan=3) под последней версией, не ячейка числа (наплывала на
-   соседнюю таблицу при длинном тексте, см. .gap-row в разметке).
-   Значение из данных (versions[0].p - versions[1].p), не хардкод;
-   правило "<15 п.п. – лидер не выделяется" переключает текст через
-   is_lead/gap_ns в теле шаблона. white-space:normal – строка вправе
-   переноситься на вторую, ширины ячейки (100% вместо 15%) обычно
-   хватает на одну. */
-.gap-label{ font-size:8pt; font-weight:400; color:var(--ink-2); text-align:left;
-            white-space:normal; padding-top:var(--s1); }
-/* засечки шкалы 0/50/100 – один раз, отдельной строкой под последним
-   баром объекта; пустые первая/третья ячейки держат те же колонки */
-.bar-axis-cell{ display:flex; justify-content:space-between; font-size:7.5pt; color:var(--ink-3); }
-/* ---------- обоснование версий: отдельный блок под рядами, 10pt проза ---------- */
-.ver-basis-cap{ font-size:8.5pt; font-weight:600; color:var(--ink-3); margin:var(--s2) 0 var(--s1); }
-.ver-basis{ margin-bottom:var(--s1); break-inside:avoid; page-break-inside:avoid; }
-.ver-basis:last-child{ margin-bottom:0; }
-.ver-basis .nm{ font-size:var(--fs-0); font-weight:600; color:var(--ink); margin-bottom:0; }
-/* источник версии – своей строкой, не встык за именем: при переносе имени
-   на вторую строку инлайн-тег слипался с последним словом (поймано на
-   первом рендере, "кукурузыпо общим знаниям…" без пробела) */
-.ver-src{ display:block; font-size:7.6pt; font-weight:600; letter-spacing:.03em;
-          color:var(--ink-3); margin-top:0; text-transform:none; }
-.ver-src.memory{ color:var(--amber); }
-.ver-src.unknown{ color:var(--amber); }
-.ver-sub{ font-size:var(--fs-0); color:var(--ink-2); font-style:italic; margin-bottom:0; }
-.ver-tx{ font-size:var(--fs-0); color:var(--ink-2); }
+table.data{width:100%;border-collapse:collapse;table-layout:fixed}
+table.data th{font-family:PlexMono;font-size:6.35pt;letter-spacing:.055em;text-transform:uppercase;color:var(--muted);font-weight:500;text-align:left;border-bottom:.55pt solid var(--line-dark);padding:0 1.6mm 1.4mm 0}
+table.data td{vertical-align:top;border-bottom:.35pt solid var(--line);padding:1.45mm 1.6mm 1.45mm 0}
+table.data tr:last-child td{border-bottom:0}
+table.data .key{font-weight:500;color:var(--ink);width:25%}
+table.data .basis{font-size:7.4pt;color:var(--ink-2)}
 
-/* ---------- §5.B шкала достоверности ---------- */
-.scale-wrap{ }
-.scale-cur{ font-family:'PlexM'; font-size:var(--fs-7); font-weight:600; color:var(--ink); }
-.scale-cur .den{ font-size:var(--fs-1); font-family:'Plex'; font-weight:400; color:var(--ink-3); }
-.scale-band{ font-size:8.5pt; color:var(--ink-2); margin:var(--s1) 0 var(--s2); }
-.scale-axis{ position:relative; height:3.4mm; background:var(--field); margin-bottom:var(--s1); }
-.scale-fill{ position:absolute; left:0; top:0; height:100%; background:var(--green-mid); }
-.scale-mark{ position:absolute; top:-1mm; width:0; height:5.4mm; border-left:.8pt solid var(--ink-3); }
-.scale-mark.next{ border-left:1.1pt solid var(--green); }
-.scale-ends{ display:flex; justify-content:space-between; font-size:7.6pt; color:var(--ink-3); margin-bottom:var(--s2); }
-/* FIX v3.1 п.5: единый формат лестницы – см. разметку ниже (табличная
-   структура, не два разных div-класса на первую ступень и остальные).
-   Различие только весом (500 у ближайшей ступени), не цветом и не
-   форматом – .scale-next-label/.scale-steps раньше ещё и красили
-   первую ступень в --green, это тоже "формат", убрано. */
-.ladder-table{ width:100%; table-layout:fixed; border-collapse:collapse; }
-.ladder-table td{ border-bottom:none; padding:0 0 var(--s1) 0; font-size:7.6pt;
-                   font-weight:400; color:var(--ink-3); }
-.ladder-table .num{ width:8mm; text-align:right; font-variant-numeric:tabular-nums; }
-.ladder-table tr.ladder-next td{ font-weight:500; }
+.source-grid{display:table;width:100%;table-layout:fixed}
+.source-grid>div{display:table-cell;vertical-align:top}
+.source-grid .farm{width:35%;padding-right:5mm}
+.source-grid .crop{width:65%}
+.missing-fields{font-size:7.45pt;color:var(--ink-2);margin-top:1.5mm}
 
-/* ---------- парные блоки: <table> 50/50, не flex ---------- */
-/* v3 п.4: закрывает RECON.md находку №6. .two-col был display:flex –
-   WeasyPrint не фрагментирует flex-контейнер по страницам (весь блок
-   либо помещается целиком, либо целиком уходит на следующую страницу);
-   на buguruslan_corn (1 объект) это не проявлялось – ряды умещались
-   целиком, на kurgan_sunflower (6 объектов) давало почти пустую
-   страницу 1. Таблицы, в отличие от flex, входят в CSS Fragmentation –
-   WeasyPrint умеет резать содержимое ячейки по границе страницы. Все
-   парные блоки (было ровно 2 div-ребёнка) переведены на <table
-   class="two-col"><tr><td>…</td><td>…</td></tr></table>, 50/50,
-   table-layout:fixed. Секция "Противоречия" (conflicts) не тронута –
-   там не пара, а цикл переменной длины, другая структура. */
-table.two-col, table.chk{ width:100%; table-layout:fixed; border-collapse:collapse; }
-table.two-col td, table.chk td{ width:50%; vertical-align:top; padding:0 var(--s3) 0 0; }
-/* правка после FIX v3.1: блок "ряды версий / шкала достоверности" –
-   единственное исключение из общих 50/50, левой колонке нужно больше
-   места под длинные названия версий (см. .ver-table ниже). */
-table.two-col-66 td:first-child{ width:66%; }
-table.two-col-66 td:last-child{ width:34%; }
-table.two-col td:last-child, table.chk td:last-child{ padding-right:0; }
-/* глобально tr{break-inside:avoid} (см. выше) держит строки таблиц
-   данных вместе – ровно то, чего мы избегаем здесь: строка обязана
-   уметь резаться по странице, иначе тот же дефект №6 воспроизводится
-   через table вместо flex. */
-table.two-col tr, table.chk tr{ break-inside:auto; page-break-inside:auto; }
-/* v3 п.4: "Противоречия" (conflicts) остаётся flex сознательно – цикл
-   переменной длины (0..N элементов в один ряд), не фиксированная пара,
-   правило "50/50 table" на него не распространяется (см. комментарий
-   выше). Раньше делил общий класс .two-col с настоящими парными
-   блоками и общее правило .two-col > div{flex:1}; после перевода тех
-   блоков на table этому правилу неоткуда взяться – выделен в свой
-   класс с тем же поведением, что было. */
-.conflict-row{ display:flex; gap:var(--s3); }
-.conflict-row > .verify{ flex:1; }
-.action-cap{ font-size:8.5pt; font-weight:600; color:var(--ink-3); margin-bottom:var(--s1); }
-/* FIX v2.1 §6: "что сделать" в блоке --green-tint с левой линией
-   --green – единственный такой акцент помимо .do-block ниже; "до
-   какого срока" без заливки. v3 п.3: кегль обоих 11pt (--fs-2, было
-   12.5pt) – выше потолка для не-крупных элементов не поднимаются. */
-.action-tx{ font-size:var(--fs-2); font-weight:500; }
-.action-do{ background:var(--green-tint); border-left:1.6pt solid var(--green); padding:var(--s2) var(--s2); }
-.action-do .action-tx{ font-weight:600; }
-.tier2{ margin-top:var(--s2); }
-/* FIX v2.1 §6: «риск бездействия», «применимость» – 10pt, --ink-2 */
-.tier2 table.two-col td{ font-size:10pt; color:var(--ink-2); }
-.tier2 .action-cap{ font-size:8pt; }
-.appl-bad{ color:var(--brick); font-weight:600; }
+.observed-grid{display:table;width:100%;table-layout:fixed}
+.observed-col{display:table-cell;width:50%;vertical-align:top;padding-right:5mm}
+.observed-col:last-child{padding-right:0;padding-left:2mm}
+ul.clean{margin:0;padding:0;list-style:none}
+ul.clean li{position:relative;padding-left:3.7mm;margin:0 0 1.55mm;break-inside:avoid}
+ul.clean li:before{content:"";position:absolute;left:0;top:.48em;width:1.4mm;border-top:.85pt solid var(--green)}
 
-/* ---------- таблицы ---------- */
-table{ width:100%; border-collapse:collapse; }
-th{ font-size:8.3pt; font-weight:600; color:var(--ink-3); text-align:left;
-    padding:var(--s1) var(--s1) var(--s1) 0; border-bottom:.6pt solid var(--rule); }
-td{ font-size:var(--fs-1); padding:var(--s1) var(--s1) var(--s1) 0; border-bottom:.5pt solid var(--rule);
-    vertical-align:top; }
-td:last-child, th:last-child{ padding-right:0; }
-tr:last-child td{ border-bottom:none; }
-.k{ font-weight:500; }
-.dim{ color:var(--ink-2); }
-/* FIX v2.1 §9: строка расчёта достоверности плотнее, интерлиньяж не выше 9pt */
-.conf-table td, .conf-table th{ padding-top:var(--s1); padding-bottom:var(--s1); font-size:9pt; }
-/* §5.E: колонка "основание" уходит подстрокой мельче под значением, не
-   отдельной широкой колонкой таблицы */
-.basis-sub{ display:block; font-size:8pt; color:var(--ink-2); margin-top:0;
-            max-width:60ch; }
+.photos{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:2.8mm;margin:-2.8mm 0 0 -2.8mm;width:calc(100% + 5.6mm)}
+.photos td{vertical-align:top;width:33.333%}
+.photos.row-2 td{width:50%}
+.photos.row-1 td{width:100%}
+.photos img{width:100%;height:24mm;object-fit:cover;display:block}
+.photo-id{font-family:PlexMono;font-size:6.7pt;color:var(--ink);margin-top:1.2mm}
+.photo-group-caption{font-size:6.9pt;color:var(--muted);line-height:1.25;margin:2mm 0 1.3mm}
 
-/* ---------- буллеты ---------- */
-ul{ list-style:none; }
-li{ position:relative; padding-left:var(--s2); margin-bottom:var(--s1); font-size:var(--fs-1); }
-li:before{ content:"–"; position:absolute; left:0; color:var(--ink-3); }
-li:last-child{ margin-bottom:0; }
-/* BRIEF_v3_2 п.7.3: короче восьми пунктов – держать целиком (сирота из
-   одного пункта на соседней странице хуже, чем чуть неровный остаток
-   текущей). Длиннее – разрешить разрыв, но orphans/widows на списках в
-   WeasyPrint не работают (это свойства для строк текста внутри ОДНОГО
-   блока, не для соседних <li> – семантически не тот инструмент, не
-   баг WeasyPrint). Вместо них – запрет разрыва ровно в двух точках:
-   сразу после первого пункта (иначе на текущей странице остаётся один
-   пункт-сирота) и сразу после предпоследнего (иначе на следующей
-   странице сиротой остаётся последний). Разрыв после пункта k безопасен
-   при 2 <= k <= N-2 (тогда с обеих сторон минимум по 2) – это ЛЮБАЯ
-   точка, кроме этих двух запрещённых, поэтому естественный разрыв не
-   трогается, если он и так падает в безопасное место.
-   FIX после ревью: более ранняя версия запрещала разрыв после КАЖДОГО
-   нечётного пункта (жёсткая группировка парами 1-2/3-4/…) – это лишнее:
-   на синтетическом тесте (11 пунктов) естественный разрыв ложился после
-   пункта 5 (5/6, оба >= 2, само по себе безопасно), но парное правило
-   всё равно сдвигало его на пункт 4, теряя место одного пункта на
-   странице без всякой пользы. Правило "только первый и предпоследний"
-   даёт тот же гарантированный минимум 2 с обеих сторон и меньше отходов. */
-.ul-short{ break-inside:avoid; page-break-inside:avoid; }
-.ul-long li:first-child{ break-after:avoid; page-break-after:avoid; }
-.ul-long li:nth-last-child(2){ break-after:avoid; page-break-after:avoid; }
+.versions{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:3mm;margin:-3mm 0 0 -3mm;width:calc(100% + 6mm)}
+.versions td{width:50%;vertical-align:top}
+.versions tr{break-inside:avoid}
+.version{border-top:1pt solid var(--line-dark);padding-top:2.2mm;break-inside:avoid}
+.version.lead{border-top:2pt solid var(--green)}
+.version-head{display:table;width:100%;margin-bottom:1mm}
+.version-name,.version-pct{display:table-cell;vertical-align:top;font-weight:600}
+.version-name{font-size:9.2pt;padding-right:3mm}
+.version-pct{font-family:PlexMono;text-align:right;font-size:13pt;color:var(--green);width:16mm}
+.version-sub{font-size:7pt;font-style:italic;color:var(--muted);margin-bottom:1.7mm}
+.evidence-row{font-size:7.35pt;line-height:1.29;margin-bottom:1.15mm}
+.evidence-row .ev-label{font-family:PlexMono;font-size:6.2pt;letter-spacing:.04em;color:var(--muted);text-transform:uppercase;margin-right:1mm}
+.method-note{font-size:6.9pt;color:var(--muted);margin-top:2mm}
 
-/* ---------- §5.G что сделать / чего не делать ---------- */
-.do-block{ background:var(--green-tint); border-left:1.6pt solid var(--green); padding:var(--s2) var(--s2); }
-.do-block li:before{ content:"–"; color:var(--green); }
-.dont-block{ border-left:1.6pt solid var(--brick); padding:var(--s2) var(--s2); }
-.dont-block li:before{ content:"–"; color:var(--brick); }
+.survey th:nth-child(1){width:29%}.survey th:nth-child(2){width:45%}.survey th:nth-child(3){width:26%}
+.survey td{font-size:7.2pt;line-height:1.25}
+.verify{font-family:PlexMono;font-size:6.1pt;color:var(--ochre);text-transform:uppercase;letter-spacing:.04em;display:block;margin-bottom:.55mm}
+.protection th:nth-child(1){width:28%}.protection th:nth-child(2){width:36%}.protection th:nth-child(3){width:36%}
+.protection td{font-size:7.25pt;line-height:1.27}
+.technology{column-count:2;column-gap:7mm;margin-top:2.4mm}
+.technology li{break-inside:avoid;font-size:7.25pt}
 
-/* ---------- §5.D единый маркер сверки: метка в маргиналии + линия слева ---------- */
-.verify{ border-left:1.3pt solid var(--amber); padding-left:var(--s2); }
-/* FIX v3.1 п.4: "Схема защиты" (.sec.verify) – без table-layout:fixed
-   ширины колонок (26/42/32%, см. th ниже) считались auto по контенту:
-   третья колонка ("Ограничение") сжималась до ~24% и рвала слова
-   пополам. Точечно на этой таблице, не глобально на все table – другие
-   таблицы документа этот дефект не показывали. */
-.sec.verify table{ table-layout:fixed; }
-.verify .marg-num{ color:var(--amber); }
-.verify-label{ font-size:7.6pt; font-weight:600; letter-spacing:.06em; text-transform:uppercase;
-               color:var(--amber); }
-/* v3 п.1: метка "СВЕРИТЬ"/"ТРЕБУЕТ СВЕРКИ" переехала внутрь самой ячейки
-   (своей строкой над значением) – раньше это был .marg с position:absolute
-   от .td-flag, тот же приём вне потока, что и номер раздела выше; ноль
-   абсолютного позиционирования для маркеров, как и для номера. */
-.td-flag .verify-label{ display:block; margin-bottom:0; }
-/* FIX v2.1 §5: одна строка, без точки, без средней точки, не переносится */
-.draft-status{ font-size:9pt; font-weight:600; letter-spacing:.06em; text-transform:uppercase;
-               color:var(--brick); margin-bottom:var(--s1); }
+.split{display:table;width:100%;table-layout:fixed}
+.split-col{display:table-cell;width:50%;vertical-align:top}
+.split-col:first-child{padding-right:4mm;border-right:.4pt solid var(--line)}
+.split-col:last-child{padding-left:4mm}
+.split-title{font-size:9pt;font-weight:600;margin-bottom:2mm}
+.split .restrict-list li:before{border-color:var(--brick)}
 
-/* ---------- заливка / отсутствие данных ---------- */
-.note{ background:var(--field); padding:var(--s1) var(--s2); font-size:8.5pt;
-       color:var(--ink-2); margin-top:var(--s1); }
-.missing{ border-left:1.3pt solid var(--rule); padding-left:var(--s2); }
-.missing .t{ font-size:8.3pt; font-weight:600; color:var(--ink-2); margin-bottom:var(--s1); }
-.missing .f{ font-size:8.5pt; color:var(--ink-2); }
+.confidence th:nth-child(1){width:50%}.confidence th:nth-child(2){width:11%;text-align:right}.confidence th:nth-child(3){width:12%;text-align:right}.confidence th:nth-child(4){width:27%}
+.confidence td{font-size:6.95pt;line-height:1.18;padding-top:1.05mm;padding-bottom:1.05mm}
+.confidence td:nth-child(2),.confidence td:nth-child(3){text-align:right;font-family:PlexMono}
+.confidence .zero{color:var(--brick);font-weight:500}
+.confidence .total td{border-top:.8pt solid var(--ink);font-weight:600;font-size:7.3pt}
+.confidence-summary{display:table;width:100%;margin-top:1.7mm;padding-top:1.7mm;border-top:.45pt solid var(--line)}
+.confidence-summary>div{display:table-cell;vertical-align:middle}
+.confidence-summary .score-end{font-family:PlexMono;font-size:16pt;color:var(--brick);width:22mm}
+.confidence-summary .score-copy{font-size:7.3pt;color:var(--ink-2)}
 
-/* ---------- диагностика согласованности (table.chk – см. table.two-col выше) ---------- */
-.chk h5{ font-size:8.3pt; font-weight:600; color:var(--ink-3); margin-bottom:var(--s1); }
-.chk h5.bad{ color:var(--brick); }
-.chk .lst{ font-size:8.5pt; color:var(--ink-2); }
-.client{ border:.9pt solid var(--rule); padding:var(--s2) var(--s2); }
-.client p{ font-size:var(--fs-1); margin-bottom:var(--s1); }
-.client p:last-child{ margin-bottom:0; }
+.checked{font-size:7.3pt;line-height:1.3}
+.checked .row{margin-bottom:1.5mm}
+.checked .row:last-child{margin-bottom:0}
+.checked .what{font-weight:500}
+.checked .note{color:var(--muted)}
 
-/* ---------- §5.F фотоматериалы (FIX v2.1 §7): три в ряд по 48mm,
-   промежуток 4mm (полоса набора 152mm = 48×3 + 4×2) – не 2+1 с сиротой */
-/* BRIEF_visual_v3.md §4: один .photos = один ряд (до 3 фото, через
-   batch(3) в разметке), не всё общее flex-wrap – неполный последний ряд
-   растягивается на всю полосу набора вместо сиротливой плитки у левого
-   края (row-1/row-2), полный ряд (row-3) держит фикс. 48mm. */
-/* держим вместе именно ряд фото, не всю секцию 03 – секция сама теперь
-   течёт свободно (см. правку .sec.block выше), но один ряд из трёх
-   фото не должен разъезжаться по двум страницам */
-.photos{ display:flex; gap:4mm; margin-bottom:var(--s2); break-inside:avoid; page-break-inside:avoid; }
-.photos:last-child{ margin-bottom:0; }
-.photos.row-3 .ph{ width:48mm; }
-.photos.row-2 .ph{ width:calc((100% - 4mm) / 2); }
-.photos.row-1 .ph{ width:100%; }
-.ph{ width:48mm; }
-.ph .img{ width:100%; height:32mm; background:var(--field); display:flex; align-items:center;
-          justify-content:center; font-family:'PlexM'; font-size:8.5pt; color:var(--ink-3); }
-.ph img{ width:100%; height:32mm; object-fit:cover; display:block; }
-.ph .cap{ font-size:7.8pt; color:var(--ink-2); margin-top:var(--s1); }
-.ph .cap b{ font-family:'PlexM'; font-weight:600; color:var(--ink); }
-/* подпись одна на весь ряд, если подписи у фото совпадают (FIX §7) */
-.photo-group-cap{ font-size:8.5pt; color:var(--ink-2); margin-bottom:var(--s1); }
-.photo-group-cap b{ font-family:'PlexM'; font-weight:600; color:var(--ink); }
+.passport{margin-top:4mm;border-top:1pt solid var(--ink);padding-top:2.4mm}
+.passport-title{font-size:9.4pt;font-weight:600;margin-bottom:2mm}
+.passport-grid{display:table;width:100%;table-layout:fixed}
+.passport-col{display:table-cell;width:50%;vertical-align:top}
+.passport-col:first-child{padding-right:5mm}
+.passport-row{display:table;width:100%;margin-bottom:1mm}
+.passport-row .key,.passport-row .value{display:table-cell;vertical-align:top}
+.passport-row .key{width:31%;font-family:PlexMono;font-size:6.35pt;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+.passport-row .value{font-size:7.45pt}
+.passport-row .value.status-value{color:var(--brick);font-weight:500}
 
-/* ---------- подвал (FIX v2.1 §10): таблица ключ–значение в две колонки,
-   8.5pt, без капса, без средних точек, без точек на концах меток –
-   ровно то, от чего "версия 0.1 · черновик · не утверждено." уходило. ---------- */
-.endnote{ margin-top:var(--s2); border-top:.75pt solid var(--rule); padding-top:var(--s1); }
-.colophon{ column-count:2; column-gap:8mm; font-size:8.5pt; }
-/* FIX v3.1 п.7: строка колофона – table 30/70, не flex c фикс. 20mm –
-   "Разбор подготовил" (t.analyst_label, самая длинная подпись) в 20mm
-   при 8.5pt переносилась на вторую строку. table-layout:fixed держит
-   30/70 стабильно независимо от ширины CSS-колонки (.colophon делит
-   блок на 2 автобалансируемые колонки column-count, ширина каждой не
-   фиксирована HTML-разметкой – проценты считаются от неё). */
-.colophon-row{ width:100%; table-layout:fixed; border-collapse:collapse; margin-bottom:var(--s1); break-inside:avoid; }
-.colophon-row td{ border-bottom:none; padding:0; vertical-align:top; }
-/* "Разбор подготовил" при 8.5pt/nowrap наезжало на значение в 30% –
-   откачено 7.4pt (не из закрытой шкалы кеглей, правка не по правилам
-   брифа v3 §3) обратно на 7.5pt, значение уже есть в шкале. Если
-   переносится и на 7.5pt – расширять колонку до 34%, не подбирать
-   ещё один кегль. */
-.colophon-row .cph-k{ width:30%; color:var(--ink-3); font-size:7.5pt; }
-.colophon-row .cph-v{ width:70%; color:var(--ink); }
-.colophon-row .cph-v.mono{ font-family:'PlexM'; }
-.colophon-row .cph-v.status{ color:var(--brick); font-weight:600; }
+.page-2{font-size:7.85pt;line-height:1.25}
+.page-2 .section{margin-top:2.1mm}
+.page-2 .section-head{margin-bottom:1.8mm;padding-bottom:1mm}
+.page-2 .source-grid .farm{padding-right:3.5mm}
+.page-2 table.data td{padding-top:.65mm;padding-bottom:.65mm}
+.page-2 table.data .basis{font-size:6.45pt;line-height:1.13}
+.page-2 .observed-col li{margin-bottom:.6mm}
+.page-2 .version{padding-top:1.5mm}
+.page-2 .version-name{font-size:8.15pt;line-height:1.18}
+.page-2 .version-pct{font-size:11.2pt}
+.page-2 .version-sub{font-size:6.5pt;line-height:1.25;margin-bottom:1mm}
+.page-2 .evidence-row{font-size:6.55pt;line-height:1.27;margin-bottom:.7mm}
+.page-2 .method-note{font-size:6.2pt;line-height:1.24;margin-top:1.2mm}
+.page-2 .photos{margin-top:-1.8mm;margin-bottom:-1mm}
+.page-2 .photos img{height:16mm}
+.page-2 .photo-id{margin-top:.6mm}
+
+.page-4{font-size:7.65pt;line-height:1.23}
+.page-4 .section{margin-top:2.2mm}
+.page-4 .section-head{margin-bottom:1.8mm;padding-bottom:1mm}
+.page-4 .section-limits{font-size:7.85pt;line-height:1.27}
+.page-4 .section-limits ul.clean li{margin-bottom:1.05mm}
+.page-4 .section-limits .split-title{margin-bottom:1.45mm;font-size:8.7pt}
+.page-4 .section-confidence{margin-top:2.5mm}
+.page-4 .confidence th{font-size:5.65pt;padding-bottom:.65mm;border-bottom:.35pt solid var(--line)}
+.page-4 .confidence td{font-size:6.05pt;line-height:1.15;padding-top:.35mm;padding-bottom:.35mm;border-bottom:.2pt solid #dfe4e1;color:var(--ink-2)}
+.page-4 .confidence td:nth-child(2),.page-4 .confidence td:nth-child(3){color:var(--ink)}
+.page-4 .confidence .zero{color:var(--brick)}
+.page-4 .confidence .total td{font-size:7pt;color:var(--ink);border-top:1pt solid var(--ink);border-bottom:.55pt solid var(--ink);padding-top:.75mm;padding-bottom:.75mm}
+.page-4 .confidence-summary{margin-top:1mm;padding-top:1mm}
+.page-4 .confidence-summary .score-end{font-size:14pt}
+.page-4 .checked{font-size:6.7pt;line-height:1.18}
+.page-4 .checked .row{margin-bottom:.55mm}
+.page-4 .passport{margin-top:1.8mm;padding-top:1.3mm}
+.page-4 .passport-title{margin-bottom:.8mm}
+.page-4 .passport-row{margin-bottom:.25mm}
+.page-4 .passport-row .key{font-size:5.4pt}
+.page-4 .passport-row .value{font-size:6.25pt}
 </style>
 </head>
-<body class="{{ 'target-web' if target == 'web' else 'target-print' }}">
-  {#- §5.C "Нумерация разделов": сквозной счётчик, не статичные числа –
-     дыры от неприменимых к кейсу разделов (harvest_readiness/yield_potential/
-     vegetation/quality_protocol/conflicts – опциональны по контракту, см.
-     RECON.md) иначе читаются как недоделка (буквально поймано на этом же
-     кейсе при первом рендере: 06 → сразу 12). Выбран вариант "сквозная
-     перенумерация на выходе" из двух, предложенных брифом. #}
-  {% set ns = namespace(n=1) %}
+<body>
+{% set ns = namespace(n=1) %}
 
-  <div class="masthead block">
-    <!-- FIX v2.1 §4: код кейса убран из маргиналии совсем – он и так есть
-       в футере каждой страницы (@bottom-left) и в колофоне; в маргиналии
-       не влезал без переноса ("buguruslan_corn" -> "buguruslan"/"_corn"
-       при кегле маргиналии). Вместо этого – одной nowrap-строкой в блоке
-       метаданных справа (см. mh-marg ниже). -->
-    <!-- FIX v3.1 п.6: обе ячейки шапки vertical-align:top (было bottom –
-         заголовок стоял по середине высоты правого блока метаданных,
-         пяти-строчного; сейчас первая строка "Агрономическое заключение"
-         на одной начальной линии со строкой "черновик, не утверждено" в
-         правой ячейке – table.two-col td уже top по умолчанию, инлайновый
-         bottom-override снят, второй раз не переопределяю). -->
-    <table class="two-col"><tr>
-      <td>
-        <h1>{{ t.doc_title_full }}</h1>
-        <div class="sub">{{ meta.title }}</div>
-      </td>
-      <td class="mh-marg">
-        <!-- §5.D/FIX §5: статус "черновик, не утверждено" – одна строка,
-             без средней точки и точки на конце (t.not_approved несёт
-             точку в самой строке i18n – её обрезает |trim здесь, текст
-             метки не меняется по смыслу, только пунктуация подачи).
-             Ровно один раз в шапке и один раз в подвале, больше нигде. -->
-        <div class="draft-status">{{ meta.status }}, {{ t.not_approved|trim('. ') }}</div>
-        <!-- TASK_exif_extract.md, п.4: источник даты съёмки виден рядом с
-             самой датой – "по метаданным снимка" / "со слов обращения",
-             закрытый набор из geo.resolve_date(), сторонних значений не
-             бывает (см. reasoning/SCORE.py.applicability()). -->
-        <div class="mh-marg-row"><span class="k">{{ t.survey_word|lower }}</span><span class="v">{{ meta.date_survey }}{% if meta.date_survey_source %} · {{ t.date_source_label[meta.date_survey_source] }}{% endif %}</span></div>
-        <div class="mh-marg-row"><span class="k">{{ t.intake_word }}</span><span class="v">{{ meta.date_intake }}</span></div>
-        <div class="mh-marg-row"><span class="k">{{ t.lag_word_short }}</span><span class="v">{{ meta.lag_days }} {{ t.days_short }}</span></div>
-        <div class="mh-marg-row"><span class="k">{{ t.version_word_lc }}</span><span class="v">{{ meta.version }}</span></div>
-        <!-- BRIEF_v3_2 п.3: единственное место, где код кейса остаётся –
-             по нему клиент ссылается на документ при обращении. Подпись
-             переименована в "номер заключения" (t.case_label_v2) – v1
-             продолжает читать t.case_label ("кейс") без изменений. -->
-        <div class="mh-marg-row"><span class="k">{{ t.case_label_v2 }}</span><span class="v mono">{{ meta.case_id }}</span></div>
-        <!-- meta.urgency ("в пределах срока применения" / "требует выезда")
-             туда же, последней строкой (FIX §5) – раньше была отдельной
-             подписью под подзаголовком, вне метаданных -->
-        {% if meta.urgency %}<div class="mh-urgency">{{ meta.urgency }}</div>{% endif %}
-        <!-- TASK_exif_extract.md, п.4: "обе даты в кейс, пометка о
-             расхождении" – заявленная дата и причина остаются видны,
-             не только разрешённая (уже показана строкой выше). -->
-        {% if meta.date_mismatch_note %}<div class="mh-urgency">{{ meta.date_mismatch_note }}</div>{% endif %}
-      </td>
-    </tr></table>
-    <div class="rule"></div>
-  </div>
-
-  <div class="lead block">
-    <div class="cap">{{ t.diagnosis }}</div>
-    <p>{{ verdict.diagnosis }}</p>
-    {% if objects and objects[0].versions %}
-    <div class="who">{{ objects[0].label }} — {{ objects[0].versions[0].name }}</div>
-    {% endif %}
-  </div>
-
-  <!-- ================= §5.A + §5.B: ряды версий и шкала достоверности =================
-       FIX v2.1 §1: компактная форма – одна строка на версию (название·бар·
-       процент), БЕЗ обоснований, чтобы блок был короткий и помещался на
-       первую страницу вместе с диагнозом, шкалой достоверности и действием
-       (см. .ver-basis ниже – обоснования "за/против" вынесены туда,
-       отдельным блоком, кегль 10pt). break-inside:avoid стоит на каждой
-       версии (.ver в CSS), не на объекте и не на секции целиком – раньше
-       это утягивало всю секцию на страницу 2 разом (FIX_visual_v2_1.md §1). -->
-  <div class="sec" id="sec-objects">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_objects }}</span></div>
-
-    <!-- BRIEF_visual_v3.md §4: шкала достоверности вынесена ИЗ ветки
-         "{% raw %}{% if objects %}{% endraw %}" наружу – раньше при нулевых
-         объектах (bairamgulovo, "вредных объектов не обнаружено") весь
-         .two-col с рядами версий И шкалой доверия не рендерился вовсе:
-         главная цифра документа ("30 из 100") пропадала с первой
-         страницы целиком и всплывала только глубоко в таблице расчёта
-         достоверности на последней странице – для самого частого
-         благополучного исхода ("ничего не найдено") документ терял свою
-         же ключевую цифру. buguruslan_corn (всегда с объектами) эту ветку
-         не проверял вообще. Ряды версий остаются условными, шкала –
-         нет. -->
-    <!-- правка (после FIX v3.1): у этого блока своя пропорция 66/34, не
-         общая 50/50 – левой колонке (ряды версий) нужно больше места под
-         длинные названия версий, см. .two-col-66 в CSS. -->
-    <table class="two-col two-col-66"><tr>
-      <td>
-        {% if objects %}
-        <!-- probability_note выпала при первом переносе секции с §08 v1
-             сюда – поймано сравнением мультимножества слов v1/v2
-             (compare.sh построчно на это не годится после
-             переупорядочивания, см. RECON.md) -->
-        <div style="font-size:8pt;color:var(--ink-3);margin-bottom:var(--s2)">{{ t.probability_note }}</div>
-        {% for o in objects %}
-        <div class="obj">
-          <div class="obj-h">{{ o.label }}{% if o.note %}<span class="gap-note">{{ o.note }}</span>{% endif %}</div>
-          <!-- FIX v2.1 §2: разрыв с ближайшей альтернативой считаем из
-               данных (versions[0].p - versions[1].p), не хардкодим; правило
-               "<15 п.п. – лидер не выделяется" переключает и подпись, и
-               стиль (is_lead) разом для всего ряда версий этого объекта -->
-          {% set gap_ns = namespace(gap=None, highlight=true) %}
-          {% if o.versions|length > 1 %}
-            {% set gap_ns.gap = o.versions[0].p - o.versions[1].p %}
-            {% set gap_ns.highlight = gap_ns.gap >= 15 %}
-          {% endif %}
-          <!-- правка после FIX v3.1: единая колонка 52/33/15 вместо
-               условной 45/40/15 или 40/40/20 – левая колонка объекта
-               (.two-col-66, 66% полосы) даёт достаточно места, чтобы
-               52% названия хватало на две строки без ветвления по
-               числу версий. -->
-          <table class="ver-table"><colgroup>
-            <col style="width:52%"><col style="width:33%"><col style="width:15%">
-          </colgroup><tbody>
-          {% for v in o.versions %}
-          {% set is_lead = loop.first and gap_ns.highlight %}
-          <tr class="ver {{ 'lead-v' if is_lead else '' }}">
-            <td class="ver-nm-cell">{{ v.name }}</td>
-            <td class="bar-cell"><div class="bar-track"><div class="tick50"></div><div class="bar-fill" style="width:{{ v.p }}%"></div></div></td>
-            <td class="num-cell">{{ v.p }}%</td>
-          </tr>
-          {% endfor %}
-          <!-- TASK_v3_1_close_executor_deploy.md A1: подпись разрыва – своей
-               строкой colspan=3 под последней версией, не в ячейке числа.
-               Раньше .gap-label (nowrap) делил строку с числом лидера и при
-               длинном тексте правила "<15 п.п." наплывал на соседнюю
-               table.two-col-66 (см. RECON.md, находка из FIX v3.1 п.9,
-               kurgan_sunflower/nut_saratov) – своя строка на всю ширину
-               ver-table (100% вместо 15% колонки) с white-space:normal
-               решает это переносом, а не наложением. Текст не менялся. -->
-          {% if o.versions|length > 1 %}
-          <tr class="gap-row"><td colspan="3" class="gap-label">{% if gap_ns.highlight %}разрыв {{ gap_ns.gap }} п.п.{% else %}лидер не выделяется — разрыв {{ gap_ns.gap }} п.п., меньше 15{% endif %}</td></tr>
-          {% endif %}
-          <tr class="bar-axis-row"><td></td><td><div class="bar-axis-cell"><span>0</span><span>50</span><span>100</span></div></td><td></td></tr>
-          </tbody></table>
-        </div>
-        {% endfor %}
-        {% endif %}
-      </td>
-
-      <td>
-        <!-- §5.B: шкала достоверности, лестница вынесена сюда с четвёртой
-             страницы v1 (confidence_ladder, тот же контракт, gaps.py) -->
-        <div class="scale-wrap">
-          <!-- t.confidence ("Достоверность") как подпись над числом выпала
-             при первом переносе – без неё "40/100" читается без подписи,
-             откуда оно, только по соседству с рядами версий -->
-          <div class="cap" style="font-size:8.5pt;font-weight:600;color:var(--ink-3);margin-bottom:var(--s1)">{{ t.confidence }}</div>
-          <div class="scale-cur">{{ verdict.confidence }}<span class="den"> {{ t.out_of_100 }}</span></div>
-          <div class="scale-band">{{ t.confidence_band[verdict.confidence_band] }}</div>
-          <div class="scale-axis">
-            <div class="scale-fill" style="width:{{ verdict.confidence }}%"></div>
-            <div class="scale-mark" style="left:{{ verdict.confidence }}%"></div>
-            {% if confidence_ladder %}
-            <div class="scale-mark next" style="left:{{ confidence_ladder[0].total_after }}%"></div>
-            {% endif %}
-          </div>
-          <div class="scale-ends"><span>0</span><span>100</span></div>
-          {% if confidence_ladder %}
-          <!-- FIX v3.1 п.5: единый формат ступеней – текст слева, число
-               справа в одной колонке (было два разных формата: первая
-               ступень "→ N: имя (труд)", остальные "+ имя (труд) → N").
-               Первая ступень выделяется только весом 500, не форматом –
-               значения name/effort/total_after (текст ступеней) не
-               менялись. Дефект первого рендера (RECON.md): здесь стояло
-               confidence_ladder[0].total_after рядом с t.ladder_now
-               ("сейчас") вместо verdict.confidence – показывало результат
-               ПОСЛЕ первого шага как текущий балл; verdict.confidence
-               выводится выше, в .scale-cur, эта таблица к нему не
-               относится. -->
-          <table class="ladder-table"><tbody>
-            <tr class="ladder-next"><td>{{ confidence_ladder[0].name }} ({{ confidence_ladder[0].effort }})</td><td class="num">{{ confidence_ladder[0].total_after }}</td></tr>
-            {% for s in confidence_ladder[1:] %}
-            <tr><td>{{ s.name }} ({{ s.effort }})</td><td class="num">{{ s.total_after }}</td></tr>
-            {% endfor %}
-          </tbody></table>
-          {% endif %}
-        </div>
-      </td>
-    </tr></table>
-
-    {% if objects %}
-    <!-- FIX v2.1 §1: обоснования "за/против" – отдельным блоком следом за
-         компактными рядами, 10pt проза. Свободно рвётся по страницам
-         (break-inside:avoid только на .ver-basis поштучно, не на весь
-         блок) – эту часть на первой странице целиком помещать не
-         требуется, требуется только чтобы диагноз/бары/шкала/действие
-         поместились. -->
-    <div class="ver-basis-cap">обоснование по версиям</div>
-    {% for o in objects %}
-    {% for v in o.versions %}
-    <div class="ver-basis">
-      <div class="nm">{{ v.name }}
-        {%- if v.src == "refbook" %} <span class="ver-src">{{ t.src_refbook }}</span>
-        {%- elif v.src == "memory" %} <span class="ver-src memory">{{ t.src_memory }}</span>
-        {%- else %} <span class="ver-src unknown">{{ t.src_unknown }}</span>{% endif %}</div>
-      {% if v.sub %}<div class="ver-sub">{{ v.sub }}</div>{% endif %}
-      <div class="ver-tx">{{ v.text }}</div>
+<article class="page page-1">
+  <header class="masthead block">
+    <div class="masthead-main">
+      <h1>{{ t.doc_title_full }}</h1>
+      <div class="subtitle">{{ meta.title|capitalize }}</div>
     </div>
-    {% endfor %}
-    {% endfor %}
-    {% endif %}
-    <!-- BRIEF_visual_v3.md §4: ветку "иначе" с t.sec_objects_note убрали –
-       тот же текст уже стоит подписью у заголовка секции (.sec-note
-       выше), повтор всего абзаца ниже дублировал его дословно (поймано
-       на bairamgulovo, 0 объектов). Прод (template/zakluchenie.html.j2)
-       в этом случае тоже не выводит отдельного тела секции – только
-       заголовок и пустой цикл по objects; здесь то же самое. -->
-  </div>
+    <div class="masthead-meta">
+      <div class="status">{{ view.status }}</div>
+      <div class="meta-line"><span class="key">{{ t.case_word }}</span><span class="mono">{{ meta.case_id }}</span></div>
+      <div class="meta-line"><span class="key">{{ t.survey_word }}</span><span>{{ meta.date_survey }}{% if meta.date_survey_source %} · {{ t.date_source_label[meta.date_survey_source] }}{% endif %}<br>{{ t.intake_word }} {{ meta.date_intake }}</span></div>
+      <div class="meta-line"><span class="key">{{ t.lag_word_short }}</span><span>{{ meta.lag_days }} {{ t.days_short }} · {{ t.version_word_lc }} {{ meta.version }}</span></div>
+      {% if meta.date_mismatch_note %}<div class="meta-line"><span class="key">{{ t.canonical_attention }}</span><span>{{ meta.date_mismatch_note }}</span></div>{% endif %}
+    </div>
+  </header>
 
-  <!-- ================= что сделать / до какого срока =================
-       FIX v2.1 §1: перенесено сразу за рядами версий/шкалой достоверности,
-       чтобы действие закрывало первую страницу, а не пустота – фото и
-       обоснования версий (длиннее, свободно рвутся по страницам) идут
-       после. -->
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.action }} / {{ t.deadline }}</span></div>
-    <table class="two-col"><tr>
-      <td><div class="action-do">
-        <div class="action-cap">{{ t.action }}</div>
-        <div class="action-tx">{{ verdict.action }}</div>
-      </div></td>
-      <td>
-        <div class="action-cap">{{ t.deadline }}</div>
-        <div class="action-tx">{{ verdict.window }}</div>
-      </td>
-    </tr></table>
-  </div>
+  <table class="summary-top block"><tr>
+    <td class="summary-card primary">
+      <div class="label">{{ t.canonical_primary_version }}</div>
+      <div class="lead-name">{{ view.lead.name }}</div>
+      {% if view.lead.p is not none %}<div class="lead-pct">{{ view.lead.p }}%</div>{% endif %}
+      {% if view.alternatives %}<div class="alternatives"><strong>{{ t.canonical_alternatives }}:</strong>
+        {% for item in view.alternatives %}{{ item.name|lower }} {{ item.p }}%{% if not loop.last %} · {% endif %}{% endfor %}
+      </div>{% endif %}
+    </td>
+    <td class="summary-card confidence">
+      <div class="label">{{ t.confidence }}</div>
+      <div class="score">{{ verdict.confidence }}<span> / 100</span></div>
+      <div class="band">{{ view.confidence_band_short }}</div>
+      <div class="card-copy">{{ view.confidence_note }}</div>
+    </td>
+    <td class="summary-card applicability">
+      <div class="label">{{ t.applicability }}</div>
+      <div class="appl">{{ t.applicability_level[verdict.applicability.level] }}</div>
+      <div class="appl-note">{{ verdict.applicability.note }}</div>
+    </td>
+  </tr></table>
 
-  <!-- ================= риск бездействия / применимость — второй уровень ================= -->
-  <div class="sec tier2">
-    <table class="two-col"><tr>
-      <td>
-        <div class="action-cap">{{ t.risk }}</div>
-        {{ verdict.risk }}
-      </td>
-      <td>
-        <div class="action-cap">{{ t.applicability }}</div>
-        <span class="{{ 'appl-bad' if verdict.applicability.level == 'недействительно' else '' }}">{{ t.applicability_level[verdict.applicability.level] }}</span> — {{ verdict.applicability.note }}
-      </td>
-    </tr></table>
-  </div>
+  <table class="summary-bottom block"><tr>
+    <td class="summary-card risk">
+      <div class="label">{{ t.canonical_risk_value }}</div>
+      <div class="card-copy">{{ verdict.risk }}</div>
+    </td>
+    <td class="summary-card action">
+      <div class="label">{{ t.canonical_action_now }}</div>
+      <div class="card-main">{{ verdict.action }}</div>
+    </td>
+    <td class="summary-card deadline">
+      <div class="label">{{ t.canonical_timing_treatment }}</div>
+      <div class="card-main">{{ view.deadline_title }}</div>
+      {% if view.deadline_reason %}<div class="card-copy">{{ view.deadline_reason }}</div>{% endif %}
+    </td>
+  </tr></table>
 
-  <!-- ================= §5.F фотоматериалы, перенесены к объектам ================= -->
-  {% if photos %}
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_photos }}</span></div>
-    <!-- FIX v2.1 §7: подписи одинаковые – одна подпись над рядом "F1–FN.";
-         различаются – каждая своя, как раньше -->
-    {% set photo_caps = photos|map(attribute='cap')|unique|list %}
-    {% if photos|length > 1 and photo_caps|length == 1 %}
-    <div class="photo-group-cap"><b>{{ photos[0].id }}–{{ photos[-1].id }}.</b> {{ photo_caps[0] }}</div>
-    {% endif %}
-    <!-- BRIEF_visual_v3.md §4: ряд по 3 через batch(3), не один flex-wrap
-         на все фото сразу – при N не кратном 3 (поймано на bairamgulovo,
-         4 фото: 3+1) хвостовая плитка висела одна слева с пустотой
-         справа, тот же "2+1-сирота", что чинили в FIX v2.1 §7, только
-         для другого остатка. Неполный последний ряд растягивается на всю
-         полосу (.photos.row-1/.row-2), не остаётся у левого края. -->
-    {% for row in photos|batch(3) %}
-    <div class="photos row-{{ row|length }}">
-      {% for p in row %}
-      <div class="ph">
-        {% if p.src %}<img src="{{ p.src }}" alt="{{ p.id }}">
-        {% else %}<div class="img">{{ p.id }}</div>{% endif %}
-        {% if not (photos|length > 1 and photo_caps|length == 1) %}
-        <div class="cap"><b>{{ p.id }}</b> {{ p.cap }}</div>
+  <section class="conclusion block">
+    <div class="conclusion-title">{{ t.canonical_final_conclusion }}</div>
+    <div class="conclusion-body">
+      {% for paragraph in client_note %}<p>{{ paragraph }}</p>{% endfor %}
+    </div>
+  </section>
+</article>
+
+<article class="page page-2">
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.canonical_source_data }}</span></div>
+    <div class="source-grid">
+      <div class="farm">
+        {% if farm.provided %}
+        <table class="data">{% for row in farm.rows %}<tr><td class="key">{{ row.param }}</td><td>{{ row.value }}</td></tr>{% endfor %}</table>
+        {% else %}
+        <div class="notice">
+          <div class="label">{{ t.canonical_farm_missing }}</div>
+          <div class="missing-fields">{{ farm.missing }}</div>
+        </div>
+        <p class="small muted" style="margin-top:1.5mm">{{ farm.note }}</p>
         {% endif %}
       </div>
-      {% endfor %}
+      <div class="crop">
+        <table class="data">
+          <thead><tr><th style="width:27%">{{ t.canonical_parameter }}</th><th style="width:38%">{{ t.canonical_value }}</th><th>{{ t.canonical_basis }}</th></tr></thead>
+          <tbody>{% for row in view.source_rows %}<tr><td class="key">{{ row.param }}</td><td><strong>{{ row.value }}</strong></td><td class="basis">{{ row.basis }}</td></tr>{% endfor %}</tbody>
+        </table>
+      </div>
     </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.sec_crop }}</span></div>
+    <table class="data">
+      <thead><tr><th style="width:27%">{{ t.canonical_parameter }}</th><th style="width:38%">{{ t.canonical_value }}</th><th>{{ t.canonical_basis }}</th></tr></thead>
+      <tbody>{% for row in view.crop_state_rows %}<tr><td class="key">{{ row.param }}</td><td><strong>{{ row.value }}</strong></td><td class="basis">{{ row.basis }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.canonical_recorded_signs }}</span><span class="section-note">{{ t.sec_observed_note }}</span></div>
+    <div class="observed-grid">
+      <div class="observed-col"><ul class="clean">{% for item in observed.left %}<li>{{ item }}</li>{% endfor %}</ul></div>
+      <div class="observed-col"><ul class="clean">{% for item in observed.right %}<li>{{ item }}</li>{% endfor %}</ul></div>
+    </div>
+    {% if photos %}
+    <div class="photo-group-caption"><strong>{{ photos[0].id }}–{{ photos[-1].id }}.</strong> {{ photos[0].cap }}</div>
+    {% for row in photos|batch(3) %}<table class="photos row-{{ row|length }} block"><tr>
+      {% for photo in row %}<td>
+        <img src="{{ photo.src }}" alt="{{ photo.id }}">
+        <div class="photo-id">{{ photo.id }}</div>
+      </td>{% endfor %}
+    </tr></table>{% endfor %}
+    {% endif %}
+  </section>
+
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.canonical_diagnostic_versions }}</span></div>
+    {% if objects %}
+    {% for object in objects %}
+    {% if objects|length > 1 %}<div class="caps" style="margin-bottom:1.5mm">{{ object.label }}</div>{% endif %}
+    <table class="versions">
+      {% for row in object.versions|batch(2) %}{% set row_number = loop.index %}<tr>
+        {% for version in row %}<td><div class="version {{ 'lead' if loop.index == 1 and row_number == 1 else '' }}">
+          <div class="version-head"><span class="version-name">{{ version.name }}</span><span class="version-pct">{{ version.p }}%</span></div>
+          {% if version.sub %}<div class="version-sub">{{ version.sub }}</div>{% endif %}
+          <div class="evidence-row"><span class="ev-label">{{ t.canonical_for }}</span>{{ version.pro }}</div>
+          <div class="evidence-row"><span class="ev-label">{{ t.canonical_against }}</span>{{ version.contra }}</div>
+        </div></td>{% endfor %}
+        {% if row|length == 1 %}<td></td>{% endif %}
+      </tr>{% endfor %}
+    </table>
     {% endfor %}
-  </div>
-  {% endif %}
-
-  <!-- ================= §1 "Хозяйство и поле" ================= -->
-  <div class="sec block">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_farm }}</span></div>
-    {% if farm.provided %}
-    <table>
-      <tbody>
-      {% for r in farm.rows %}
-      <tr><td class="k" style="width:42mm">{{ r.param }}</td><td>{{ r.value }}</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
     {% else %}
-    <div class="missing">
-      <div class="t">{{ t.not_provided_title }}</div>
-      <div class="f">{{ farm.missing }}</div>
-    </div>
-    <div class="note">{{ farm.note }}</div>
+    <div class="notice">{{ verdict.diagnosis }}</div>
     {% endif %}
-  </div>
+    <div class="method-note">{{ t.canonical_probability_note }}</div>
+  </section>
+</article>
 
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_crop }}</span></div>
-    <table>
-      <thead><tr><th style="width:32mm">{{ t.th_param }}</th><th>{{ t.th_value }}</th></tr></thead>
-      <tbody>
-      {% for r in crop %}
-      <tr><td class="k">{{ r.param }}</td><td style="font-weight:500">{{ r.value }}<span class="basis-sub">{{ r.basis }}</span></td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_observed }}</span></div>
-    <table class="two-col"><tr>
-      <td><ul class="{{ 'ul-short' if observed.left|length < 8 else 'ul-long' }}">{% for b in observed.left %}<li>{{ b }}</li>{% endfor %}</ul></td>
-      <td><ul class="{{ 'ul-short' if observed.right|length < 8 else 'ul-long' }}">{% for b in observed.right %}<li>{{ b }}</li>{% endfor %}</ul></td>
-    </tr></table>
-  </div>
-
+<article class="page page-3">
   {% if harvest_readiness and harvest_readiness.target %}
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_readiness }}</span>
-      <span class="sec-note">{{ t.sec_readiness_target_prefix }} {{ t.harvest_target_display[harvest_readiness.target] }}</span></div>
-    {% if harvest_readiness.ready %}
-    <table>
-      <tbody><tr><td class="k" style="width:42mm">{{ t.readiness_row }}</td><td style="font-weight:500">{{ t.ready_yes }}</td></tr></tbody>
-    </table>
-    <div class="note">{{ harvest_readiness.window }}</div>
-    {% else %}
-    <div class="missing"><div class="t">{{ t.readiness_not_confirmed_title }}</div><div class="f">{{ harvest_readiness.window }}</div></div>
-    {% endif %}
-  </div>
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.sec_readiness }}</span><span class="section-note">{{ t.sec_readiness_target_prefix }} {{ t.harvest_target_display[harvest_readiness.target] }}</span></div>
+    <div class="notice"><strong>{{ t.readiness_row }}: {% if harvest_readiness.ready %}{{ t.ready_yes }}{% else %}{{ t.readiness_not_confirmed_title }}{% endif %}</strong><br>{{ harvest_readiness.window }}{% if harvest_readiness.basis %}<br><span class="muted">{{ harvest_readiness.basis }}</span>{% endif %}</div>
+  </section>
   {% endif %}
 
   {% if yield_potential and yield_potential.status %}
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_yield }}</span></div>
-    {% if yield_potential.status == 'рассчитан' %}
-    <table><tbody><tr><td class="k" style="width:42mm">{{ t.yield_row }}</td><td style="font-weight:500">{{ yield_potential.range }}</td></tr></tbody></table>
-    <div class="note">{{ yield_potential.note }}</div>
-    {% else %}
-    <div class="missing"><div class="t">{{ t.yield_not_calc_title }}</div><div class="f">{{ yield_potential.note }}</div></div>
-    {% endif %}
-  </div>
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.sec_yield }}</span></div>
+    {% if yield_potential.status == 'рассчитан' %}<div class="notice"><strong>{{ t.yield_row }}: {{ yield_potential.range }}</strong><br>{{ yield_potential.note }}</div>{% else %}<div class="notice">{{ t.yield_not_calc_title }}: {{ yield_potential.note }}</div>{% endif %}
+  </section>
   {% endif %}
 
   {% if vegetation and vegetation.status %}
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_vegetation }}</span></div>
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.sec_vegetation }}</span></div>
     {% if vegetation.status == 'рассчитан' %}
-    <table>
-      <tbody>
-        <tr><td class="k" style="width:42mm">{{ t.gdd_row }}</td><td style="font-weight:500">{{ vegetation.gdd }} {{ t.gdd_unit }}</td></tr>
-        <tr><td class="k">{{ t.maturity_group_row }}</td><td style="font-weight:500">{{ vegetation.maturity_group }}</td></tr>
-        <tr><td class="k">{{ t.days_to_maturity_row }}</td><td style="font-weight:500">{{ vegetation.days_to_maturity_range[0] }}–{{ vegetation.days_to_maturity_range[1] }}</td></tr>
-        <tr><td class="k">{{ t.temp_limit_row }}</td><td style="font-weight:500">{{ vegetation.temperature_limit_date }}<span class="dim"> {{ t.climatic_norm_suffix }}</span></td></tr>
-      </tbody>
-    </table>
-    <div class="note"{% if vegetation.limited %} style="border-left:1.3pt solid var(--brick)"{% endif %}>{{ vegetation.harvest_window }}</div>
-    {% if vegetation.assumptions %}<div class="dim" style="font-size:8pt;margin-top:var(--s1)">{% for a in vegetation.assumptions %}{{ a }}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
-    {% else %}
-    <div class="missing"><div class="t">{{ t.vegetation_not_calc_title }}</div><div class="f">{{ vegetation.note }}</div></div>
-    {% endif %}
-  </div>
+    <table class="data"><tr><td class="key">{{ t.gdd_row }}</td><td>{{ vegetation.gdd }} {{ t.gdd_unit }}</td></tr><tr><td class="key">{{ t.maturity_group_row }}</td><td>{{ vegetation.maturity_group }}</td></tr><tr><td class="key">{{ t.days_to_maturity_row }}</td><td>{{ vegetation.days_to_maturity_range[0] }}–{{ vegetation.days_to_maturity_range[1] }}</td></tr><tr><td class="key">{{ t.temp_limit_row }}</td><td>{{ vegetation.temperature_limit_date }}</td></tr></table>
+    <p class="small muted">{{ vegetation.harvest_window }}{% if vegetation.assumptions %} · {{ vegetation.assumptions|join('; ') }}{% endif %}</p>
+    {% else %}<div class="notice">{{ t.vegetation_not_calc_title }}: {{ vegetation.note }}</div>{% endif %}
+  </section>
   {% endif %}
 
-  {% if meta.event_type == 'оценка_состояния' and quality_protocol %}
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_quality }}</span></div>
-    <table>
-      <thead><tr><th style="width:44mm">{{ t.th_param }}</th><th>{{ t.th_how_determine }}</th></tr></thead>
-      <tbody>
-      {% for r in quality_protocol %}
-      <tr><td class="k" style="white-space:normal">{{ r.param }}</td>
-          <td class="dim">{{ r.how }}<span class="basis-sub">{{ r.samples }} · {{ r.term }} · {{ r.decides }}</span></td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
+  {% if quality_protocol %}
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.sec_quality }}</span></div>
+    <table class="data"><thead><tr><th>{{ t.th_param }}</th><th>{{ t.th_how_determine }}</th><th>{{ t.th_samples }}</th><th>{{ t.th_term }}</th><th>{{ t.th_decides }}</th></tr></thead><tbody>{% for row in quality_protocol %}<tr><td class="key">{{ row.param }}</td><td>{{ row.how }}</td><td>{{ row.samples }}</td><td>{{ row.term }}</td><td>{{ row.decides }}</td></tr>{% endfor %}</tbody></table>
+  </section>
   {% endif %}
 
   {% if conflicts %}
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_conflicts }}</span></div>
-    <div class="conflict-row">
-      <!-- BRIEF_visual_v3.md §4: маркер сверки был .marg с абсолютным
-           left:-24mm – это работает только для первой колонки (левый
-           край которой = левый край секции = настоящее левое поле). Для
-           второй колонки .two-col тот же отступ считался от ЕЁ
-           собственного левого края (≈79mm от начала полосы), и метка
-           повисала посреди страницы, наезжая на текст первой колонки.
-           Точно так же было передано полное название раздела
-           (t.sec_conflicts, "Противоречия, определяющие заключение",
-           38 знаков) в узкий 20mm nowrap-блок – переполнение растягивало
-           наплыв ещё шире (поймано на nut_saratov, до этого
-           conflicts нигде не встречался – buguruslan_corn их не несёт).
-           Метка теперь инлайн над заголовком блока, t.contradiction_label
-           ("Противоречие", уже используется в разделе "Проверки по
-           справочникам") – короткая, не требует адресации в поле. -->
-      {% for c in conflicts %}
-      <div class="verify">
-        <div class="verify-label" style="margin-bottom:var(--s1)">{{ t.contradiction_label }}</div>
-        <div style="font-size:8.3pt;font-weight:600;margin-bottom:var(--s1)">{{ c.title }}</div>
-        <div style="font-size:8.5pt;">{{ c.text }}</div>
-      </div>
-      {% endfor %}
-    </div>
-  </div>
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.sec_conflicts }}</span></div>
+    {% for item in conflicts %}<div class="notice warning" style="margin-bottom:1.5mm"><strong>{{ item.title }}</strong><br>{{ item.text }}</div>{% endfor %}
+  </section>
   {% endif %}
 
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_survey }}</span></div>
-    <!-- BRIEF_v3_2 п.1: та же оговорка, что раньше стояла серой подписью
-         справа от заголовка (t.sec_survey_note, значение не менялось) –
-         теперь первой строкой под ним, тем же .sec-caveat, что и у "Схемы
-         защиты" ниже. -->
-    <div class="sec-caveat">{{ t.sec_survey_note }}</div>
-    <!-- FIX v2.1 §8: ширины колонок 28/47/25%, маркер сверки – колонка
-         "Порог" разгружена. v3 п.1: метка теперь строкой в самой ячейке
-         (.td-flag .verify-label в CSS), не абсолютно позиционированный
-         .marg – ноль absolute-хаков для маркеров, как и для номера раздела. -->
-    <table>
-      <thead><tr><th style="width:28%">{{ t.th_indicator }}</th><th style="width:47%">{{ t.th_how_count }}</th><th style="width:25%">{{ t.th_threshold }}</th></tr></thead>
-      <tbody>
-      {% for r in survey %}
-      <tr>
-        <td class="k {{ 'td-flag' if r.check else '' }}" style="white-space:normal">
-          {%- if r.check %}<span class="verify-label">{{ t.verify_flag }}</span>{% endif -%}
-          {{ r.what }}</td>
-        <td class="dim">{{ r.how }}</td>
-        <td>{{ r.threshold }}</td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.canonical_required_actions }}</span></div>
+    <div class="notice"><div class="label">{{ t.canonical_current }}</div><strong>{{ verdict.action }}</strong></div>
+  </section>
 
-  <div class="sec verify">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_protection }}</span></div>
-    <!-- BRIEF_v3_2 п.1: "условная" убрано (декоративный комментарий), "только
-         при превышении порога" – юридическая рамка, сохранена и перенесена
-         сюда, под заголовок, тем же .sec-caveat, что у "Учёта численности". -->
-    <div class="sec-caveat">{{ t.sec_protection_caveat }}</div>
-    <table>
-      <thead><tr><th style="width:26%">{{ t.th_active_ingredient }}</th><th style="width:42%">{{ t.th_basis }}</th><th style="width:32%">{{ t.th_limitation }}</th></tr></thead>
-      <tbody>
-      {% for r in protection %}
-      <!-- FIX v2.1 §3/§8: "ТРЕБУЕТ СВЕРКИ" – строкой в самой ячейке (v3
-           п.1: было .marg с абсолютной позицией, см. .td-flag .verify-label
-           в CSS); текст в ячейке (r.limit) остаётся без капса и без
-           цвета – часть значения ограничения, не статус -->
-      <tr>
-        <td class="k td-flag" style="white-space:normal">
-          <span class="verify-label">{{ t.subject_to_verification_flag }}</span>
-          {{ r.ai }}<br><span style="font-weight:400;font-size:8pt;color:var(--ink-3);font-style:italic">{{ r.cls }}</span></td>
-        <td class="dim">{{ r.why }}</td>
-        <td class="dim">{{ r.limit }}</td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    <div class="note">{{ protection_note }}</div>
-  </div>
-
-  {% if technology %}
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_technology }}</span></div>
-    <ul class="{{ 'ul-short' if technology|length < 8 else 'ul-long' }}">{% for tech in technology %}<li>{{ tech }}</li>{% endfor %}</ul>
-  </div>
+  {% if survey %}
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.canonical_accounting_control }}</span></div>
+    <table class="data survey"><thead><tr><th>{{ t.th_indicator }}</th><th>{{ t.th_how_count }}</th><th>{{ t.th_threshold }}</th></tr></thead><tbody>{% for row in survey %}<tr><td class="key">{% if row.check %}<span class="verify">{{ t.verify_flag }}</span>{% endif %}{{ row.what }}</td><td class="basis">{{ row.how }}</td><td>{{ row.threshold }}</td></tr>{% endfor %}</tbody></table>
+  </section>
   {% endif %}
 
-  {% if economics %}
-  <div class="sec block">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_economics }}</span></div>
-    {% if economics.rows %}
-    <table>
-      <thead><tr><th style="width:70mm">{{ t.th_indicator }}</th><th style="width:40mm">{{ t.th_value }}</th><th>{{ t.th_basis }}</th></tr></thead>
-      <tbody>
-      {% for r in economics.rows %}
-      <tr><td class="k" style="white-space:normal">{{ r.name }}</td><td style="font-weight:500">{{ r.value }}</td><td class="dim">{{ r.basis }}</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <div class="note" style="margin-top:0">{{ economics.note }}</div>
-    {% endif %}
-  </div>
+  {% if protection or technology or protection_note %}
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.canonical_protection_technology }}</span><span class="section-note">{{ t.canonical_next_season }}</span></div>
+    {% if protection %}<table class="data protection"><thead><tr><th>{{ t.th_active_ingredient }}</th><th>{{ t.th_basis }}</th><th>{{ t.th_limitation }}</th></tr></thead><tbody>{% for row in protection %}<tr><td><strong>{{ row.ai }}</strong><div class="small muted">{{ row.cls }}</div></td><td>{{ row.why }}</td><td>{{ row.limit }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+    {% if protection_note %}<div class="notice warning" style="margin-top:2.2mm"><div class="label">{{ t.canonical_normative_check }}</div>{{ protection_note }}</div>{% endif %}
+    {% if technology %}<ul class="clean technology">{% for item in technology %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
+  </section>
   {% endif %}
 
-  {% if not_damage and not_damage.found %}
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_not_damage }}</span></div>
-    <div class="note" style="margin-top:0">{{ not_damage.text }}</div>
-  </div>
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.canonical_economic_assessment }}</span>{% if not economics.rows %}<span class="section-note">{{ t.canonical_insufficient_data }}</span>{% endif %}</div>
+    {% if economics.rows %}<table class="data">{% for row in economics.rows %}<tr><td class="key">{{ row.name }}</td><td>{{ row.value }}</td><td class="basis">{{ row.basis }}</td></tr>{% endfor %}</table>{% else %}<div class="notice">{{ economics.note }}</div>{% endif %}
+  </section>
+</article>
+
+<article class="page page-4">
+  <section class="section section-limits">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.canonical_limits_data }}</span></div>
+    <div class="split"><div class="split-col"><div class="split-title">{{ t.canonical_limits_actions }}</div><ul class="clean restrict-list">{% for item in donts %}<li>{{ item }}</li>{% endfor %}</ul></div><div class="split-col"><div class="split-title">{{ t.canonical_data_to_refine }}</div><p class="small muted">{{ gaps['lead'] }}</p><ul class="clean">{% for item in gaps['items'] %}<li>{{ item }}</li>{% endfor %}</ul></div></div>
+    {% if not_damage and not_damage.found %}<div class="notice" style="margin-top:2mm"><strong>{{ t.sec_not_damage }}</strong><br>{{ not_damage.text }}</div>{% endif %}
+  </section>
+
+  <section class="section section-confidence">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.canonical_report_confidence }}</span></div>
+    {% if confidence_ladder %}<table class="data" style="margin-bottom:2mm"><tbody>{% for row in confidence_ladder %}<tr><td class="key">{{ row.name }}</td><td>{{ row.effort }}</td><td class="mono">{{ row.total_after }}/100</td></tr>{% endfor %}</tbody></table>{% endif %}
+    <table class="data confidence"><thead><tr><th>{{ t.th_criterion }}</th><th>{{ t.th_weight }}</th><th>{{ t.th_obtained }}</th><th>{{ t.th_basis }}</th></tr></thead><tbody>{% for row in confidence_table %}<tr><td>{{ row.name }}</td><td>{{ row.weight }}</td><td class="{{ 'zero' if row.got == 0 else '' }}">{{ row.got }}</td><td>{{ row.basis }}</td></tr>{% endfor %}<tr class="total"><td>{{ t.th_total }}</td><td>100</td><td>{{ verdict.confidence }}</td><td>{{ view.confidence_band_short }}</td></tr></tbody></table>
+  </section>
+
+  {% if view.discrepancies %}
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.sec_discrepancies }}</span></div>
+    {% for row in view.discrepancies %}<div class="notice warning" style="margin-bottom:1.5mm"><strong>{{ row.check }}: {{ row.result }}</strong>{% if row.text %}<br>{{ row.text }}{% endif %}</div>{% endfor %}
+  </section>
   {% endif %}
 
-  <div class="sec">
-    <!-- FIX v3.1 п.2: заголовок раздела вернулся в строку номера, тем же
-         стилем, что у раздела 02 (v3 п.1 оставлял номер отдельной строкой
-         без заголовка – "11" стояло одна, без подписи, что за раздел).
-         Подзаголовки внутри ячеек (donts/gaps) остаются, дублируют текст
-         объединённого заголовка узкой темой каждой половины. -->
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_donts }} / {{ t.sec_gaps }}</span></div>
-    <table class="two-col"><tr>
-      <td><div class="dont-block">
-        <div class="sec-t" style="margin-bottom:var(--s1)">{{ t.sec_donts }}</div>
-        <ul class="{{ 'ul-short' if donts|length < 8 else 'ul-long' }}">{% for d in donts %}<li>{{ d }}</li>{% endfor %}</ul>
-      </div></td>
-      <td>
-        <div class="sec-t" style="margin-bottom:var(--s1)">{{ t.sec_gaps }}</div>
-        <div class="note" style="margin-top:0;margin-bottom:var(--s1)">{{ gaps.lead }}</div>
-        <ul class="{{ 'ul-short' if gaps['items']|length < 8 else 'ul-long' }}">{% for g in gaps["items"] %}<li>{{ g }}</li>{% endfor %}</ul>
-      </td>
-    </tr></table>
-  </div>
+  <section class="section">
+    <div class="section-head"><span class="section-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="section-title">{{ t.sec_examined }}</span></div>
+    <div class="split checked"><div class="split-col"><div class="split-title">{{ t.canonical_examined_absent }}</div>{% for item in checked_absent %}<div class="row"><span class="what">{{ item.what }}</span><br><span class="note">{{ item.get('note') or item.get('why') or item.get('where') or '–' }}</span></div>{% endfor %}</div><div class="split-col"><div class="split-title">{{ t.canonical_not_examined }}</div>{% for item in not_checked %}<div class="row"><span class="what">{{ item.what }}</span><br><span class="note">{{ item.get('why') or '–' }}</span></div>{% endfor %}</div></div>
+  </section>
 
-  {% if confidence_table %}
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_confidence_table }}</span></div>
-    <!-- FIX v2.1 §9: строка компактнее, "Вес"/"Получено" по правому краю
-         tabular-nums, "Основание" – ink-2 (уже .dim) -->
-    <table class="conf-table">
-      <thead><tr><th>{{ t.th_criterion }}</th><th style="width:14mm;text-align:right">{{ t.th_weight }}</th><th style="width:18mm;text-align:right">{{ t.th_obtained }}</th><th style="width:88mm">{{ t.th_basis }}</th></tr></thead>
-      <tbody>
-      {% for r in confidence_table %}
-      <tr><td>{{ r.name }}</td><td class="dim" style="text-align:right">{{ r.weight }}</td>
-          <td class="{{ 'appl-bad' if r.got == 0 else '' }}" style="font-weight:600;text-align:right">{{ r.got }}</td><td class="dim">{{ r.basis }}</td></tr>
-      {% endfor %}
-      <tr><td style="font-weight:600">{{ t.th_total }}</td><td style="font-weight:600;text-align:right">100</td>
-          <td style="font-weight:600;text-align:right">{{ verdict.confidence }}</td><td>{{ t.confidence_band[verdict.confidence_band] }}</td></tr>
-      </tbody>
-    </table>
-  </div>
-  {% endif %}
-
-  <!-- BRIEF_v3_2 п.4: "Пройдена" убран целиком – внутренний контроль
-       качества, клиенту не нужен. Блок "Противоречие" не удалён (единственное
-       место, где документ говорит "здесь что-то не сходится") – раздел
-       переименован в "Расхождения" (t.sec_discrepancies, v2-only ключ,
-       t.sec_consistency не тронут – его читает zakluchenie_v1.html.j2) и
-       показывается только когда расхождения непусты. -->
-  {% set disc_ns = namespace(items=[]) %}
-  {% for c in consistency %}{% if 'противореч' in c.result %}{% set disc_ns.items = disc_ns.items + [c] %}{% endif %}{% endfor %}
-  {% if disc_ns.items %}
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_discrepancies }}</span></div>
-    <ul class="{{ 'ul-short' if disc_ns.items|length < 8 else 'ul-long' }}">{% for c in disc_ns.items %}<li><b style="font-weight:600">{{ c.check }}:</b> {{ c.text }}</li>{% endfor %}</ul>
-  </div>
-  {% endif %}
-
-  {% if client_note %}
-  <div class="sec">
-    <!-- BRIEF_v3_2 п.5: заголовок переименован, t.sec_client_note (старое
-         название) не тронут – его по-прежнему читает zakluchenie_v1.html.j2. -->
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_client_note_v2 }}</span></div>
-    <div class="client">{% for para in client_note %}<p>{{ para }}</p>{% endfor %}</div>
-  </div>
-  {% endif %}
-
-  {% if checked_absent or not_checked %}
-  <div class="sec">
-    <div class="sec-h"><span class="marg-num">{{ '%02d'|format(ns.n) }}</span>{% set ns.n = ns.n + 1 %}<span class="sec-t">{{ t.sec_examined }}</span></div>
-    {% if checked_absent %}
-    <div style="font-size:8.5pt;margin-bottom:var(--s1)">
-      <b style="font-weight:600">{{ t.examined_clean_label }}</b>
-      {% for c in checked_absent %}{{ c.what }}{% if not loop.last %} · {% endif %}{% endfor %}
-    </div>
-    {% endif %}
-    {% if not_checked %}
-    <div class="dim" style="font-size:8.5pt;">
-      <b style="font-weight:600">{{ t.examined_gap_label }}</b>
-      {% for c in not_checked %}{{ c.what }}{% if not loop.last %} · {% endif %}{% endfor %}
-    </div>
-    {% endif %}
-  </div>
-  {% endif %}
-
-  <div class="endnote block">
-    <div class="colophon">
-      <table class="colophon-row"><tr><td class="cph-k">{{ t.version_word_lc }}</td><td class="cph-v">{{ meta.version }}</td></tr></table>
-      <!-- "статус"/"составлено" – презентационные подписи колофона, не из
-           t{} (контракт i18n не расширяется, RECON.md §4) -->
-      <table class="colophon-row"><tr><td class="cph-k">статус</td><td class="cph-v status">{{ meta.status }}, {{ t.not_approved|trim('. ') }}</td></tr></table>
-      <!-- BRIEF_v3_2 п.6: значение начиналось с того же слова, что и ключ
-           ("составлено" + "Составлено по фотоматериалу…") – colophon_footer
-           (render.py) снимает дублирующее слово из значения, сам footer
-           (используется другими подписями/EN, где дублирования нет) не
-           тронут. -->
-      <table class="colophon-row"><tr><td class="cph-k">составлено</td><td class="cph-v">{{ colophon_footer }}{% if omitted_sections %}, {{ t.omitted_sections_prefix }} {{ omitted_sections|join(', ') }}{% endif %}</td></tr></table>
-      <table class="colophon-row"><tr><td class="cph-k">{{ t.collected_label }}</td><td class="cph-v mono">{{ meta.generated_at }}</td></tr></table>
-      <table class="colophon-row"><tr><td class="cph-k">{{ t.executor_label }}</td><td class="cph-v">{{ meta.executor }}</td></tr></table>
-      <table class="colophon-row"><tr><td class="cph-k">{{ t.analyst_label }}</td><td class="cph-v">{{ t.analyst_name }}{% if meta.presenter %}, {{ t.presenter_prefix }} {{ meta.presenter }}{% endif %}</td></tr></table>
-      <!-- BRIEF_v3_2 п.6: строки "промпт" и "кейс" убраны – внутренние
-           идентификаторы, клиенту не нужны (код кейса уже есть в шапке,
-           см. п.3). "справочник" – условная строка: "не указан" был
-           признанием пробела, напечатанным в документе; когда справочник
-           реально указан, строка остаётся. -->
-      {% if meta.refbook_version and meta.refbook_version != t.refbook_not_specified %}
-      <table class="colophon-row"><tr><td class="cph-k">{{ t.refbook_label }}</td><td class="cph-v">{{ meta.refbook_version }}</td></tr></table>
-      {% endif %}
-    </div>
-  </div>
+  <section class="passport block">
+    <div class="passport-title">{{ t.canonical_report_passport }}</div>
+    <div class="passport-grid"><div class="passport-col"><div class="passport-row"><span class="key">{{ t.canonical_document }}</span><span class="value">{{ meta.title }}</span></div><div class="passport-row"><span class="key">{{ t.version_word_cap }}</span><span class="value">{{ meta.version }}</span></div><div class="passport-row"><span class="key">{{ t.canonical_status }}</span><span class="value status-value">{{ view.status }}</span></div><div class="passport-row"><span class="key">{{ t.canonical_prepared }}</span><span class="value">{{ meta.generated_at }}</span></div></div><div class="passport-col"><div class="passport-row"><span class="key">{{ t.canonical_source }}</span><span class="value">{% if photos %}{{ t.canonical_photo_materials }} {{ photos[0].id }}–{{ photos[-1].id }} · {% endif %}{{ t.canonical_without_visit }} · {{ t.intake_word }} {{ meta.date_intake }}</span></div><div class="passport-row"><span class="key">{{ t.executor_label }}</span><span class="value">{{ meta.executor }}</span></div><div class="passport-row"><span class="key">{{ t.analyst_label }}</span><span class="value">{{ view.analyst }}</span></div><div class="passport-row"><span class="key">{{ t.canonical_approval }}</span><span class="value muted">{{ t.canonical_not_completed }}</span></div></div></div>
+    {% if omitted_sections %}<p class="small muted">{{ t.omitted_sections_prefix }} {{ omitted_sections|join(', ') }}</p>{% endif %}
+  </section>
+</article>
 
 </body>
 </html>

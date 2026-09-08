@@ -15,3 +15,9 @@ heartbeat.txt
 .failure_notify_last
 build/
 .state/
+output/
+tmp/
+
+# Unrelated local lead-generation utility. It is not part of Agropipe and has
+# its own network/dependency/security lifecycle.
+agroscan.py
