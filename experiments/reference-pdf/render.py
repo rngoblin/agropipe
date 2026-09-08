@@ -6,7 +6,7 @@ Usage:
 
 The renderer reads the ordinary project case contract. It does not mutate the
 case and does not depend on the production renderer. The default invocation
-uses buguruslan_corn and writes output/pdf/template.pdf.
+uses buguruslan_corn and writes output/pdf/template_v2.pdf.
 """
 
 from __future__ import annotations
@@ -29,7 +29,46 @@ from weasyprint import HTML
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
 DEFAULT_CASE = REPO_ROOT / "cases" / "buguruslan_corn" / "case.json"
-DEFAULT_OUTPUT = REPO_ROOT / "output" / "pdf" / "template.pdf"
+DEFAULT_OUTPUT = REPO_ROOT / "output" / "pdf" / "template_v2.pdf"
+
+POLISHED_DIAGNOSTIC_COPY = {
+    "Пузырчатая головня кукурузы": {
+        "pro": (
+            "Серо-белая до пепельной оболочка желваков местами плотная, местами рыхлая "
+            "и крошащаяся; в центре части наростов видны тёмно-серые до чёрных участки. "
+            "Наросты крупнее нормальной зерновки, разрывают околоплодник и обёрточные "
+            "листья. Нет влажного блеска и ослизнения, что снижает вероятность "
+            "бактериальной мокрой гнили"
+        ),
+        "contra": (
+            "Наросты не вскрывались, поэтому рыхлая тёмная споровая масса внутри не "
+            "подтверждена. Нет лабораторного подтверждения и оценки доли поражённых "
+            "початков по полю"
+        ),
+    },
+    "Пыльная головня": {
+        "pro": (
+            "Поражение относится к тому же классу грибов кукурузы; тёмная масса в ткани "
+            "не противоречит версии"
+        ),
+        "contra": (
+            "Пыльная головня обычно замещает початок целиком под общей оболочкой, а не "
+            "образует отдельные желваки среди здоровых зерновок. Нижняя часть этого "
+            "початка занята нормальным зерном, что нетипично для возбудителя"
+        ),
+    },
+    "Физическое повреждение зерновок без грибного возбудителя": {
+        "pro": (
+            "Разрыв околоплодника и неправильная форма наростов могут быть совместимы "
+            "с механической травмой и последующим разрастанием ткани"
+        ),
+        "contra": (
+            "Механическая травма или аномалия развития сами по себе не объясняют "
+            "серо-белую до пепельной крошащуюся оболочку и тёмно-серые до чёрных "
+            "участки в центре"
+        ),
+    },
+}
 
 sys.path.insert(0, str(REPO_ROOT))
 from i18n.loader import load_lang  # noqa: E402
@@ -115,6 +154,9 @@ def _prepare(data: dict) -> dict:
     for obj in objects:
         obj["label"] = _clean_label(obj.get("label", ""))
         for version in obj.get("versions") or []:
+            polished_copy = POLISHED_DIAGNOSTIC_COPY.get(version.get("name", "").strip())
+            if polished_copy:
+                version.update(polished_copy)
             if version.get("name", "").strip().lower() == "не определено":
                 version["pro"] = (
                     "Доступные материалы не позволяют однозначно отнести признак "
@@ -140,6 +182,37 @@ def _prepare(data: dict) -> dict:
         for photo in data.get("photos") or []
     ]
 
+    crop_rows = data.get("crop") or []
+    crop_state_names = {"культура", "фаза", "состояние посева"}
+    crop_state_rows = [
+        row for row in crop_rows if row.get("param", "").strip().lower() in crop_state_names
+    ]
+    context_rows = [
+        row for row in crop_rows if row.get("param", "").strip().lower() not in crop_state_names
+    ]
+    photo_ids = [photo.get("id", "") for photo in data["photos"] if photo.get("id")]
+    if photo_ids:
+        photo_range = photo_ids[0] if len(photo_ids) == 1 else f"{photo_ids[0]}–{photo_ids[-1]}"
+        source_value = f"Фотоматериалы {photo_range}"
+    else:
+        source_value = "Материалы обращения"
+    source_rows = [
+        {
+            "param": "Кейс / источник",
+            "value": f"{meta.get('case_id', '–')} · {source_value}",
+            "basis": "идентификатор и состав предоставленных материалов",
+        },
+        {
+            "param": "Контекст",
+            "value": (
+                f"съёмка {meta.get('date_survey', '–')} · "
+                f"обращение {meta.get('date_intake', '–')}"
+            ),
+            "basis": "дистанционный разбор, без выезда на поле",
+        },
+        *context_rows,
+    ]
+
     data["view"] = {
         "lead": lead,
         "alternatives": alternatives,
@@ -149,6 +222,8 @@ def _prepare(data: dict) -> dict:
         "confidence_band_short": data.get("verdict", {}).get("confidence_band", "").split(".", 1)[0],
         "protection_note": _source_note(data.get("protection_note", "")),
         "analyst": t["analyst_name"],
+        "source_rows": source_rows,
+        "crop_state_rows": crop_state_rows,
     }
     return data
 
@@ -167,12 +242,14 @@ def render(case_path: Path, output_path: Path) -> int:
     html = template.render(**data)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.with_suffix(".html").write_text(html, encoding="utf-8")
+    preview_dir = REPO_ROOT / "tmp" / "pdfs"
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    (preview_dir / f"{output_path.stem}.html").write_text(html, encoding="utf-8")
     document = HTML(string=html, base_url=str(HERE)).render()
     document.write_pdf(
         str(output_path),
         custom_metadata=True,
-        pdf_identifier=b"agropipe-reference-template-v1",
+        pdf_identifier=b"agropipe-reference-template-v2",
     )
     if not output_path.read_bytes().startswith(b"%PDF"):
         raise RuntimeError(f"PDF was not created: {output_path}")
