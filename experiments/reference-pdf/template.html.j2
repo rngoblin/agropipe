@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Агрономическое заключение · {{ meta.case_id }}</title>
+<meta name="author" content="{{ meta.executor }}">
+<meta name="subject" content="Эталонный образец агрономического заключения">
+<style>
+@font-face{font-family:Plex;src:url('../../template/fonts/IBMPlexSans-Regular.woff') format('woff');font-weight:400}
+@font-face{font-family:Plex;src:url('../../template/fonts/IBMPlexSans-Medium.woff') format('woff');font-weight:500}
+@font-face{font-family:Plex;src:url('../../template/fonts/IBMPlexSans-SemiBold.woff') format('woff');font-weight:600}
+@font-face{font-family:PlexMono;src:url('../../template/fonts/IBMPlexMono-Regular.woff') format('woff');font-weight:400}
+@font-face{font-family:PlexMono;src:url('../../template/fonts/IBMPlexMono-Medium.woff') format('woff');font-weight:500}
+
+:root{
+  --ink:#1d211f;
+  --ink-2:#505854;
+  --muted:#7b827f;
+  --line:#c9cfcb;
+  --line-dark:#8f9893;
+  --paper:#ffffff;
+  --wash:#f3f5f3;
+  --green:#1f5946;
+  --green-wash:#e7eeea;
+  --brick:#9b3d32;
+  --brick-wash:#f5eae7;
+  --ochre:#8c651c;
+  --ochre-wash:#f6f1e7;
+}
+
+@page{
+  size:A4;
+  margin:12mm 16mm 15mm;
+  @bottom-left{
+    content:"{{ meta.executor }} · {{ meta.case_id }} · версия {{ meta.version }} · не утверждено";
+    font-family:PlexMono;
+    font-size:6.8pt;
+    color:#a1a7a4;
+    border-top:.35pt solid #d8dcda;
+    padding-top:2.3mm;
+  }
+  @bottom-right{
+    content:counter(page) " / " counter(pages);
+    font-family:PlexMono;
+    font-size:6.8pt;
+    color:#8c9390;
+    border-top:.35pt solid #d8dcda;
+    padding-top:2.3mm;
+  }
+}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--paper)}
+body{font-family:Plex,Arial,sans-serif;color:var(--ink);font-size:8.55pt;line-height:1.31}
+p{margin:0 0 2.2mm}
+strong{font-weight:600}
+.mono{font-family:PlexMono,monospace}
+.muted{color:var(--muted)}
+.small{font-size:7.35pt;line-height:1.28}
+.caps{font-family:PlexMono,monospace;font-size:6.7pt;line-height:1.2;letter-spacing:.075em;text-transform:uppercase;color:var(--muted)}
+.page{break-after:page}
+.page:last-child{break-after:auto}
+.block{break-inside:avoid}
+
+.masthead{display:table;width:100%;table-layout:fixed;border-bottom:1.2pt solid var(--ink);padding-bottom:4mm;margin-bottom:4.5mm}
+.masthead-main,.masthead-meta{display:table-cell;vertical-align:top}
+.masthead-main{width:62%;padding-right:8mm}
+.masthead-meta{width:38%;font-size:7.55pt}
+h1{font-size:18.2pt;line-height:1.05;margin:0 0 1.8mm;font-weight:600;letter-spacing:-.018em}
+.subtitle{font-size:9.7pt;color:var(--ink-2)}
+.meta-line{display:table;width:100%;margin-bottom:.8mm}
+.meta-line span{display:table-cell}
+.meta-line .key{width:37%;color:var(--muted)}
+.status{display:inline-block;color:var(--brick);border-top:1.5pt solid var(--brick);padding-top:1.2mm;margin-bottom:2.2mm;font-family:PlexMono;font-size:6.9pt;letter-spacing:.06em;text-transform:uppercase;font-weight:500}
+
+.summary-top,.summary-bottom{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:2.4mm;margin:-2.4mm 0 0 -2.4mm;width:calc(100% + 4.8mm)}
+.summary-top{margin-bottom:0}
+.summary-card{vertical-align:top;border:.24pt solid #dfe4e1;padding:3.7mm 3.5mm 3.8mm;background:#fff}
+.summary-card.primary{width:52%;border-top:1.6pt solid var(--green)}
+.summary-card.confidence{width:22%;border-top:1.6pt solid var(--brick)}
+.summary-card.applicability{width:26%;border-top:1.6pt solid var(--green)}
+.summary-bottom .risk{width:31%;border-top:1.25pt solid var(--line-dark)}
+.summary-bottom .action{width:38%;border-top:1.25pt solid var(--green)}
+.summary-bottom .deadline{width:31%;border-top:1.25pt solid var(--brick)}
+.summary-card .label{font-family:PlexMono;font-size:6.55pt;letter-spacing:.075em;text-transform:uppercase;color:var(--muted);font-weight:500;margin-bottom:2.2mm}
+.lead-name{font-size:14.1pt;line-height:1.08;font-weight:600;margin-bottom:1.7mm}
+.lead-pct{font-family:PlexMono;font-size:23.5pt;line-height:.98;color:var(--green);font-weight:500;margin-bottom:2.5mm}
+.alternatives{font-size:7.5pt;color:var(--ink-2);border-top:.4pt solid var(--line);padding-top:2mm}
+.score{font-family:PlexMono;font-size:25pt;line-height:.95;color:var(--brick);font-weight:500;margin-bottom:1.6mm}
+.score span{font-size:8pt;color:var(--muted);font-weight:400}
+.band{font-size:9.4pt;color:var(--brick);font-weight:500;margin-bottom:2mm}
+.appl{font-size:13pt;color:var(--green);font-weight:600;line-height:1.05;margin:0 0 2mm}
+.appl-note{font-size:8pt;color:var(--ink-2)}
+.card-main{font-size:9.8pt;line-height:1.22;font-weight:500;margin-bottom:1.8mm}
+.card-copy{font-size:7.75pt;color:var(--ink-2);line-height:1.3}
+
+.conclusion{margin-top:5.2mm;border-top:1.1pt solid var(--ink);padding-top:3.6mm}
+.conclusion-title{font-size:11.25pt;font-weight:600;margin-bottom:2.7mm}
+.conclusion-body{column-count:2;column-gap:7mm;column-rule:.3pt solid var(--line);font-size:8.55pt;line-height:1.4}
+.conclusion-body p{break-inside:avoid;margin:0 0 2.5mm}
+
+.section{margin-top:4.5mm}
+.section:first-child{margin-top:0}
+.section-head{display:table;width:100%;border-bottom:.75pt solid var(--ink);padding-bottom:1.35mm;margin-bottom:2.5mm;break-after:avoid}
+.section-num,.section-title,.section-note{display:table-cell;vertical-align:baseline}
+.section-num{width:9mm;color:var(--green);font-family:PlexMono;font-weight:500;font-size:8pt}
+.section-title{font-size:10.7pt;font-weight:600}
+.section-note{text-align:right;font-family:PlexMono;font-size:6.6pt;letter-spacing:.035em;color:var(--muted)}
+
+.notice{padding:2.5mm 3mm;background:var(--wash);border-left:1.4pt solid var(--line-dark)}
+.notice .label{color:var(--muted);font-size:6.65pt;font-family:PlexMono;text-transform:uppercase;letter-spacing:.06em;margin-bottom:1.2mm}
+.notice.warning{background:var(--ochre-wash);border-color:var(--ochre)}
+.notice.warning .label{color:var(--ochre)}
+.notice.restrict{background:var(--brick-wash);border-color:var(--brick)}
+.notice.restrict .label{color:var(--brick)}
+
+table.data{width:100%;border-collapse:collapse;table-layout:fixed}
+table.data th{font-family:PlexMono;font-size:6.35pt;letter-spacing:.055em;text-transform:uppercase;color:var(--muted);font-weight:500;text-align:left;border-bottom:.55pt solid var(--line-dark);padding:0 1.6mm 1.4mm 0}
+table.data td{vertical-align:top;border-bottom:.35pt solid var(--line);padding:1.45mm 1.6mm 1.45mm 0}
+table.data tr:last-child td{border-bottom:0}
+table.data .key{font-weight:500;color:var(--ink);width:25%}
+table.data .basis{font-size:7.4pt;color:var(--ink-2)}
+
+.source-grid{display:table;width:100%;table-layout:fixed}
+.source-grid>div{display:table-cell;vertical-align:top}
+.source-grid .farm{width:35%;padding-right:5mm}
+.source-grid .crop{width:65%}
+.missing-fields{font-size:7.45pt;color:var(--ink-2);margin-top:1.5mm}
+
+.observed-grid{display:table;width:100%;table-layout:fixed}
+.observed-col{display:table-cell;width:50%;vertical-align:top;padding-right:5mm}
+.observed-col:last-child{padding-right:0;padding-left:2mm}
+ul.clean{margin:0;padding:0;list-style:none}
+ul.clean li{position:relative;padding-left:3.7mm;margin:0 0 1.55mm;break-inside:avoid}
+ul.clean li:before{content:"";position:absolute;left:0;top:.48em;width:1.4mm;border-top:.85pt solid var(--green)}
+
+.photos{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:2.8mm;margin:-2.8mm 0 0 -2.8mm;width:calc(100% + 5.6mm)}
+.photos td{vertical-align:top;width:33.333%}
+.photos.row-2 td{width:50%}
+.photos.row-1 td{width:100%}
+.photos img{width:100%;height:24mm;object-fit:cover;display:block;filter:saturate(.88) contrast(.98)}
+.photo-id{font-family:PlexMono;font-size:6.7pt;color:var(--ink);margin-top:1.2mm}
+.photo-group-caption{font-size:6.9pt;color:var(--muted);line-height:1.25;margin:2mm 0 1.3mm}
+
+.versions{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:3mm;margin:-3mm 0 0 -3mm;width:calc(100% + 6mm)}
+.versions td{width:50%;vertical-align:top}
+.versions tr{break-inside:avoid}
+.version{border-top:1pt solid var(--line-dark);padding-top:2.2mm;break-inside:avoid}
+.version.lead{border-top:2pt solid var(--green)}
+.version-head{display:table;width:100%;margin-bottom:1mm}
+.version-name,.version-pct{display:table-cell;vertical-align:top;font-weight:600}
+.version-name{font-size:9.2pt;padding-right:3mm}
+.version-pct{font-family:PlexMono;text-align:right;font-size:13pt;color:var(--green);width:16mm}
+.version-sub{font-size:7pt;font-style:italic;color:var(--muted);margin-bottom:1.7mm}
+.evidence-row{font-size:7.35pt;line-height:1.29;margin-bottom:1.15mm}
+.evidence-row .ev-label{font-family:PlexMono;font-size:6.2pt;letter-spacing:.04em;color:var(--muted);text-transform:uppercase;margin-right:1mm}
+.method-note{font-size:6.9pt;color:var(--muted);margin-top:2mm}
+
+.survey th:nth-child(1){width:29%}.survey th:nth-child(2){width:45%}.survey th:nth-child(3){width:26%}
+.survey td{font-size:7.2pt;line-height:1.25}
+.verify{font-family:PlexMono;font-size:6.1pt;color:var(--ochre);text-transform:uppercase;letter-spacing:.04em;display:block;margin-bottom:.55mm}
+.protection th:nth-child(1){width:28%}.protection th:nth-child(2){width:36%}.protection th:nth-child(3){width:36%}
+.protection td{font-size:7.25pt;line-height:1.27}
+.technology{column-count:2;column-gap:7mm;margin-top:2.4mm}
+.technology li{break-inside:avoid;font-size:7.25pt}
+
+.split{display:table;width:100%;table-layout:fixed}
+.split-col{display:table-cell;width:50%;vertical-align:top}
+.split-col:first-child{padding-right:4mm;border-right:.4pt solid var(--line)}
+.split-col:last-child{padding-left:4mm}
+.split-title{font-size:9pt;font-weight:600;margin-bottom:2mm}
+.split .restrict-list li:before{border-color:var(--brick)}
+
+.confidence th:nth-child(1){width:50%}.confidence th:nth-child(2){width:11%;text-align:right}.confidence th:nth-child(3){width:12%;text-align:right}.confidence th:nth-child(4){width:27%}
+.confidence td{font-size:6.95pt;line-height:1.18;padding-top:1.05mm;padding-bottom:1.05mm}
+.confidence td:nth-child(2),.confidence td:nth-child(3){text-align:right;font-family:PlexMono}
+.confidence .zero{color:var(--brick);font-weight:500}
+.confidence .total td{border-top:.8pt solid var(--ink);font-weight:600;font-size:7.3pt}
+.confidence-summary{display:table;width:100%;margin-top:1.7mm;padding-top:1.7mm;border-top:.45pt solid var(--line)}
+.confidence-summary>div{display:table-cell;vertical-align:middle}
+.confidence-summary .score-end{font-family:PlexMono;font-size:16pt;color:var(--brick);width:22mm}
+.confidence-summary .score-copy{font-size:7.3pt;color:var(--ink-2)}
+
+.checked{font-size:7.3pt;line-height:1.3}
+.checked .row{margin-bottom:1.5mm}
+.checked .row:last-child{margin-bottom:0}
+.checked .what{font-weight:500}
+.checked .note{color:var(--muted)}
+
+.passport{margin-top:4mm;border-top:1pt solid var(--ink);padding-top:2.4mm}
+.passport-title{font-size:9.4pt;font-weight:600;margin-bottom:2mm}
+.passport-grid{display:table;width:100%;table-layout:fixed}
+.passport-col{display:table-cell;width:50%;vertical-align:top}
+.passport-col:first-child{padding-right:5mm}
+.passport-row{display:table;width:100%;margin-bottom:1mm}
+.passport-row .key,.passport-row .value{display:table-cell;vertical-align:top}
+.passport-row .key{width:31%;font-family:PlexMono;font-size:6.35pt;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+.passport-row .value{font-size:7.45pt}
+.passport-row .value.status-value{color:var(--brick);font-weight:500}
+
+.page-2{font-size:7.85pt;line-height:1.25}
+.page-2 .section{margin-top:2.1mm}
+.page-2 .section-head{margin-bottom:1.8mm;padding-bottom:1mm}
+.page-2 .source-grid .farm{padding-right:3.5mm}
+.page-2 table.data td{padding-top:.65mm;padding-bottom:.65mm}
+.page-2 table.data .basis{font-size:6.45pt;line-height:1.13}
+.page-2 .observed-col li{margin-bottom:.6mm}
+.page-2 .version{padding-top:1.5mm}
+.page-2 .version-name{font-size:8.15pt;line-height:1.18}
+.page-2 .version-pct{font-size:11.2pt}
+.page-2 .version-sub{font-size:6.5pt;line-height:1.25;margin-bottom:1mm}
+.page-2 .evidence-row{font-size:6.55pt;line-height:1.27;margin-bottom:.7mm}
+.page-2 .method-note{font-size:6.2pt;line-height:1.24;margin-top:1.2mm}
+.page-2 .photos{margin-top:-1.8mm;margin-bottom:-1mm}
+.page-2 .photos img{height:16mm}
+.page-2 .photo-id{margin-top:.6mm}
+
+.page-4{font-size:7.65pt;line-height:1.23}
+.page-4 .section{margin-top:2.2mm}
+.page-4 .section-head{margin-bottom:1.8mm;padding-bottom:1mm}
+.page-4 .section-limits{font-size:7.85pt;line-height:1.27}
+.page-4 .section-limits ul.clean li{margin-bottom:1.05mm}
+.page-4 .section-limits .split-title{margin-bottom:1.45mm;font-size:8.7pt}
+.page-4 .section-confidence{margin-top:2.5mm}
+.page-4 .confidence th{font-size:5.65pt;padding-bottom:.65mm;border-bottom:.35pt solid var(--line)}
+.page-4 .confidence td{font-size:6.05pt;line-height:1.15;padding-top:.35mm;padding-bottom:.35mm;border-bottom:.2pt solid #dfe4e1;color:var(--ink-2)}
+.page-4 .confidence td:nth-child(2),.page-4 .confidence td:nth-child(3){color:var(--ink)}
+.page-4 .confidence .zero{color:var(--brick)}
+.page-4 .confidence .total td{font-size:7pt;color:var(--ink);border-top:1pt solid var(--ink);border-bottom:.55pt solid var(--ink);padding-top:.75mm;padding-bottom:.75mm}
+.page-4 .confidence-summary{margin-top:1mm;padding-top:1mm}
+.page-4 .confidence-summary .score-end{font-size:14pt}
+.page-4 .checked{font-size:6.7pt;line-height:1.18}
+.page-4 .checked .row{margin-bottom:.55mm}
+.page-4 .passport{margin-top:1.8mm;padding-top:1.3mm}
+.page-4 .passport-title{margin-bottom:.8mm}
+.page-4 .passport-row{margin-bottom:.25mm}
+.page-4 .passport-row .key{font-size:5.4pt}
+.page-4 .passport-row .value{font-size:6.25pt}
+</style>
+</head>
+<body>
+
+<article class="page page-1">
+  <header class="masthead block">
+    <div class="masthead-main">
+      <h1>Агрономическое заключение</h1>
+      <div class="subtitle">{{ meta.title|capitalize }}</div>
+    </div>
+    <div class="masthead-meta">
+      <div class="status">Не утверждено</div>
+      <div class="meta-line"><span class="key">Кейс</span><span class="mono">{{ meta.case_id }}</span></div>
+      <div class="meta-line"><span class="key">Съёмка</span><span>{{ meta.date_survey }} · обращение {{ meta.date_intake }}</span></div>
+      <div class="meta-line"><span class="key">Лаг</span><span>{{ meta.lag_days }} сут. · версия {{ meta.version }}</span></div>
+    </div>
+  </header>
+
+  <table class="summary-top block"><tr>
+    <td class="summary-card primary">
+      <div class="label">Основная диагностическая версия</div>
+      <div class="lead-name">{{ view.lead.name }}</div>
+      {% if view.lead.p is not none %}<div class="lead-pct">{{ view.lead.p }}%</div>{% endif %}
+      {% if view.alternatives %}<div class="alternatives"><strong>Альтернативы:</strong>
+        {% for item in view.alternatives %}{{ item.name|lower }} {{ item.p }}%{% if not loop.last %} · {% endif %}{% endfor %}
+      </div>{% endif %}
+    </td>
+    <td class="summary-card confidence">
+      <div class="label">Достоверность</div>
+      <div class="score">{{ verdict.confidence }}<span> / 100</span></div>
+      <div class="band">{{ view.confidence_band_short }}</div>
+      <div class="card-copy">{{ view.confidence_note }}</div>
+    </td>
+    <td class="summary-card applicability">
+      <div class="label">Применимость</div>
+      <div class="appl">Актуально</div>
+      <div class="appl-note">Материалу {{ meta.lag_days }} сут.<br>Выводы применимы.</div>
+    </td>
+  </tr></table>
+
+  <table class="summary-bottom block"><tr>
+    <td class="summary-card risk">
+      <div class="label">Риск / значение</div>
+      <div class="card-copy">{{ verdict.risk }}</div>
+    </td>
+    <td class="summary-card action">
+      <div class="label">Что делать сейчас</div>
+      <div class="card-main">{{ verdict.action }}</div>
+    </td>
+    <td class="summary-card deadline">
+      <div class="label">Срок / обработка</div>
+      <div class="card-main">{{ view.deadline_title }}</div>
+      {% if view.deadline_reason %}<div class="card-copy">{{ view.deadline_reason }}</div>{% endif %}
+    </td>
+  </tr></table>
+
+  <section class="conclusion block">
+    <div class="conclusion-title">Итоговое заключение</div>
+    <div class="conclusion-body">
+      {% for paragraph in client_note %}<p>{{ paragraph }}</p>{% endfor %}
+    </div>
+  </section>
+</article>
+
+<article class="page page-2">
+  <section class="section">
+    <div class="section-head"><span class="section-num">01</span><span class="section-title">Исходные данные</span></div>
+    <div class="source-grid">
+      <div class="farm">
+        {% if farm.provided %}
+        <table class="data">{% for row in farm.rows %}<tr><td class="key">{{ row.param }}</td><td>{{ row.value }}</td></tr>{% endfor %}</table>
+        {% else %}
+        <div class="notice">
+          <div class="label">Данные хозяйства и поля не предоставлены</div>
+          <div class="missing-fields">{{ farm.missing }}</div>
+        </div>
+        <p class="small muted" style="margin-top:1.5mm">{{ farm.note }}</p>
+        {% endif %}
+      </div>
+      <div class="crop">
+        <table class="data">
+          <thead><tr><th style="width:27%">Параметр</th><th style="width:38%">Значение</th><th>Основание</th></tr></thead>
+          <tbody>{% for row in view.source_rows %}<tr><td class="key">{{ row.param }}</td><td><strong>{{ row.value }}</strong></td><td class="basis">{{ row.basis }}</td></tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><span class="section-num">02</span><span class="section-title">Культура, фаза и состояние</span></div>
+    <table class="data">
+      <thead><tr><th style="width:27%">Параметр</th><th style="width:38%">Значение</th><th>Основание</th></tr></thead>
+      <tbody>{% for row in view.crop_state_rows %}<tr><td class="key">{{ row.param }}</td><td><strong>{{ row.value }}</strong></td><td class="basis">{{ row.basis }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><span class="section-num">03</span><span class="section-title">Зафиксированные признаки</span><span class="section-note">наблюдение, без интерпретации</span></div>
+    <div class="observed-grid">
+      <div class="observed-col"><ul class="clean">{% for item in observed.left %}<li>{{ item }}</li>{% endfor %}</ul></div>
+      <div class="observed-col"><ul class="clean">{% for item in observed.right %}<li>{{ item }}</li>{% endfor %}</ul></div>
+    </div>
+    {% if photos %}
+    <div class="photo-group-caption"><strong>{{ photos[0].id }}–{{ photos[-1].id }}.</strong> {{ photos[0].cap }}</div>
+    {% for row in photos|batch(3) %}<table class="photos row-{{ row|length }} block"><tr>
+      {% for photo in row %}<td>
+        <img src="{{ photo.src }}" alt="{{ photo.id }}">
+        <div class="photo-id">{{ photo.id }}</div>
+      </td>{% endfor %}
+    </tr></table>{% endfor %}
+    {% endif %}
+  </section>
+
+  <section class="section">
+    <div class="section-head"><span class="section-num">04</span><span class="section-title">Диагностические версии</span></div>
+    {% if objects %}
+    {% for object in objects %}
+    {% if objects|length > 1 %}<div class="caps" style="margin-bottom:1.5mm">{{ object.label }}</div>{% endif %}
+    <table class="versions">
+      {% for row in object.versions|batch(2) %}{% set row_number = loop.index %}<tr>
+        {% for version in row %}<td><div class="version {{ 'lead' if loop.index == 1 and row_number == 1 else '' }}">
+          <div class="version-head"><span class="version-name">{{ version.name }}</span><span class="version-pct">{{ version.p }}%</span></div>
+          {% if version.sub %}<div class="version-sub">{{ version.sub }}</div>{% endif %}
+          <div class="evidence-row"><span class="ev-label">За</span>{{ version.pro }}</div>
+          <div class="evidence-row"><span class="ev-label">Против</span>{{ version.contra }}</div>
+        </div></td>{% endfor %}
+        {% if row|length == 1 %}<td></td>{% endif %}
+      </tr>{% endfor %}
+    </table>
+    {% endfor %}
+    {% else %}
+    <div class="notice">{{ verdict.diagnosis }}</div>
+    {% endif %}
+    <div class="method-note">Вероятность отражает относительную диагностическую оценку по доступным материалам и не является статистической частотой встречаемости.</div>
+  </section>
+</article>
+
+<article class="page page-3">
+  <section class="section">
+    <div class="section-head"><span class="section-num">05</span><span class="section-title">Необходимые действия</span></div>
+    <div class="notice"><div class="label">Сейчас</div><strong>{{ verdict.action }}</strong></div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><span class="section-num">06</span><span class="section-title">Учёт и контроль</span></div>
+    <table class="data survey">
+      <thead><tr><th>Показатель</th><th>Как считать</th><th>Порог / признак</th></tr></thead>
+      <tbody>{% for row in survey %}<tr>
+        <td class="key">{% if row.check %}<span class="verify">Проверить</span>{% endif %}{{ row.what }}</td>
+        <td class="basis">{{ row.how }}</td><td>{{ row.threshold }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><span class="section-num">07</span><span class="section-title">Защита и технология применения</span><span class="section-note">для следующего сева</span></div>
+    {% if protection %}
+    <table class="data protection">
+      <thead><tr><th>Действующее вещество</th><th>Основание</th><th>Ограничение</th></tr></thead>
+      <tbody>{% for row in protection %}<tr>
+        <td><strong>{{ row.ai }}</strong><div class="small muted">{{ row.cls }}</div></td>
+        <td>{{ row.why }}</td><td>{{ row.limit }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% endif %}
+    {% if view.protection_note %}<div class="notice warning" style="margin-top:2.2mm"><div class="label">Требует нормативной проверки</div>{{ view.protection_note }}</div>{% endif %}
+    {% if technology %}<ul class="clean technology">{% for item in technology %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
+  </section>
+
+  <section class="section">
+    <div class="section-head"><span class="section-num">08</span><span class="section-title">Экономическая оценка</span><span class="section-note">исходных данных недостаточно</span></div>
+    {% if economics.rows %}
+    <table class="data">{% for row in economics.rows %}<tr><td class="key">{{ row.param }}</td><td>{{ row.value }}</td></tr>{% endfor %}</table>
+    {% else %}<div class="notice">{{ economics.note }}</div>{% endif %}
+  </section>
+</article>
+
+<article class="page page-4">
+  <section class="section section-limits">
+    <div class="section-head"><span class="section-num">09</span><span class="section-title">Ограничения и необходимые данные</span></div>
+    <div class="split">
+      <div class="split-col">
+        <div class="split-title">Ограничения и недопустимые действия</div>
+        <ul class="clean restrict-list">{% for item in donts %}<li>{{ item }}</li>{% endfor %}</ul>
+      </div>
+      <div class="split-col">
+        <div class="split-title">Данные, необходимые для уточнения</div>
+        <p class="small muted">{{ gaps['lead'] }}</p>
+        <ul class="clean">{% for item in gaps['items'] %}<li>{{ item }}</li>{% endfor %}</ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-confidence">
+    <div class="section-head"><span class="section-num">10</span><span class="section-title">Достоверность заключения</span></div>
+    <table class="data confidence">
+      <thead><tr><th>Признак</th><th>Вес</th><th>Получено</th><th>Основание</th></tr></thead>
+      <tbody>
+        {% for row in confidence_table %}<tr><td>{{ row.name }}</td><td>{{ row.weight }}</td><td class="{{ 'zero' if row.got == 0 else '' }}">{{ row.got }}</td><td>{{ row.basis }}</td></tr>{% endfor %}
+        <tr class="total"><td>Итого</td><td>100</td><td>{{ verdict.confidence }}</td><td>{{ view.confidence_band_short }}</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><span class="section-num">11</span><span class="section-title">Осмотрено и проверено</span></div>
+    <div class="split checked">
+      <div class="split-col">
+        <div class="split-title">Осмотрено, признаков не обнаружено</div>
+        {% for item in checked_absent %}<div class="row"><span class="what">{{ item.what }}</span><br><span class="note">{{ item.note }}</span></div>{% endfor %}
+      </div>
+      <div class="split-col">
+        <div class="split-title">Не осмотрено</div>
+        {% for item in not_checked %}<div class="row"><span class="what">{{ item.what }}</span><br><span class="note">{{ item.why }}</span></div>{% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <section class="passport block">
+    <div class="passport-title">Паспорт заключения</div>
+    <div class="passport-grid">
+      <div class="passport-col">
+        <div class="passport-row"><span class="key">Кейс</span><span class="value mono">{{ meta.case_id }}</span></div>
+        <div class="passport-row"><span class="key">Версия</span><span class="value">{{ meta.version }}</span></div>
+        <div class="passport-row"><span class="key">Статус</span><span class="value status-value">не утверждено</span></div>
+        <div class="passport-row"><span class="key">Подготовлено</span><span class="value">{{ meta.generated_at }}</span></div>
+      </div>
+      <div class="passport-col">
+        <div class="passport-row"><span class="key">Источник</span><span class="value">{% if photos %}фотоматериалы {{ photos[0].id }}–{{ photos[-1].id }} · {% endif %}без выезда · обращение {{ meta.date_intake }}</span></div>
+        <div class="passport-row"><span class="key">Исполнитель</span><span class="value">{{ meta.executor }}</span></div>
+        <div class="passport-row"><span class="key">Разбор подготовил</span><span class="value">{{ view.analyst }}</span></div>
+        <div class="passport-row"><span class="key">Утверждение</span><span class="value muted">не выполнено</span></div>
+      </div>
+    </div>
+  </section>
+</article>
+
+</body>
+</html>
