@@ -60,6 +60,11 @@ def _short_hash(value: str | None) -> str:
     return value[:12] if value else "–"
 
 
+def _safe_recipient(value: int | str | None) -> str:
+    cleaned = str(value or "")
+    return f"MAX owner chat ···{cleaned[-4:]}" if cleaned else "–"
+
+
 def _safe_case_dir(case_id: str) -> Path:
     if (
         not _SAFE_NAME_RE.fullmatch(case_id)
@@ -135,6 +140,7 @@ def create_app(
     templates.env.filters["humanage"] = _humanage
     templates.env.filters["dt"] = _dt
     templates.env.filters["short_hash"] = _short_hash
+    templates.env.filters["safe_recipient"] = _safe_recipient
     templates.env.filters["outcome_method"] = lambda code: outcome.METHOD_LABELS.get(code, code)
     templates.env.filters["outcome_status_label"] = lambda code: outcome.STATUS_LABELS.get(code, code)
     settings = auth_settings or load_auth_settings()
@@ -143,7 +149,12 @@ def create_app(
         config.AUDIT_LOG_PATH,
         warning_bytes=config.AUDIT_LOG_WARN_BYTES,
     )
-    commands = CaseCommandService(config.CASES_DIR, audit)
+    commands = CaseCommandService(
+        config.CASES_DIR,
+        audit,
+        trusted_admin_operator=settings.username,
+        trusted_owner_max_user_id=config.OWNER_USER_ID,
+    )
     ingress = IngressReader(config.INGRESS_DB_PATH)
     ingress_commands = IngressCommandService(config.INGRESS_DB_PATH, audit)
     privacy_bundles = PrivacyBundleService(config.CASES_DIR, audit)
@@ -805,6 +816,50 @@ def create_app(
             raise HTTPException(422, "Требуется явное подтверждение отправки.")
         try:
             result = commands.request_send(
+                operator=request.state.session.operator,
+                case_id=case_id,
+                expected_state_token=values.get("expected_state_token", ""),
+                expected_revision=values.get("expected_revision", ""),
+                expected_artifact_sha256=values.get("expected_artifact_sha256", ""),
+            )
+        except CommandError as exc:
+            return command_error(request, case_id, exc)
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(request, target=case_id)
+        return RedirectResponse(
+            f"/cases/{case_id}?notice={result.code}", status_code=303
+        )
+
+    @application.post("/cases/{case_id}/approve-test")
+    async def approve_test_case(request: Request, case_id: str):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "approve_test_owner":
+            raise HTTPException(422, "Требуется явное подтверждение TEST approval.")
+        try:
+            result = commands.approve_test_owner(
+                operator=request.state.session.operator,
+                case_id=case_id,
+                expected_state_token=values.get("expected_state_token", ""),
+                expected_revision=values.get("expected_revision", ""),
+                expected_artifact_sha256=values.get("expected_artifact_sha256", ""),
+            )
+        except CommandError as exc:
+            return command_error(request, case_id, exc)
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(request, target=case_id)
+        return RedirectResponse(
+            f"/cases/{case_id}?notice={result.code}", status_code=303
+        )
+
+    @application.post("/cases/{case_id}/send-test")
+    async def send_test_case(request: Request, case_id: str):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "send_test_owner":
+            raise HTTPException(422, "Требуется явное подтверждение TEST delivery.")
+        try:
+            result = commands.request_test_owner_send(
                 operator=request.state.session.operator,
                 case_id=case_id,
                 expected_state_token=values.get("expected_state_token", ""),

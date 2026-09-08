@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 
 import yaml
+from dotenv import dotenv_values
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CASES_DIR = Path(os.environ.get("AGROPIPE_CASES_DIR", REPO_ROOT / "cases"))
@@ -33,6 +34,7 @@ OFFHOST_BACKUP_STALE_HOURS = int(os.environ.get(
     "AGROPIPE_OFFHOST_BACKUP_STALE_HOURS", "26"))
 
 _BOT_CONFIG_PATH = REPO_ROOT / "bot_config.yaml"
+_BOT_ENV_PATH = REPO_ROOT / ".env"
 
 
 def _load_bot_config() -> dict:
@@ -42,6 +44,16 @@ def _load_bot_config() -> dict:
 
 
 _BOT_CONFIG = _load_bot_config()
+
+
+def _load_owner_user_id() -> int | None:
+    file_values = dotenv_values(_BOT_ENV_PATH) if _BOT_ENV_PATH.is_file() else {}
+    raw = os.environ.get("OWNER_USER_ID", file_values.get("OWNER_USER_ID"))
+    value = str(raw).strip() if raw is not None else ""
+    return int(value) if value.isdigit() else None
+
+
+OWNER_USER_ID = _load_owner_user_id()
 
 STALE_CASE_HOURS = _BOT_CONFIG.get("stale_case_hours", 48)
 DRAFT_ABANDONED_HOURS = _BOT_CONFIG.get("draft_abandoned_hours", 6)

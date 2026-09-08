@@ -56,6 +56,8 @@ TOMBSTONE_SCHEMA = "agro.case-tombstone/v1.0"
 TRASH_DIRNAME = "_trash"
 TOMBSTONES_DIRNAME = "_tombstones"
 OPERATOR_STATES = {"ACTIVE", "ON_HOLD", "ARCHIVED"}
+CLIENT_DELIVERY_POLICY = "CLIENT_OPERATOR_HOLD"
+TEST_OWNER_ONLY_POLICY = "TEST_OWNER_ONLY"
 
 TYPED_LOADERS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "extraction.json": load_extraction,
@@ -528,6 +530,7 @@ def _record_approval_event(
         "recorded_at": at,
         "operation_action_id": approval.get("operation_action_id"),
     }
+    payload.update(_policy_context(approval))
     if superseded_by_revision is not None:
         payload["superseded_by_revision"] = superseded_by_revision
     token = sha256_bytes(canonical_json_bytes(payload))[:24]
@@ -661,7 +664,95 @@ def validate_workflow_marker(
         raise ArtifactContractError(f"workflow marker lacks revision binding in {source}")
     if kind in {"sending", "sent"} and not isinstance(payload.get("attempt_id"), str):
         raise ArtifactContractError(f"delivery marker lacks attempt_id in {source}")
+    delivery_policy = payload.get("delivery_policy")
+    classification = payload.get("classification")
+    if delivery_policy is not None or classification is not None:
+        expected_classification = {
+            CLIENT_DELIVERY_POLICY: "client",
+            TEST_OWNER_ONLY_POLICY: "test",
+        }.get(delivery_policy)
+        if expected_classification is None or classification != expected_classification:
+            raise ArtifactContractError(f"workflow delivery policy mismatch in {source}")
+        if delivery_policy == TEST_OWNER_ONLY_POLICY:
+            destination = payload.get("destination_reference")
+            if (
+                not isinstance(destination, str)
+                or not re_fullmatch_max_reference(destination)
+            ):
+                raise ArtifactContractError(
+                    f"TEST_OWNER_ONLY destination binding missing in {source}"
+                )
+        if kind != "approved" and not isinstance(payload.get("approval_id"), str):
+            raise ArtifactContractError(
+                f"policy-aware delivery marker lacks approval_id in {source}"
+            )
     return payload
+
+
+def re_fullmatch_max_reference(value: str) -> bool:
+    prefix = "max_user_id:"
+    return value.startswith(prefix) and value[len(prefix):].isdigit()
+
+
+def originating_recipient_reference(case_dir: Path) -> str | None:
+    path = Path(case_dir) / "intake.md"
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    values = []
+    for line in lines:
+        key, separator, value = line.partition(":")
+        if separator and key.strip() == "max_user_id" and value.strip().isdigit():
+            values.append(value.strip())
+    if len(values) != 1:
+        return None
+    return f"max_user_id:{values[0]}"
+
+
+def _policy_context(approval: dict[str, Any]) -> dict[str, str]:
+    keys = ("approval_id", "classification", "delivery_policy", "destination_reference")
+    return {
+        key: approval[key]
+        for key in keys
+        if isinstance(approval.get(key), str) and approval[key]
+    }
+
+
+def validate_delivery_policy(
+    case_dir: Path,
+    approval: dict[str, Any],
+    *,
+    recipient_reference: str | None = None,
+) -> str:
+    """Recheck classification and recipient policy at the spool boundary."""
+    metadata = load_operator_metadata(Path(case_dir) / OPERATOR_METADATA_FILENAME)
+    classification = metadata["classification"]
+    policy = approval.get("delivery_policy")
+    marker_classification = approval.get("classification")
+    if policy == TEST_OWNER_ONLY_POLICY:
+        destination = approval.get("destination_reference")
+        origin = originating_recipient_reference(case_dir)
+        if classification != "test" or marker_classification != "test":
+            raise AtomicValidationError(
+                "TEST_OWNER_ONLY is valid only for a TEST case"
+            )
+        if not isinstance(destination, str) or destination != origin:
+            raise AtomicValidationError(
+                "TEST_OWNER_ONLY destination differs from the originating chat"
+            )
+        if recipient_reference is not None and recipient_reference != destination:
+            raise AtomicValidationError(
+                "TEST_OWNER_ONLY cannot target another recipient"
+            )
+        return TEST_OWNER_ONLY_POLICY
+    if policy not in {None, CLIENT_DELIVERY_POLICY}:
+        raise AtomicValidationError("unknown delivery policy")
+    if classification != "client" or marker_classification not in {None, "client"}:
+        raise AtomicValidationError("CLIENT delivery requires a CLIENT case")
+    return CLIENT_DELIVERY_POLICY
 
 
 def load_workflow_marker(path: Path, expected_kind: str) -> dict[str, Any]:
@@ -720,6 +811,8 @@ def _write_approval_locked(
         "kind": "approved",
         "approval_id": "approval_" + uuid.uuid4().hex,
         **current,
+        "classification": "client",
+        "delivery_policy": CLIENT_DELIVERY_POLICY,
         "approved_at": utc_now(),
         "approved_by": approved_by,
         "delivery_mode": delivery_mode,
@@ -740,6 +833,113 @@ def _write_approval_locked(
         expected_sha256=None,
     )
     return payload
+
+
+def _write_test_owner_approval_locked(
+    case_dir: Path,
+    *,
+    expected_revision: str,
+    expected_artifact_sha256: str,
+    approved_by: str,
+    authenticated_admin_operator: str,
+    destination_reference: str,
+    trusted_owner_reference: str,
+    operation_action_id: str,
+) -> dict[str, Any]:
+    if not approved_by or approved_by != authenticated_admin_operator:
+        raise AtomicValidationError(
+            "TEST_OWNER_ONLY approval requires the configured authenticated operator"
+        )
+    origin = originating_recipient_reference(case_dir)
+    if (
+        not origin
+        or destination_reference != origin
+        or trusted_owner_reference != origin
+    ):
+        raise AtomicValidationError(
+            "TEST_OWNER_ONLY destination must be the exact originating owner chat"
+        )
+    metadata = load_operator_metadata(case_dir / OPERATOR_METADATA_FILENAME)
+    if metadata["classification"] != "test":
+        raise AtomicValidationError("TEST_OWNER_ONLY requires TEST classification")
+    if load_operator_state(case_dir)["state"] != "ACTIVE":
+        raise AtomicWriteConflict("operator state blocks approval")
+    if any((case_dir / name).is_file() for name in ("SENT", "SENDING", "STUCK")):
+        raise AtomicWriteConflict("active, sent or ambiguous delivery blocks approval")
+    current = current_case_binding(case_dir)
+    if load_publication(case_dir) is None:
+        raise AtomicValidationError("approval requires a committed publication")
+    if current["case_revision"] != expected_revision:
+        raise AtomicWriteConflict("case revision changed before approval")
+    if current["artifact_sha256"] != expected_artifact_sha256:
+        raise AtomicWriteConflict("approved PDF changed before approval")
+    approval_path = case_dir / "APPROVED"
+    if approval_path.is_file():
+        existing = load_workflow_marker(approval_path, "approved")
+        if all(
+            existing.get(key) == value
+            for key, value in {
+                **current,
+                "classification": "test",
+                "delivery_policy": TEST_OWNER_ONLY_POLICY,
+                "destination_reference": destination_reference,
+                "approved_by": approved_by,
+            }.items()
+        ):
+            return existing
+        raise AtomicWriteConflict("a different approval already exists")
+    payload = {
+        "schema": WORKFLOW_SCHEMA,
+        "kind": "approved",
+        "approval_id": "approval_" + uuid.uuid4().hex,
+        **current,
+        "classification": "test",
+        "delivery_policy": TEST_OWNER_ONLY_POLICY,
+        "destination_reference": destination_reference,
+        "approved_at": utc_now(),
+        "approved_by": approved_by,
+        "delivery_mode": "operator_hold",
+        "operation_action_id": operation_action_id,
+    }
+    _record_approval_event(
+        case_dir,
+        payload,
+        status="approved",
+        at=payload["approved_at"],
+    )
+    atomic_write_json(
+        approval_path,
+        payload,
+        payload_validator=lambda value, source: validate_workflow_marker(
+            value, source, "approved"
+        ),
+        expected_sha256=None,
+    )
+    return payload
+
+
+def write_test_owner_approval(
+    case_dir: Path,
+    *,
+    expected_revision: str,
+    expected_artifact_sha256: str,
+    approved_by: str,
+    authenticated_admin_operator: str,
+    destination_reference: str,
+    trusted_owner_reference: str,
+    operation_action_id: str,
+) -> dict[str, Any]:
+    with case_operation_lock(case_dir):
+        return _write_test_owner_approval_locked(
+            case_dir,
+            expected_revision=expected_revision,
+            expected_artifact_sha256=expected_artifact_sha256,
+            approved_by=approved_by,
+            authenticated_admin_operator=authenticated_admin_operator,
+            destination_reference=destination_reference,
+            trusted_owner_reference=trusted_owner_reference,
+            operation_action_id=operation_action_id,
+        )
 
 
 def write_approval(
@@ -772,6 +972,15 @@ def _write_send_request_locked(
 ) -> dict[str, Any]:
     if approval.get("delivery_mode") != "operator_hold":
         raise AtomicValidationError("approval is not waiting for an operator send request")
+    policy = validate_delivery_policy(case_dir, approval)
+    if not requested_by or not operation_action_id:
+        raise AtomicValidationError("send request requires operator and audit provenance")
+    if policy == TEST_OWNER_ONLY_POLICY and requested_by != approval.get("approved_by"):
+        raise AtomicValidationError(
+            "TEST_OWNER_ONLY send must be requested by the approving operator"
+        )
+    if any((case_dir / name).is_file() for name in ("SENT", "SENDING", "STUCK")):
+        raise AtomicWriteConflict("delivery state blocks a new send request")
     if approval.get("case_revision") != expected_revision:
         raise AtomicWriteConflict("approval revision differs from the expected revision")
     if not marker_matches_current(case_dir, approval):
@@ -792,6 +1001,7 @@ def _write_send_request_locked(
             key: approval[key]
             for key in ("case_revision", "case_sha256", "artifact", "artifact_sha256")
         },
+        **_policy_context(approval),
         "request_id": "send_request_" + uuid.uuid4().hex,
         "requested_at": utc_now(),
         "requested_by": requested_by,
@@ -887,6 +1097,32 @@ def prepare_delivery_attempt(
             raise AtomicWriteConflict("operator state blocks delivery")
         if not recipient_reference:
             raise AtomicValidationError("delivery attempt requires recipient reference")
+        validate_workflow_marker(approval, "<approval>", "approved")
+        policy = validate_delivery_policy(
+            case_dir,
+            approval,
+            recipient_reference=recipient_reference,
+        )
+        if policy == TEST_OWNER_ONLY_POLICY:
+            send_request = load_workflow_marker(
+                case_dir / "SEND_REQUESTED", "send_requested"
+            )
+            if any(
+                send_request.get(key) != approval.get(key)
+                for key in (
+                    "case_revision",
+                    "case_sha256",
+                    "artifact",
+                    "artifact_sha256",
+                    "approval_id",
+                    "classification",
+                    "delivery_policy",
+                    "destination_reference",
+                )
+            ):
+                raise AtomicValidationError(
+                    "TEST_OWNER_ONLY delivery requires its exact operator send request"
+                )
         if not marker_matches_current(case_dir, approval):
             raise AtomicWriteConflict("approval no longer matches the committed publication")
         if (case_dir / "SENT").is_file():
@@ -908,6 +1144,7 @@ def prepare_delivery_attempt(
             **{key: approval[key] for key in (
                 "case_revision", "case_sha256", "artifact", "artifact_sha256"
             )},
+            **_policy_context(approval),
             "delivery_artifact": delivery_artifact.name,
             "recipient_reference": recipient_reference,
             "started_at": started_at,
@@ -928,6 +1165,7 @@ def prepare_delivery_attempt(
                 "case_revision", "case_sha256", "artifact", "artifact_sha256"
             )},
             "approval_id": approval.get("approval_id"),
+            **_policy_context(approval),
             "attempt_id": attempt_id,
             "delivery_artifact": delivery_artifact.name,
             "recipient_reference": recipient_reference,
@@ -1078,6 +1316,7 @@ def write_stuck(
         payload["attempt_id"] = binding["attempt_id"]
     if isinstance(binding.get("approval_id"), str):
         payload["approval_id"] = binding["approval_id"]
+    payload.update(_policy_context(binding))
     atomic_write_json(
         case_dir / "STUCK",
         payload,
@@ -1210,11 +1449,25 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
             marker = load_workflow_marker(path, marker_name.lower())
             if not marker_matches_current(case_dir, marker):
                 raise ArtifactContractError("delivery binding differs from current publication")
-            if approval is not None and any(
-                marker.get(key) != approval.get(key)
-                for key in ("case_revision", "case_sha256", "artifact", "artifact_sha256")
-            ):
-                raise ArtifactContractError("delivery marker differs from approval binding")
+            if approval is not None:
+                comparison_keys = [
+                    "case_revision", "case_sha256", "artifact", "artifact_sha256"
+                ]
+                if approval.get("delivery_policy") is not None:
+                    comparison_keys.extend(
+                        [
+                            "approval_id",
+                            "classification",
+                            "delivery_policy",
+                            "destination_reference",
+                        ]
+                    )
+                if any(
+                    marker.get(key) != approval.get(key) for key in comparison_keys
+                ):
+                    raise ArtifactContractError(
+                        "delivery marker differs from approval binding"
+                    )
         except Exception as exc:
             if not any(issue.artifact == marker_name for issue in issues):
                 issues.append(_issue(
@@ -1247,10 +1500,17 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
     except Exception:
         pass
     if any((case_dir / name).is_file() for name in ("SEND_REQUESTED", "SENDING")):
-        if metadata is None or metadata.get("classification") != "client":
+        policy_valid = False
+        if approval is not None:
+            try:
+                validate_delivery_policy(case_dir, approval)
+                policy_valid = True
+            except Exception:
+                pass
+        if metadata is None or not policy_valid:
             issues.append(_issue(
                 case_dir, "CRITICAL", "non_client_send_state", "SEND_REQUESTED",
-                "TEST or unclassified case has an active delivery request",
+                "active delivery request has no valid CLIENT or TEST_OWNER_ONLY policy",
                 "block delivery and reconcile how the policy bypass occurred",
             ))
 

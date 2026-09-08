@@ -625,6 +625,10 @@ def _safe_workflow_marker(case_dir: Path, name: str, kind: str) -> dict | None:
     path = case_dir / name
     if not path.is_file():
         return None
+    try:
+        return case_state.load_workflow_marker(path, kind)
+    except Exception:
+        return None
 
 
 def delivery_history(case_dir: Path) -> list[dict]:
@@ -648,10 +652,6 @@ def delivery_history(case_dir: Path) -> list[dict]:
             })
     rows.sort(key=lambda row: row["recorded_at"] or datetime.min)
     return rows
-    try:
-        return case_state.load_workflow_marker(path, kind)
-    except Exception:
-        return None
 
 
 def case_detail(case_id: str) -> dict | None:

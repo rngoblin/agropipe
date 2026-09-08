@@ -195,10 +195,40 @@ def observe_case(case_dir: Path) -> CaseObservation:
 
 
 class CaseCommandService:
-    def __init__(self, cases_root: Path, audit: AuditLog):
+    def __init__(
+        self,
+        cases_root: Path,
+        audit: AuditLog,
+        *,
+        trusted_admin_operator: str | None = None,
+        trusted_owner_max_user_id: int | None = None,
+    ):
         self.cases_root = Path(cases_root)
         self.audit = audit
+        self.trusted_admin_operator = trusted_admin_operator
+        self.trusted_owner_max_user_id = trusted_owner_max_user_id
         self.deletion_fault_hook: Callable[[str, Path], None] | None = None
+
+    def _test_owner_binding(self, case_dir: Path, operator: str) -> str:
+        if (
+            not self.trusted_admin_operator
+            or operator != self.trusted_admin_operator
+        ):
+            raise CommandError(
+                "POLICY_BLOCKED",
+                "TEST delivery требует authenticated configured operator.",
+            )
+        recipient = read_max_recipient(case_dir / "intake.md")
+        if (
+            recipient is None
+            or self.trusted_owner_max_user_id is None
+            or recipient != self.trusted_owner_max_user_id
+        ):
+            raise CommandError(
+                "POLICY_BLOCKED",
+                "Originating TEST chat не совпадает с configured owner.",
+            )
+        return f"max_user_id:{recipient}"
 
     def case_dir(self, case_id: str) -> Path:
         if (
@@ -772,6 +802,82 @@ class CaseCommandService:
             },
         )
 
+    def approve_test_owner(
+        self,
+        *,
+        operator: str,
+        case_id: str,
+        expected_state_token: str,
+        expected_revision: str,
+        expected_artifact_sha256: str,
+    ) -> CommandResult:
+        def operation(
+            case_dir: Path, before: CaseObservation, action_id: str
+        ) -> tuple[str, bool]:
+            if (
+                before.revision != expected_revision
+                or before.artifact_sha256 != expected_artifact_sha256
+            ):
+                raise CommandError(
+                    "conflict",
+                    "Кейс изменился. Обновите страницу перед продолжением.",
+                    409,
+                )
+            if before.classification != "test":
+                raise CommandError(
+                    "POLICY_BLOCKED", "TEST_OWNER_ONLY требует TEST classification."
+                )
+            if before.state in {"sent", "sending", "stuck"}:
+                raise CommandError("illegal_state", "На этой стадии одобрение запрещено.")
+            if before.operator_state != "ACTIVE":
+                raise CommandError("POLICY_BLOCKED", "Operator state блокирует approval.")
+            destination = self._test_owner_binding(case_dir, operator)
+            if case_state.load_publication(case_dir) is None:
+                raise CommandError(
+                    "publication_missing", "Нет committed publication для одобрения."
+                )
+            issues = case_state.validate_case_state(case_dir)
+            if any(issue.severity in {"CRITICAL", "HIGH"} for issue in issues):
+                raise CommandError(
+                    "integrity_block", "Сначала устраните ошибки целостности."
+                )
+            if (case_dir / "NEEDS_REVIEW").is_file() or (
+                case_dir / "PRIVACY_REVIEW_REQUIRED"
+            ).is_file():
+                raise CommandError(
+                    "review_block", "Сначала завершите обязательную ручную проверку."
+                )
+            existed = (case_dir / "APPROVED").is_file()
+            case_state.write_test_owner_approval(
+                case_dir,
+                expected_revision=expected_revision,
+                expected_artifact_sha256=expected_artifact_sha256,
+                approved_by=operator,
+                authenticated_admin_operator=self.trusted_admin_operator or "",
+                destination_reference=destination,
+                trusted_owner_reference=destination,
+                operation_action_id=action_id,
+            )
+            return (
+                "test_approval_exists"
+                if existed
+                else "test_owner_approved_exact_publication",
+                existed,
+            )
+
+        return self._run_case_action(
+            operator=operator,
+            action="approve_test_owner_exact_publication",
+            case_id=case_id,
+            expected_state_token=expected_state_token,
+            operation=operation,
+            audit_details={
+                "delivery_policy": case_state.TEST_OWNER_ONLY_POLICY,
+                "case_revision": expected_revision,
+                "artifact_sha256": expected_artifact_sha256,
+            },
+        )
+
     def request_send(
         self,
         *,
@@ -790,8 +896,16 @@ class CaseCommandService:
                     "Кейс изменился. Обновите страницу перед продолжением.",
                     409,
                 )
+            if before.classification != "client":
+                raise CommandError(
+                    "POLICY_BLOCKED",
+                    "CLIENT send endpoint разрешён только для CLIENT-кейса.",
+                )
             lifecycle = derive_case_lifecycle(case_dir)
-            if not lifecycle.ready_to_send:
+            if (
+                not lifecycle.ready_to_send
+                or lifecycle.technical_stage != "READY_TO_SEND"
+            ):
                 blockers = ", ".join(
                     item.code for item in lifecycle.blocking_predicates[:4]
                 )
@@ -800,11 +914,15 @@ class CaseCommandService:
                     "Кейс не READY_TO_SEND. Блокировки: " + (blockers or "unknown"),
                 )
             approval = case_state.load_workflow_marker(case_dir / "APPROVED", "approved")
-            if approval.get("artifact_sha256") != expected_artifact_sha256:
+            if (
+                approval.get("artifact_sha256") != expected_artifact_sha256
+                or approval.get("classification") not in {None, "client"}
+                or approval.get("delivery_policy")
+                not in {None, case_state.CLIENT_DELIVERY_POLICY}
+            ):
                 raise CommandError(
-                    "conflict",
-                    "Одобрен другой PDF. Обновите страницу.",
-                    409,
+                    "POLICY_BLOCKED",
+                    "Approval не является CLIENT approval exact PDF.",
                 )
             if not read_max_recipient(case_dir / "intake.md"):
                 raise CommandError(
@@ -827,6 +945,86 @@ class CaseCommandService:
             expected_state_token=expected_state_token,
             operation=operation,
             audit_details={
+                "case_revision": expected_revision,
+                "artifact_sha256": expected_artifact_sha256,
+            },
+        )
+
+    def request_test_owner_send(
+        self,
+        *,
+        operator: str,
+        case_id: str,
+        expected_state_token: str,
+        expected_revision: str,
+        expected_artifact_sha256: str,
+    ) -> CommandResult:
+        def operation(
+            case_dir: Path, before: CaseObservation, action_id: str
+        ) -> tuple[str, bool]:
+            if (
+                before.revision != expected_revision
+                or before.artifact_sha256 != expected_artifact_sha256
+            ):
+                raise CommandError(
+                    "conflict",
+                    "Кейс изменился. Обновите страницу перед продолжением.",
+                    409,
+                )
+            if before.classification != "test":
+                raise CommandError(
+                    "POLICY_BLOCKED", "TEST_OWNER_ONLY требует TEST classification."
+                )
+            destination = self._test_owner_binding(case_dir, operator)
+            lifecycle = derive_case_lifecycle(case_dir)
+            if (
+                not lifecycle.ready_to_send
+                or lifecycle.technical_stage != "READY_TO_SEND_TEST"
+            ):
+                blockers = ", ".join(
+                    item.code for item in lifecycle.blocking_predicates[:4]
+                )
+                raise CommandError(
+                    "POLICY_BLOCKED",
+                    "Кейс не READY_TO_SEND_TEST. Блокировки: "
+                    + (blockers or "unknown"),
+                )
+            approval = case_state.load_workflow_marker(
+                case_dir / "APPROVED", "approved"
+            )
+            if (
+                approval.get("delivery_policy")
+                != case_state.TEST_OWNER_ONLY_POLICY
+                or approval.get("classification") != "test"
+                or approval.get("destination_reference") != destination
+                or approval.get("artifact_sha256") != expected_artifact_sha256
+            ):
+                raise CommandError(
+                    "POLICY_BLOCKED", "TEST approval binding не соответствует запросу."
+                )
+            existed = (case_dir / "SEND_REQUESTED").is_file()
+            case_state.write_send_request(
+                case_dir,
+                approval,
+                requested_by=operator,
+                expected_revision=expected_revision,
+                operation_action_id=action_id,
+            )
+            return (
+                "test_send_already_requested"
+                if existed
+                else "test_owner_send_requested",
+                existed,
+            )
+
+        return self._run_case_action(
+            operator=operator,
+            action="request_exact_test_owner_delivery",
+            case_id=case_id,
+            expected_state_token=expected_state_token,
+            operation=operation,
+            audit_details={
+                "delivery_policy": case_state.TEST_OWNER_ONLY_POLICY,
                 "case_revision": expected_revision,
                 "artifact_sha256": expected_artifact_sha256,
             },

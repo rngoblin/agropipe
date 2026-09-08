@@ -36,6 +36,8 @@ from artifact_contracts import validate_outcome
 from httpx_body import raise_with_body
 from resize_photos import resize_one
 from case_state import (
+    CLIENT_DELIVERY_POLICY,
+    TEST_OWNER_ONLY_POLICY,
     begin_case_mutation,
     current_case_binding,
     finish_case_mutation,
@@ -865,27 +867,57 @@ def build_fields_prompt() -> str:
     return "\n".join(lines)
 
 
-_FIELD_LINE_RE = re.compile(r"^\s*([^:]+?)\s*:\s*(.+?)\s*$")
-
-
 def parse_fields_reply(text: str) -> tuple[dict, str]:
-    """Строки вида "ключ: значение" разбираются, если ключ совпадает с одним
-    из REQUIRED_FIELDS (без учёта регистра) – это тот же формат, что дан
-    примером в build_fields_prompt(). Не разобралось – ничего не
-    выдумывается: строка остаётся в свободном комментарии как есть.
-    Возвращает (распознанные поля по key, весь неразобранный остаток)."""
-    known = {f["key"].lower(): f["key"] for f in REQUIRED_FIELDS}
+    """Parse only recognised metadata boundaries separated by newline or `;`."""
+    known: dict[str, str | None] = {
+        f["key"].strip().lower(): f["key"] for f in REQUIRED_FIELDS
+    }
+    survey_key = _FIELD_KEY_BY_INTAKE_LINE.get("съёмка", "дата съёмки")
+    known.update(
+        {
+            "съёмка": survey_key,
+            "съемка": survey_key,
+            "дата съемки": survey_key,
+            "гибрид": "гибрид/сорт",
+            "сорт": "гибрид/сорт",
+            "гибрид/сорт": "гибрид/сорт",
+            "описание": None,
+            "комментарий": None,
+        }
+    )
+    key_pattern = "|".join(
+        re.escape(key) for key in sorted(known, key=len, reverse=True)
+    )
+    boundary = re.compile(
+        rf"(?iu)(?P<prefix>^|;)\s*(?P<key>{key_pattern})\s*:\s*"
+    )
     parsed: dict[str, str] = {}
     leftover_lines: list[str] = []
     for line in text.splitlines():
-        m = _FIELD_LINE_RE.match(line)
-        key = known.get(m.group(1).strip().lower()) if m else None
-        if m and key:
-            parsed[key] = m.group(2).strip()
-        elif line.strip():
-            leftover_lines.append(line)
+        matches = list(boundary.finditer(line))
+        if not matches:
+            if line.strip():
+                leftover_lines.append(line)
+            continue
+        prefix = line[: matches[0].start()].strip(" ;")
+        if prefix:
+            leftover_lines.append(prefix)
+        for index, match in enumerate(matches):
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(line)
+            value = line[match.end():end].strip(" ;")
+            raw_key = match.group("key").strip()
+            canonical_key = known[raw_key.lower()]
+            if canonical_key is None:
+                description = f"{raw_key}: {value}".strip()
+                if description:
+                    leftover_lines.append(description)
+            elif value:
+                if canonical_key == survey_key:
+                    value = parse_survey_date_claim(value) or value
+                parsed[canonical_key] = value
+            elif raw_key:
+                leftover_lines.append(f"{raw_key}:")
     survey_date = parse_survey_date_claim(text)
-    survey_key = _FIELD_KEY_BY_INTAKE_LINE.get("съёмка", "дата съёмки")
     if survey_date and survey_key not in parsed:
         parsed[survey_key] = survey_date
     return parsed, "\n".join(leftover_lines)
@@ -923,10 +955,9 @@ def parse_survey_date_claim(text: str) -> str | None:
 
 
 def apply_intake_text_fields(meta: dict, text: str) -> dict:
-    survey_date = parse_survey_date_claim(text)
-    if survey_date:
-        survey_key = _FIELD_KEY_BY_INTAKE_LINE.get("съёмка", "дата съёмки")
-        meta.setdefault("fields", {})[survey_key] = survey_date
+    parsed, _ = parse_fields_reply(text)
+    if parsed:
+        meta.setdefault("fields", {}).update(parsed)
     return meta
 
 
@@ -998,7 +1029,10 @@ def _comment_label(has_text: bool, voice_n: int) -> str:
 # TASK_polish_queue.md, блок B3: REQUIRED_FIELDS ключуется по intake_line –
 # значение, отвеченное человеком в чате (meta["fields"]), подставляется в
 # соответствующую строку intake.md вместо заглушки "не заявлен(о/а)".
-_FIELD_KEY_BY_INTAKE_LINE = {f.get("intake_line", f["key"]): f["key"] for f in REQUIRED_FIELDS}
+_FIELD_KEY_BY_INTAKE_LINE = {
+    f.get("intake_line", f["key"]): f["key"] for f in REQUIRED_FIELDS
+}
+_FIELD_KEY_BY_INTAKE_LINE["гибрид/сорт"] = "гибрид/сорт"
 
 
 def _field_value(fields: dict, intake_line: str) -> str | None:
@@ -1012,6 +1046,7 @@ def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: in
     region = _field_value(fields, "регион")
     farm = _field_value(fields, "хозяйство")
     survey_date = _field_value(fields, "съёмка")
+    hybrid = _field_value(fields, "гибрид/сорт")
     lines = [
         f"съёмка:        {survey_date}" if survey_date else "съёмка:        не заявлена",
         f"обращение:     {datetime.now().strftime('%d.%m.%Y')}",
@@ -1019,7 +1054,7 @@ def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: in
         f"хозяйство:     {farm}" if farm else "хозяйство:     не заявлено",
         "поле:          не заявлено",
         f"культура:      со слов {culture}" if culture else "культура:      со слов не заявлена",
-        "гибрид/сорт:   не заявлен",
+        f"гибрид/сорт:   {hybrid}" if hybrid else "гибрид/сорт:   не заявлен",
         f"регион:        {region}" if region else "регион:        не заявлен",
         "площадь:       не заявлена",
         "дата сева:     не заявлена",
@@ -1945,12 +1980,32 @@ async def _deliver_once(api: MaxAPI, log):
         try:
             approval = load_workflow_marker(case_dir / "APPROVED", "approved")
             metadata = load_operator_metadata(case_dir / "operator_metadata.json")
-            if metadata.get("classification") != "client":
-                raise AtomicWriteConflict("only a CLIENT case can enter delivery")
             if approval.get("delivery_mode") != "operator_hold":
                 raise AtomicWriteConflict(
-                    "legacy automatic approval is not valid for client delivery"
+                    "automatic approval is not valid for delivery"
                 )
+            origin_user_id = read_max_user_id(case_dir / "intake.md")
+            classification = metadata.get("classification")
+            policy = approval.get("delivery_policy")
+            if classification == "client":
+                if approval.get("classification") not in {None, "client"} or policy not in {
+                    None,
+                    CLIENT_DELIVERY_POLICY,
+                }:
+                    raise AtomicWriteConflict("CLIENT delivery policy mismatch")
+            elif classification == "test":
+                expected_destination = (
+                    f"max_user_id:{origin_user_id}" if origin_user_id else None
+                )
+                if (
+                    policy != TEST_OWNER_ONLY_POLICY
+                    or approval.get("classification") != "test"
+                    or approval.get("destination_reference") != expected_destination
+                    or not is_owner(origin_user_id)
+                ):
+                    raise AtomicWriteConflict("TEST_OWNER_ONLY binding mismatch")
+            else:
+                raise AtomicWriteConflict("unclassified case cannot enter delivery")
             if not marker_matches_current(case_dir, approval):
                 write_stuck(
                     case_dir,
@@ -1966,7 +2021,10 @@ async def _deliver_once(api: MaxAPI, log):
                 binding = current_case_binding(case_dir)
                 category = (
                     "policy_rejected"
-                    if "CLIENT" in str(exc) or "legacy automatic" in str(exc)
+                    if "policy" in str(exc).lower()
+                    or "TEST_OWNER_ONLY" in str(exc)
+                    or "unclassified" in str(exc)
+                    or "automatic approval" in str(exc)
                     else "approval_corrupt"
                 )
                 write_stuck(
@@ -1986,11 +2044,21 @@ async def _deliver_once(api: MaxAPI, log):
             continue
         try:
             send_request = load_workflow_marker(request_path, "send_requested")
+            request_binding_keys = [
+                "case_revision", "case_sha256", "artifact", "artifact_sha256"
+            ]
+            if approval.get("delivery_policy") is not None:
+                request_binding_keys.extend(
+                    [
+                        "approval_id",
+                        "classification",
+                        "delivery_policy",
+                        "destination_reference",
+                    ]
+                )
             if not marker_matches_current(case_dir, send_request) or any(
                 send_request.get(key) != approval.get(key)
-                for key in (
-                    "case_revision", "case_sha256", "artifact", "artifact_sha256"
-                )
+                for key in request_binding_keys
             ):
                 raise AtomicWriteConflict(
                     "send request differs from the approved publication"
@@ -2070,7 +2138,7 @@ async def _deliver_once(api: MaxAPI, log):
             _last_attempt[case_dir.name] = time.monotonic()
             continue
 
-        user_id = read_max_user_id(case_dir / "intake.md")
+        user_id = origin_user_id
         if not user_id:
             log("delivery_no_user_id", {"case_id": case_dir.name})
             _last_attempt[case_dir.name] = time.monotonic()
@@ -2179,15 +2247,16 @@ async def _deliver_once(api: MaxAPI, log):
             # (handle_message_callback: answer_callback, потом send_text).
             # Отказ отправки кнопки не должен выглядеть как отказ доставки:
             # SENT уже записан, документ уже ушёл.
-            try:
-                await api.send_text(
-                    user_id,
-                    "Если станет известен результат (вскрытие, обработка, дальнейшее "
-                    "развитие) — сообщите, пожалуйста, это повышает точность разбора.",
-                    buttons=outcome_start_button(case_dir.name))
-            except Exception:
-                log("outcome_button_send_error",
-                    {"case_id": case_dir.name, "trace": traceback.format_exc()})
+            if metadata.get("classification") == "client":
+                try:
+                    await api.send_text(
+                        user_id,
+                        "Если станет известен результат (вскрытие, обработка, дальнейшее "
+                        "развитие) — сообщите, пожалуйста, это повышает точность разбора.",
+                        buttons=outcome_start_button(case_dir.name))
+                except Exception:
+                    log("outcome_button_send_error",
+                        {"case_id": case_dir.name, "trace": traceback.format_exc()})
             # Бэкап вне очереди (TASK_polish_queue.md, 04.09.2026): заявка,
             # дошедшая до клиента, должна пережить что угодно – снапшот
             # сразу же, не дожидаясь часового crontab. to_thread – tar и

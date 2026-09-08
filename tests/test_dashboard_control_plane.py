@@ -54,6 +54,7 @@ def dashboard_env(tmp_path, monkeypatch):
         state / "offhost_backup_status.json",
     )
     monkeypatch.setattr(dashboard_config, "THUMB_CACHE_DIR", cache)
+    monkeypatch.setattr(dashboard_config, "OWNER_USER_ID", 4242)
     password_hash = PasswordHasher(
         time_cost=1, memory_cost=8192, parallelism=1
     ).hash(PASSWORD)
@@ -404,6 +405,64 @@ def test_send_requires_client_classification_and_double_submit_is_safe(dashboard
     second = client.post(f"/cases/{client_case.name}/send", data=form)
     assert second.status_code == 409
     assert sha256_file(client_case / "SEND_REQUESTED") == request_hash
+
+
+def test_dashboard_test_owner_flow_requires_two_explicit_operator_actions(dashboard_env):
+    case_dir = _published_case(dashboard_env["cases"], "owner_test")
+    service = dashboard_env["app"].state.commands
+    _classify(service, case_dir, "test")
+    client = dashboard_env["client"]
+    _login(client)
+
+    page = client.get(f"/cases/{case_dir.name}")
+    observation = observe_case(case_dir)
+    assert "Approve test report" in page.text
+    assert observation.revision in page.text
+    assert observation.artifact_sha256 in page.text
+    assert "MAX owner chat ···4242" in page.text
+    assert not (case_dir / "APPROVED").exists()
+
+    csrf = _csrf(client)
+    approved = client.post(
+        f"/cases/{case_dir.name}/approve-test",
+        data={
+            "csrf_token": csrf,
+            "confirm": "approve_test_owner",
+            "expected_state_token": observation.state_token,
+            "expected_revision": observation.revision,
+            "expected_artifact_sha256": observation.artifact_sha256,
+        },
+        follow_redirects=False,
+    )
+    assert approved.status_code == 303
+    assert not (case_dir / "SEND_REQUESTED").exists()
+
+    ready = observe_case(case_dir)
+    page = client.get(f"/cases/{case_dir.name}")
+    assert "READY_TO_SEND_TEST" in page.text
+    assert "Send to owner test chat" in page.text
+    send_form = {
+        "csrf_token": csrf,
+        "confirm": "send_test_owner",
+        "expected_state_token": ready.state_token,
+        "expected_revision": ready.revision,
+        "expected_artifact_sha256": ready.artifact_sha256,
+    }
+    sent_request = client.post(
+        f"/cases/{case_dir.name}/send-test",
+        data=send_form,
+        follow_redirects=False,
+    )
+    assert sent_request.status_code == 303
+    request_hash = sha256_file(case_dir / "SEND_REQUESTED")
+    duplicate = client.post(f"/cases/{case_dir.name}/send-test", data=send_form)
+    assert duplicate.status_code == 409
+    assert sha256_file(case_dir / "SEND_REQUESTED") == request_hash
+    request = case_state.load_workflow_marker(
+        case_dir / "SEND_REQUESTED", "send_requested"
+    )
+    assert request["delivery_policy"] == case_state.TEST_OWNER_ONLY_POLICY
+    assert request["destination_reference"] == "max_user_id:4242"
 
 
 def test_requested_delivery_uses_existing_mock_boundary_exactly_once(dashboard_env, monkeypatch):

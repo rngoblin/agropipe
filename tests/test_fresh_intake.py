@@ -200,6 +200,85 @@ def test_date_parser_accepts_supported_natural_and_iso_forms():
     assert intake.parse_survey_date_claim("дата сева 08.09.2026") is None
 
 
+def test_semicolon_metadata_parses_like_multiline_fields():
+    text = (
+        "Культура: подсолнечник; гибрид: Экселент; "
+        "регион: Республика Башкортостан, Чишминский район; "
+        "дата съёмки: 08.09.2026; описание: пятна на листьях; "
+        "после обработки изменений нет"
+    )
+    parsed, leftover = intake.parse_fields_reply(text)
+
+    assert parsed["культура"] == "подсолнечник"
+    assert parsed["гибрид/сорт"] == "Экселент"
+    assert parsed["регион"] == "Республика Башкортостан, Чишминский район"
+    assert parsed["дата съёмки"] == "08.09.2026"
+    assert leftover == "описание: пятна на листьях; после обработки изменений нет"
+
+
+def test_mixed_newline_and_semicolon_metadata_is_supported():
+    parsed, leftover = intake.parse_fields_reply(
+        "культура: кукуруза; сорт: РОСС 199\n"
+        "регион: Оренбургская область\n"
+        "дата съемки: 2026-09-08\n"
+        "свободный комментарий"
+    )
+
+    assert parsed == {
+        "культура": "кукуруза",
+        "гибрид/сорт": "РОСС 199",
+        "регион": "Оренбургская область",
+        "дата съёмки": "08.09.2026",
+    }
+    assert leftover == "свободный комментарий"
+
+
+def test_semicolon_inside_ordinary_description_is_not_metadata_split():
+    parsed, leftover = intake.parse_fields_reply(
+        "описание: первый лист пожелтел; второй лист без изменений; "
+        "обычный текст без ключа"
+    )
+
+    assert parsed == {}
+    assert leftover == (
+        "описание: первый лист пожелтел; второй лист без изменений; "
+        "обычный текст без ключа"
+    )
+
+
+def test_parsed_semicolon_fields_are_rendered_without_losing_source_text():
+    source = (
+        "Культура: подсолнечник; гибрид: Экселент; "
+        "регион: Башкортостан; дата съёмки: 08.09.2026; "
+        "описание: контрольный материал"
+    )
+    meta = intake.apply_intake_text_fields({"user_id": USER_ID, "fields": {}}, source)
+    rendered = intake._render_intake_md(meta, False, 3, 0, source)
+
+    assert "культура:      со слов подсолнечник" in rendered
+    assert "гибрид/сорт:   Экселент" in rendered
+    assert "регион:        Башкортостан" in rendered
+    assert "съёмка:        08.09.2026" in rendered
+    assert source in rendered
+
+
+def test_existing_multiline_intake_field_format_is_preserved():
+    parsed, leftover = intake.parse_fields_reply(
+        "культура: подсолнечник\n"
+        "регион: Курганская область\n"
+        "хозяйство: ООО Заря\n"
+        "дата съёмки: 03.09.2026"
+    )
+
+    assert parsed == {
+        "культура": "подсолнечник",
+        "регион": "Курганская область",
+        "хозяйство": "ООО Заря",
+        "дата съёмки": "03.09.2026",
+    }
+    assert leftover == ""
+
+
 def test_exif_date_remains_canonical_over_claimed_date(tmp_path):
     case_dir = tmp_path / "case"
     case_dir.mkdir()

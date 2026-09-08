@@ -17,6 +17,7 @@ TECHNICAL_STAGES = {
     "PRIVACY_REVIEW_REQUIRED",
     "APPROVAL_REQUIRED",
     "READY_TO_SEND",
+    "READY_TO_SEND_TEST",
     "SENDING",
     "SENT",
     "DELIVERY_AMBIGUOUS",
@@ -25,6 +26,7 @@ TECHNICAL_STAGES = {
 DELIVERY_STATES = {
     "NOT_READY",
     "READY_TO_SEND",
+    "READY_TO_SEND_TEST",
     "SENDING",
     "SENT",
     "AMBIGUOUS",
@@ -52,6 +54,7 @@ class CaseLifecycle:
     artifact_sha256: str | None
     last_operator: str | None
     privacy_state: str
+    delivery_policy: str | None
 
     @property
     def ready_to_send(self) -> bool:
@@ -94,6 +97,15 @@ def _marker_matches(case_dir: Path, name: str, kind: str) -> bool:
         )
     except Exception:
         return False
+
+
+def _trusted_owner_user_id() -> int | None:
+    try:
+        from dashboard import config
+
+        return config.OWNER_USER_ID
+    except Exception:
+        return None
 
 
 def remote_privacy_state(case_dir: Path) -> tuple[str, bool]:
@@ -183,18 +195,56 @@ def derive_case_lifecycle(
     remote_privacy, remote_privacy_clear = remote_privacy_state(case_dir)
     privacy_clear = report_privacy_clear and remote_privacy_clear
     review_clear = not (case_dir / "NEEDS_REVIEW").is_file()
+    approval = None
     approval_current = _marker_matches(case_dir, "APPROVED", "approved")
+    if approval_current:
+        try:
+            approval = case_state.load_workflow_marker(
+                case_dir / "APPROVED", "approved"
+            )
+        except Exception:
+            approval_current = False
     sent_current = _marker_matches(case_dir, "SENT", "sent")
     sending_current = _marker_matches(case_dir, "SENDING", "sending")
     send_requested = _marker_matches(case_dir, "SEND_REQUESTED", "send_requested")
     ambiguous = (case_dir / "STUCK").is_file()
-    recipient_exists = bool(read_max_recipient(case_dir / "intake.md"))
+    recipient = read_max_recipient(case_dir / "intake.md")
+    recipient_exists = bool(recipient)
+    owner_user_id = _trusted_owner_user_id()
+    if classification == "test":
+        expected_policy = case_state.TEST_OWNER_ONLY_POLICY
+        policy_approved = bool(
+            approval_current
+            and approval
+            and approval.get("classification") == "test"
+            and approval.get("delivery_policy") == expected_policy
+            and approval.get("destination_reference") == f"max_user_id:{recipient}"
+        )
+        recipient_policy_ok = bool(recipient and owner_user_id and recipient == owner_user_id)
+        classification_ok = True
+        classification_code = "classification_test"
+        classification_label = "Кейс явно классифицирован как TEST"
+        recipient_label = "Originating MAX chat совпадает с configured owner"
+    else:
+        expected_policy = case_state.CLIENT_DELIVERY_POLICY
+        policy_approved = bool(
+            approval_current
+            and approval
+            and approval.get("classification") in {None, "client"}
+            and approval.get("delivery_policy")
+            in {None, case_state.CLIENT_DELIVERY_POLICY}
+        )
+        recipient_policy_ok = recipient_exists
+        classification_ok = classification == "client"
+        classification_code = "classification_client"
+        classification_label = "Кейс явно классифицирован как CLIENT"
+        recipient_label = "В intake есть допустимый MAX recipient"
 
     readiness = (
         ReadinessPredicate(
-            "classification_client",
-            classification == "client",
-            "Кейс явно классифицирован как CLIENT",
+            classification_code,
+            classification_ok,
+            classification_label,
         ),
         ReadinessPredicate(
             "publication_committed",
@@ -203,8 +253,8 @@ def derive_case_lifecycle(
         ),
         ReadinessPredicate(
             "approval_exact",
-            approval_current,
-            "Approval относится к exact current publication",
+            policy_approved,
+            "Policy-aware approval относится к exact current publication",
         ),
         ReadinessPredicate(
             "privacy_clear",
@@ -227,9 +277,9 @@ def derive_case_lifecycle(
             "Operator state ACTIVE",
         ),
         ReadinessPredicate(
-            "recipient_present",
-            recipient_exists,
-            "В intake есть допустимый MAX recipient",
+            "recipient_policy_binding",
+            recipient_policy_ok,
+            recipient_label,
         ),
         ReadinessPredicate(
             "delivery_idle",
@@ -259,8 +309,10 @@ def derive_case_lifecycle(
         delivery_state = "SENDING"
         technical_stage = "SENDING"
     elif ready:
-        delivery_state = "READY_TO_SEND"
-        technical_stage = "READY_TO_SEND"
+        delivery_state = (
+            "READY_TO_SEND_TEST" if classification == "test" else "READY_TO_SEND"
+        )
+        technical_stage = delivery_state
     else:
         delivery_state = "NOT_READY"
         if state_errors:
@@ -305,5 +357,8 @@ def derive_case_lifecycle(
         last_operator=last_operator,
         privacy_state=(
             "REPORT_REVIEW_REQUIRED" if not report_privacy_clear else remote_privacy
+        ),
+        delivery_policy=(approval or {}).get("delivery_policy") or (
+            expected_policy if classification in {"client", "test"} else None
         ),
     )
