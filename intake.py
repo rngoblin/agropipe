@@ -194,6 +194,8 @@ def _within_outcome_reminder_hours(now_ts: float | None = None) -> bool:
 MIN_CASE_PHOTOS = 3             # меньше — кейс не собирается, человек видит счёт
 MAX_DRAFT_PHOTOS = 20           # защита от случайной выгрузки галереи целиком
 LAST_CASE_WINDOW_MINUTES = 30   # материал от того же user_id дополняет кейс, не заводит новый
+DEFAULT_EVENT_TYPE = "обращение"
+INTAKE_SESSION_SCHEMA = "agro.intake-session/v1.0"
 # порог, после которого недособранный черновик считается устаревшим и не
 # дополняется новым материалом молча (п.9 – возврат через неделю не должен
 # склеить старые кадры с новыми в одном пакете). Было 6 часов (=
@@ -356,6 +358,127 @@ def get_user_lock(user_id) -> asyncio.Lock:
 
 def draft_dir(user_id) -> Path:
     return drafts_dir() / str(user_id)
+
+
+def _intake_session_path(user_id) -> Path:
+    return drafts_dir() / "_sessions" / f"{user_id}.json"
+
+
+def _load_intake_session(user_id) -> dict | None:
+    path = _intake_session_path(user_id)
+    if not path.is_file():
+        return None
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(value, dict)
+        or value.get("schema") != INTAKE_SESSION_SCHEMA
+        or str(value.get("user_id")) != str(user_id)
+        or value.get("status") not in {"active", "finalized"}
+    ):
+        raise CorruptStateError(path, "invalid intake session")
+    return value
+
+
+def _new_intake_session(user_id, *, boundary: str, action_id: str | None = None) -> dict:
+    now = datetime.now().isoformat()
+    payload = {
+        "schema": INTAKE_SESSION_SCHEMA,
+        "session_id": "intake_" + uuid.uuid4().hex,
+        "user_id": str(user_id),
+        "status": "active",
+        "boundary": boundary,
+        "started_at": now,
+        "new_case_action_id": action_id,
+        "case_id": None,
+        "finalized_at": None,
+    }
+    atomic_write_json(_intake_session_path(user_id), payload)
+    return payload
+
+
+def ensure_intake_session(user_id) -> dict:
+    """Return the durable active intake session, creating an implicit one.
+
+    The explicit boundary is stored outside the draft itself so a process
+    restart cannot silently fall back to the recent-case timer.
+    """
+    current = _load_intake_session(user_id)
+    if current is not None and current["status"] == "active":
+        return current
+    return _new_intake_session(user_id, boundary="implicit")
+
+
+def explicit_intake_session_active(user_id) -> bool:
+    current = _load_intake_session(user_id)
+    return bool(
+        current is not None
+        and current["status"] == "active"
+        and current.get("boundary") == "explicit"
+    )
+
+
+def _draft_has_material(user_id) -> bool:
+    draft = draft_dir(user_id)
+    if not draft.is_dir():
+        return False
+    for path in draft.rglob("*"):
+        if path.is_file() and path.name != "meta.json":
+            return True
+    try:
+        meta = load_meta(user_id)
+    except (OSError, json.JSONDecodeError, TypeError):
+        return True
+    return any(int(meta.get(key, 0) or 0) > 0 for key in ("photos", "voice", "texts"))
+
+
+def start_new_intake(user_id, *, action_id: str) -> dict:
+    """Create an explicit new-case boundary without losing old material.
+
+    Replaying the same callback is idempotent. A non-empty unfinished draft
+    is separated into a private archive and can never leak into the new one.
+    """
+    current = _load_intake_session(user_id)
+    if current is not None and current.get("new_case_action_id") == action_id:
+        return {"session": current, "archived_draft": None, "idempotent": True}
+
+    archived_to = None
+    draft = draft_dir(user_id)
+    if _draft_has_material(user_id):
+        archive_root = drafts_dir() / "_separated"
+        archive_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        archived_to = archive_root / (
+            f"{user_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+        )
+        os.rename(draft, archived_to)
+        fsync_directory(draft.parent)
+        fsync_directory(archive_root)
+    elif draft.is_dir():
+        shutil.rmtree(draft)
+        fsync_directory(draft.parent)
+
+    atomic_unlink(_last_case_marker_path(user_id))
+    session = _new_intake_session(user_id, boundary="explicit", action_id=action_id)
+    return {
+        "session": session,
+        "archived_draft": str(archived_to) if archived_to is not None else None,
+        "idempotent": False,
+    }
+
+
+def finalize_intake_session(user_id, case_id: str) -> dict:
+    current = _load_intake_session(user_id) or _new_intake_session(
+        user_id, boundary="implicit"
+    )
+    if current["status"] == "finalized" and current.get("case_id") == case_id:
+        return current
+    payload = {
+        **current,
+        "status": "finalized",
+        "case_id": case_id,
+        "finalized_at": datetime.now().isoformat(),
+    }
+    atomic_write_json(_intake_session_path(user_id), payload)
+    return payload
 
 
 def load_meta(user_id) -> dict:
@@ -761,7 +884,50 @@ def parse_fields_reply(text: str) -> tuple[dict, str]:
             parsed[key] = m.group(2).strip()
         elif line.strip():
             leftover_lines.append(line)
+    survey_date = parse_survey_date_claim(text)
+    survey_key = _FIELD_KEY_BY_INTAKE_LINE.get("съёмка", "дата съёмки")
+    if survey_date and survey_key not in parsed:
+        parsed[survey_key] = survey_date
     return parsed, "\n".join(leftover_lines)
+
+
+_SURVEY_DATE_VALUE_RE = r"(?P<date>\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})"
+_SURVEY_DATE_PATTERNS = (
+    re.compile(rf"(?iu)\bдата\s+съ[её]мки\s*:?\s*{_SURVEY_DATE_VALUE_RE}"),
+    re.compile(rf"(?iu)\bснято\s*:?\s*{_SURVEY_DATE_VALUE_RE}"),
+    re.compile(rf"(?iu)\bфото\s+от\s*:?\s*{_SURVEY_DATE_VALUE_RE}"),
+)
+_SURVEY_DATE_ONLY_RE = re.compile(rf"^\s*{_SURVEY_DATE_VALUE_RE}\s*$")
+
+
+def parse_survey_date_claim(text: str) -> str | None:
+    """Extract and normalize an explicitly claimed survey date.
+
+    Generic dates embedded in prose are intentionally ignored unless they
+    carry a survey/photo label, so a sowing or treatment date is not promoted.
+    """
+    match = None
+    for pattern in _SURVEY_DATE_PATTERNS:
+        match = pattern.search(text)
+        if match is not None:
+            break
+    match = match or _SURVEY_DATE_ONLY_RE.match(text)
+    if match is None:
+        return None
+    raw = match.group("date")
+    try:
+        parsed = datetime.strptime(raw, "%Y-%m-%d" if "-" in raw else "%d.%m.%Y")
+    except ValueError:
+        return None
+    return parsed.strftime("%d.%m.%Y")
+
+
+def apply_intake_text_fields(meta: dict, text: str) -> dict:
+    survey_date = parse_survey_date_claim(text)
+    if survey_date:
+        survey_key = _FIELD_KEY_BY_INTAKE_LINE.get("съёмка", "дата съёмки")
+        meta.setdefault("fields", {})[survey_key] = survey_date
+    return meta
 
 
 def _ensure_mp3(src: Path, dst: Path):
@@ -849,7 +1015,7 @@ def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: in
     lines = [
         f"съёмка:        {survey_date}" if survey_date else "съёмка:        не заявлена",
         f"обращение:     {datetime.now().strftime('%d.%m.%Y')}",
-        "тип:           не заявлен",
+        f"тип:           {meta.get('event_type') or DEFAULT_EVENT_TYPE}",
         f"хозяйство:     {farm}" if farm else "хозяйство:     не заявлено",
         "поле:          не заявлено",
         f"культура:      со слов {culture}" if culture else "культура:      со слов не заявлена",
@@ -945,6 +1111,7 @@ def _finish_assembly_recovery(user_id, case_dir: Path, payload: dict) -> tuple[s
         shutil.rmtree(draft)
         fsync_directory(draft.parent)
     record_last_case(user_id, case_id)
+    finalize_intake_session(user_id, case_id)
     return case_id, summary
 
 
@@ -1073,6 +1240,7 @@ async def assemble_case(
     if fault_hook is not None:
         fault_hook("after_draft_cleanup", d)
     record_last_case(user_id, case_id)
+    finalize_intake_session(user_id, case_id)
     if fault_hook is not None:
         fault_hook("after_last_case", _last_case_marker_path(user_id))
     log("case_assembled", {"case_id": case_id, "user_id": user_id,

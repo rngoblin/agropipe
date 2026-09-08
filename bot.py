@@ -61,6 +61,8 @@ INGRESS_PAYLOAD_RETENTION_DAYS = int(
 BOT_VERSION = "1.2"
 
 SUBMIT_PAYLOAD = "intake_submit"
+NEW_CASE_PAYLOAD = "intake_new_case"
+COMPLETE_BUTTON_TEXT = "Материалы загружены"
 # TASK_polish_queue.md, блок B3: "Отправить как есть" после переспроса полей –
 # ведёт себя как SUBMIT_PAYLOAD, но помечает fields_asked до сборки, чтобы
 # вопрос не повторился.
@@ -91,8 +93,8 @@ def _ru_plural(n: int, one: str, few: str, many: str) -> str:
 GREETING = (
     "Здравствуйте. Это бот приёма материалов для разбора полевых проблем, "
     "ООО «ЕвроАгроКемикалс».\n\n"
-    "Пришлите 3–6 фотографий участка и комментарий текстом или голосовым, "
-    "затем нажмите «Отправить».\n\n"
+    "Пришлите 3–8 фотографий участка и комментарий текстом или голосовым, "
+    "затем нажмите «Материалы загружены».\n\n"
     "Разбор готовит Мичурин Н. И., ответ придёт сюда же."
 )
 
@@ -114,7 +116,14 @@ HOW_TO_SHOOT = (
 # TASK_bot_ux.md, п.3: раньше текст звучал как реакция на завершённую
 # загрузку ("Материал получен"), но появляется уже после первого кадра.
 # Формулировка должна быть верной и на первом вложении, и на шестом.
-RECEIVED_TEXT = "Принято. Присылайте остальное, когда закончите — нажмите «Отправить»."
+RECEIVED_TEXT = (
+    "Принято. Присылайте остальное, когда закончите – "
+    "нажмите «Материалы загружены»."
+)
+
+
+def _intake_buttons() -> list[list[dict]]:
+    return [[{"type": "callback", "text": COMPLETE_BUTTON_TEXT, "payload": SUBMIT_PAYLOAD}]]
 
 UNSUPPORTED_ATTACHMENT_TEXT = "Принимаются фотографии, текст и голосовые — этот файл не подходит."
 
@@ -199,7 +208,10 @@ async def handle_bot_started(body, api: intake.MaxAPI):
         return
     await api.send_text(
         user_id, GREETING,
-        buttons=[[{"type": "callback", "text": "Как снимать", "payload": HOW_TO_SHOOT_PAYLOAD}]],
+        buttons=[
+            [{"type": "callback", "text": "Новое обращение", "payload": NEW_CASE_PAYLOAD}],
+            [{"type": "callback", "text": "Как снимать", "payload": HOW_TO_SHOOT_PAYLOAD}],
+        ],
     )
 
 
@@ -585,7 +597,8 @@ async def _send_failure_messages(api, user_id, failed_network, failed_too_big, f
             user_id,
             f"Пакет уже большой (лимит {intake.MAX_DRAFT_FILES} файлов, "
             f"{intake.MAX_DRAFT_PHOTOS} фото или {mb} МБ) – {failed_limit} {word} {verb}. "
-            f"Нажмите «Отправить» с тем, что уже пришло, остальное – отдельным обращением.",
+            "Нажмите «Материалы загружены» с тем, что уже пришло, "
+            "остальное – отдельным обращением.",
         )
     if failed_unsupported:
         await api.send_text(user_id, UNSUPPORTED_ATTACHMENT_TEXT)
@@ -646,7 +659,11 @@ async def handle_message_created(
         # TASK_bot_ux.md, п.6: материал от того же пользователя в течение
         # получаса после сборки кейса дополняет его, а не заводит кейс-
         # близнец (наблюдалось живьём: два кейса с разницей в минуту).
-        recent_case = intake.recent_case_dir(user_id)
+        recent_case = (
+            None
+            if intake.explicit_intake_session_active(user_id)
+            else intake.recent_case_dir(user_id)
+        )
         if recent_case is not None:
             intake.begin_case_mutation(recent_case, "append_material")
             sink = _CaseSink(recent_case)
@@ -694,6 +711,7 @@ async def handle_message_created(
         # признан брошенным (тот же порог, что и уведомление владельцу),
         # архивируем его и начинаем приём заново.
         intake.reset_draft_if_stale(user_id, log=_log)
+        intake.ensure_intake_session(user_id)
 
         meta = intake.load_meta(user_id)
 
@@ -714,8 +732,8 @@ async def handle_message_created(
             else:
                 confirm = "Принял как комментарий."
             await api.send_text(
-                user_id, confirm + " Можно нажимать «Отправить».",
-                buttons=[[{"type": "callback", "text": "Отправить", "payload": SUBMIT_PAYLOAD}]],
+                user_id, confirm + " Можно нажимать «Материалы загружены».",
+                buttons=_intake_buttons(),
             )
             return
 
@@ -736,6 +754,7 @@ async def handle_message_created(
         sink.reconcile_counts()
 
         if text:
+            intake.apply_intake_text_fields(meta, text)
             intake.append_text(user_id, text)
             meta["texts"] = meta.get("texts", 0) + 1
             got_content = True
@@ -759,20 +778,23 @@ async def handle_message_created(
             photos_n = meta.get("photos", 0)
             word = _ru_plural(photos_n, "фотография", "фотографии", "фотографий")
             if photos_n >= intake.MIN_CASE_PHOTOS:
-                recount_text = f"Принято {photos_n} {word} — можно нажимать «Отправить»."
+                recount_text = (
+                    f"Принято {photos_n} {word} – можно нажимать "
+                    "«Материалы загружены»."
+                )
             else:
                 recount_text = (f"Принято {photos_n} {word}, нужно хотя бы "
                                  f"{intake.MIN_CASE_PHOTOS}. Пришлите ещё.")
             await api.send_text(
                 user_id, recount_text,
-                buttons=[[{"type": "callback", "text": "Отправить", "payload": SUBMIT_PAYLOAD}]],
+                buttons=_intake_buttons(),
             )
             meta["awaiting_recount"] = False
             intake.save_meta(user_id, meta)
         elif not meta.get("greeted"):
             await api.send_text(
                 user_id, RECEIVED_TEXT,
-                buttons=[[{"type": "callback", "text": "Отправить", "payload": SUBMIT_PAYLOAD}]],
+                buttons=_intake_buttons(),
             )
             meta["greeted"] = True
             intake.save_meta(user_id, meta)
@@ -804,6 +826,22 @@ async def handle_message_callback(body, api: intake.MaxAPI):
 
     if payload == HOW_TO_SHOOT_PAYLOAD:
         await api.answer_callback(callback_id, HOW_TO_SHOOT)
+        return
+
+    if payload == NEW_CASE_PAYLOAD:
+        user_id = (cb.get("user") or {}).get("user_id")
+        if not user_id:
+            return
+        async with intake.get_user_lock(user_id):
+            result = intake.start_new_intake(user_id, action_id=callback_id)
+        if result["archived_draft"]:
+            _log("intake_draft_separated", {"user_id": user_id})
+        await api.answer_callback(callback_id, "Новое обращение начато.")
+        await api.send_text(
+            user_id,
+            "Пришлите описание и 3–8 фотографий. Когда закончите, нажмите «Материалы загружены».",
+            buttons=[[{"type": "callback", "text": "Как снимать", "payload": HOW_TO_SHOOT_PAYLOAD}]],
+        )
         return
 
     if payload and (payload.startswith(intake.APPROVE_PAYLOAD_PREFIX)
@@ -849,11 +887,13 @@ async def handle_message_callback(body, api: intake.MaxAPI):
             await api.answer_callback(
                 callback_id,
                 f"Принято {photos_n} {word}, нужно хотя бы {intake.MIN_CASE_PHOTOS}. "
-                f"Пришлите ещё и нажмите «Отправить» снова.",
+                f"Пришлите ещё и нажмите «Материалы загружены» снова.",
             )
             await api.send_text(
-                user_id, "Присылайте фотографии, когда будут готовы — нажмите «Отправить».",
-                buttons=[[{"type": "callback", "text": "Отправить", "payload": SUBMIT_PAYLOAD}]],
+                user_id,
+                "Присылайте фотографии, когда будут готовы – "
+                "нажмите «Материалы загружены».",
+                buttons=_intake_buttons(),
             )
             return
         if photos_n < 6:
@@ -897,7 +937,10 @@ async def handle_message_callback(body, api: intake.MaxAPI):
             # (см. intake.assemble_case) – "попробуйте ещё раз" не пустые слова.
             _log("assembly_error", {"user_id": user_id, "trace": traceback.format_exc()})
             await api.answer_callback(
-                callback_id, "Извините, не получилось собрать материал — нажмите «Отправить» ещё раз.")
+                callback_id,
+                "Извините, не получилось собрать материал – "
+                "нажмите «Материалы загружены» ещё раз.",
+            )
             await intake.notify_owner(
                 api, f"Сбой при сборке кейса, user_id {user_id} — подробности в webhook.log "
                      f"(assembly_error).", _log)
