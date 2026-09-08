@@ -12,7 +12,10 @@ import pytest
 from server_boundary.durable_store import SQLiteBJobStore
 from server_boundary.errors import ProtocolError
 from server_boundary.manage_keys import generate_pair, validate_environment
+from server_boundary.contracts import RemoteLLMJobV1
 from server_boundary.release import PROTOCOL_VERSIONS, load_release_identity
+from server_boundary.security import verify_envelope, verify_job_integrity
+from server_boundary.server_a import ServerAClient
 from server_boundary.tls_preflight import (
     inspect_certificate,
     local_mtls_handshake,
@@ -248,3 +251,26 @@ def test_physical_harness_refuses_production_cases_path(tmp_path):
         acceptance_tool._prepare_work_root(ROOT / "cases/p1-test", ROOT)
     safe = acceptance_tool._prepare_work_root(tmp_path / "synthetic", ROOT)
     assert safe.is_dir()
+
+
+@pytest.mark.fast
+def test_physical_harness_expired_fixture_preserves_wire_integrity(tmp_path):
+    a_secret = b"a" * 32
+    b_secret = b"b" * 32
+    client = ServerAClient(
+        signing_key_id="a-current",
+        signing_secret=a_secret,
+        b_verification_keys={"b-current": b_secret},
+    )
+    case = acceptance_tool._extraction_case(tmp_path)
+    job = acceptance_tool._cleared_job(client, "extraction", case)
+    serialized = acceptance_tool._expired_job(job, client)
+    envelope = verify_envelope(
+        serialized,
+        expected_direction="a_to_b",
+        expected_payload_type="remote_job",
+        keyring={"a-current": a_secret},
+    )
+    expired = RemoteLLMJobV1.model_validate(envelope.payload)
+    verify_job_integrity(expired)
+    assert expired.expires_at < datetime.now(timezone.utc)

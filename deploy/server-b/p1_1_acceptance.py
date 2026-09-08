@@ -15,6 +15,7 @@ from pathlib import Path
 from PIL import Image
 
 from llm_execution import build_request
+from server_boundary.contracts import RemoteLLMJobV1
 from server_boundary.errors import RemoteJobPending, RemoteServiceError
 from server_boundary.network_client import HTTPSRemoteTransport
 from server_boundary.security import (
@@ -147,6 +148,7 @@ def _expired_job(job, client: ServerAClient) -> bytes:
     payload["correlation_id"] = "corr_" + os.urandom(16).hex()
     payload["idempotency_key"] = "idem_" + os.urandom(32).hex()
     payload["payload_sha256"] = calculate_job_payload_hash(payload)
+    payload = RemoteLLMJobV1.model_validate(payload).model_dump(mode="json", by_alias=True)
     payload["request_checksum"] = calculate_job_checksum(payload)
     return sign_payload(
         payload,
