@@ -5,15 +5,19 @@ from pathlib import Path
 
 import pytest
 
-from evals.evaluator import load_suite
+from evals.evaluator import _materialize, load_suite
 from evals.live_openai import (
     DEFAULT_PRICING_PATH,
     EXACT_MODEL_ID,
+    SMOKE_IMAGE_PATH,
     LiveEvaluationError,
     run_live_evaluation,
 )
+from llm_execution import build_request
 from llm_execution.contracts import ExecutionDisposition, TokenUsage
+from llm_execution.openai_provider import OpenAIProvider, OpenAIProviderConfig
 from llm_execution.providers import ProviderResponse, ProviderStatus
+from llm_execution.stages import hydrate_request
 from server_boundary.release import PROTOCOL_VERSIONS
 
 
@@ -47,6 +51,46 @@ def test_key_provisioning_is_interactive_b_only_and_fail_closed():
     assert "chmod 0640" in script
     assert "refusing to overwrite" in script
     assert "$1" not in script
+
+
+@pytest.mark.fast
+def test_live_suite_uses_real_sanitized_scenario_specific_jpegs(tmp_path):
+    suite = load_suite(SUITE_PATH)
+    provider = OpenAIProvider(OpenAIProviderConfig(
+        api_key=None,
+        model=EXACT_MODEL_ID,
+        timeout_seconds=120,
+        max_output_tokens=16_000,
+        reasoning_effort="medium",
+    ))
+    image_sources = set()
+    for case in suite.cases:
+        case_dir = tmp_path / case.case_id
+        _materialize(case, case_dir)
+        request = build_request(case.stage, case_dir)
+        provider.validate_inputs(request, hydrate_request(request, case_dir))
+        for item in case.input_bundle:
+            if item.target.endswith(".jpg"):
+                source = ROOT / item.source
+                payload = source.read_bytes()
+                assert len(payload) > 10_000
+                assert payload.startswith(b"\xff\xd8")
+                assert payload.endswith(b"\xff\xd9")
+                assert b"Exif\x00\x00" not in payload
+                assert b"fixtures/eval/photos/" in item.source.encode()
+                image_sources.add(item.source)
+    assert any("/grain/" in source for source in image_sources)
+    assert any("/silage/" in source for source in image_sources)
+    silage_equivalents = {
+        source.replace("/grain/", "/silage/")
+        for source in image_sources
+        if "/grain/" in source
+    }
+    assert silage_equivalents <= image_sources
+    smoke = SMOKE_IMAGE_PATH.read_bytes()
+    assert len(smoke) > 10_000
+    assert smoke.startswith(b"\xff\xd8") and smoke.endswith(b"\xff\xd9")
+    assert b"Exif\x00\x00" not in smoke
 
 
 class FixtureOpenAIProvider:

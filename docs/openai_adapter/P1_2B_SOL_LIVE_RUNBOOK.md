@@ -27,6 +27,22 @@ The versioned evaluation-only pricing snapshot is
 `fixtures/eval/openai-gpt-5.6-sol-pricing.json`. Prices are never embedded in
 the adapter.
 
+## Sanitized vision fixtures
+
+Live extraction uses only the dedicated images under
+`fixtures/eval/photos/`. Every image is a deterministic synthetic evidence
+card marked `NOT CLIENT DATA`, encoded as JPEG without EXIF. Grain and silage
+have distinct sets because their maturity observations are mutually
+exclusive. The generator is
+`fixtures/eval/generate_synthetic_photos.py`; generated JPEGs are committed so
+Server B never needs to regenerate or source external imagery.
+
+The historical zero-byte files under `fixtures/photos/` remain legacy
+recorded-response placeholders and are not allowed in the live suite. The
+runner materializes and validates every golden request locally before the
+connectivity smoke; any invalid or empty media therefore stops the run at zero
+OpenAI calls and identifies the failing case.
+
 ## Call and retry boundary
 
 The runner performs one connectivity smoke and then exactly ten golden calls:

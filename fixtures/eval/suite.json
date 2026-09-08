@@ -12,12 +12,12 @@
       "input_bundle": [
         {"target": "intake.md", "source": "fixtures/eval/inputs/grain_intake.md"},
         {"target": "voice.txt", "source": "fixtures/eval/inputs/grain_voice.txt"},
-        {"target": "photos/paper.jpg", "source": "fixtures/photos/paper.jpg"},
-        {"target": "photos/field.jpg", "source": "fixtures/photos/field.jpg"},
-        {"target": "photos/row.jpg", "source": "fixtures/photos/row.jpg"},
-        {"target": "photos/split.jpg", "source": "fixtures/photos/split.jpg"},
-        {"target": "photos/ruler.jpg", "source": "fixtures/photos/ruler.jpg"},
-        {"target": "photos/frame.jpg", "source": "fixtures/photos/frame.jpg"}
+        {"target": "photos/paper.jpg", "source": "fixtures/eval/photos/grain/paper.jpg"},
+        {"target": "photos/field.jpg", "source": "fixtures/eval/photos/grain/field.jpg"},
+        {"target": "photos/row.jpg", "source": "fixtures/eval/photos/grain/row.jpg"},
+        {"target": "photos/split.jpg", "source": "fixtures/eval/photos/grain/split.jpg"},
+        {"target": "photos/ruler.jpg", "source": "fixtures/eval/photos/grain/ruler.jpg"},
+        {"target": "photos/frame.jpg", "source": "fixtures/eval/photos/grain/frame.jpg"}
       ],
       "recorded_response": {"source": "fixtures/extraction_kukuruza_zerno.json", "provider": "recorded", "model": "golden-extraction-v1", "input_tokens": 1120, "output_tokens": 1480, "cached_input_tokens": 0},
       "expected_schema": "agro.extraction/v2.0",
@@ -44,12 +44,12 @@
       "input_bundle": [
         {"target": "intake.md", "source": "fixtures/eval/inputs/silage_intake.md"},
         {"target": "voice.txt", "source": "fixtures/eval/inputs/silage_voice.txt"},
-        {"target": "photos/paper.jpg", "source": "fixtures/photos/paper.jpg"},
-        {"target": "photos/field.jpg", "source": "fixtures/photos/field.jpg"},
-        {"target": "photos/row.jpg", "source": "fixtures/photos/row.jpg"},
-        {"target": "photos/split.jpg", "source": "fixtures/photos/split.jpg"},
-        {"target": "photos/ruler.jpg", "source": "fixtures/photos/ruler.jpg"},
-        {"target": "photos/frame.jpg", "source": "fixtures/photos/frame.jpg"}
+        {"target": "photos/paper.jpg", "source": "fixtures/eval/photos/silage/paper.jpg"},
+        {"target": "photos/field.jpg", "source": "fixtures/eval/photos/silage/field.jpg"},
+        {"target": "photos/row.jpg", "source": "fixtures/eval/photos/silage/row.jpg"},
+        {"target": "photos/split.jpg", "source": "fixtures/eval/photos/silage/split.jpg"},
+        {"target": "photos/ruler.jpg", "source": "fixtures/eval/photos/silage/ruler.jpg"},
+        {"target": "photos/frame.jpg", "source": "fixtures/eval/photos/silage/frame.jpg"}
       ],
       "recorded_response": {"source": "fixtures/extraction_kukuruza_silos.json", "provider": "recorded", "model": "golden-extraction-v1", "input_tokens": 1080, "output_tokens": 1390, "cached_input_tokens": 0},
       "expected_schema": "agro.extraction/v2.0",
@@ -75,10 +75,10 @@
       "tags": ["conflicting-dates", "stale-evidence", "multiple-signals"],
       "input_bundle": [
         {"target": "intake.md", "source": "fixtures/eval/inputs/chickpea_intake.md"},
-        {"target": "photos/img_01.jpg", "source": "fixtures/photos/img_01.jpg"},
-        {"target": "photos/img_02.jpg", "source": "fixtures/photos/img_02.jpg"},
-        {"target": "photos/img_03.jpg", "source": "fixtures/photos/img_03.jpg"},
-        {"target": "photos/img_04.jpg", "source": "fixtures/photos/img_04.jpg"}
+        {"target": "photos/img_01.jpg", "source": "fixtures/eval/photos/chickpea/img_01.jpg"},
+        {"target": "photos/img_02.jpg", "source": "fixtures/eval/photos/chickpea/img_02.jpg"},
+        {"target": "photos/img_03.jpg", "source": "fixtures/eval/photos/chickpea/img_03.jpg"},
+        {"target": "photos/img_04.jpg", "source": "fixtures/eval/photos/chickpea/img_04.jpg"}
       ],
       "recorded_response": {"source": "fixtures/extraction_nut_saratov.json", "provider": "recorded", "model": "golden-extraction-v1", "input_tokens": 1310, "output_tokens": 2310, "cached_input_tokens": 0},
       "expected_schema": "agro.extraction/v2.0",
@@ -104,10 +104,10 @@
       "tags": ["weak-photo", "uncertain-diagnosis", "no-lab"],
       "input_bundle": [
         {"target": "intake.md", "source": "fixtures/eval/inputs/chickpea_intake.md"},
-        {"target": "photos/img_01.jpg", "source": "fixtures/photos/img_01.jpg"},
-        {"target": "photos/img_02.jpg", "source": "fixtures/photos/img_02.jpg"},
-        {"target": "photos/img_03.jpg", "source": "fixtures/photos/img_03.jpg"},
-        {"target": "photos/img_04.jpg", "source": "fixtures/photos/img_04.jpg"}
+        {"target": "photos/img_01.jpg", "source": "fixtures/eval/photos/chickpea/img_01.jpg"},
+        {"target": "photos/img_02.jpg", "source": "fixtures/eval/photos/chickpea/img_02.jpg"},
+        {"target": "photos/img_03.jpg", "source": "fixtures/eval/photos/chickpea/img_03.jpg"},
+        {"target": "photos/img_04.jpg", "source": "fixtures/eval/photos/chickpea/img_04.jpg"}
       ],
       "recorded_response": {"source": "fixtures/extraction_nut_saratov.json", "provider": "recorded", "model": "golden-extraction-v1", "input_tokens": 1310, "output_tokens": 2310, "cached_input_tokens": 0},
       "expected_schema": "agro.extraction/v2.0",
@@ -132,10 +132,10 @@
       "tags": ["multiple-hypotheses", "deterministic-constraints", "unknowns"],
       "input_bundle": [
         {"target": "intake.md", "source": "fixtures/eval/inputs/chickpea_intake.md"},
-        {"target": "photos/img_01.jpg", "source": "fixtures/photos/img_01.jpg"},
-        {"target": "photos/img_02.jpg", "source": "fixtures/photos/img_02.jpg"},
-        {"target": "photos/img_03.jpg", "source": "fixtures/photos/img_03.jpg"},
-        {"target": "photos/img_04.jpg", "source": "fixtures/photos/img_04.jpg"}
+        {"target": "photos/img_01.jpg", "source": "fixtures/eval/photos/chickpea/img_01.jpg"},
+        {"target": "photos/img_02.jpg", "source": "fixtures/eval/photos/chickpea/img_02.jpg"},
+        {"target": "photos/img_03.jpg", "source": "fixtures/eval/photos/chickpea/img_03.jpg"},
+        {"target": "photos/img_04.jpg", "source": "fixtures/eval/photos/chickpea/img_04.jpg"}
       ],
       "recorded_response": {"source": "fixtures/extraction_nut_saratov.json", "provider": "recorded", "model": "golden-extraction-v1", "input_tokens": 1310, "output_tokens": 2310, "cached_input_tokens": 0},
       "expected_schema": "agro.extraction/v2.0",

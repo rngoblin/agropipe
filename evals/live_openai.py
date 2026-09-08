@@ -64,7 +64,7 @@ DEFAULT_MAX_OUTPUT_TOKENS = 16_000
 DEFAULT_TIMEOUT_SECONDS = 120.0
 DEFAULT_PRICING_PATH = FIXTURES_ROOT / "eval" / "openai-gpt-5.6-sol-pricing.json"
 SMOKE_TEXT_PATH = FIXTURES_ROOT / "eval" / "inputs" / "connectivity_smoke.md"
-SMOKE_IMAGE_PATH = FIXTURES_ROOT / "photos" / "paper.jpg"
+SMOKE_IMAGE_PATH = FIXTURES_ROOT / "eval" / "photos" / "smoke" / "paper.jpg"
 CONFIRMATION = "sanitized-golden-only"
 _KEY_LIKE = re.compile(rb"\bsk-[A-Za-z0-9_-]{12,}\b")
 _RUN_ID = re.compile(r"^sol-live-[0-9]{8}-[0-9]{6}(?:-[a-z0-9]{1,12})?$")
@@ -417,7 +417,12 @@ def run_live_evaluation(
         _materialize(case, case_dir)
         request = build_request(case.stage, case_dir, generation=_generation())
         if type(provider) is OpenAIProvider:
-            provider.validate_inputs(request, hydrate_request(request, case_dir))
+            try:
+                provider.validate_inputs(request, hydrate_request(request, case_dir))
+            except Exception as exc:
+                raise LiveEvaluationError(
+                    f"golden preflight failed for {case.case_id}: {exc}"
+                ) from exc
         prepared_cases.append((case, case_dir, request))
 
     smoke_dir = work_root / "connectivity-smoke"
