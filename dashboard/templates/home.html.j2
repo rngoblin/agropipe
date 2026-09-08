@@ -21,6 +21,7 @@
     <span class="status-symbol {{ 'normal' if scan.ok else 'error' }}">{{ '✓' if scan.ok else '!' }}</span>
     <div><span class="metric-label">Integrity scanner</span><strong>{{ scan.issues|length }} находок</strong><small>{{ scan.cases }} кейсов · {{ scan.drafts }} черновиков</small></div>
   </article>
+  <article class="metric-card"><span class="status-symbol unknown">?</span><div><span class="metric-label">Server B</span><strong>{{ server_b_status }}</strong><small>Не ошибка · physical P1.1 не начат</small></div></article>
 </section>
 
 <section class="split-grid">
@@ -35,6 +36,7 @@
       {% for c in board.needs_review %}<div class="alert alert-warn"><strong>{{ c.case_id }} · ручная сверка</strong><span>{{ c.needs_review_reason }}</span></div>{% endfor %}
       {% for c in board.privacy_review %}<div class="alert alert-warn"><strong>{{ c.case_id }} · privacy review</strong></div>{% endfor %}
       {% for c in board.stale %}<div class="alert alert-warn"><strong>{{ c.case_id }} · задержка {{ c.stage_age_hours|humanage }}</strong></div>{% endfor %}
+      {% for c in board.audit_required %}<div class="alert alert-error"><strong>{{ c.case_id }} · AUDIT REQUIRED</strong><a href="/audit">Открыть audit evidence</a></div>{% endfor %}
       {% for d in board.abandoned_drafts %}<div class="alert alert-warn"><strong>Черновик {{ d.user_id }} · нет активности {{ d.idle_hours|humanage }}</strong></div>{% endfor %}
     {% endif %}
   </div>
@@ -51,6 +53,7 @@
       <div><span>Ошибка / STUCK</span><strong>{{ case_counts.error }}</strong></div>
     </div>
     <h2>Ingress</h2>
+    {% if ingress.states.failed_terminal %}<div class="alert alert-error"><strong>{{ ingress.states.failed_terminal }} failed terminal ingress</strong><a href="/inbox">Открыть recovery queue</a></div>{% endif %}
     <div class="compact-stats">
       <div><span>Принято событий</span><strong>{{ ingress.metrics.accepted }}</strong></div>
       <div><span>Дубликаты</span><strong>{{ ingress.metrics.duplicates }}</strong></div>

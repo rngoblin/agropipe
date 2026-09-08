@@ -1,10 +1,11 @@
 {% extends "base.html.j2" %}
 {% block title %}Аудит · Agropipe{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">APPEND-ONLY AUDIT</p><h1>Действия оператора</h1></div><span>{{ rows|length }} последних событий</span></div>
+<div class="page-heading"><div><p class="eyebrow">APPEND-ONLY AUDIT</p><h1>Действия оператора</h1></div><span>{{ total_rows }} событий · страница {{ page }} / {{ pages }}</span></div>
 {% if audit_error %}<div class="alert alert-error"><strong>Audit integrity failure</strong><span>{{ audit_error }}</span><span>State-changing actions должны быть остановлены до восстановления цепочки.</span></div>{% endif %}
 {% if audit_diagnostics.size_warning %}<div class="alert alert-error"><strong>Audit log size warning</strong><span>{{ audit_diagnostics.byte_size }} bytes достигли настроенного порога {{ audit_diagnostics.warning_threshold_bytes }} bytes. Rotation остаётся отдельной контролируемой ops-задачей.</span></div>{% endif %}
 <div class="table-wrap"><table><thead><tr><th>Время</th><th>Оператор</th><th>Действие</th><th>Кейс</th><th>До → после</th><th>Результат</th><th>Artifact hash</th></tr></thead><tbody>
 {% for row in rows %}<tr><td>{{ row.timestamp }}</td><td>{{ row.operator }}</td><td>{{ row.action }}<small>{{ row.action_id }}</small></td><td>{{ row.case_id or row.target_id or '–' }}</td><td>{{ row.old_state or '–' }} → {{ row.new_state or '–' }}<small>{{ row.old_revision|short_hash }} → {{ row.new_revision|short_hash }}</small></td><td><span class="badge badge-{{ 'ok' if row.result in ['success', 'completed'] else ('wait' if row.result == 'started' else 'corrupt') }}">{{ row.result }}</span><small>{{ row.message_code or '–' }}</small></td><td class="mono">{{ row.artifact_hash|short_hash }}</td></tr>{% else %}<tr><td colspan="7">Действий пока нет.</td></tr>{% endfor %}
 </tbody></table></div>
+{% if pages > 1 %}<nav class="pagination" aria-label="Страницы audit">{% if page > 1 %}<a href="/audit?page={{ page - 1 }}">Назад</a>{% endif %}<span>{{ page }} / {{ pages }}</span>{% if page < pages %}<a href="/audit?page={{ page + 1 }}">Вперёд</a>{% endif %}</nav>{% endif %}
 {% endblock %}

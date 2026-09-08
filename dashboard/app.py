@@ -193,6 +193,21 @@ def create_app(
         if not auth.sessions.csrf_valid(session, supplied):
             raise HTTPException(403, "Проверка CSRF не пройдена.")
 
+    def apply_audit_attention(cases: list[data.CaseSummary]) -> None:
+        unresolved, error = audit.unresolved_actions()
+        if error is not None:
+            return
+        affected = {
+            row.get("case_id") for row in unresolved if row.get("case_id")
+        }
+        for case in cases:
+            if case.case_id in affected:
+                case.attention_state = "NEEDS_ATTENTION"
+                case.attention_reasons = tuple(dict.fromkeys((
+                    *case.attention_reasons,
+                    "unresolved_audit_action",
+                )))
+
     @application.middleware("http")
     async def security_boundary(request: Request, call_next):
         path = request.url.path
@@ -338,21 +353,19 @@ def create_app(
     @application.get("/")
     def overview(request: Request):
         cases = data.list_cases()
+        apply_audit_attention(cases)
         drafts = data.list_drafts()
         case_counts = {
             "drafts": len(drafts),
-            "active": sum(case.stage_code in {
-                "ready_for_analysis", "extraction_pending", "extraction_ready",
-                "reasoning_ready", "report_ready", "report_ready_legacy",
-            } for case in cases),
+            "active": sum(case.operator_state == "ACTIVE" for case in cases),
             "waiting_operator": sum(
                 case.stage_code == "awaiting_approval" for case in cases
             ),
-            "approved": sum(case.stage_code == "approved" for case in cases),
+            "approved": sum(case.approval_state == "CURRENT" for case in cases),
             "sending": sum(
-                case.stage_code in {"send_requested", "sending"} for case in cases
+                case.delivery_state == "SENDING" for case in cases
             ),
-            "sent": sum(case.stage_code == "sent" for case in cases),
+            "sent": sum(case.delivery_state in {"SENT", "CONFIRMED_MANUALLY"} for case in cases),
             "error": sum(
                 case.stage_code in {"stuck", "corrupt"} for case in cases
             ),
@@ -372,47 +385,90 @@ def create_app(
             "scan": scan,
             "backups": health.backup_status(),
             "offhost_backup": health.offhost_backup_status(),
+            "server_b_status": "NOT_CONFIGURED",
+            "auto_refresh_seconds": 7,
         })
 
     @application.get("/cases")
     def cases_list(
         request: Request,
+        view: str = "active",
         stage: str | None = None,
         classification: str | None = None,
         q: str = "",
-        sort: str = "updated",
+        sort: str = "attention",
+        page: int = 1,
+        notice: str | None = None,
     ):
-        all_cases = data.list_cases()
-        stage_counts = {s: sum(1 for case in all_cases if case.stage_code == s) for s in {
-            case.stage_code for case in all_cases
+        all_cases = data.list_cases(include_archived=True)
+        apply_audit_attention(all_cases)
+        stage_counts = {s: sum(1 for case in all_cases if case.technical_stage == s) for s in {
+            case.technical_stage for case in all_cases
         }}
         cases = all_cases
+        view_filters = {
+            "active": lambda case: case.operator_state != "ARCHIVED",
+            "attention": lambda case: case.operator_state != "ARCHIVED" and case.attention_state == "NEEDS_ATTENTION",
+            "ready": lambda case: case.ready_to_send,
+            "privacy": lambda case: case.operator_state != "ARCHIVED" and case.privacy_state in {"REPORT_REVIEW_REQUIRED", "REVIEW_REQUIRED", "STALE", "INVALID"},
+            "approval": lambda case: case.operator_state != "ARCHIVED" and case.technical_stage == "APPROVAL_REQUIRED",
+            "sending": lambda case: case.delivery_state == "SENDING",
+            "delivery_problem": lambda case: case.delivery_state == "AMBIGUOUS",
+            "sent": lambda case: case.delivery_state in {"SENT", "CONFIRMED_MANUALLY"},
+            "on_hold": lambda case: case.operator_state == "ON_HOLD",
+            "archived": lambda case: case.operator_state == "ARCHIVED",
+            "test": lambda case: case.classification == "test",
+            "all": lambda case: True,
+        }
+        if view not in view_filters:
+            view = "active"
+        cases = [case for case in cases if view_filters[view](case)]
         if stage:
-            cases = [case for case in cases if case.stage_code == stage]
+            cases = [case for case in cases if case.technical_stage == stage]
         if classification:
             cases = [case for case in cases if case.classification == classification]
         query = q.strip().casefold()[:100]
         if query:
             cases = [
                 case for case in cases
-                if query in " ".join(filter(None, [case.case_id, case.client, case.culture, case.region])).casefold()
+                if query in " ".join(filter(None, [case.case_id, case.culture, case.region])).casefold()
             ]
-        if sort == "id":
-            cases.sort(key=lambda case: case.case_id)
-        elif sort == "created":
+        if sort == "newest":
             cases.sort(key=lambda case: case.created_at or data.datetime.min, reverse=True)
-        else:
-            sort = "updated"
+        elif sort == "oldest_waiting":
+            cases.sort(key=lambda case: case.updated_at or data.datetime.min)
+        elif sort == "last_activity":
             cases.sort(key=lambda case: case.updated_at or data.datetime.min, reverse=True)
+        elif sort == "stage":
+            cases.sort(key=lambda case: (case.technical_stage, case.case_id))
+        else:
+            sort = "attention"
+            cases.sort(key=lambda case: (
+                0 if case.attention_state == "NEEDS_ATTENTION" else (
+                    1 if case.ready_to_send else 2
+                ),
+                -(case.updated_at.timestamp() if case.updated_at else 0),
+            ))
+        filtered_count = len(cases)
+        per_page = 50
+        pages = max(1, (filtered_count + per_page - 1) // per_page)
+        page = min(max(1, page), pages)
+        cases = cases[(page - 1) * per_page:page * per_page]
         return render(request, "cases.html.j2", {
             "cases": cases,
             "drafts": data.list_drafts(),
             "stage_counts": stage_counts,
             "active_stage": stage,
             "active_classification": classification,
+            "active_view": view,
             "query": q[:100],
             "sort": sort,
             "total_count": len(all_cases),
+            "filtered_count": filtered_count,
+            "page": page,
+            "pages": pages,
+            "notice": notice,
+            "auto_refresh_seconds": 7,
         })
 
     @application.get("/cases/{case_id}")
@@ -421,10 +477,15 @@ def create_app(
         detail = data.case_detail(case_id)
         if detail is None:
             raise HTTPException(404, "Кейс не найден.")
+        unresolved, audit_error = audit.unresolved_actions()
         return render(request, "case_detail.html.j2", {
             "case_id": case_id,
             "detail": detail,
             "notice": notice,
+            "privacy_bundles": privacy_bundles.list_case_bundles(case_id),
+            "unresolved_audit_actions": [
+                row for row in unresolved if row.get("case_id") == case_id
+            ] if audit_error is None else [],
         })
 
     @application.get("/cases/{case_id}/photo/{filename}")
@@ -597,6 +658,123 @@ def create_app(
             f"/cases/{case_id}?notice={result.code}", status_code=303
         )
 
+    async def operator_state_transition(
+        request: Request,
+        case_id: str,
+        *,
+        confirmation: str,
+        target_state: str,
+    ):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != confirmation:
+            raise HTTPException(422, "Требуется явное подтверждение перехода.")
+        try:
+            result = commands.transition_operator_state(
+                operator=request.state.session.operator,
+                case_id=case_id,
+                target_state=target_state,
+                expected_operator_state=values.get("expected_operator_state", ""),
+                expected_state_token=values.get("expected_state_token", ""),
+                reason=values.get("reason", ""),
+            )
+        except CommandError as exc:
+            return command_error(request, case_id, exc)
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(request, target=case_id)
+        return RedirectResponse(
+            f"/cases/{quote(case_id, safe='')}?notice={result.code}", status_code=303
+        )
+
+    @application.post("/cases/{case_id}/hold")
+    async def hold_case(request: Request, case_id: str):
+        return await operator_state_transition(
+            request, case_id, confirmation="hold", target_state="ON_HOLD"
+        )
+
+    @application.post("/cases/{case_id}/resume")
+    async def resume_case(request: Request, case_id: str):
+        return await operator_state_transition(
+            request, case_id, confirmation="resume", target_state="ACTIVE"
+        )
+
+    @application.post("/cases/{case_id}/archive")
+    async def archive_case(request: Request, case_id: str):
+        return await operator_state_transition(
+            request, case_id, confirmation="archive", target_state="ARCHIVED"
+        )
+
+    @application.post("/cases/{case_id}/restore")
+    async def restore_case(request: Request, case_id: str):
+        return await operator_state_transition(
+            request, case_id, confirmation="restore", target_state="ACTIVE"
+        )
+
+    @application.post("/cases/{case_id}/note")
+    async def add_case_note(request: Request, case_id: str):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "add_note":
+            raise HTTPException(422, "Требуется явное подтверждение заметки.")
+        try:
+            result = commands.add_note(
+                operator=request.state.session.operator,
+                case_id=case_id,
+                expected_state_token=values.get("expected_state_token", ""),
+                note=values.get("note", ""),
+            )
+        except CommandError as exc:
+            return command_error(request, case_id, exc)
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(request, target=case_id)
+        return RedirectResponse(
+            f"/cases/{quote(case_id, safe='')}?notice={result.code}", status_code=303
+        )
+
+    @application.post("/cases/{case_id}/privacy-review-clear")
+    async def clear_case_privacy_review(request: Request, case_id: str):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "clear_privacy_review":
+            raise HTTPException(422, "Требуется явное подтверждение privacy review.")
+        try:
+            result = commands.clear_privacy_review(
+                operator=request.state.session.operator,
+                case_id=case_id,
+                expected_operator_state=values.get("expected_operator_state", ""),
+                expected_state_token=values.get("expected_state_token", ""),
+            )
+        except CommandError as exc:
+            return command_error(request, case_id, exc)
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(request, target=case_id)
+        return RedirectResponse(
+            f"/cases/{quote(case_id, safe='')}?notice={result.code}", status_code=303
+        )
+
+    @application.post("/cases/{case_id}/permanent-delete")
+    async def permanently_delete_case(request: Request, case_id: str):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "permanent_delete_test":
+            raise HTTPException(422, "Требуется явное подтверждение удаления.")
+        try:
+            result = commands.permanently_delete_test_case(
+                operator=request.state.session.operator,
+                case_id=case_id,
+                expected_operator_state=values.get("expected_operator_state", ""),
+                expected_state_token=values.get("expected_state_token", ""),
+                confirmation=values.get("case_id_confirmation", ""),
+                reason=values.get("reason", ""),
+            )
+        except CommandError as exc:
+            return command_error(request, case_id, exc)
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(request, target=result.action_id)
+        return RedirectResponse(
+            f"/cases?view=archived&notice={result.code}", status_code=303
+        )
+
     @application.post("/cases/{case_id}/approve")
     async def approve_case(request: Request, case_id: str):
         values = await _form(request)
@@ -740,6 +918,7 @@ def create_app(
             "ingress": ingress.snapshot(limit=10),
             "scan_action": scan_action,
             "workflow_counts": health.workflow_health_counts(),
+            "server_b_status": "NOT_CONFIGURED",
         })
 
     @application.get("/health")
@@ -747,12 +926,19 @@ def create_app(
         return RedirectResponse("/system", status_code=303)
 
     @application.get("/audit")
-    def audit_page(request: Request):
-        rows, error = audit.recent(300)
+    def audit_page(request: Request, page: int = 1):
+        all_rows, error = audit.recent(500)
+        per_page = 100
+        pages = max(1, (len(all_rows) + per_page - 1) // per_page)
+        page = min(max(1, page), pages)
+        rows = all_rows[(page - 1) * per_page:page * per_page]
         return render(request, "audit.html.j2", {
             "rows": rows,
             "audit_error": error,
             "audit_diagnostics": audit.diagnostics(),
+            "page": page,
+            "pages": pages,
+            "total_rows": len(all_rows),
         })
 
     @application.get("/clients")

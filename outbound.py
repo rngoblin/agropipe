@@ -302,7 +302,12 @@ def _text_signature(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def clear_review(case_dir: Path) -> None:
+def clear_review(
+    case_dir: Path,
+    *,
+    operator: str | None = None,
+    operation_action_id: str | None = None,
+) -> None:
     """Единственный санкционированный способ "снять" PRIVACY_REVIEW_REQUIRED
     (CLAUDE.md-инструкция к этой задаче: статус, не пометка – снимает
     только человек). Запоминает подпись проверенного текста: повторная
@@ -314,7 +319,12 @@ def clear_review(case_dir: Path) -> None:
     data = json.loads(marker.read_text(encoding="utf-8"))
     atomic_write_json(
         case_dir / PRIVACY_REVIEWED_FILENAME,
-        {"signature": data["signature"], "cleared_at": datetime.now().isoformat()},
+        {
+            "signature": data["signature"],
+            "cleared_at": datetime.now().isoformat(),
+            "cleared_by": operator,
+            "operation_action_id": operation_action_id,
+        },
     )
     atomic_unlink(marker)
 

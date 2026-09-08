@@ -328,6 +328,28 @@ class PrivacyBundleService:
         )
         return rows
 
+    def list_case_bundles(self, case_id: str) -> list[PrivacyBundleView]:
+        case_dir = self.case_dir(case_id)
+        classification = self._classification(case_dir)
+        root = case_dir / "remote_bundles"
+        if not root.is_dir() or root.is_symlink():
+            return []
+        rows = []
+        for directory in sorted(root.iterdir(), key=lambda item: item.name):
+            if directory.name.startswith(("_", ".")) or not directory.is_dir():
+                continue
+            if not _BUNDLE_ID_RE.fullmatch(directory.name) or directory.is_symlink():
+                rows.append(self._invalid_view(
+                    case_id, classification, directory.name
+                ))
+            else:
+                rows.append(self.inspect(case_id, directory.name))
+        rows.sort(
+            key=lambda row: row.created_at.timestamp() if row.created_at else float("-inf"),
+            reverse=True,
+        )
+        return rows
+
     def media_bytes(self, case_id: str, bundle_id: str, position: int) -> tuple[bytes, str]:
         view = self.inspect(case_id, bundle_id)
         if view.clearance_state in {"INVALID", "BLOCKED"}:

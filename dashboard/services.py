@@ -9,10 +9,11 @@ from pathlib import Path
 from typing import Any, Callable
 
 import case_state
-import intake
+import outbound
 import webhook_ingress
 from artifact_contracts import ArtifactContractError
 from dashboard.audit import AuditIntegrityError, AuditLog, AuditWriteError
+from dashboard.lifecycle import derive_case_lifecycle, read_max_recipient
 from state_atomicity import (
     AtomicStateError,
     AtomicWriteConflict,
@@ -46,6 +47,9 @@ OBSERVED_STATE_FILES = (
     "PRIVACY_REVIEW_REQUIRED",
     ".CASE_MUTATION.json",
     OPERATOR_METADATA_FILENAME,
+    case_state.OPERATOR_STATE_FILENAME,
+    case_state.DELETION_INTENT_FILENAME,
+    outbound.PRIVACY_REVIEWED_FILENAME,
 )
 
 
@@ -55,6 +59,16 @@ class CommandError(RuntimeError):
         self.code = code
         self.message = message
         self.status_code = status_code
+        if status_code == 404:
+            self.outcome = "NOT_FOUND"
+        elif code in {"stale_case_state", "conflict", "STATE_CONFLICT"}:
+            self.outcome = "STALE" if "stale" in code else "STATE_CONFLICT"
+        elif "policy" in code.lower() or code in {"test_send_blocked"}:
+            self.outcome = "POLICY_BLOCKED"
+        elif "audit" in code.lower():
+            self.outcome = "AUDIT_REQUIRED"
+        else:
+            self.outcome = "INVALID"
 
 
 @dataclass(frozen=True)
@@ -66,6 +80,8 @@ class CaseObservation:
     artifact: str | None
     artifact_sha256: str | None
     classification: str
+    operator_state: str
+    technical_stage: str
 
 
 @dataclass(frozen=True)
@@ -76,6 +92,7 @@ class CommandResult:
     revision: str | None
     idempotent: bool = False
     audit_incomplete: bool = False
+    outcome: str = "SUCCESS"
 
 
 @dataclass(frozen=True)
@@ -127,6 +144,7 @@ def _state_token(case_dir: Path) -> str:
     for directory_name in (
         case_state.APPROVAL_HISTORY_DIRNAME,
         case_state.DELIVERY_HISTORY_DIRNAME,
+        case_state.OPERATOR_NOTES_DIRNAME,
     ):
         directory = case_dir / directory_name
         if not directory.is_dir():
@@ -136,6 +154,14 @@ def _state_token(case_dir: Path) -> str:
                 "name": path.relative_to(case_dir).as_posix(),
                 "sha256": sha256_file(path),
             })
+    remote_root = case_dir / "remote_bundles"
+    if remote_root.is_dir():
+        for path in sorted(remote_root.rglob("*.json")):
+            if path.is_file() and not path.is_symlink():
+                rows.append({
+                    "name": path.relative_to(case_dir).as_posix(),
+                    "sha256": sha256_file(path),
+                })
     return sha256_bytes(canonical_json_bytes(rows))
 
 
@@ -154,6 +180,7 @@ def observe_case(case_dir: Path) -> CaseObservation:
         revision = binding["case_revision"]
         artifact = binding["artifact"]
         artifact_sha256 = binding["artifact_sha256"]
+    lifecycle = derive_case_lifecycle(case_dir)
     return CaseObservation(
         case_id=case_dir.name,
         state=_workflow_state(case_dir),
@@ -162,6 +189,8 @@ def observe_case(case_dir: Path) -> CaseObservation:
         artifact=artifact,
         artifact_sha256=artifact_sha256,
         classification=classification,
+        operator_state=lifecycle.operator_state,
+        technical_stage=lifecycle.technical_stage,
     )
 
 
@@ -169,6 +198,7 @@ class CaseCommandService:
     def __init__(self, cases_root: Path, audit: AuditLog):
         self.cases_root = Path(cases_root)
         self.audit = audit
+        self.deletion_fault_hook: Callable[[str, Path], None] | None = None
 
     def case_dir(self, case_id: str) -> Path:
         if (
@@ -249,7 +279,7 @@ class CaseCommandService:
                 artifact_hash=before.artifact_sha256,
                 details=audit_details,
             )
-        except (AuditIntegrityError, AtomicStateError, OSError) as exc:
+        except (AuditIntegrityError, AuditWriteError, AtomicStateError, OSError) as exc:
             raise CommandError(
                 "audit_unavailable",
                 "Действие заблокировано: audit trail недоступен.",
@@ -534,6 +564,146 @@ class CaseCommandService:
             operation=operation,
         )
 
+    def transition_operator_state(
+        self,
+        *,
+        operator: str,
+        case_id: str,
+        target_state: str,
+        expected_operator_state: str,
+        expected_state_token: str,
+        reason: str,
+    ) -> CommandResult:
+        action_by_target = {
+            "ON_HOLD": "put_case_on_hold",
+            "ARCHIVED": "archive_case",
+            "ACTIVE": (
+                "restore_archived_case"
+                if expected_operator_state == "ARCHIVED"
+                else "resume_case"
+            ),
+        }
+        action = action_by_target.get(target_state)
+        if action is None or expected_operator_state not in case_state.OPERATOR_STATES:
+            raise CommandError("INVALID", "Неизвестный переход operator state.")
+        if not reason.strip() or len(reason.strip()) > 500:
+            raise CommandError("INVALID", "Укажите причину длиной до 500 символов.")
+
+        def operation(
+            case_dir: Path, before: CaseObservation, action_id: str
+        ) -> tuple[str, bool]:
+            if before.operator_state != expected_operator_state:
+                raise CommandError(
+                    "STATE_CONFLICT",
+                    "Operator state изменился. Обновите страницу.",
+                    409,
+                )
+            if (case_dir / case_state.MUTATION_FILENAME).is_file():
+                raise CommandError(
+                    "STATE_CONFLICT", "Активная mutation блокирует переход.", 409
+                )
+            if target_state == "ARCHIVED" and any(
+                (case_dir / name).is_file()
+                for name in ("SEND_REQUESTED", "SENDING", "STUCK")
+            ):
+                raise CommandError(
+                    "STATE_CONFLICT",
+                    "Активная или неоднозначная доставка блокирует archive.",
+                    409,
+                )
+            if target_state == "ON_HOLD" and (case_dir / "SENDING").is_file():
+                raise CommandError(
+                    "STATE_CONFLICT", "Начатую доставку нельзя поставить на hold.", 409
+                )
+            case_state.transition_operator_state(
+                case_dir,
+                target_state=target_state,
+                expected_state=expected_operator_state,
+                operator=operator,
+                reason=reason,
+                operation_action_id=action_id,
+            )
+            return f"operator_state_{target_state.lower()}", False
+
+        return self._run_case_action(
+            operator=operator,
+            action=action,
+            case_id=case_id,
+            expected_state_token=expected_state_token,
+            operation=operation,
+            audit_details={
+                "expected_operator_state": expected_operator_state,
+                "target_operator_state": target_state,
+            },
+        )
+
+    def add_note(
+        self,
+        *,
+        operator: str,
+        case_id: str,
+        expected_state_token: str,
+        note: str,
+    ) -> CommandResult:
+        if not note.strip() or len(note.strip()) > 2000:
+            raise CommandError("INVALID", "Заметка должна содержать до 2000 символов.")
+
+        def operation(
+            case_dir: Path, before: CaseObservation, action_id: str
+        ) -> tuple[str, bool]:
+            case_state.append_operator_note(
+                case_dir,
+                operator=operator,
+                note=note,
+                operation_action_id=action_id,
+            )
+            return "operator_note_added", False
+
+        return self._run_case_action(
+            operator=operator,
+            action="add_operator_note",
+            case_id=case_id,
+            expected_state_token=expected_state_token,
+            operation=operation,
+            audit_details={"note_length": len(note.strip())},
+        )
+
+    def clear_privacy_review(
+        self,
+        *,
+        operator: str,
+        case_id: str,
+        expected_operator_state: str,
+        expected_state_token: str,
+    ) -> CommandResult:
+        def operation(
+            case_dir: Path, before: CaseObservation, action_id: str
+        ) -> tuple[str, bool]:
+            if before.operator_state != expected_operator_state:
+                raise CommandError("STATE_CONFLICT", "Кейс изменился.", 409)
+            if before.operator_state == "ARCHIVED":
+                raise CommandError("POLICY_BLOCKED", "Archived case нельзя review.")
+            marker = case_dir / outbound.PRIVACY_REVIEW_MARKER
+            if not marker.is_file():
+                raise CommandError(
+                    "STATE_CONFLICT", "Privacy review marker уже отсутствует.", 409
+                )
+            outbound.clear_review(
+                case_dir,
+                operator=operator,
+                operation_action_id=action_id,
+            )
+            return "privacy_review_cleared", False
+
+        return self._run_case_action(
+            operator=operator,
+            action="clear_case_privacy_review",
+            case_id=case_id,
+            expected_state_token=expected_state_token,
+            operation=operation,
+            audit_details={"expected_operator_state": expected_operator_state},
+        )
+
     def approve(
         self,
         *,
@@ -554,6 +724,10 @@ class CaseCommandService:
                 )
             if before.state in {"sent", "sending", "stuck"}:
                 raise CommandError("illegal_state", "На этой стадии одобрение запрещено.")
+            if before.operator_state == "ARCHIVED":
+                raise CommandError(
+                    "POLICY_BLOCKED", "Archived case нельзя одобрить."
+                )
             if before.classification != "client":
                 raise CommandError(
                     "policy_rejected",
@@ -616,17 +790,14 @@ class CaseCommandService:
                     "Кейс изменился. Обновите страницу перед продолжением.",
                     409,
                 )
-            if before.classification != "client":
-                raise CommandError(
-                    "test_send_blocked",
-                    "Отправка разрешена только явно классифицированному клиентскому кейсу.",
+            lifecycle = derive_case_lifecycle(case_dir)
+            if not lifecycle.ready_to_send:
+                blockers = ", ".join(
+                    item.code for item in lifecycle.blocking_predicates[:4]
                 )
-            if (case_dir / "SENT").is_file():
-                return "already_sent", True
-            if (case_dir / "STUCK").is_file() or (case_dir / "SENDING").is_file():
                 raise CommandError(
-                    "delivery_ambiguous",
-                    "Отправка уже начата или неоднозначна. Автоповтор запрещён.",
+                    "POLICY_BLOCKED",
+                    "Кейс не READY_TO_SEND. Блокировки: " + (blockers or "unknown"),
                 )
             approval = case_state.load_workflow_marker(case_dir / "APPROVED", "approved")
             if approval.get("artifact_sha256") != expected_artifact_sha256:
@@ -635,7 +806,7 @@ class CaseCommandService:
                     "Одобрен другой PDF. Обновите страницу.",
                     409,
                 )
-            if not intake.read_max_user_id(case_dir / "intake.md"):
+            if not read_max_recipient(case_dir / "intake.md"):
                 raise CommandError(
                     "recipient_missing", "В intake отсутствует допустимый MAX recipient."
                 )
@@ -660,6 +831,207 @@ class CaseCommandService:
                 "artifact_sha256": expected_artifact_sha256,
             },
         )
+
+    def permanently_delete_test_case(
+        self,
+        *,
+        operator: str,
+        case_id: str,
+        expected_operator_state: str,
+        expected_state_token: str,
+        confirmation: str,
+        reason: str,
+    ) -> CommandResult:
+        if confirmation != case_id:
+            raise CommandError(
+                "INVALID", "Для подтверждения введите точный Case ID."
+            )
+        if not reason.strip() or len(reason.strip()) > 500:
+            raise CommandError("INVALID", "Укажите причину длиной до 500 символов.")
+        try:
+            lock = recovery_snapshot_lock(
+                self.cases_root.parent,
+                exclusive=False,
+                timeout_seconds=0.0,
+            )
+            with lock:
+                case_dir = self.case_dir(case_id)
+                before = observe_case(case_dir)
+                try:
+                    action_id = self.audit.start(
+                        operator=operator,
+                        action="permanently_delete_test_case",
+                        case_id=case_id,
+                        old_revision=before.revision,
+                        old_state=before.state,
+                        artifact_hash=before.artifact_sha256,
+                        details={"retention_state": "RECOVERABLE_TRASH"},
+                    )
+                except (AuditIntegrityError, AuditWriteError, OSError) as exc:
+                    raise CommandError(
+                        "AUDIT_REQUIRED",
+                        "Удаление заблокировано: audit trail недоступен.",
+                        503,
+                    ) from exc
+                if before.state_token != expected_state_token:
+                    self._finish_failure(
+                        action_id, operator, "permanently_delete_test_case", before,
+                        "stale_case_state",
+                    )
+                    raise CommandError(
+                        "STATE_CONFLICT", "Кейс изменился. Обновите страницу.", 409
+                    )
+                if before.operator_state != expected_operator_state:
+                    self._finish_failure(
+                        action_id, operator, "permanently_delete_test_case", before,
+                        "operator_state_conflict",
+                    )
+                    raise CommandError(
+                        "STATE_CONFLICT", "Operator state изменился.", 409
+                    )
+                if before.classification != "test":
+                    self._finish_failure(
+                        action_id, operator, "permanently_delete_test_case", before,
+                        "client_retention_policy_required",
+                    )
+                    raise CommandError(
+                        "POLICY_BLOCKED",
+                        "Client case permanent deletion requires retention policy.",
+                    )
+                if before.operator_state != "ARCHIVED":
+                    self._finish_failure(
+                        action_id, operator, "permanently_delete_test_case", before,
+                        "archive_required",
+                    )
+                    raise CommandError(
+                        "STATE_CONFLICT",
+                        "Сначала архивируйте TEST-кейс.",
+                        409,
+                    )
+                if (case_dir / case_state.MUTATION_FILENAME).is_file() or any(
+                    (case_dir / name).is_file()
+                    for name in ("SEND_REQUESTED", "SENDING", "STUCK")
+                ):
+                    self._finish_failure(
+                        action_id, operator, "permanently_delete_test_case", before,
+                        "active_transition_blocks_deletion",
+                    )
+                    raise CommandError(
+                        "STATE_CONFLICT",
+                        "Активная mutation или доставка блокирует удаление.",
+                        409,
+                    )
+                try:
+                    trash_case, tombstone = case_state.delete_archived_test_case(
+                        case_dir,
+                        cases_root=self.cases_root,
+                        operator=operator,
+                        reason=reason,
+                        operation_action_id=action_id,
+                        previous_revision_hash=before.revision,
+                        fault_hook=self.deletion_fault_hook,
+                    )
+                except Exception as exc:
+                    moved = not case_dir.exists()
+                    intent_recorded = (
+                        case_dir / case_state.DELETION_INTENT_FILENAME
+                    ).is_file()
+                    if not moved and intent_recorded:
+                        try:
+                            self.audit.append(
+                                action_id=action_id,
+                                operator=operator,
+                                action="permanently_delete_test_case",
+                                result="state_changed_audit_incomplete",
+                                case_id=case_id,
+                                old_revision=before.revision,
+                                old_state=before.state,
+                                new_state="DELETION_INTENT_RECORDED",
+                                artifact_hash=before.artifact_sha256,
+                                message_code="delete_interrupted_before_move",
+                            )
+                        except Exception:
+                            pass
+                        return CommandResult(
+                            action_id=action_id,
+                            code="STATE_CHANGED_AUDIT_COMPLETION_FAILED",
+                            state="DELETION_INTENT_RECORDED",
+                            revision=before.revision,
+                            audit_incomplete=True,
+                            outcome="AUDIT_REQUIRED",
+                        )
+                    if not moved:
+                        self._finish_failure(
+                            action_id, operator, "permanently_delete_test_case", before,
+                            "deletion_rejected",
+                        )
+                        raise CommandError(
+                            "STATE_CONFLICT",
+                            "Удаление отклонено проверкой состояния.",
+                            409,
+                        ) from exc
+                    try:
+                        self.audit.append(
+                            action_id=action_id,
+                            operator=operator,
+                            action="permanently_delete_test_case",
+                            result="state_changed_audit_incomplete",
+                            case_id=case_id,
+                            old_revision=before.revision,
+                            old_state=before.state,
+                            new_state="RECOVERABLE_TRASH",
+                            artifact_hash=before.artifact_sha256,
+                            message_code="delete_interrupted_after_move",
+                        )
+                    except Exception:
+                        pass
+                    return CommandResult(
+                        action_id=action_id,
+                        code="STATE_CHANGED_AUDIT_COMPLETION_FAILED",
+                        state="RECOVERABLE_TRASH",
+                        revision=before.revision,
+                        audit_incomplete=True,
+                        outcome="AUDIT_REQUIRED",
+                    )
+                try:
+                    self.audit.append(
+                        action_id=action_id,
+                        operator=operator,
+                        action="permanently_delete_test_case",
+                        result="completed",
+                        case_id=case_id,
+                        old_revision=before.revision,
+                        old_state=before.state,
+                        new_state="RECOVERABLE_TRASH",
+                        artifact_hash=before.artifact_sha256,
+                        message_code="test_case_moved_to_recoverable_trash",
+                        details={
+                            "trash_action": trash_case.parent.name,
+                            "tombstone": tombstone.name,
+                            "retention_state": "RECOVERABLE_TRASH",
+                        },
+                    )
+                except Exception:
+                    return CommandResult(
+                        action_id=action_id,
+                        code="STATE_CHANGED_AUDIT_COMPLETION_FAILED",
+                        state="RECOVERABLE_TRASH",
+                        revision=before.revision,
+                        audit_incomplete=True,
+                        outcome="AUDIT_REQUIRED",
+                    )
+                return CommandResult(
+                    action_id=action_id,
+                    code="test_case_moved_to_recoverable_trash",
+                    state="RECOVERABLE_TRASH",
+                    revision=before.revision,
+                )
+        except AtomicWriteConflict as exc:
+            raise CommandError(
+                "STATE_CONFLICT",
+                "Удаление заблокировано активным recovery snapshot.",
+                409,
+            ) from exc
 
     def mark_delivered(
         self,

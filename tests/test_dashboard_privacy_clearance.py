@@ -11,8 +11,11 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import dashboard.config as dashboard_config
+import case_state
 from dashboard.app import create_app
 from dashboard.auth import AuthSettings
+from dashboard.lifecycle import derive_case_lifecycle
+from dashboard.services import observe_case
 from llm_execution import build_request
 from server_boundary.bundle import OutboundBundleStore
 from server_boundary.contracts import OutboundBundleV1, SanitizedArtifactV1
@@ -20,7 +23,7 @@ from server_boundary.errors import PrivacyError
 from server_boundary.privacy import encode_content
 from server_boundary.security import calculate_outbound_bundle_hash, sha256_bytes
 from server_boundary.server_a import ServerAClient
-from state_atomicity import atomic_write_json, atomic_write_text
+from state_atomicity import atomic_write_bytes, atomic_write_json, atomic_write_text
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -259,6 +262,59 @@ def test_stale_bundle_is_rejected_and_new_hash_requires_new_review(privacy_env):
         revised_id,
     )
     assert new_view.clearance_state == "NEEDS_REVIEW"
+
+
+def test_stale_remote_clearance_blocks_derived_ready_to_send(privacy_env):
+    case_dir = _media_case(privacy_env["cases"], "ready_with_bundle")
+    intake_path = case_dir / "intake.md"
+    atomic_write_text(
+        intake_path,
+        intake_path.read_text(encoding="utf-8").replace(
+            "\n\nМатериал", "\nmax_user_id: 4242\n\nМатериал"
+        ),
+    )
+    boundary = _boundary_client()
+    request = build_request("extraction", case_dir)
+    boundary.prepare_privacy_preview(request, case_dir)
+    boundary.approve_privacy_clearance(request, case_dir, actor="operator")
+
+    payload = json.loads(
+        (REPO / "experiments/visual-v2/fixtures/buguruslan_corn.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    payload["meta"]["case_id"] = case_dir.name
+    payload["photos"] = []
+    atomic_write_json(case_dir / "case.json", payload)
+    conclusion = case_dir / f"{case_dir.name}_zakluchenie.pdf"
+    decision = case_dir / f"{case_dir.name}_list.pdf"
+    atomic_write_bytes(conclusion, b"%PDF-1.4\nconclusion\n")
+    atomic_write_bytes(decision, b"%PDF-1.4\nlist\n")
+    case_state.write_publication_manifest(
+        case_dir,
+        case_dir / "case.json",
+        [("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
+    )
+    service = privacy_env["app"].state.commands
+    before = observe_case(case_dir)
+    service.approve(
+        operator="operator",
+        case_id=case_dir.name,
+        expected_state_token=before.state_token,
+        expected_revision=before.revision or "",
+        expected_artifact_sha256=before.artifact_sha256 or "",
+    )
+    assert derive_case_lifecycle(case_dir).ready_to_send is True
+
+    with (case_dir / "voice.txt").open("a", encoding="utf-8") as stream:
+        stream.write("Изменённый source revision.\n")
+    stale = derive_case_lifecycle(case_dir)
+    assert stale.privacy_state == "STALE"
+    assert stale.ready_to_send is False
+    assert any(
+        item.code == "privacy_clear" and not item.satisfied
+        for item in stale.readiness
+    )
 
 
 def test_altered_displayed_bundle_hash_is_rejected(privacy_env):

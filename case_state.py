@@ -46,6 +46,16 @@ APPROVAL_HISTORY_DIRNAME = "approval_history"
 DELIVERY_HISTORY_DIRNAME = "delivery_history"
 MUTATION_FILENAME = ".CASE_MUTATION.json"
 QUARANTINE_DIRNAME = "_quarantine"
+OPERATOR_STATE_SCHEMA = "agro.operator-state/v1.0"
+OPERATOR_STATE_FILENAME = "operator_state.json"
+OPERATOR_NOTES_SCHEMA = "agro.operator-note/v1.0"
+OPERATOR_NOTES_DIRNAME = "operator_notes"
+DELETION_INTENT_SCHEMA = "agro.case-deletion-intent/v1.0"
+DELETION_INTENT_FILENAME = "deletion_intent.json"
+TOMBSTONE_SCHEMA = "agro.case-tombstone/v1.0"
+TRASH_DIRNAME = "_trash"
+TOMBSTONES_DIRNAME = "_tombstones"
+OPERATOR_STATES = {"ACTIVE", "ON_HOLD", "ARCHIVED"}
 
 TYPED_LOADERS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "extraction.json": load_extraction,
@@ -109,6 +119,272 @@ def load_operator_metadata(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ArtifactContractError(f"operator metadata must be an object: {path}")
     return validate_operator_metadata_payload(payload, str(path))
+
+
+def validate_operator_state_payload(
+    payload: dict[str, Any], source: str = "<memory>"
+) -> dict[str, Any]:
+    if payload.get("schema") != OPERATOR_STATE_SCHEMA:
+        raise ArtifactContractError(f"unsupported operator state schema in {source}")
+    if payload.get("state") not in OPERATOR_STATES:
+        raise ArtifactContractError(f"invalid operator state in {source}")
+    for key in ("changed_at", "changed_by", "operation_action_id"):
+        if not isinstance(payload.get(key), str) or not payload[key]:
+            raise ArtifactContractError(f"operator state {key} missing in {source}")
+    reason = payload.get("reason")
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+        raise ArtifactContractError(f"operator state reason invalid in {source}")
+    history = payload.get("history")
+    if not isinstance(history, list) or not history:
+        raise ArtifactContractError(f"operator state history missing in {source}")
+    for item in history:
+        if not isinstance(item, dict) or item.get("state") not in OPERATOR_STATES:
+            raise ArtifactContractError(f"operator state history invalid in {source}")
+        for key in ("at", "by", "reason", "operation_action_id"):
+            if not isinstance(item.get(key), str) or not item[key]:
+                raise ArtifactContractError(
+                    f"operator state history {key} missing in {source}"
+                )
+    latest = history[-1]
+    if any(
+        latest.get(source_key) != payload.get(target_key)
+        for source_key, target_key in (
+            ("state", "state"),
+            ("at", "changed_at"),
+            ("by", "changed_by"),
+            ("reason", "reason"),
+            ("operation_action_id", "operation_action_id"),
+        )
+    ):
+        raise ArtifactContractError(f"operator state history tail mismatch in {source}")
+    return payload
+
+
+def load_operator_state(case_dir: Path) -> dict[str, Any]:
+    path = Path(case_dir) / OPERATOR_STATE_FILENAME
+    if not path.is_file():
+        return {
+            "schema": OPERATOR_STATE_SCHEMA,
+            "state": "ACTIVE",
+            "changed_at": None,
+            "changed_by": None,
+            "reason": None,
+            "operation_action_id": None,
+            "history": [],
+        }
+    payload = read_json_strict(path)
+    if not isinstance(payload, dict):
+        raise ArtifactContractError(f"operator state must be an object: {path}")
+    return validate_operator_state_payload(payload, str(path))
+
+
+def transition_operator_state(
+    case_dir: Path,
+    *,
+    target_state: str,
+    expected_state: str,
+    operator: str,
+    reason: str,
+    operation_action_id: str,
+) -> dict[str, Any]:
+    transitions = {
+        "ACTIVE": {"ON_HOLD", "ARCHIVED"},
+        "ON_HOLD": {"ACTIVE", "ARCHIVED"},
+        "ARCHIVED": {"ACTIVE"},
+    }
+    cleaned_reason = reason.strip()
+    if target_state not in OPERATOR_STATES or target_state not in transitions.get(
+        expected_state, set()
+    ):
+        raise AtomicValidationError("illegal operator state transition")
+    if not cleaned_reason or len(cleaned_reason) > 500:
+        raise AtomicValidationError("operator state reason must be 1 to 500 characters")
+    if not operator or len(operator) > 128 or not operation_action_id:
+        raise AtomicValidationError("operator state actor or action is invalid")
+    path = Path(case_dir) / OPERATOR_STATE_FILENAME
+    with case_operation_lock(case_dir):
+        current = load_operator_state(case_dir)
+        if current["state"] != expected_state:
+            raise AtomicWriteConflict("operator state changed")
+        changed_at = utc_now()
+        event = {
+            "state": target_state,
+            "at": changed_at,
+            "by": operator,
+            "reason": cleaned_reason,
+            "operation_action_id": operation_action_id,
+        }
+        payload = {
+            "schema": OPERATOR_STATE_SCHEMA,
+            "state": target_state,
+            "changed_at": changed_at,
+            "changed_by": operator,
+            "reason": cleaned_reason,
+            "operation_action_id": operation_action_id,
+            "history": [*current["history"], event],
+        }
+        expected_hash = sha256_file(path) if path.is_file() else None
+        atomic_write_json(
+            path,
+            payload,
+            payload_validator=validate_operator_state_payload,
+            expected_sha256=expected_hash,
+        )
+    return payload
+
+
+def validate_operator_note_payload(
+    payload: dict[str, Any], source: str = "<memory>"
+) -> dict[str, Any]:
+    if payload.get("schema") != OPERATOR_NOTES_SCHEMA:
+        raise ArtifactContractError(f"unsupported operator note schema in {source}")
+    for key in ("note_id", "created_at", "operator", "note", "operation_action_id"):
+        if not isinstance(payload.get(key), str) or not payload[key]:
+            raise ArtifactContractError(f"operator note {key} missing in {source}")
+    if len(payload["note"]) > 2000:
+        raise ArtifactContractError(f"operator note too long in {source}")
+    return payload
+
+
+def append_operator_note(
+    case_dir: Path,
+    *,
+    operator: str,
+    note: str,
+    operation_action_id: str,
+) -> dict[str, Any]:
+    cleaned = note.strip()
+    if not cleaned or len(cleaned) > 2000:
+        raise AtomicValidationError("operator note must be 1 to 2000 characters")
+    if not operator or len(operator) > 128 or not operation_action_id:
+        raise AtomicValidationError("operator note actor or action is invalid")
+    payload = {
+        "schema": OPERATOR_NOTES_SCHEMA,
+        "note_id": "note_" + uuid.uuid4().hex,
+        "created_at": utc_now(),
+        "operator": operator,
+        "note": cleaned,
+        "operation_action_id": operation_action_id,
+    }
+    with case_operation_lock(case_dir):
+        path = Path(case_dir) / OPERATOR_NOTES_DIRNAME / f"{payload['note_id']}.json"
+        atomic_write_json(
+            path,
+            payload,
+            payload_validator=validate_operator_note_payload,
+            expected_sha256=None,
+        )
+    return payload
+
+
+def operator_notes(case_dir: Path) -> list[dict[str, Any]]:
+    directory = Path(case_dir) / OPERATOR_NOTES_DIRNAME
+    if not directory.is_dir():
+        return []
+    notes = []
+    for path in sorted(directory.glob("note_*.json")):
+        payload = read_json_strict(path)
+        if not isinstance(payload, dict):
+            raise ArtifactContractError(f"operator note must be an object: {path}")
+        notes.append(validate_operator_note_payload(payload, str(path)))
+    return sorted(notes, key=lambda item: (item["created_at"], item["note_id"]))
+
+
+def tombstone_opaque_id(case_id: str, deletion_action_id: str) -> str:
+    return sha256_bytes(f"{deletion_action_id}\0{case_id}".encode("utf-8"))
+
+
+def is_case_id_tombstoned(cases_root: Path, case_id: str) -> bool:
+    directory = Path(cases_root) / TOMBSTONES_DIRNAME
+    if not directory.is_dir():
+        return False
+    for path in directory.glob("action_*.json"):
+        try:
+            payload = read_json_strict(path)
+        except Exception:
+            continue
+        action_id = payload.get("deletion_action_id") if isinstance(payload, dict) else None
+        if (
+            isinstance(action_id, str)
+            and payload.get("case_opaque_id") == tombstone_opaque_id(case_id, action_id)
+        ):
+            return True
+    return False
+
+
+def delete_archived_test_case(
+    case_dir: Path,
+    *,
+    cases_root: Path,
+    operator: str,
+    reason: str,
+    operation_action_id: str,
+    previous_revision_hash: str | None,
+    fault_hook: Callable[[str, Path], None] | None = None,
+) -> tuple[Path, Path]:
+    """Move an archived TEST case to recoverable trash and leave a tombstone."""
+    case_dir = Path(case_dir)
+    cases_root = Path(cases_root)
+    cleaned_reason = reason.strip()
+    if not cleaned_reason or len(cleaned_reason) > 500:
+        raise AtomicValidationError("deletion reason must be 1 to 500 characters")
+    if not operation_action_id.startswith("action_"):
+        raise AtomicValidationError("deletion action id is invalid")
+    with case_operation_lock(case_dir):
+        metadata = load_operator_metadata(case_dir / OPERATOR_METADATA_FILENAME)
+        if metadata["classification"] != "test":
+            raise AtomicValidationError("client or unclassified case deletion is policy blocked")
+        if load_operator_state(case_dir)["state"] != "ARCHIVED":
+            raise AtomicValidationError("case must be archived before permanent deletion")
+        if (case_dir / MUTATION_FILENAME).is_file():
+            raise AtomicWriteConflict("active mutation blocks deletion")
+        if any((case_dir / name).is_file() for name in ("SEND_REQUESTED", "SENDING", "STUCK")):
+            raise AtomicWriteConflict("active or ambiguous delivery blocks deletion")
+
+        intent = {
+            "schema": DELETION_INTENT_SCHEMA,
+            "case_id": case_dir.name,
+            "created_at": utc_now(),
+            "operator": operator,
+            "classification": "test",
+            "reason": cleaned_reason,
+            "previous_revision_hash": previous_revision_hash,
+            "deletion_action_id": operation_action_id,
+            "retention_state": "RECOVERABLE_TRASH",
+        }
+        atomic_write_json(
+            case_dir / DELETION_INTENT_FILENAME,
+            intent,
+            expected_sha256=None,
+        )
+        if fault_hook is not None:
+            fault_hook("after_deletion_intent", case_dir)
+
+        action_dir = cases_root / TRASH_DIRNAME / operation_action_id
+        action_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
+        trash_case = action_dir / "case"
+        os.replace(case_dir, trash_case)
+        fsync_directory(cases_root)
+        fsync_directory(action_dir)
+        if fault_hook is not None:
+            fault_hook("after_trash_move", trash_case)
+
+        tombstone = {
+            "schema": TOMBSTONE_SCHEMA,
+            "case_opaque_id": tombstone_opaque_id(case_dir.name, operation_action_id),
+            "deleted_at": utc_now(),
+            "operator": operator,
+            "classification": "test",
+            "reason": "operator_requested_test_cleanup",
+            "previous_revision_hash": previous_revision_hash,
+            "deletion_action_id": operation_action_id,
+            "retention_state": "RECOVERABLE_TRASH",
+        }
+        tombstone_path = cases_root / TOMBSTONES_DIRNAME / f"{operation_action_id}.json"
+        atomic_write_json(tombstone_path, tombstone, expected_sha256=None)
+        if fault_hook is not None:
+            fault_hook("after_tombstone", tombstone_path)
+        return trash_case, tombstone_path
 
 
 def load_case_from_payload(payload: dict[str, Any], source: str) -> dict[str, Any]:
@@ -607,6 +883,8 @@ def prepare_delivery_attempt(
     operation_action_id: str | None = None,
 ) -> tuple[dict[str, Any], Path]:
     with case_operation_lock(case_dir):
+        if load_operator_state(case_dir)["state"] != "ACTIVE":
+            raise AtomicWriteConflict("operator state blocks delivery")
         if not recipient_reference:
             raise AtomicValidationError("delivery attempt requires recipient reference")
         if not marker_matches_current(case_dir, approval):
@@ -845,6 +1123,12 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
             "case mutation started but did not commit",
             "inspect changed inputs and either finish manually or quarantine evidence",
         ))
+    if (case_dir / DELETION_INTENT_FILENAME).is_file():
+        issues.append(_issue(
+            case_dir, "CRITICAL", "interrupted_deletion", DELETION_INTENT_FILENAME,
+            "deletion intent exists while the case remains active",
+            "preserve evidence and complete or cancel the controlled deletion explicitly",
+        ))
 
     for path in sorted(case_dir.rglob("*")):
         if not path.is_file():
@@ -870,6 +1154,16 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
                 load_workflow_marker(path, expected)
             elif path.name == OPERATOR_METADATA_FILENAME:
                 load_operator_metadata(path)
+            elif path.name == OPERATOR_STATE_FILENAME:
+                payload = read_json_strict(path)
+                if not isinstance(payload, dict):
+                    raise ArtifactContractError("operator state must be an object")
+                validate_operator_state_payload(payload, str(path))
+            elif OPERATOR_NOTES_DIRNAME in path.parts and path.name.startswith("note_"):
+                payload = read_json_strict(path)
+                if not isinstance(payload, dict):
+                    raise ArtifactContractError("operator note must be an object")
+                validate_operator_note_payload(payload, str(path))
             elif loader is not None:
                 loader(path)
             else:
