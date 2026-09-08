@@ -112,6 +112,11 @@ Client certificate:
 B private key/config/HMAC имеют `root:agropipe-b 0640`; A client key и HMAC —
 `nikita:nikita 0600`; B SQLite files — `agropipe-b:agropipe-b 0600`.
 
+После final inventory из `/root/agropipe-transfer` удалены четыре временных
+дубликата: B HMAC, server private key, preflight client key и preflight client
+certificate. HMAC и server key перед удалением побайтно сверены с рабочими
+установленными копиями; одноразовая preflight identity намеренно не сохранялась.
+
 Directional key IDs:
 
 ```text
