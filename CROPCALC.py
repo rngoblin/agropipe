@@ -56,14 +56,12 @@ from artifact_contracts import (
     validate_geo,
     validate_weather,
 )
+from crop_domain import REFBOOK_FILES, crop_family
 import weather as weather_mod
 from survey_timing import survey_timing_from_mapping
 from state_atomicity import atomic_write_json
 
 HERE = Path(__file__).resolve().parent
-
-CEREALS = {"пшеница", "ячмень", "рожь", "овёс", "тритикале", "полба"}
-REFBOOK_FILES = {"подсолнечник": "sunflower.yaml", "кукуруза": "corn.yaml"}
 
 # метрики, которые формула берёт напрямую из counts[]; масса_1000 обрабатывается
 # отдельно через mass_1000() из-за собственной трёхуровневой логики источников
@@ -103,17 +101,6 @@ FALLBACK_KEYWORDS = {
 }
 
 RANGE_PCT = 0.15
-
-
-def crop_family(crop_value) -> str | None:
-    v = (crop_value or "").lower()
-    if "подсолнечник" in v:
-        return "подсолнечник"
-    if "кукуруз" in v:
-        return "кукуруза"
-    if any(c in v for c in CEREALS):
-        return "колосовые"
-    return None
 
 
 def _by_metric(counts: list, metric: str) -> dict | None:

@@ -18,7 +18,7 @@ from artifact_contracts import (
     validate_extraction,
     validate_reasoning,
 )
-from CROPCALC import REFBOOK_FILES, crop_family
+from crop_domain import REFBOOK_FILES, crop_family
 from extraction.CHECK_EXTRACTION import check as check_extraction
 from reasoning.CHECK_REASONING import check as check_reasoning
 

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -333,3 +335,24 @@ def test_server_b_runtime_has_no_external_provider_adapter_or_api_call():
     service_source = (ROOT / "server_boundary/b_service.py").read_text(encoding="utf-8")
     assert "MockLLMProvider()" in service_source
     assert 'if value != "mock"' in service_source
+
+
+@pytest.mark.fast
+def test_server_b_runtime_import_does_not_require_server_a_network_stack():
+    script = """
+import builtins
+original_import = builtins.__import__
+def guarded_import(name, *args, **kwargs):
+    if name.split('.', 1)[0] in {'openai', 'anthropic', 'httpx', 'requests'}:
+        raise AssertionError(f'forbidden Server B dependency imported: {name}')
+    return original_import(name, *args, **kwargs)
+builtins.__import__ = guarded_import
+import server_boundary.b_service
+"""
+    subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
