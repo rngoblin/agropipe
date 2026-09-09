@@ -43,6 +43,13 @@ runner materializes and validates every golden request locally before the
 connectivity smoke; any invalid or empty media therefore stops the run at zero
 OpenAI calls and identifies the failing case.
 
+The adapter precedes every `input_image` block with a sanitized canonical
+filename label such as `paper.jpg`. This is required because extraction
+`frames[].file` is checked against the materialized `photos/` directory.
+Arbitrary or original client filenames are rejected locally and are never sent
+to the provider. Only the fixed slot names and the canonical `img_NN.jpg` or
+`media_NNN.jpg` forms are accepted.
+
 ## Call and retry boundary
 
 The runner performs one connectivity smoke and then exactly ten golden calls:

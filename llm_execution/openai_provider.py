@@ -11,6 +11,7 @@ import math
 import re
 import time
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any
 
 from artifact_contracts import ExtractionV2, ReasoningV2
@@ -23,6 +24,9 @@ from .stages import STAGES
 OPENAI_SDK_VERSION = "3.8.0"
 _SAFE_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _SAFE_PROVIDER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+_CANONICAL_MEDIA_NAME = re.compile(
+    r"^(?:paper|field|row|plant|close|back|split|ruler|frame|img_[0-9]{2}|media_[0-9]{3})\.jpg$"
+)
 _REASONING_EFFORTS = frozenset(
     {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 )
@@ -281,6 +285,22 @@ class OpenAIProvider:
             "text": f"<artifact role=\"{role}\" media_type=\"{media_type}\">\n{text}\n</artifact>",
         }
 
+    @staticmethod
+    def _media_reference(position: int, relative_path: str) -> dict[str, str]:
+        path = PurePosixPath(relative_path)
+        if (
+            len(path.parts) != 2
+            or path.parts[0] != "photos"
+            or not _CANONICAL_MEDIA_NAME.fullmatch(path.name)
+        ):
+            raise OpenAIProviderInputError(
+                "OpenAI adapter accepts canonical sanitized media names only"
+            )
+        return {
+            "type": "input_text",
+            "text": f'<image position="{position}" file="{path.name}">',
+        }
+
     def _request_payload(
         self,
         request: LLMRequest,
@@ -321,6 +341,7 @@ class OpenAIProvider:
             ):
                 raise OpenAIProviderInputError("OpenAI adapter accepts re-encoded JPEG only")
             encoded = base64.b64encode(media.content).decode("ascii")
+            content.append(self._media_reference(media.position, media.relative_path))
             content.append(
                 {
                     "type": "input_image",

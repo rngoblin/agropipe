@@ -329,6 +329,18 @@ def test_multimodal_images_are_jpeg_data_urls_in_canonical_order(tmp_path):
     decoded = [base64.b64decode(block["image_url"].split(",", 1)[1]) for block in images]
     assert decoded == [item.content for item in inputs.ordered_media]
     assert all(block["image_url"].startswith("data:image/jpeg;base64,") for block in images)
+    references = [
+        block["text"]
+        for block in blocks
+        if block["type"] == "input_text" and block["text"].startswith("<image ")
+    ]
+    assert references == [
+        f'<image position="{item.position}" file="{Path(item.relative_path).name}">'
+        for item in inputs.ordered_media
+    ]
+    for image in images:
+        index = blocks.index(image)
+        assert blocks[index - 1]["text"] in references
 
 
 @pytest.mark.fast
@@ -340,14 +352,29 @@ def test_provider_does_not_forward_case_identity_paths_or_original_filenames(tmp
     inputs = replace(inputs, ordered_media=(first, *inputs.ordered_media[1:]))
     provider, client = _provider(_success(_payload("extraction_kukuruza_zerno.json")))
 
+    response = provider.execute(request, inputs)
+
+    assert response.status == ProviderStatus.PROVIDER_ERROR
+    assert response.error_category == "provider_input_rejected"
+    assert provider.calls == 0
+    assert client.responses.calls == []
+
+
+@pytest.mark.fast
+def test_provider_labels_unknown_sanitized_slot_with_canonical_media_name(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    (case_dir / "photos" / "paper.jpg").rename(case_dir / "photos" / "media_001.jpg")
+    request = build_request("extraction", case_dir)
+    inputs = hydrate_request(request, case_dir)
+    provider, client = _provider(_success(_payload("extraction_kukuruza_zerno.json")))
+
     provider.execute(request, inputs)
 
-    outgoing = json.dumps(client.responses.calls[0], ensure_ascii=False)
-    assert request.case_id not in outgoing
-    assert request.idempotency_key not in outgoing
-    assert str(case_dir) not in outgoing
-    assert "Original Client Name.jpg" not in outgoing
-    assert "relative_path" not in outgoing
+    blocks = client.responses.calls[0]["input"][0]["content"]
+    assert any(
+        block.get("text") == '<image position="6" file="media_001.jpg">'
+        for block in blocks
+    )
 
 
 @pytest.mark.fast
