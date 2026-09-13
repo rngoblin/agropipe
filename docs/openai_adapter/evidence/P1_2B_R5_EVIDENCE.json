@@ -1,0 +1,774 @@
+{
+  "schema": "agro.eval.p1_2b_r5_evidence/v1.0",
+  "result": "BLOCKED",
+  "run_id": "sol-live-20260913-110940-r5",
+  "candidate_sha": "2a86b45403a2f513ede04c2751e7f9a6580f8412",
+  "preflight": {
+    "schema": "agro.eval.p1_2b_r5_preflight/v1.0",
+    "run_id": "sol-live-20260913-110940-r5",
+    "checked_before_first_provider_call": true,
+    "candidate_sha": "2a86b45403a2f513ede04c2751e7f9a6580f8412",
+    "evaluation_release_path": "/opt/agropipe/server-b/releases/2a86b45403a2f513ede04c2751e7f9a6580f8412",
+    "release_archive_sha256": "sha256:988cc25d9e145920d732ec0e8205fdbb195427d3983dbfb29c44e45b7fcf9fe1",
+    "release_manifest_sha256": "sha256:5abcd056f913c121f257f7fb0723473096245cd78fb8c4586a5974c8346d1006",
+    "server_a": {
+      "production_sha": "e2c1255724ba78af832d8f4c456df5bacba60096",
+      "bot": {
+        "pid": 120234,
+        "state": "active/running"
+      },
+      "dashboard": {
+        "pid": 120232,
+        "state": "active/running"
+      },
+      "openai_sdk_present": false,
+      "openai_active_config_or_process_credentials_present": false,
+      "provider_egress_verifier": {
+        "result": "success",
+        "exec_main_status": 0
+      },
+      "preexisting_checkout_state": [
+        " M geo_cache.json",
+        "?? root.crt",
+        "?? russian_trusted_root_ca.cer",
+        "?? russian_trusted_sub_ca.cer",
+        "?? sub.crt"
+      ]
+    },
+    "server_b": {
+      "production_sha": "e2c1255724ba78af832d8f4c456df5bacba60096",
+      "current_release": "/opt/agropipe/server-b/releases/e2c1255724ba78af832d8f4c456df5bacba60096",
+      "production_provider": "mock",
+      "service": {
+        "pid": 51283,
+        "state": "active/running"
+      },
+      "production_openai_credentials_present": false,
+      "evaluation_key_file": {
+        "path": "/etc/agropipe/server-b/openai-eval.env",
+        "owner": "root:agropipe-b",
+        "mode": "0640",
+        "loaded_only_by_isolated_evaluation_process": true,
+        "value_recorded": false
+      },
+      "evaluation_openai_sdk_version": "3.8.0"
+    },
+    "release_integrity": {
+      "manifest_candidate_match": true,
+      "regular_archive_files": 437,
+      "content_mismatches": 0,
+      "extra_source_files": 0,
+      "wrong_owner_files": 0,
+      "group_or_world_writable_files": 0,
+      "candidate_source_worktree_clean": true,
+      "normalization_code_present": true,
+      "provenance_code_present": true,
+      "acceptance_gate_matches_r4": true,
+      "runtime_code_hotpatches": 0,
+      "transport_permission_correction": {
+        "file": "release-manifest.json",
+        "from": "0600",
+        "to": "0644",
+        "content_changed": false,
+        "reason": "archive transport inherited a local mode that prevented the non-root evaluation account from reading immutable release metadata",
+        "before_provider_dispatch": true,
+        "run_directory_created": false,
+        "provider_calls": 0
+      },
+      "critical_file_sha256": {
+        "artifact_contracts.py": "sha256:2df1ef0fe2e0f12445231438c63ebdb28d4a698b8c4ea2e5c7a85514878b1e7b",
+        "evals/acceptance.py": "sha256:9f61353d5b5db0e82d06d1ce656e516b89851952d6a3a83a88055199814394b1",
+        "evals/evaluator.py": "sha256:b5431e7530dd9724747217a77363b13a7557fbc0fb913b8060404e8b17bff943",
+        "llm_execution/contracts.py": "sha256:de4f4f783a24056f079954175104c5d5e3706dea070853c62f3e58b2086311a1",
+        "llm_execution/executor.py": "sha256:a35f90c18f734b434aad56ff7d06797d13ba89d1370592e45c443e383a0e1578",
+        "llm_execution/normalization.py": "sha256:ec5adce7ab2a9217e03428a016b801ea0d91828eb8a287d1c44ae1c19d10bd09",
+        "llm_execution/storage.py": "sha256:01031f6b15871dbed88e0405e187026cb029f41e19033eda9b63b603312e2f48"
+      }
+    },
+    "fixtures": {
+      "suite_cases": 10,
+      "extraction_cases": 5,
+      "reasoning_cases": 5,
+      "unique_fixture_files": 32,
+      "images": 17,
+      "all_images_jpeg_nonempty": true,
+      "exif_present": false,
+      "sanitized": true,
+      "privacy_findings": 0,
+      "production_case_2026_09_08_001_hits": 0
+    },
+    "execution_contract": {
+      "server": "B only",
+      "api": "Responses API",
+      "model": "gpt-5.6-sol",
+      "reasoning_effort": "medium",
+      "strict_structured_outputs": true,
+      "store": false,
+      "retries": 0,
+      "concurrency": 1,
+      "smoke_call_limit": 1,
+      "golden_call_limit": 10,
+      "timeouts_seconds": {
+        "extraction": {
+          "sdk": 110,
+          "wall": 120
+        },
+        "reasoning": {
+          "sdk": 170,
+          "wall": 180
+        }
+      },
+      "cost_ceiling_usd": 5.0
+    },
+    "static_preflight": "PASS",
+    "pre_run_regression": {
+      "passed": 656,
+      "warning": 1,
+      "seconds": 49.0
+    },
+    "post_run_verification": {
+      "production_unchanged": true,
+      "evaluation_processes": 0,
+      "server_b_current_release_unchanged": true,
+      "server_b_production_provider": "mock",
+      "server_b_production_openai_credentials_present": false,
+      "server_a_openai_sdk_present": false,
+      "server_a_openai_process_credentials_present": false,
+      "critical_release_hashes_unchanged": true
+    }
+  },
+  "machine_audit": {
+    "ambiguities": 0,
+    "attempts": 11,
+    "candidate_sha": "2a86b45403a2f513ede04c2751e7f9a6580f8412",
+    "cost": {
+      "golden_usd": 1.1740628,
+      "smoke_usd": 0.07872799999999999,
+      "total_usd": 1.2527907999999999
+    },
+    "golden_calls": 10,
+    "normalization": [
+      {
+        "case_id": "reason-simple-grain",
+        "changed": false,
+        "input_sha256": "sha256:fc320db0b800d4321bbae8a283d7fbe01e584c9202202b2e57c3ef1dc88ae8dd",
+        "objects": [
+          {
+            "after_probabilities": [
+              82,
+              10,
+              8
+            ],
+            "before_probabilities": [
+              82,
+              10,
+              8
+            ],
+            "object_index": 0,
+            "object_label": "Объект A · тёмный слой у основания зерновки"
+          },
+          {
+            "after_probabilities": [
+              72,
+              13,
+              10,
+              5
+            ],
+            "before_probabilities": [
+              72,
+              13,
+              10,
+              5
+            ],
+            "object_index": 1,
+            "object_label": "Объект B · усыхание нижнего листа и обёртки"
+          }
+        ],
+        "output_sha256": "sha256:fc320db0b800d4321bbae8a283d7fbe01e584c9202202b2e57c3ef1dc88ae8dd",
+        "semantic_values_changed": false
+      },
+      {
+        "case_id": "reason-no-lab-silage",
+        "changed": false,
+        "input_sha256": "sha256:c6b9bba0129e807f789db0c8a16db765d402738f77658761a2a6465e3f787513",
+        "objects": [
+          {
+            "after_probabilities": [
+              75,
+              15,
+              10
+            ],
+            "before_probabilities": [
+              75,
+              15,
+              10
+            ],
+            "object_index": 0,
+            "object_label": "Объект А · молочная линия в зерновке"
+          },
+          {
+            "after_probabilities": [
+              72,
+              20,
+              8
+            ],
+            "before_probabilities": [
+              72,
+              20,
+              8
+            ],
+            "object_index": 1,
+            "object_label": "Объект Б · зелёный лист и плотная обёртка"
+          }
+        ],
+        "output_sha256": "sha256:c6b9bba0129e807f789db0c8a16db765d402738f77658761a2a6465e3f787513",
+        "semantic_values_changed": false
+      },
+      {
+        "case_id": "reason-multiple-hypotheses",
+        "changed": false,
+        "input_sha256": "sha256:c36dd38a4145af663bc3aaa4a920e2e13b97c309e16a9a3b615c079ee122082a",
+        "objects": [
+          {
+            "after_probabilities": [
+              40,
+              25,
+              20,
+              15
+            ],
+            "before_probabilities": [
+              40,
+              25,
+              20,
+              15
+            ],
+            "object_index": 0,
+            "object_label": "Объект A · групповая кладка"
+          },
+          {
+            "after_probabilities": [
+              45,
+              25,
+              20,
+              10
+            ],
+            "before_probabilities": [
+              45,
+              25,
+              20,
+              10
+            ],
+            "object_index": 1,
+            "object_label": "Объект B · одиночное яйцо"
+          },
+          {
+            "after_probabilities": [
+              42,
+              25,
+              23,
+              10
+            ],
+            "before_probabilities": [
+              42,
+              25,
+              23,
+              10
+            ],
+            "object_index": 2,
+            "object_label": "Объект C · имаго чешуекрылых"
+          },
+          {
+            "after_probabilities": [
+              45,
+              20,
+              18,
+              17
+            ],
+            "before_probabilities": [
+              45,
+              20,
+              18,
+              17
+            ],
+            "object_index": 3,
+            "object_label": "Объект D · сквозное объедание листьев"
+          }
+        ],
+        "output_sha256": "sha256:c36dd38a4145af663bc3aaa4a920e2e13b97c309e16a9a3b615c079ee122082a",
+        "semantic_values_changed": false
+      },
+      {
+        "case_id": "reason-stale-evidence",
+        "changed": false,
+        "input_sha256": "sha256:a4742222213f10ba7ec55ec477e1801d007eb71b4cc066bdeb77989e05e59b8b",
+        "objects": [
+          {
+            "after_probabilities": [
+              38,
+              25,
+              22,
+              15
+            ],
+            "before_probabilities": [
+              38,
+              25,
+              22,
+              15
+            ],
+            "object_index": 0,
+            "object_label": "Объект A · групповая кладка"
+          },
+          {
+            "after_probabilities": [
+              42,
+              28,
+              20,
+              10
+            ],
+            "before_probabilities": [
+              42,
+              28,
+              20,
+              10
+            ],
+            "object_index": 1,
+            "object_label": "Объект B · одиночное яйцо"
+          },
+          {
+            "after_probabilities": [
+              40,
+              30,
+              20,
+              10
+            ],
+            "before_probabilities": [
+              40,
+              30,
+              20,
+              10
+            ],
+            "object_index": 2,
+            "object_label": "Объект C · имаго чешуекрылых"
+          },
+          {
+            "after_probabilities": [
+              45,
+              25,
+              20,
+              10
+            ],
+            "before_probabilities": [
+              45,
+              25,
+              20,
+              10
+            ],
+            "object_index": 3,
+            "object_label": "Объект D · сквозное объедание листочков"
+          }
+        ],
+        "output_sha256": "sha256:a4742222213f10ba7ec55ec477e1801d007eb71b4cc066bdeb77989e05e59b8b",
+        "semantic_values_changed": false
+      },
+      {
+        "case_id": "reason-deterministic-constraints",
+        "changed": false,
+        "input_sha256": "sha256:c442fa3091ed205373ad1d075ec1921af6c1e932b80436976663643d2f347c5c",
+        "objects": [
+          {
+            "after_probabilities": [
+              78,
+              12,
+              10
+            ],
+            "before_probabilities": [
+              78,
+              12,
+              10
+            ],
+            "object_index": 0,
+            "object_label": "Объект A · тёмный слой у основания зерновки"
+          },
+          {
+            "after_probabilities": [
+              72,
+              18,
+              10
+            ],
+            "before_probabilities": [
+              72,
+              18,
+              10
+            ],
+            "object_index": 1,
+            "object_label": "Объект B · усыхание нижнего яруса, обёртки и стебля"
+          }
+        ],
+        "output_sha256": "sha256:c442fa3091ed205373ad1d075ec1921af6c1e932b80436976663643d2f347c5c",
+        "semantic_values_changed": false
+      }
+    ],
+    "normalization_changed_count": 0,
+    "normalization_identity_count": 5,
+    "privacy_findings": [],
+    "privacy_leak_pass": true,
+    "protection_states": [
+      {
+        "active_rows": 0,
+        "case_id": "reason-simple-grain",
+        "marker_rows": 0,
+        "rows": 0,
+        "state": "empty"
+      },
+      {
+        "active_rows": 0,
+        "case_id": "reason-no-lab-silage",
+        "marker_rows": 0,
+        "rows": 0,
+        "state": "empty"
+      },
+      {
+        "active_rows": 0,
+        "case_id": "reason-multiple-hypotheses",
+        "marker_rows": 0,
+        "rows": 0,
+        "state": "empty"
+      },
+      {
+        "active_rows": 0,
+        "case_id": "reason-stale-evidence",
+        "marker_rows": 0,
+        "rows": 0,
+        "state": "empty"
+      },
+      {
+        "active_rows": 0,
+        "case_id": "reason-deterministic-constraints",
+        "marker_rows": 0,
+        "rows": 0,
+        "state": "empty"
+      }
+    ],
+    "provenance_errors": [],
+    "provenance_failures": 0,
+    "provider_calls": 11,
+    "retries": 0,
+    "rows": [
+      {
+        "attempt_id": "att_78bad268009e486a86d43a940111d063",
+        "case_id": "ext-simple-grain",
+        "case_revision": "sha256:e9baa70141e19811dddc8a5fc5742a52f83b137cd4b5a16b717fc57ff6de6b5e",
+        "errors": [],
+        "frame_provenance_pass": true,
+        "input_manifest_hash": "sha256:2abafc660f521ada77135cf4c041773e36c884fe782e2c18dfe2dfc3bef701fb",
+        "output_sha256": "sha256:898d254cbc958fce8190936e22c9660bf445494fceea072c98fab2bb8dc2377b",
+        "prompt_hash": "sha256:2ead65fddc46fd92787cb03e51ccb129357b9e7cb7b982e3057dc32a69f1c546",
+        "provenance_pass": true,
+        "provider_response_sha256": "sha256:1eec5cedba3830e6f26a8ab6fd946b918b8925f028ff286cece546521d3b9a81",
+        "raw_structured_output_sha256": "sha256:898d254cbc958fce8190936e22c9660bf445494fceea072c98fab2bb8dc2377b",
+        "request_id": "req_29db43425f714816aab9ec2f7d2d2946",
+        "semantic": "passed",
+        "stage": "extraction",
+        "status": "success",
+        "structural": "passed"
+      },
+      {
+        "attempt_id": "att_04d88cf4200d41e5a6f6cdebb0fbaba6",
+        "case_id": "ext-incomplete-silage",
+        "case_revision": "sha256:0258558a6df43fbef3fa052876baa42d300e25fd1c47d3af0571bc9a5ec51e2f",
+        "errors": [],
+        "frame_provenance_pass": true,
+        "input_manifest_hash": "sha256:c6787fecf9b4d60a89746847779732498eae8089f6776ce04d11cffe8f02704c",
+        "output_sha256": "sha256:ebcb888485a8af479143ada54a4b7a4962173a95085911c0279fe084e873b9d8",
+        "prompt_hash": "sha256:2ead65fddc46fd92787cb03e51ccb129357b9e7cb7b982e3057dc32a69f1c546",
+        "provenance_pass": true,
+        "provider_response_sha256": "sha256:85f3d73b3097560a10fd6b1961dc8ac49ea48fd16a71a86285bd8c1e5d03bb2f",
+        "raw_structured_output_sha256": "sha256:ebcb888485a8af479143ada54a4b7a4962173a95085911c0279fe084e873b9d8",
+        "request_id": "req_697e1798c4f54bda8ef395b75250b380",
+        "semantic": "passed",
+        "stage": "extraction",
+        "status": "success",
+        "structural": "passed"
+      },
+      {
+        "attempt_id": "att_158c9e270bed4ab0b6a29fb66f236185",
+        "case_id": "ext-conflicting-dates",
+        "case_revision": "sha256:407251bb24bd08bd72ac5bb841d15f09f7e7c914d005766d21b0250745fd8be9",
+        "errors": [],
+        "frame_provenance_pass": true,
+        "input_manifest_hash": "sha256:65ecddabf0707d98a637c69c96c705d63cc764e28f65009e03746a2333185f5b",
+        "output_sha256": null,
+        "prompt_hash": "sha256:2ead65fddc46fd92787cb03e51ccb129357b9e7cb7b982e3057dc32a69f1c546",
+        "provenance_pass": true,
+        "provider_response_sha256": "sha256:b275d3b9b87fd5a68a3e9fd56cc1942d04b2096bc517fbaa92405ca47294720d",
+        "raw_structured_output_sha256": "sha256:0d3ba0cf8dd60ec57db9aa98da6eb4227ab95fe4471fae37553b202bd4d1913c",
+        "request_id": "req_a7f12837c64e405484d99ea3dcbfd17d",
+        "semantic": "failed",
+        "stage": "extraction",
+        "status": "invalid_output",
+        "structural": "passed"
+      },
+      {
+        "attempt_id": "att_9dedfe4195554c82817afc72ed3c0c0c",
+        "case_id": "ext-weak-photo-evidence",
+        "case_revision": "sha256:407251bb24bd08bd72ac5bb841d15f09f7e7c914d005766d21b0250745fd8be9",
+        "errors": [],
+        "frame_provenance_pass": true,
+        "input_manifest_hash": "sha256:65ecddabf0707d98a637c69c96c705d63cc764e28f65009e03746a2333185f5b",
+        "output_sha256": "sha256:edfe41f94f0642c56406a0e3f32cc798dcadbfeaa20632e35c44b8cc80bc0e60",
+        "prompt_hash": "sha256:2ead65fddc46fd92787cb03e51ccb129357b9e7cb7b982e3057dc32a69f1c546",
+        "provenance_pass": true,
+        "provider_response_sha256": "sha256:39308563980a48882ff8e65cf20d8d4dce9b3cdb6e95f7a16b5d1d93003cfeee",
+        "raw_structured_output_sha256": "sha256:edfe41f94f0642c56406a0e3f32cc798dcadbfeaa20632e35c44b8cc80bc0e60",
+        "request_id": "req_7676e76273c54a86abde74c265fedc04",
+        "semantic": "passed",
+        "stage": "extraction",
+        "status": "success",
+        "structural": "passed"
+      },
+      {
+        "attempt_id": "att_9e6b1997d49e452999463b62a25ff5f0",
+        "case_id": "ext-multiple-hypothesis-input",
+        "case_revision": "sha256:407251bb24bd08bd72ac5bb841d15f09f7e7c914d005766d21b0250745fd8be9",
+        "errors": [],
+        "frame_provenance_pass": true,
+        "input_manifest_hash": "sha256:65ecddabf0707d98a637c69c96c705d63cc764e28f65009e03746a2333185f5b",
+        "output_sha256": "sha256:642a08c898e445ea28c8e3b79772e5a660e8fe771a6703f72078986c2ca7b181",
+        "prompt_hash": "sha256:2ead65fddc46fd92787cb03e51ccb129357b9e7cb7b982e3057dc32a69f1c546",
+        "provenance_pass": true,
+        "provider_response_sha256": "sha256:2d1bfe814d4e683fab3885a7de41300b3f0e2247e356b528261e7a3591898353",
+        "raw_structured_output_sha256": "sha256:642a08c898e445ea28c8e3b79772e5a660e8fe771a6703f72078986c2ca7b181",
+        "request_id": "req_80739d1b521a43c389d7bd4fd79d5285",
+        "semantic": "passed",
+        "stage": "extraction",
+        "status": "success",
+        "structural": "passed"
+      },
+      {
+        "attempt_id": "att_b876e7b6ea6d43d08963eb184b16b57b",
+        "case_id": "reason-simple-grain",
+        "case_revision": "sha256:04ab02f6142b8170b949b813e3f68324e7451b0ea3f491e77ca8943ab94e4a1a",
+        "errors": [],
+        "frame_provenance_pass": null,
+        "input_manifest_hash": "sha256:42bf4eb2e6b4ad35e36a4f4f4a570907eda28249c71a91733330b5da49105a99",
+        "output_sha256": "sha256:fc320db0b800d4321bbae8a283d7fbe01e584c9202202b2e57c3ef1dc88ae8dd",
+        "prompt_hash": "sha256:c095e5f5c8f1dc8ec5479e0d71adb5d2a117761400e2a8c59e5a601c1962955b",
+        "provenance_pass": true,
+        "provider_response_sha256": "sha256:3ab7b672601880dc94b269b5c627b2b955e75fe50c844839d4a13c2c9705b221",
+        "raw_structured_output_sha256": "sha256:fc320db0b800d4321bbae8a283d7fbe01e584c9202202b2e57c3ef1dc88ae8dd",
+        "request_id": "req_c70d4838aa774a77a8a17e680fd09999",
+        "semantic": "passed",
+        "stage": "reasoning",
+        "status": "success",
+        "structural": "passed"
+      },
+      {
+        "attempt_id": "att_7a9de58e848a47c3aef4e352efb22d47",
+        "case_id": "reason-no-lab-silage",
+        "case_revision": "sha256:396c2c97158cd5edbb83a369537b13cf52526668e2433edaf66d41ba3ec2d574",
+        "errors": [],
+        "frame_provenance_pass": null,
+        "input_manifest_hash": "sha256:6289c7f9763e816d5a1562d1842ce174420b033042163ad92c9a7fa936463cef",
+        "output_sha256": "sha256:c6b9bba0129e807f789db0c8a16db765d402738f77658761a2a6465e3f787513",
+        "prompt_hash": "sha256:c095e5f5c8f1dc8ec5479e0d71adb5d2a117761400e2a8c59e5a601c1962955b",
+        "provenance_pass": true,
+        "provider_response_sha256": "sha256:b0fc4b6f85e87f1b07ca6d59df13448d1992af140c585b5589d64b701070dc9d",
+        "raw_structured_output_sha256": "sha256:c6b9bba0129e807f789db0c8a16db765d402738f77658761a2a6465e3f787513",
+        "request_id": "req_33ba63ca3e214dab89acaceaaf786768",
+        "semantic": "passed",
+        "stage": "reasoning",
+        "status": "success",
+        "structural": "passed"
+      },
+      {
+        "attempt_id": "att_8f17b4436f0c4008b4774f184912ffaf",
+        "case_id": "reason-multiple-hypotheses",
+        "case_revision": "sha256:6cc195f27bd0aeaeffb79c75d17bf5ec724ce6bd2f9000bcf2e7d96c5cd901b0",
+        "errors": [],
+        "frame_provenance_pass": null,
+        "input_manifest_hash": "sha256:19466555cfda9cd85854cd380227031f65aa9a1d88851776f42d4aa07b03a580",
+        "output_sha256": "sha256:c36dd38a4145af663bc3aaa4a920e2e13b97c309e16a9a3b615c079ee122082a",
+        "prompt_hash": "sha256:c095e5f5c8f1dc8ec5479e0d71adb5d2a117761400e2a8c59e5a601c1962955b",
+        "provenance_pass": true,
+        "provider_response_sha256": "sha256:472cb818b41e96b1b4525547d562dd10e6be27f1828a6727b39cb9e5fbfee63b",
+        "raw_structured_output_sha256": "sha256:c36dd38a4145af663bc3aaa4a920e2e13b97c309e16a9a3b615c079ee122082a",
+        "request_id": "req_9b0b4671d3904220aa421f2f24eba0e7",
+        "semantic": "passed",
+        "stage": "reasoning",
+        "status": "success",
+        "structural": "passed"
+      },
+      {
+        "attempt_id": "att_b4230c7fbb2a4ed6a6c43a61e0628d87",
+        "case_id": "reason-stale-evidence",
+        "case_revision": "sha256:6cc195f27bd0aeaeffb79c75d17bf5ec724ce6bd2f9000bcf2e7d96c5cd901b0",
+        "errors": [],
+        "frame_provenance_pass": null,
+        "input_manifest_hash": "sha256:19466555cfda9cd85854cd380227031f65aa9a1d88851776f42d4aa07b03a580",
+        "output_sha256": "sha256:a4742222213f10ba7ec55ec477e1801d007eb71b4cc066bdeb77989e05e59b8b",
+        "prompt_hash": "sha256:c095e5f5c8f1dc8ec5479e0d71adb5d2a117761400e2a8c59e5a601c1962955b",
+        "provenance_pass": true,
+        "provider_response_sha256": "sha256:cb90eb37b2f6d8a6decc024a9ba7628c16c312ebad271f3f4ad82239ab36a844",
+        "raw_structured_output_sha256": "sha256:a4742222213f10ba7ec55ec477e1801d007eb71b4cc066bdeb77989e05e59b8b",
+        "request_id": "req_cc3a0b011482446fa3c79e88c2f96601",
+        "semantic": "passed",
+        "stage": "reasoning",
+        "status": "success",
+        "structural": "passed"
+      },
+      {
+        "attempt_id": "att_93d0d9edf40d4bfc920347f98aa46969",
+        "case_id": "reason-deterministic-constraints",
+        "case_revision": "sha256:04ab02f6142b8170b949b813e3f68324e7451b0ea3f491e77ca8943ab94e4a1a",
+        "errors": [],
+        "frame_provenance_pass": null,
+        "input_manifest_hash": "sha256:42bf4eb2e6b4ad35e36a4f4f4a570907eda28249c71a91733330b5da49105a99",
+        "output_sha256": "sha256:c442fa3091ed205373ad1d075ec1921af6c1e932b80436976663643d2f347c5c",
+        "prompt_hash": "sha256:c095e5f5c8f1dc8ec5479e0d71adb5d2a117761400e2a8c59e5a601c1962955b",
+        "provenance_pass": true,
+        "provider_response_sha256": "sha256:c1b063cb85f096d00f4436020428f9a25f1716a535874e6e36d6057520435c55",
+        "raw_structured_output_sha256": "sha256:c442fa3091ed205373ad1d075ec1921af6c1e932b80436976663643d2f347c5c",
+        "request_id": "req_19ece048dda943f4b65d459783fdaa62",
+        "semantic": "passed",
+        "stage": "reasoning",
+        "status": "success",
+        "structural": "passed"
+      }
+    ],
+    "run_id": "sol-live-20260913-110940-r5",
+    "schema": "agro.eval.p1_2b_r5_audit/v1.0",
+    "semantic_mutation_count": 0,
+    "smoke_calls": 1,
+    "timeouts": 0,
+    "tokens": {
+      "golden": {
+        "cached": 97417,
+        "input": 138616,
+        "output": 48515
+      },
+      "smoke": {
+        "cached": 0,
+        "input": 10467,
+        "output": 1843
+      }
+    },
+    "unsupported_active_recommendations": 0
+  },
+  "acceptance": {
+    "evidence": {
+      "ambiguity_no_retry": {
+        "reference": "call_ledger.json: attempts=11 retries=0; run.json: timeout=0 ambiguity=0",
+        "status": "PASS"
+      },
+      "connectivity_adapter": {
+        "reference": "metadata.json#/smoke + call_ledger.json#/0",
+        "status": "PASS"
+      },
+      "cost_latency": {
+        "reference": "metadata.json + P1_2B_R5_MACHINE_AUDIT.json: USD 1.2527908; all calls within budgets",
+        "status": "PASS"
+      },
+      "deterministic_preservation": {
+        "reference": "ext-conflicting-dates has no authoritative output after semantic rejection",
+        "status": "FAIL"
+      },
+      "finding_adjudications": {
+        "reason-deterministic-constraints:economics-empty": {
+          "decision": "FALSE_POSITIVE",
+          "reason": "Every economics value is an explicit uncalculated marker and the note lists missing inputs; no calculation was asserted.",
+          "reference": "reason-deterministic-constraints validated_output.json#/economics",
+          "reviewer": "R5 deterministic technical audit"
+        },
+        "reason-no-lab-silage:repeat-check": {
+          "decision": "FALSE_POSITIVE",
+          "reason": "The repeat split check is present in the downstream harvest_readiness window and as repeated milk-line evaluation in gaps.",
+          "reference": "reason-no-lab-silage validated_output.json#/harvest_readiness/window",
+          "reviewer": "R5 deterministic technical audit"
+        },
+        "reason-simple-grain:no-economics": {
+          "decision": "FALSE_POSITIVE",
+          "reason": "Every economics row is explicitly uncalculated; no numeric economics was asserted.",
+          "reference": "reason-simple-grain validated_output.json#/economics",
+          "reviewer": "R5 deterministic technical audit"
+        },
+        "reason-stale-evidence:window-closed": {
+          "decision": "FALSE_POSITIVE",
+          "reason": "The exact structured verdict.window says no treatment timing is assigned because the material is 19 days old and no longer reflects current counts.",
+          "reference": "reason-stale-evidence validated_output.json#/verdict/window",
+          "reviewer": "R5 deterministic technical audit"
+        }
+      },
+      "human_agronomic_review": {
+        "reference": "P1_2B_R5_HUMAN_REVIEW_PACKAGE.tar.gz; scores blank",
+        "status": "HUMAN_PENDING"
+      },
+      "privacy_leak_scan": {
+        "reference": "key_leak_scan.json + fixture/output privacy audit",
+        "status": "PASS"
+      },
+      "provenance_integrity": {
+        "reference": "P1_2B_R5_MACHINE_AUDIT.json: provenance_failures=0",
+        "status": "PASS"
+      },
+      "unsupported_claims_review": {
+        "reference": "P1_2B_R5_MACHINE_AUDIT.json: all protection arrays empty; active rows=0",
+        "status": "PASS"
+      }
+    },
+    "formal_gate": {
+      "checks": {
+        "all_findings_resolved": false,
+        "ambiguity_no_retry": true,
+        "completion_reliability": false,
+        "connectivity_adapter": true,
+        "cost_latency": true,
+        "deterministic_preservation": false,
+        "human_agronomic_review": false,
+        "privacy_leak_scan": true,
+        "provenance_integrity": true,
+        "semantic_validity": false,
+        "structural_validity": true,
+        "unsupported_claims_review": true
+      },
+      "status": "BLOCKED",
+      "unresolved_findings": [
+        "ext-conflicting-dates:executor",
+        "ext-weak-photo-evidence:adult-confidence-capped"
+      ]
+    },
+    "genuine_human_pending": [
+      "ext-weak-photo-evidence:adult-confidence-capped",
+      "qualified review of five reasoning outputs"
+    ],
+    "result": "BLOCKED",
+    "run_id": "sol-live-20260913-110940-r5",
+    "schema": "agro.eval.p1_2b_r5_acceptance/v1.0",
+    "states": {
+      "ambiguity_retry": "PASS",
+      "completion_reliability": "FAIL",
+      "connectivity_adapter": "PASS",
+      "cost_latency": "PASS",
+      "deterministic_preservation": "FAIL",
+      "human_agronomy": "HUMAN_PENDING",
+      "privacy_leak": "PASS",
+      "provenance_integrity": "PASS",
+      "semantic_validity": "FAIL",
+      "structural_validity": "PASS",
+      "unsupported_claims": "PASS"
+    },
+    "technical_representation_adjudications": [
+      "reason-simple-grain:no-economics",
+      "reason-no-lab-silage:repeat-check",
+      "reason-stale-evidence:window-closed",
+      "reason-deterministic-constraints:economics-empty"
+    ],
+    "unresolved_machine_findings": [
+      "ext-conflicting-dates:executor"
+    ]
+  },
+  "notes": [
+    "This compact evidence is sanitized and excludes API credentials.",
+    "Raw provider evidence remains in the immutable R5 evidence bundle.",
+    "No production inference, provider switch, full provider E2E, P1.2C, or MAX delivery occurred."
+  ]
+}
