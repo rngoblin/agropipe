@@ -15,13 +15,16 @@ geo/weather/SCORE/CROPCALC; HTML/PDF publication; exact approval/delivery;
 owner-bound TEST flow; physical WireGuard+mTLS+HMAC A↔B transport; durable B
 execution; provider-neutral Mock/OpenAI executor; controlled Sol evaluation.
 
-Current stage: **P1.2B-R2 release candidate prepared for authorized reevaluation**.
-Connectivity passed; the immutable golden remains FAIL. All 10 finding lists
-were reproduced offline. Proven schema/evaluator/deadline defects are remediated;
-see `docs/openai_adapter/P1_2B_R2_FORENSIC_AUDIT.md` for the matrix and acceptance
-gate. Human agronomic review is HUMAN_PENDING (2 outputs; 3 NO_OUTPUT).
-B production/default provider remains `mock`. No deployment or live call occurred.
-P1.2C and production OpenAI are not ready or authorized.
+Current stage: **P1.2B-R3 controlled reevaluation completed; BLOCKED**. Exact
+candidate `a7e71d7c3a214447776983b45c54e3f9e2613a54` passed the one authorized
+smoke. The 10-call golden had 10/10 provider responses, zero timeout/ambiguity/
+retry, 10/10 structural pass and 9/10 semantic pass. `reason-stale-evidence`
+returned an unsorted probability row, so only 9/10 golden outputs are
+authoritative and the formal gate is BLOCKED. See
+`docs/openai_adapter/P1_2B_R3_DECISION_REPORT.md`. Human agronomic review is
+HUMAN_PENDING (4 outputs; 1 NO_OUTPUT). B production/default provider remains
+`mock`; no production switch or full-chain provider E2E occurred. P1.2C and
+production OpenAI are not ready or authorized.
 
 ## 2. Current architecture
 
@@ -200,7 +203,8 @@ checks and provenance all gate acceptance. Providers: Mock and OpenAI.
 - B-only optional `openai==3.8.0`; Responses API only.
 - P1.2B model `gpt-5.6-sol`, effort `medium`.
 - Strict JSON Schema Structured Outputs; `store=false`, `stream=false`.
-- Truncation disabled; SDK retries 0; evaluation timeout 120 s.
+- Truncation disabled; SDK retries 0. R3 evaluation budgets were extraction
+  wall/SDK `120/110 s` and reasoning wall/SDK `180/170 s`.
 - Exact returned model required; safe scalar IDs/usage retained as provenance.
 - No SDK objects, provider bodies, prompts or raw errors in logs.
 - No invented provider idempotency; ambiguous outcomes remain ambiguous.
@@ -221,22 +225,22 @@ statelessness, exact-model evidence, zero SDK retry and ambiguity semantics.
 ## 12. P1.2B connectivity smoke
 
 **PASS.** B evidence:
-`/var/lib/agropipe-server-b/evals/sol-live-20260913-082908-smoke1`.
+`/var/lib/agropipe-server-b/evals/sol-live-20260913-095649-r3`.
 
-- Exact release; synthetic fixture privacy PASS; production case unused.
+- Exact R2 candidate; synthetic fixture privacy PASS; production case unused.
 - Calls/attempts/retries 1/1/0; Responses; strict schema; `store=false`.
 - Exact returned `gpt-5.6-sol`; effort medium.
 - Structural, semantic, image mapping, provenance and leak scan: PASS.
-- Tokens: input 10,257; output 1,675; cached 0.
-- Provider/total latency: 33.430/33.486 s.
-- Estimated cost: USD 0.074528.
+- Tokens: input 10,467; output 1,990; cached 0.
+- Provider/total latency: 35.650/35.693 s.
+- Estimated cost: USD 0.081668.
 
 This proves connectivity/adapter behavior, not production agronomic quality.
 
 ## 13. P1.2B golden evaluation
 
-**RESULT: FAIL; evaluation completed; no systemic infrastructure blocker.**
-B evidence: `/var/lib/agropipe-server-b/evals/sol-live-20260913-083739-golden`.
+**RESULT: BLOCKED; infrastructure completed, one semantic output failure.**
+B evidence: `/var/lib/agropipe-server-b/evals/sol-live-20260913-095649-r3`.
 
 Controls: exact release; sanitized synthetic direct-B fixtures; 5 extraction +
 5 reasoning; 10/10 calls; 10 attempts; retries 0; concurrency 1; hard budget 10;
@@ -247,50 +251,50 @@ absent; production case unused; B production provider remained Mock.
 
 | hard | structural | semantic | hallucinations | omissions | mean total | mean cost |
 |---:|---:|---:|---:|---:|---:|---:|
-| 3/5 | 5/5 | 4/5 | 0 | 11 | 55.970 s | USD 0.085298 |
+| 5/5 | 5/5 | 5/5 | 0 | 3 | 61.266 s | USD 0.092182 |
 
-Mean provider latency was 55.904 s; privacy findings 0.
-`ext-conflicting-dates` was structure/semantic-valid but hard-failed: required
-crop/conflict preservation and two limitations were missing.
-`ext-weak-photo-evidence` structurally passed but semantically failed because
-observation and reverse image-slot links were inconsistent. The three hard
-passes still accumulated seven omissions.
+Mean provider latency was 61.188 s; privacy findings 0. All five extraction
+artifacts pass the bidirectional frame checker, and no `Observation.frames`
+contains a canonical filename. Three omissions remain in
+`ext-weak-photo-evidence`; ten other wording/representation mismatches remain
+HUMAN_PENDING rather than being silently accepted.
 
 ### Reasoning
 
 | hard | structural | semantic | timeouts | hallucinations | omissions | known mean cost |
 |---:|---:|---:|---:|---:|---:|---:|
-| 1/5 | 2/5 | 2/5 | 3/5 | 1 | 6 | USD 0.151890, n=2 |
+| 4/5 | 5/5 | 4/5 | 0/5 | 1 | 5 | USD 0.160523, n=5 |
 
-Three requests became ambiguous at about 120 s with no output/retry. The two
-completed outputs took about 97.3–101.0 s. Therefore 1/5 is not a clean measure
-of intrinsic Sol quality; three cases never reached review. Still, one completed
-output hard-failed with a hallucination/rubric finding and omissions, while the
-sole hard pass also had three omissions. Privacy findings were 0.
+All five provider responses returned within 180 seconds, with no ambiguity or
+retry. Four became authoritative. `reason-stale-evidence` was structurally
+valid but semantic validation rejected the Object C probabilities `40, 35, 10,
+15` because they were not descending. Five omissions remain across two accepted
+outputs. `reason-no-lab-silage:no-protection` is still an unresolved automated
+unsupported-claim finding; it appears representation-sensitive but has no
+reviewer adjudication.
 
 ## 14. Cost picture
 
-Known full-case projection (one extraction + one reasoning): min USD 0.2020,
-mean 0.2372, max 0.2751 — roughly USD 0.24–0.28. It excludes unknown usage/cost
-of three ambiguous timeouts. At a report price from 5,000 RUB, cost is not the
-current blocker; quality, completion reliability and reviewability are.
+Golden estimated cost is USD 1.2635244. Smoke plus golden is USD 1.3451924,
+below the authorized USD 5.00 operational ceiling. One sequential extraction +
+reasoning pair projects to min/mean/max USD 0.201006/0.252705/0.292515. All R3
+usage is known; there are no unknown timeout costs.
 
 ## 15. Timeout finding
 
-The 120 s provider timeout is too close to normal observed Sol Medium reasoning:
-completed outputs took 97–101 s and three hit the deadline. Do not blindly raise
-one number. Design measured, bounded layers for SDK call, provider attempt,
-executor, B outer deadline, A read/reconciliation and operator SLO while
-preserving durable ambiguity and zero blind retry.
+The experimental reasoning wall/SDK budgets of 180/170 seconds removed all three
+historical timeouts. R3 reasoning responses took 91.694–136.945 seconds, mean
+111.503 seconds. This ten-case run demonstrates completion under the experiment;
+it does not establish a production tail-latency SLO or authorize production
+deadline changes.
 
 ## 16. Human review
 
-**CREATED / PENDING.** Worksheets on B:
-`/var/lib/agropipe-server-b/evals/sol-live-20260913-083739-golden/human_review.md`
-and the adjacent `human_review.csv`.
-Five reasoning rows exist; only 2/5 have outputs. A qualified reviewer must score
-grounding, omissions, alternatives, limitations, confidence and field safety.
-Automated evaluation is not human agronomic review.
+**INCOMPLETE / PENDING.** Worksheets on B are inside the R3 run directory.
+Five reasoning rows exist; 4/5 have accepted outputs and
+`reason-stale-evidence` is correctly `NO_OUTPUT`, not score zero. A qualified
+reviewer cannot complete the five-output review until a future authorized run
+produces the missing valid output. No agronomic score was assigned.
 
 ## 17. Evaluator and evidence limitations
 
@@ -298,7 +302,9 @@ Automated evaluation is not human agronomic review.
 - Direct-B golden is not full physical provider E2E.
 - Hallucination detector/rubric does not replace a human.
 - Omission causes must be proven before prompt/schema/validator/evaluator edits.
-- Timeout cost is unknown; known suite cost is a lower bound.
+- Twenty-five automated findings remain unresolved, including fifteen explicit
+  human-review findings, eight omissions, one unsupported-claim classification
+  and one semantic failure.
 - Structural/semantic PASS does not guarantee report usefulness.
 
 ## 18. Production TEST case `2026-09-08_001`
@@ -325,7 +331,7 @@ operator action on the exact approved PDF.
 | OpenAI adapter connectivity | READY |
 | Sol extraction production quality | NOT READY |
 | Sol reasoning production quality | NOT READY |
-| P1.2B | FAIL — remediation required |
+| P1.2B | BLOCKED — R3 semantic/completion failure |
 | P1.2C | NOT READY |
 | Production OpenAI switch | NOT READY |
 
@@ -333,29 +339,35 @@ Stale off-host backup is a separate operational warning, not green DR evidence.
 
 ## 20. Current P1.2B open problems
 
-1. New 180s reasoning completion budget remains unvalidated by live evidence.
-2. Qualified human review of two old outputs and all outputs of the next run.
-3. Unresolved/prospective rubric adjudication; no automatic agronomic scoring.
-4. Unknown cost and content of three historical ambiguous attempts.
+1. `reason-stale-evidence` has no authoritative output because one hypothesis
+   list was not sorted by descending probability.
+2. Eight R3 omissions, one representation-sensitive unsupported-claim finding
+   and fifteen HUMAN_PENDING evaluator findings remain unresolved.
+3. Qualified review cannot cover all five reasoning cases: four outputs exist,
+   one is NO_OUTPUT, and all seven-dimensional scores remain blank.
+4. The experimental 180/170-second reasoning budgets passed this run but do not
+   establish production tail reliability.
 5. Real-photo quality and full physical provider E2E remain unproven.
 
 R2 closed the proven slot-vocabulary and evaluator classification defects and
-added bounded provider waiting. It did not turn the historical golden into PASS.
-Closed Astra findings are not reopened without new contradictory evidence.
+added bounded provider waiting. R3 confirms those fixes for timeout and
+provenance, but exposes the new ordering/completion failure. Closed Astra
+findings are not reopened without new contradictory evidence.
 
 ## 21. Next milestone
 
-R2 implementation is complete in this candidate. Resolve its exact SHA with
-`git rev-parse HEAD`; this file cannot contain its own commit SHA. Full hermetic
-regression: **640 passed, 0 failed in 47.26s**, one existing Starlette deprecation
-warning. The source baseline had 619 tests; R2 adds 21 offline regressions. The original golden findings
-above remain historical, not rewritten acceptance statistics.
+R3 evaluated exact candidate
+`a7e71d7c3a214447776983b45c54e3f9e2613a54`. Full hermetic regression after
+the run: **640 passed, 0 failed in 47.79s**, one existing Starlette deprecation
+warning. No production release changed.
 
-Next: explicit owner authorization for one sanitized direct-B reevaluation,
-with one smoke and at most ten golden calls, zero retries, extraction120/SDK110s,
-reasoning180/SDK170s. No command should run merely because this candidate exists.
-The 180s ceiling is experimental, not a measured p95. Production deadlines remain
-120/135/150s; 195/210/600s is a proposed full-chain worker/read/TTL model only.
+Next: prepare a remediation candidate that provenance-records and
+deterministically canonicalizes hypothesis lists by descending probability,
+without changing values or ties, and adds regressions that still reject invalid
+sums, values and references. This is a recommendation only; no further live run
+is authorized. The 180s ceiling remains experimental. Production deadlines
+remain 120/135/150s; 195/210/600s is only a proposed full-chain worker/read/TTL
+model.
 
 P1.2B PASS requires all eleven conjunctive gates in the forensic report, including
 all ten completed valid outputs, evidence integrity, deterministic preservation,
@@ -363,24 +375,15 @@ no unsupported claims, qualified human review, privacy and no ambiguous retries.
 A machine hard-pass rate alone is insufficient; new runs write acceptance.json
 as BLOCKED until reviewed attestations are supplied.
 
-### Audit scope and retained human-review follow-up
+### R3 retained evidence
 
-
-### P1.2B-R2 — Sol Quality & Timeout Remediation
-
-1. Forensically review all 10 immutable golden outcomes.
-2. Complete human review of the two available reasoning outputs.
-3. Classify each finding as model/prompt/schema/validator/evaluator/fixture/
-   timeout, allowing multiple proven contributors.
-4. Reproduce validator/evaluator findings offline where possible.
-5. Design measured layered timeouts with unchanged ambiguity semantics.
-6. Change prompt/evaluator/fixture only after proving the respective defect.
-7. Add hermetic regression for each proven code/contract defect.
-8. Run full regression and prepare an exact clean release candidate.
-9. Request separate authorization before another sanitized live evaluation.
-
-Out of scope: production-case inference, provider switch, live full-chain E2E,
-delivery and P1.2C unless separately authorized.
+- Server B run: `/var/lib/agropipe-server-b/evals/sol-live-20260913-095649-r3`.
+- Sanitized bundle SHA-256:
+  `016c07b2958da7c01c86bcf934a89fd3ac390d359d9e0cc1d89c61c953e6fa80`.
+- Decision matrix: `docs/openai_adapter/P1_2B_R3_DECISION_REPORT.md`.
+- Calls: exact 1 smoke + 10 golden, zero retry; do not rerun this evaluation.
+- Out of scope remains production-case inference, provider switch, live
+  full-chain E2E, delivery and P1.2C unless separately authorized.
 
 ## 22. Do-not-regress list
 
@@ -395,22 +398,23 @@ delivery and P1.2C unless separately authorized.
 
 ## 23. Deployed baseline and regression history
 
-Historical deployed application baseline, unchanged by the R2 candidate:
+Deployed application baseline, unchanged by the evaluated R2 candidate:
 
-- local HEAD/main/origin/main:
-  `e2c1255724ba78af832d8f4c456df5bacba60096`;
-- ahead/behind `0 0`; local tracked tree clean;
-- A deployed SHA and B deployed SHA: exact same application release.
+- evaluated local candidate:
+  `a7e71d7c3a214447776983b45c54e3f9e2613a54`;
+- evaluation-time ahead/behind `1 0`; tracked tree clean;
+- A deployed SHA and B production SHA:
+  `e2c1255724ba78af832d8f4c456df5bacba60096`.
 
-Full hermetic regression rerun on that tree: `./scripts/test.sh all -q` →
-**619 passed, 0 failed in 46.89 s**, with one known Starlette `TestClient`
-deprecation warning and no provider/network calls.
+Full hermetic regression rerun on the candidate after R3:
+`./scripts/test.sh all -q` → **640 passed, 0 failed in 47.79 s**, with one
+known Starlette `TestClient` deprecation warning and no provider/network calls.
 
-The pre-R2 handoff was a docs-only successor. The R2 candidate changes code and
-documentation but remains undeployed. Its containing commit cannot be embedded in
-its own bytes; resolve it with `git log -1 --format=%H -- PROJECT_HANDOFF.md`.
-A/B stay on the application SHA above until separately authorized deployment;
-do not deploy only to align a documentation commit.
+The R2 candidate remains undeployed as production. A docs-only successor may
+record this R3 result; resolve current local HEAD with `git rev-parse HEAD` and
+do not confuse it with the evaluated release SHA. A/B stay on the application
+SHA above until separately authorized deployment; do not deploy only to align a
+documentation commit.
 
 ## 24. Canonical documents
 
@@ -424,10 +428,12 @@ do not deploy only to align a documentation commit.
 8. `docs/llm_execution/EXECUTION_CONTRACT.md`.
 9. `docs/openai_adapter/P1_2A_ADAPTER.md`.
 10. `docs/openai_adapter/P1_2B_SOL_LIVE_RUNBOOK.md`.
-11. `docs/state_atomicity/STATE_MODEL.md`.
-12. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
-13. `docs/webhook_ingress/ACK_CONTRACT.md`.
-14. `docs/offhost_backup/DISASTER_RECOVERY.md` and
+11. `docs/openai_adapter/P1_2B_R2_FORENSIC_AUDIT.md`.
+12. `docs/openai_adapter/P1_2B_R3_DECISION_REPORT.md`.
+13. `docs/state_atomicity/STATE_MODEL.md`.
+14. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
+15. `docs/webhook_ingress/ACK_CONTRACT.md`.
+16. `docs/offhost_backup/DISASTER_RECOVERY.md` and
     `docs/regression_gate/README.md`.
 
 Old task/context files and `P1_2B_ASTRA_AUDIT.md` /
@@ -443,5 +449,7 @@ snapshot or runtime.
 - Treat evaluator output as evidence, not human agronomic judgment.
 - Preserve privacy, exact artifact binding and ambiguity guarantees.
 - Live OpenAI calls and MAX delivery require explicit owner authorization.
-- Next action: request explicit owner authorization for the R2 sanitized reevaluation.
+- Next action: prepare the bounded hypothesis-order canonicalization remediation
+  with hermetic regressions; request separate owner authorization before any new
+  live evaluation.
 - Do not start P1.2C.
