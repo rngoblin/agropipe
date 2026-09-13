@@ -15,24 +15,29 @@ geo/weather/SCORE/CROPCALC; HTML/PDF publication; exact approval/delivery;
 owner-bound TEST flow; physical WireGuard+mTLS+HMAC A↔B transport; durable B
 execution; provider-neutral Mock/OpenAI executor; controlled Sol evaluation.
 
-Current stage: **P1.2B-R5 BLOCKED**. The one authorized sanitized direct-B live
-reevaluation of exact candidate
-`2a86b45403a2f513ede04c2751e7f9a6580f8412` is complete. Smoke passed; the
-golden suite returned 10/10 provider responses with zero timeout, ambiguity and
-retry, but only 9/10 outputs became authoritative. `ext-conflicting-dates`
-was structurally valid and semantically rejected because `raw_tensions.a/b`
-used descriptive phrases instead of existing observation IDs. Five of five
-reasoning outputs are structurally and semantically valid, R4 normalization was
-identity on all five, provenance failures are zero and unsupported active
-recommendations are zero. A full blank human agronomic review package is ready,
-but it cannot clear the machine blocker. See
-`docs/openai_adapter/P1_2B_R5_DECISION_REPORT.md`.
+Current stage: **P1.2B-R6 READY_FOR_AUTHORIZED_REEVALUATION**. Exact candidate
+`41e46b58ac00029a7c62196349e734c8b9fb185b` closes the confirmed R5 observation
+reference contract gap. `Observation.id`, `Frame.contains[]` and
+`RawTension.a/b` now share the closed `ObservationRef` vocabulary
+`obs_01`…`obs_99`; semantic membership remains fail-closed and now also rejects
+duplicate IDs and self-tensions. The exact archived R5 failure is structural
+invalid under the new contract. Archive-only replay made zero provider calls:
+all 9 previously valid outputs remained structural and semantic PASS, all 10
+provider response byte streams were reproduced and provenance did not change.
+Full regression is 665 passed, 0 failed. See
+`docs/openai_adapter/P1_2B_R6_DECISION_REPORT.md`.
+
+Historical R5 remains **BLOCKED**: its 10/10 provider responses produced only
+9/10 authoritative outputs because `ext-conflicting-dates` failed semantic
+validation. Its evidence and decision were not rewritten. Qualified agronomic
+review of five reasoning outputs and weak-photo calibration remain HUMAN_PENDING.
 
 Production remained unchanged: A and B stay on
 `e2c1255724ba78af832d8f4c456df5bacba60096`; B production/default provider
-is `mock`. No production inference, provider switch, deployment, full-chain
-provider E2E, P1.2C or MAX delivery occurred. The R5 authorization is consumed;
-any further live provider call requires new explicit owner authorization.
+is `mock`. No live OpenAI call, production inference, provider switch,
+deployment, full-chain provider E2E, P1.2C or MAX delivery occurred during R6.
+The R5 authorization is consumed; the final P1.2B automatic live acceptance run
+requires new explicit owner authorization.
 
 ## 2. Current architecture
 
@@ -249,7 +254,7 @@ statelessness, exact-model evidence, zero SDK retry and ambiguity semantics.
 
 This proves connectivity/adapter behavior, not production agronomic quality.
 
-## 13. P1.2B golden evaluation, R4 replay and R5 reevaluation
+## 13. P1.2B golden evaluation, R4 replay, R5 reevaluation and R6 remediation
 
 Historical R3 remains BLOCKED: 10/10 provider responses, 9/10 authoritative
 outputs, with one non-descending reasoning hypothesis list rejected. The R4
@@ -286,6 +291,26 @@ identity 5, semantic mutations 0. Provenance failures are zero on all ten golden
 calls. Timeouts and ambiguous outcomes are zero. The formal 11-gate result is
 BLOCKED because completion, semantic validity and run-level deterministic
 preservation fail; human agronomy remains HUMAN_PENDING.
+
+### R6 contract remediation
+
+**RESULT: READY_FOR_AUTHORIZED_REEVALUATION.** Exact candidate:
+`41e46b58ac00029a7c62196349e734c8b9fb185b`.
+
+The old Pydantic contract used independent `StrictStr` fields for
+`Observation.id`, `Frame.contains[]` and `RawTension.a/b`, so strict Structured
+Outputs correctly allowed any descriptive string. R6 introduces one shared
+`ObservationRef` enum (`obs_01`…`obs_99`) for all four locations. The semantic
+checker still verifies target membership and additionally rejects duplicate IDs
+and self-tensions. No fuzzy repair or second provider call exists.
+
+An archive-only replay of all ten R5 outputs used zero provider calls. The nine
+previously valid outputs remain structural and semantic PASS. The unchanged
+`ext-conflicting-dates` raw output is now structural FAIL; semantic validation
+does not run for it. All ten source/replay response hashes match. Full regression
+is 665 passed, 0 failed. Historical R5 remains BLOCKED; R6 only establishes that
+the exact candidate is ready for an explicitly authorized final live acceptance
+run.
 
 ## 14. Cost picture
 
@@ -352,9 +377,9 @@ operator action on the exact approved PDF.
 | A↔B transport | READY |
 | Privacy/jurisdiction | READY for sanitized evaluation |
 | OpenAI adapter connectivity | READY |
-| Sol extraction production quality | NOT READY |
+| Sol extraction production quality | READY FOR AUTHORIZED FINAL REEVALUATION; not accepted |
 | Sol reasoning production quality | NOT READY; human review pending |
-| P1.2B | R5 BLOCKED: 9/10 authoritative, one MODEL semantic failure |
+| P1.2B | R6 READY_FOR_AUTHORIZED_REEVALUATION; historical R5 BLOCKED |
 | P1.2C | NOT READY |
 | Production OpenAI switch | NOT READY |
 
@@ -362,8 +387,8 @@ Stale off-host backup is a separate operational warning, not green DR evidence.
 
 ## 20. Current P1.2B open problems
 
-1. `ext-conflicting-dates:executor` is a confirmed blocking MODEL semantic
-   finding: `raw_tensions.a/b` did not reference existing observation IDs.
+1. The R6 contract remediation has no new live provider evidence; one final
+   automatic acceptance run requires explicit owner authorization.
 2. Qualified agronomic review of all five reasoning outputs remains pending.
 3. `ext-weak-photo-evidence:adult-confidence-capped` remains HUMAN_PENDING
    at confidence 0.98 for weak top-only evidence.
@@ -371,17 +396,22 @@ Stale off-host backup is a separate operational warning, not green DR evidence.
 5. Experimental deadlines do not establish production tail reliability;
    real-photo quality and full physical provider E2E remain unproven.
 
+The former machine blocker `ext-conflicting-dates:executor` is closed in exact
+candidate `41e46b58ac00029a7c62196349e734c8b9fb185b`: arbitrary descriptive values
+cannot pass the observation reference schema, while valid-shaped missing targets
+still fail semantic validation. This does not change the historical R5 result.
+
 Four other R5 evaluator findings were technically closed as representation false
 positives based on available downstream structured fields. Closed R4 findings
 stay closed unless new contradictory evidence reproduces them.
 
 ## 21. Next milestone
 
-Investigate and remediate `ext-conflicting-dates:executor` without changing
-or rewriting immutable R5 evidence. Do not run a new live reevaluation until the
-owner separately authorizes its exact scope and call budget. Qualified human
-agronomic review may use the completed package, but its result does not clear the
-machine blocker.
+REQUEST OWNER AUTHORIZATION FOR ONE FINAL P1.2B AUTOMATIC LIVE ACCEPTANCE RUN
+
+Do not run that reevaluation until the owner explicitly authorizes its exact
+scope and call budget. Qualified human agronomic review may proceed independently
+using the completed immutable R5 package.
 
 Do not start production deployment, provider switch, full provider E2E, P1.2C or
 MAX delivery. P1.2B acceptance still requires all eleven conjunctive gates,
@@ -413,6 +443,18 @@ including 10/10 authoritative outputs and completed qualified human review.
   `e1f5b87e35c47c399eefd0e6d4ea77e79cc99003fcb62fe3712a405f7e416e46`.
 - The exact one-smoke plus ten-golden authorization is consumed; do not rerun.
 
+### R6 remediation evidence
+
+- Exact candidate SHA: `41e46b58ac00029a7c62196349e734c8b9fb185b`.
+- Decision report: `docs/openai_adapter/P1_2B_R6_DECISION_REPORT.md`.
+- Archive-only replay evidence:
+  `docs/openai_adapter/evidence/P1_2B_R5_CONTRACT_OFFLINE_REPLAY.json`.
+- Replay provider calls 0; 9/9 prior valid outputs preserved; exact R5 failure
+  reclassified structural FAIL; all 10 provider response byte hashes identical.
+- Full regression: 665 passed, 0 failed in 47.77 s; external provider calls 0.
+- Candidate was 0 behind / 7 ahead of `origin/main`, clean, not pushed or
+  deployed. No OpenAI evaluation occurred.
+
 ## 22. Do-not-regress list
 
 - No OpenAI SDK/key/config/call on A; no raw identity or original media metadata
@@ -426,9 +468,10 @@ including 10/10 authoritative outputs and completed qualified human review.
 
 ## 23. Deployed baseline and regression history
 
-Evaluated R5 candidate:
-`2a86b45403a2f513ede04c2751e7f9a6580f8412`. A and B production application
-SHA remains `e2c1255724ba78af832d8f4c456df5bacba60096`.
+R6 reevaluation candidate:
+`41e46b58ac00029a7c62196349e734c8b9fb185b`. It has not been evaluated live or
+deployed. A and B production application SHA remains
+`e2c1255724ba78af832d8f4c456df5bacba60096`.
 
 Exact-candidate full regression before R5: **656 passed, 0 failed in 49.00 s**;
 after R5: **656 passed, 0 failed in 46.40 s**. Both had the one known Starlette
@@ -437,10 +480,12 @@ release audit found 437 regular files, zero content mismatches, zero extra sourc
 files, zero wrong-owner files and zero group/world-writable files. Post-run
 critical release hashes are unchanged and no evaluation process remains.
 
-The R5 candidate remains undeployed in production. The following docs-only
-successor records the evaluation; resolve current local HEAD with
-`git rev-parse HEAD` and do not confuse that commit with the evaluated
-release SHA.
+The R6 candidate passed **665 tests, 0 failures in 47.77 s** with the one known
+Starlette warning and no external provider calls. Its archive-only replay
+reproduced ten R5 provider responses without network/provider access. The
+following docs-only successor records the remediation; resolve current local
+HEAD with `git rev-parse HEAD` and do not confuse that commit with the exact
+candidate SHA.
 
 ## 24. Canonical documents
 
@@ -459,10 +504,12 @@ release SHA.
 13. `docs/openai_adapter/P1_2B_R4_DECISION_REPORT.md`.
 14. `docs/openai_adapter/P1_2B_R5_DECISION_REPORT.md`.
 15. `docs/openai_adapter/evidence/P1_2B_R5_EVIDENCE.json`.
-16. `docs/state_atomicity/STATE_MODEL.md`.
-17. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
-18. `docs/webhook_ingress/ACK_CONTRACT.md`.
-19. `docs/offhost_backup/DISASTER_RECOVERY.md` and
+16. `docs/openai_adapter/P1_2B_R6_DECISION_REPORT.md`.
+17. `docs/openai_adapter/evidence/P1_2B_R5_CONTRACT_OFFLINE_REPLAY.json`.
+18. `docs/state_atomicity/STATE_MODEL.md`.
+19. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
+20. `docs/webhook_ingress/ACK_CONTRACT.md`.
+21. `docs/offhost_backup/DISASTER_RECOVERY.md` and
     `docs/regression_gate/README.md`.
 
 Old task/context files and `P1_2B_ASTRA_AUDIT.md` /
@@ -481,6 +528,6 @@ this snapshot or runtime.
 - Preserve privacy, exact artifact binding and ambiguity guarantees.
 - Any new live OpenAI call and any MAX delivery require explicit owner
   authorization; the R5 call allowance is exhausted.
-- Next engineering action: investigate and remediate
-  `ext-conflicting-dates:executor`; no autonomous rerun.
+- Next action: REQUEST OWNER AUTHORIZATION FOR ONE FINAL P1.2B AUTOMATIC LIVE
+  ACCEPTANCE RUN. Do not start it autonomously.
 - Do not start P1.2C.

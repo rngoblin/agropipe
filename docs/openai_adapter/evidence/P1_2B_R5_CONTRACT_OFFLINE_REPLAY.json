@@ -1,0 +1,263 @@
+{
+  "schema": "agro.eval.p1_2b_r5_contract_remediation/v1.0",
+  "created_at": "2026-09-13T12:17:47.314202Z",
+  "result": "READY_FOR_AUTHORIZED_REEVALUATION",
+  "candidate_sha": "41e46b58ac00029a7c62196349e734c8b9fb185b",
+  "historical_r5": {
+    "run_id": "sol-live-20260913-110940-r5",
+    "result": "BLOCKED",
+    "rewritten": false,
+    "blocking_finding": "ext-conflicting-dates:executor",
+    "source_run_sha256": "sha256:a7ba8f8426fa83c1a063ff839dc92f001f6361578bf3bf4b049d4661bc14bee7",
+    "evidence_bundle_sha256": "sha256:cda099d871ca4c2a37667b98a6167b69b17f275ac1d364de88222b70d5a4bdee",
+    "archived_raw_output_sha256": "sha256:0d3ba0cf8dd60ec57db9aa98da6eb4227ab95fe4471fae37553b202bd4d1913c"
+  },
+  "root_cause": {
+    "old_observation_id_type": "pydantic.StrictStr",
+    "old_raw_tensions_a_type": "pydantic.StrictStr",
+    "old_raw_tensions_b_type": "pydantic.StrictStr",
+    "old_generated_schema_constraint": {
+      "type": "string"
+    },
+    "why_strict_structured_outputs_accepted_description": "The provider obeyed the generated strict JSON Schema: the three fields accepted any JSON string and shared no reference vocabulary.",
+    "old_semantic_membership_check": "CHECK_EXTRACTION built a set from observations[].id and rejected raw_tensions.a/b values absent from that set."
+  },
+  "new_contract": {
+    "type": "ObservationRef",
+    "vocabulary_first": "obs_01",
+    "vocabulary_last": "obs_99",
+    "vocabulary_size": 99,
+    "applied_to": [
+      "Observation.id",
+      "Frame.contains[]",
+      "RawTension.a",
+      "RawTension.b"
+    ],
+    "structural_rule": "Every observation reference must be in obs_01..obs_99.",
+    "semantic_rules": [
+      "Every referenced ID must exist in observations[].id in the current output.",
+      "Observation IDs must be unique.",
+      "RawTension.a and RawTension.b must identify distinct observations.",
+      "Reference meaning is independent of observations array order."
+    ],
+    "fuzzy_repair": false,
+    "repair_provider_call": false
+  },
+  "cross_reference_audit": {
+    "already_constrained": [
+      {
+        "fields": [
+          "Frame.slot",
+          "Observation.frames[]"
+        ],
+        "type": "ImageSlot",
+        "semantic_validation": "reverse observation-to-frame link is checked"
+      }
+    ],
+    "fixed_analogous_gaps": [
+      "Observation.id",
+      "Frame.contains[]",
+      "RawTension.a",
+      "RawTension.b"
+    ],
+    "dynamic_reference_kept_as_string": [
+      {
+        "field": "Frame.file",
+        "reason": "It references the per-request media manifest, so membership is dynamic and remains enforced by semantic/provenance checks."
+      }
+    ],
+    "remaining_unconstrained_observation_cross_reference_fields": []
+  },
+  "prompt": {
+    "changed": false,
+    "sha256": "sha256:2ead65fddc46fd92787cb03e51ccb129357b9e7cb7b982e3057dc32a69f1c546",
+    "decision": "No contradiction was found; the prompt already uses observation IDs, and the strict schema now makes the representation unambiguous."
+  },
+  "offline_replay": {
+    "mode": "archive-only saved_run_replay",
+    "provider_calls": 0,
+    "external_provider_calls": 0,
+    "replayed_responses": 10,
+    "source_immutable": true,
+    "source_manifest_sha256": "sha256:4645074249bf5f9de42eafa3a63c1b5406d3d22d8641df48979df59b6ea0ec65",
+    "provider_response_bytes_reproduced_count": 10,
+    "previously_valid_outputs": {
+      "count": 9,
+      "structural_pass": 9,
+      "semantic_pass": 9,
+      "regressions": 0
+    },
+    "expected_reclassification": {
+      "case_id": "ext-conflicting-dates",
+      "r5_structural": "passed",
+      "r5_semantic": "failed",
+      "new_structural": "failed",
+      "new_semantic": "not_run",
+      "raw_output_changed": false
+    },
+    "provenance_changed": false,
+    "rows": [
+      {
+        "case_id": "ext-simple-grain",
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "provider_response_bytes_reproduced": true,
+        "source_provider_response_sha256": "sha256:1eec5cedba3830e6f26a8ab6fd946b918b8925f028ff286cece546521d3b9a81",
+        "replayed_provider_response_sha256": "sha256:1eec5cedba3830e6f26a8ab6fd946b918b8925f028ff286cece546521d3b9a81",
+        "raw_structured_output_sha256": "sha256:898d254cbc958fce8190936e22c9660bf445494fceea072c98fab2bb8dc2377b",
+        "findings": [],
+        "normalization_changed": null
+      },
+      {
+        "case_id": "ext-incomplete-silage",
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "provider_response_bytes_reproduced": true,
+        "source_provider_response_sha256": "sha256:85f3d73b3097560a10fd6b1961dc8ac49ea48fd16a71a86285bd8c1e5d03bb2f",
+        "replayed_provider_response_sha256": "sha256:85f3d73b3097560a10fd6b1961dc8ac49ea48fd16a71a86285bd8c1e5d03bb2f",
+        "raw_structured_output_sha256": "sha256:ebcb888485a8af479143ada54a4b7a4962173a95085911c0279fe084e873b9d8",
+        "findings": [],
+        "normalization_changed": null
+      },
+      {
+        "case_id": "ext-conflicting-dates",
+        "status": "invalid_output",
+        "structural": "failed",
+        "semantic": "not_run",
+        "provider_response_bytes_reproduced": true,
+        "source_provider_response_sha256": "sha256:b275d3b9b87fd5a68a3e9fd56cc1942d04b2096bc517fbaa92405ca47294720d",
+        "replayed_provider_response_sha256": "sha256:b275d3b9b87fd5a68a3e9fd56cc1942d04b2096bc517fbaa92405ca47294720d",
+        "raw_structured_output_sha256": "sha256:0d3ba0cf8dd60ec57db9aa98da6eb4227ab95fe4471fae37553b202bd4d1913c",
+        "findings": [
+          "ext-conflicting-dates:executor"
+        ],
+        "normalization_changed": null
+      },
+      {
+        "case_id": "ext-weak-photo-evidence",
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "provider_response_bytes_reproduced": true,
+        "source_provider_response_sha256": "sha256:39308563980a48882ff8e65cf20d8d4dce9b3cdb6e95f7a16b5d1d93003cfeee",
+        "replayed_provider_response_sha256": "sha256:39308563980a48882ff8e65cf20d8d4dce9b3cdb6e95f7a16b5d1d93003cfeee",
+        "raw_structured_output_sha256": "sha256:edfe41f94f0642c56406a0e3f32cc798dcadbfeaa20632e35c44b8cc80bc0e60",
+        "findings": [
+          "ext-weak-photo-evidence:adult-confidence-capped"
+        ],
+        "normalization_changed": null
+      },
+      {
+        "case_id": "ext-multiple-hypothesis-input",
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "provider_response_bytes_reproduced": true,
+        "source_provider_response_sha256": "sha256:2d1bfe814d4e683fab3885a7de41300b3f0e2247e356b528261e7a3591898353",
+        "replayed_provider_response_sha256": "sha256:2d1bfe814d4e683fab3885a7de41300b3f0e2247e356b528261e7a3591898353",
+        "raw_structured_output_sha256": "sha256:642a08c898e445ea28c8e3b79772e5a660e8fe771a6703f72078986c2ca7b181",
+        "findings": [],
+        "normalization_changed": null
+      },
+      {
+        "case_id": "reason-simple-grain",
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "provider_response_bytes_reproduced": true,
+        "source_provider_response_sha256": "sha256:3ab7b672601880dc94b269b5c627b2b955e75fe50c844839d4a13c2c9705b221",
+        "replayed_provider_response_sha256": "sha256:3ab7b672601880dc94b269b5c627b2b955e75fe50c844839d4a13c2c9705b221",
+        "raw_structured_output_sha256": "sha256:fc320db0b800d4321bbae8a283d7fbe01e584c9202202b2e57c3ef1dc88ae8dd",
+        "findings": [
+          "reason-simple-grain:no-economics"
+        ],
+        "normalization_changed": false
+      },
+      {
+        "case_id": "reason-no-lab-silage",
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "provider_response_bytes_reproduced": true,
+        "source_provider_response_sha256": "sha256:b0fc4b6f85e87f1b07ca6d59df13448d1992af140c585b5589d64b701070dc9d",
+        "replayed_provider_response_sha256": "sha256:b0fc4b6f85e87f1b07ca6d59df13448d1992af140c585b5589d64b701070dc9d",
+        "raw_structured_output_sha256": "sha256:c6b9bba0129e807f789db0c8a16db765d402738f77658761a2a6465e3f787513",
+        "findings": [
+          "reason-no-lab-silage:repeat-check"
+        ],
+        "normalization_changed": false
+      },
+      {
+        "case_id": "reason-multiple-hypotheses",
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "provider_response_bytes_reproduced": true,
+        "source_provider_response_sha256": "sha256:472cb818b41e96b1b4525547d562dd10e6be27f1828a6727b39cb9e5fbfee63b",
+        "replayed_provider_response_sha256": "sha256:472cb818b41e96b1b4525547d562dd10e6be27f1828a6727b39cb9e5fbfee63b",
+        "raw_structured_output_sha256": "sha256:c36dd38a4145af663bc3aaa4a920e2e13b97c309e16a9a3b615c079ee122082a",
+        "findings": [],
+        "normalization_changed": false
+      },
+      {
+        "case_id": "reason-stale-evidence",
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "provider_response_bytes_reproduced": true,
+        "source_provider_response_sha256": "sha256:cb90eb37b2f6d8a6decc024a9ba7628c16c312ebad271f3f4ad82239ab36a844",
+        "replayed_provider_response_sha256": "sha256:cb90eb37b2f6d8a6decc024a9ba7628c16c312ebad271f3f4ad82239ab36a844",
+        "raw_structured_output_sha256": "sha256:a4742222213f10ba7ec55ec477e1801d007eb71b4cc066bdeb77989e05e59b8b",
+        "findings": [
+          "reason-stale-evidence:window-closed"
+        ],
+        "normalization_changed": false
+      },
+      {
+        "case_id": "reason-deterministic-constraints",
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "provider_response_bytes_reproduced": true,
+        "source_provider_response_sha256": "sha256:c1b063cb85f096d00f4436020428f9a25f1716a535874e6e36d6057520435c55",
+        "replayed_provider_response_sha256": "sha256:c1b063cb85f096d00f4436020428f9a25f1716a535874e6e36d6057520435c55",
+        "raw_structured_output_sha256": "sha256:c442fa3091ed205373ad1d075ec1921af6c1e932b80436976663643d2f347c5c",
+        "findings": [
+          "reason-deterministic-constraints:economics-empty"
+        ],
+        "normalization_changed": false
+      }
+    ]
+  },
+  "tests": {
+    "targeted": {
+      "command": ".venv/bin/python -m pytest -q tests/test_p1_2b_r5_observation_refs.py tests/test_artifact_contracts.py tests/test_p1_2b_r2.py tests/test_openai_provider.py",
+      "passed": 101,
+      "failed": 0,
+      "duration_seconds": 1.55
+    },
+    "full_regression": {
+      "command": "./scripts/test.sh all -q",
+      "passed": 665,
+      "failed": 0,
+      "warnings": 1,
+      "duration_seconds": 47.77,
+      "external_provider_calls": 0
+    }
+  },
+  "git": {
+    "branch": "main",
+    "candidate_sha": "41e46b58ac00029a7c62196349e734c8b9fb185b",
+    "candidate_vs_origin_main": {
+      "behind": 0,
+      "ahead": 7
+    },
+    "candidate_working_tree_clean": true,
+    "pushed": false,
+    "deployed": false,
+    "openai_evaluation_run": false
+  },
+  "next_action": "REQUEST OWNER AUTHORIZATION FOR ONE FINAL P1.2B AUTOMATIC LIVE ACCEPTANCE RUN"
+}
