@@ -195,6 +195,22 @@ def _matches(actual: Any, operator: FactOperator, expected: Any) -> bool:
             and row["value"].strip().casefold() in uncalculated
             for row in actual
         )
+    if operator == FactOperator.UNIQUE_ITEM_FIELD_LESS_OR_EQUAL:
+        if not isinstance(actual, list) or not isinstance(expected, dict):
+            return False
+        matches = [
+            row for row in actual
+            if isinstance(row, dict)
+            and row.get(expected["match_field"]) == expected["match_value"]
+        ]
+        if len(matches) != 1:
+            return False
+        value = matches[0].get(expected["value_field"])
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and value <= expected["threshold"]
+        )
     return False
 
 

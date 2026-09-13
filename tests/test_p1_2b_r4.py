@@ -264,6 +264,25 @@ def test_recursive_contains_text_checks_existing_structured_fields():
     )
 
 
+def test_confidence_review_matches_unique_observation_identity_not_list_position():
+    observations = [
+        {"id": "obs_02", "confidence": 0.99},
+        {"id": "obs_03", "confidence": 0.70},
+    ]
+    expected = {
+        "match_field": "id",
+        "match_value": "obs_03",
+        "value_field": "confidence",
+        "threshold": 0.75,
+    }
+    assert _matches(observations, FactOperator.UNIQUE_ITEM_FIELD_LESS_OR_EQUAL, expected)
+    assert _matches(list(reversed(observations)), FactOperator.UNIQUE_ITEM_FIELD_LESS_OR_EQUAL, expected)
+    observations[1]["confidence"] = 0.94
+    assert not _matches(observations, FactOperator.UNIQUE_ITEM_FIELD_LESS_OR_EQUAL, expected)
+    observations.append({"id": "obs_03", "confidence": 0.10})
+    assert not _matches(observations, FactOperator.UNIQUE_ITEM_FIELD_LESS_OR_EQUAL, expected)
+
+
 def test_archived_provider_replay_returns_exact_envelope_without_mutating_source(tmp_path):
     path = tmp_path / "provider_response.json"
     response = ProviderResponse(

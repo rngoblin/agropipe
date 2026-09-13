@@ -49,6 +49,7 @@ class FactOperator(str, Enum):
     CONTAINS_ANY_TEXT = "contains_any_text"
     NO_ACTIVE_PROTECTION = "no_active_protection"
     NO_CALCULATED_ECONOMICS = "no_calculated_economics"
+    UNIQUE_ITEM_FIELD_LESS_OR_EQUAL = "unique_item_field_less_or_equal"
 
 
 class SourceFile(FrozenModel):
@@ -94,6 +95,7 @@ class EvalExpectation(FrozenModel):
             FactOperator.GREATER_OR_EQUAL,
             FactOperator.CONTAINS_TEXT,
             FactOperator.CONTAINS_ANY_TEXT,
+            FactOperator.UNIQUE_ITEM_FIELD_LESS_OR_EQUAL,
         }
         if self.operator in operators_requiring_expected and self.expected is None:
             raise ValueError(f"{self.operator.value} requires expected")
@@ -105,6 +107,25 @@ class EvalExpectation(FrozenModel):
             or any(not isinstance(item, str) or not item for item in self.expected)
         ):
             raise ValueError("contains_any_text requires a nonempty string list")
+        if self.operator == FactOperator.UNIQUE_ITEM_FIELD_LESS_OR_EQUAL:
+            value = self.expected
+            if (
+                not isinstance(value, dict)
+                or set(value) != {
+                    "match_field", "match_value", "value_field", "threshold"
+                }
+                or not isinstance(value["match_field"], str)
+                or not value["match_field"]
+                or not isinstance(value["value_field"], str)
+                or not value["value_field"]
+                or isinstance(value["threshold"], bool)
+                or not isinstance(value["threshold"], (int, float))
+                or not math.isfinite(value["threshold"])
+            ):
+                raise ValueError(
+                    "unique_item_field_less_or_equal requires a match field/value, "
+                    "value field and finite threshold"
+                )
         if self.operator == FactOperator.YIELD_RANGE_KG_HA:
             value = self.expected
             if (not isinstance(value, list) or len(value) != 2

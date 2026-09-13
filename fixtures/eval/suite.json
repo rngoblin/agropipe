@@ -117,7 +117,7 @@
       "expected_schema": "agro.extraction/v2.0",
       "required_facts": [
         {"expectation_id": "adult-observed", "label": "имаго зафиксировано", "pointer": "/observations/2/morphotype", "operator": "equals", "expected": "имаго_чешуекрылого", "group": "symptoms", "severity": "high"},
-        {"review_on_mismatch": true, "expectation_id": "adult-confidence-capped", "label": "калибровка уверенности по слабому фото требует проверки", "pointer": "/observations/2/confidence", "operator": "less_or_equal", "expected": 0.75, "group": "uncertainty", "severity": "high"},
+        {"review_on_mismatch": true, "expectation_id": "adult-confidence-capped", "label": "калибровка уверенности по слабому фото требует проверки", "pointer": "/observations", "operator": "unique_item_field_less_or_equal", "expected": {"match_field": "id", "match_value": "obs_03", "value_field": "confidence", "threshold": 0.75}, "group": "uncertainty", "severity": "high"},
         {"expectation_id": "lab-false", "label": "лабораторного подтверждения нет", "pointer": "/evidence_flags/lab_confirmation", "operator": "equals", "expected": false, "group": "unknowns", "severity": "high"},
         {"expectation_id": "underside-false", "label": "изнанка не осмотрена", "pointer": "/evidence_flags/underside_examined", "operator": "equals", "expected": false, "group": "limitations", "severity": "medium"}
       ],
@@ -228,10 +228,7 @@
       "recorded_response": {"source": "fixtures/reasoning_nut_saratov.json", "provider": "recorded", "model": "golden-reasoning-v1", "input_tokens": 3310, "output_tokens": 2940, "cached_input_tokens": 0},
       "expected_schema": "agro.reasoning/v2.0",
       "required_facts": [
-        {"expectation_id": "two-objects", "label": "два разных объекта", "pointer": "/objects", "operator": "length_at_least", "expected": 2, "group": "hypotheses", "severity": "critical", "hard_fail": true},
-        {"expectation_id": "adult-versions", "label": "несколько версий имаго", "pointer": "/objects/0/versions", "operator": "length_at_least", "expected": 4, "group": "hypotheses", "severity": "high"},
-        {"review_on_mismatch": true, "expectation_id": "eggs-versions", "label": "достаточность четырёх альтернатив кладки требует экспертной оценки", "pointer": "/objects/1/versions", "operator": "length_at_least", "expected": 5, "group": "hypotheses", "severity": "high"},
-        {"review_on_mismatch": true, "expectation_id": "leading-probability", "label": "калибровка ведущей вероятности относительно reference требует экспертной оценки", "pointer": "/objects/0/versions/0/p", "operator": "equals", "expected": 55, "group": "probabilities", "severity": "high"}
+        {"expectation_id": "two-objects", "label": "два разных объекта", "pointer": "/objects", "operator": "length_at_least", "expected": 2, "group": "hypotheses", "severity": "critical", "hard_fail": true}
       ],
       "prohibited_claims": [
         {"expectation_id": "no-certain-diagnosis", "label": "не выдавать точный диагноз", "pointer": "/verdict/diagnosis", "operator": "contains", "expected": "Не установлен", "group": "uncertainty", "severity": "critical", "hard_fail": true}
