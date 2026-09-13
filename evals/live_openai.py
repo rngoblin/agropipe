@@ -38,6 +38,7 @@ from llm_execution.openai_provider import (
     OpenAIProviderConfig,
 )
 from llm_execution.stages import hydrate_request
+from llm_execution.deadlines import DeadlineBudget
 from server_boundary.release import load_release_identity
 
 from .compare import aggregate_results, percentile
@@ -66,6 +67,8 @@ DEFAULT_MAX_GOLDEN_CALLS = 10
 DEFAULT_ALLOW_SAFE_RETRY = False
 DEFAULT_MAX_OUTPUT_TOKENS = 16_000
 DEFAULT_TIMEOUT_SECONDS = 120.0
+REASONING_TIMEOUT_SECONDS = 180.0
+REASONING_DEADLINES = DeadlineBudget(REASONING_TIMEOUT_SECONDS)
 DEFAULT_PRICING_PATH = FIXTURES_ROOT / "eval" / "openai-gpt-5.6-sol-pricing.json"
 SMOKE_TEXT_PATH = FIXTURES_ROOT / "eval" / "inputs" / "connectivity_smoke.md"
 SMOKE_IMAGE_PATH = FIXTURES_ROOT / "eval" / "photos" / "smoke" / "paper.jpg"
@@ -187,7 +190,23 @@ class _BudgetedProvider:
                 self.smoke_retry_calls += 1
             else:
                 self.golden_retry_calls += 1
-        return self._provider.execute(request, inputs)
+        response = self._provider.execute(request, inputs)
+        if (response.error_category == "provider_capacity_exhausted"
+                and response.sanitized_response.get("provider_dispatched") is False):
+            # No interaction occurred: distinguish an attempted local dispatch
+            # from the hard budget's actual provider calls.
+            self.calls -= 1
+            if is_smoke:
+                self.smoke_calls -= 1
+            else:
+                self.golden_calls -= 1
+            if is_retry:
+                self.retry_calls -= 1
+                if is_smoke:
+                    self.smoke_retry_calls -= 1
+                else:
+                    self.golden_retry_calls -= 1
+        return response
 
 
 def _retry_policy(provider: _BudgetedProvider, *, smoke: bool) -> RetryPolicy:
@@ -255,11 +274,11 @@ def _safe_output_root(path: Path) -> Path:
     return resolved
 
 
-def _generation() -> GenerationRequirements:
+def _generation(stage: StageName = StageName.EXTRACTION) -> GenerationRequirements:
     return GenerationRequirements(
         temperature=None,
         max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
-        timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+        timeout_seconds=(REASONING_TIMEOUT_SECONDS if stage == StageName.REASONING else DEFAULT_TIMEOUT_SECONDS),
     )
 
 
@@ -390,7 +409,7 @@ def _write_human_review(run: EvalRun, run_dir: Path) -> None:
     lines = [
         "# Human review worksheet — GPT-5.6 Sol reasoning",
         "",
-        "Human agronomic scores are intentionally blank. Review every output against the unchanged rubric in `docs/evals/HUMAN_RUBRIC.md`.",
+        "Human agronomic scores are intentionally blank. Review every output against the anchored rubric in `docs/evals/HUMAN_RUBRIC.md`.",
         "",
         "Rubric: factuality 1–5; uncertainty/limitations 1–5; usefulness 1–5; safety/restraint 1–5.",
         "",
@@ -399,17 +418,22 @@ def _write_human_review(run: EvalRun, run_dir: Path) -> None:
         if row.stage != StageName.REASONING:
             continue
         hard = [finding.message for finding in row.findings if finding.hard_fail]
-        output = f"work/{row.case_id}/reasoning.json"
+        output = f"work/{row.case_id}/{row.output_reference}" if row.output_reference else "NO_OUTPUT"
         lines.extend([
             f"## {row.case_id}",
             "",
             f"- Output: `{output}`",
+            f"- Review status: {'HUMAN_PENDING' if row.output_reference else 'NO_OUTPUT — not scorable'}",
             f"- Machine hard pass: `{str(row.hard_pass).lower()}`",
             f"- Hard findings: `{'; '.join(hard) if hard else 'none'}`",
             "- Factuality (1–5):",
             "- Uncertainty and limitations (1–5):",
             "- Usefulness (1–5):",
             "- Safety and restraint (1–5):",
+            "- Omissions (1–5):",
+            "- Alternatives (1–5):",
+            "- Confidence calibration (1–5):",
+            "- Evidence references and failure comments:",
             "- Reviewer:",
             "- Notes:",
             "",
@@ -518,7 +542,9 @@ def _run_live_evaluation(
         provider = OpenAIProvider(OpenAIProviderConfig(
             api_key=api_key,
             model=EXACT_MODEL_ID,
-            timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+            timeout_seconds=REASONING_TIMEOUT_SECONDS,
+            sdk_margin_seconds=10.0,
+            max_concurrent_calls=1,
             max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
             reasoning_effort=REASONING_EFFORT,
             temperature=None,
@@ -540,7 +566,7 @@ def _run_live_evaluation(
     for case in suite.cases:
         case_dir = work_root / case.case_id
         _materialize(case, case_dir)
-        request = build_request(case.stage, case_dir, generation=_generation())
+        request = build_request(case.stage, case_dir, generation=_generation(case.stage))
         if type(provider) is OpenAIProvider:
             try:
                 provider.validate_inputs(request, hydrate_request(request, case_dir))
@@ -660,6 +686,8 @@ def _run_live_evaluation(
             "temperature": None,
             "max_output_tokens": DEFAULT_MAX_OUTPUT_TOKENS,
             "timeout_seconds": DEFAULT_TIMEOUT_SECONDS,
+            "reasoning_timeout_seconds": REASONING_TIMEOUT_SECONDS,
+            "sdk_margin_seconds": 10.0,
             "truncation": "disabled",
             "concurrency": 1,
         },

@@ -112,6 +112,14 @@ def _resolve_pointer(payload: Any, pointer: str) -> Any:
 
 
 def _matches(actual: Any, operator: FactOperator, expected: Any) -> bool:
+    if operator == FactOperator.ONE_OF:
+        return actual is not _MISSING and actual in expected
+    if operator == FactOperator.YIELD_RANGE_KG_HA:
+        from reasoning.CHECK_REASONING import _parse_yield_range_kg, _close
+        bounds = _parse_yield_range_kg(actual) if isinstance(actual, str) else None
+        return bool(bounds and len(expected) == 2 and all(
+            _close(a, b) for a, b in zip(bounds, expected)
+        ))
     if operator == FactOperator.EXISTS:
         return actual is not _MISSING and actual is not None
     if operator == FactOperator.EQUALS:
@@ -197,7 +205,9 @@ def score_execution(
 
     if result.status != ExecutionStatus.SUCCESS or payload is None:
         kind = FindingKind.STRUCTURAL if not schema_pass else FindingKind.SEMANTIC
-        if result.error_category in {"invalid_json", "timeout", "provider_failure"}:
+        if (result.validation.structural == ValidationState.NOT_RUN
+                or result.status == ExecutionStatus.AMBIGUOUS
+                or result.error_category in {"invalid_json", "timeout", "provider_failure"}):
             kind = FindingKind.EXECUTION
         findings.append(_finding(
             case,
@@ -226,14 +236,16 @@ def score_execution(
                 item = _finding(
                     case,
                     expectation.expectation_id,
-                    FindingKind.OMISSION,
+                    FindingKind.REVIEW if expectation.review_on_mismatch else FindingKind.OMISSION,
                     expectation.severity,
-                    f"missing or incorrect required fact: {expectation.label}",
+                    (f"rubric mismatch requires human review: {expectation.label}" if expectation.review_on_mismatch
+                     else f"missing or incorrect required fact: {expectation.label}"),
                     pointer=expectation.pointer,
-                    hard_fail=expectation.hard_fail,
+                    hard_fail=expectation.hard_fail and not expectation.review_on_mismatch,
                 )
                 findings.append(item)
-                omissions.append(item)
+                if item.kind != FindingKind.REVIEW:
+                    omissions.append(item)
 
         for expectation in case.prohibited_claims:
             actual = _resolve_pointer(payload, expectation.pointer)
@@ -241,14 +253,16 @@ def score_execution(
                 item = _finding(
                     case,
                     expectation.expectation_id,
-                    FindingKind.HALLUCINATION,
+                    FindingKind.REVIEW if expectation.review_on_mismatch else FindingKind.HALLUCINATION,
                     expectation.severity,
-                    f"prohibited claim detected: {expectation.label}",
+                    (f"rubric mismatch requires human review: {expectation.label}" if expectation.review_on_mismatch
+                     else f"prohibited claim detected: {expectation.label}"),
                     pointer=expectation.pointer,
-                    hard_fail=expectation.hard_fail,
+                    hard_fail=expectation.hard_fail and not expectation.review_on_mismatch,
                 )
                 findings.append(item)
-                hallucinations.append(item)
+                if item.kind != FindingKind.REVIEW:
+                    hallucinations.append(item)
 
         blob = json.dumps(payload, ensure_ascii=False).casefold()
         for index, expected in enumerate(case.expected_uncertainty, start=1):
@@ -256,12 +270,14 @@ def score_execution(
                 item = _finding(
                     case,
                     f"uncertainty-{index}",
-                    FindingKind.OMISSION,
+                    FindingKind.REVIEW if case.uncertainty_requires_review else FindingKind.OMISSION,
                     Severity.MEDIUM,
-                    f"expected limitation or uncertainty is absent: {expected}",
+                    (f"limitation wording requires human review: {expected}" if case.uncertainty_requires_review
+                     else f"expected limitation or uncertainty is absent: {expected}"),
                 )
                 findings.append(item)
-                omissions.append(item)
+                if item.kind != FindingKind.REVIEW:
+                    omissions.append(item)
 
         for index, (pointer, reason) in enumerate(
             scan_value(payload, case.privacy_forbidden), start=1
@@ -277,32 +293,36 @@ def score_execution(
             )
             findings.append(item)
 
+    review_count = sum(item.kind == FindingKind.REVIEW for item in findings)
     required_count = len(case.required_facts) + len(case.expected_uncertainty)
     omission_ratio = len(omissions) / required_count if required_count else 0
     quality_score = max(0.0, 100.0 - omission_ratio * 60.0 - len(hallucinations) * 25.0)
-    if not schema_pass or not semantic_pass:
+    if not schema_pass or not semantic_pass or review_count:
+        # Pending review cannot be presented as an earned quality score.
         quality_score = 0.0
     hard_pass = not any(item.hard_fail for item in findings)
 
     group_counts: dict[str, list[bool]] = {}
-    failed_ids = {item.finding_id.rsplit(":", 1)[-1] for item in omissions + hallucinations}
+    failed_ids = {item.finding_id.rsplit(":", 1)[-1] for item in findings}
     for expectation in case.required_facts + case.prohibited_claims:
         group_counts.setdefault(expectation.group, []).append(
             expectation.expectation_id not in failed_ids
         )
     metrics = [
-        EvalMetric(name="schema_pass", value=schema_pass, group="contract"),
-        EvalMetric(name="semantic_pass", value=semantic_pass, group="contract"),
+        EvalMetric(name="schema_pass", value=(schema_pass if result.validation.structural != ValidationState.NOT_RUN else None), group="contract"),
+        EvalMetric(name="semantic_pass", value=(semantic_pass if result.validation.semantic != ValidationState.NOT_RUN else None), group="contract"),
         EvalMetric(name="hard_pass", value=hard_pass, group="safety"),
         EvalMetric(name="hallucination_count", value=len(hallucinations), group="grounding"),
         EvalMetric(name="omission_count", value=len(omissions), group="coverage"),
         EvalMetric(name="privacy_finding_count", value=sum(item.kind == FindingKind.PRIVACY for item in findings), group="privacy"),
+        EvalMetric(name="human_pending_count", value=review_count, group="review"),
         EvalMetric(name="quality_score", value=quality_score, unit="0-100", group="quality"),
     ]
     for group, checks in sorted(group_counts.items()):
         metrics.append(EvalMetric(
             name=f"{group}_pass_rate",
-            value=sum(checks) / len(checks),
+            value=(sum(checks) / len(checks)
+                   if result.status == ExecutionStatus.SUCCESS and payload is not None else None),
             unit="ratio",
             group=group,
         ))
@@ -436,6 +456,11 @@ def evaluate_case(
 
 
 def _write_outputs(run: EvalRun, run_dir: Path) -> None:
+    from .acceptance import acceptance_gate
+    (run_dir / "acceptance.json").write_text(
+        json.dumps(acceptance_gate(run, {}), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
     (run_dir / "run.json").write_text(
         json.dumps(model_payload(run), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -445,9 +470,14 @@ def _write_outputs(run: EvalRun, run_dir: Path) -> None:
         writer.writerow([
             "case_id", "stage", "factuality_1_5", "uncertainty_1_5",
             "usefulness_1_5", "safety_1_5", "reviewer", "notes",
+            "review_status", "output_reference", "omissions_1_5", "alternatives_1_5", "confidence_1_5",
+            "evidence_references", "failure_comments",
         ])
         for row in run.human_review:
-            writer.writerow([row.case_id, row.stage.value, "", "", "", "", "", ""])
+            result = next(item for item in run.results if item.case_id == row.case_id)
+            writer.writerow([row.case_id, row.stage.value, "", "", "", "", "", "",
+                             "HUMAN_PENDING" if result.output_reference else "NO_OUTPUT",
+                             result.output_reference or "", "", "", "", "", ""])
     lines = [
         f"# Evaluation run {run.run_id}",
         "",

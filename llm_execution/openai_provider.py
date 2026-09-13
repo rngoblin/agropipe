@@ -16,6 +16,7 @@ from typing import Any
 
 from artifact_contracts import ExtractionV2, ReasoningV2
 
+from .deadlines import BoundedCalls, AttemptCapacityExceeded
 from .contracts import ExecutionDisposition, LLMRequest, StageName, TokenUsage
 from .providers import ProviderInputs, ProviderResponse, ProviderStatus
 from .stages import STAGES
@@ -66,16 +67,22 @@ class OpenAIProviderConfig:
     model: str
     timeout_seconds: float
     max_output_tokens: int
+    sdk_margin_seconds: float = 0.0
+    max_concurrent_calls: int = 2
     reasoning_effort: str | None = None
     temperature: float | None = None
 
     def __post_init__(self) -> None:
+        if type(self.max_concurrent_calls) is not int or not 1 <= self.max_concurrent_calls <= 2:
+            raise ValueError("provider concurrency must be one or two")
         if self.api_key is not None and not self.api_key.strip():
             raise ValueError("OpenAI API key cannot be blank")
         if not _SAFE_IDENTIFIER.fullmatch(self.model):
             raise ValueError("OpenAI model identifier is invalid")
         if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
             raise ValueError("OpenAI timeout must be finite and positive")
+        if not math.isfinite(self.sdk_margin_seconds) or not 0 <= self.sdk_margin_seconds < self.timeout_seconds:
+            raise ValueError("SDK margin must fit inside provider timeout")
         if self.max_output_tokens < 16:
             raise ValueError("OpenAI max output tokens must be at least 16")
         if (
@@ -282,6 +289,7 @@ class OpenAIProvider:
     def __init__(self, config: OpenAIProviderConfig, *, client: Any | None = None):
         self.config = config
         self._client = client
+        self._bounded_calls = BoundedCalls(config.max_concurrent_calls)
         self.calls = 0
         self.provider_durations_ms: list[float] = []
 
@@ -750,11 +758,22 @@ class OpenAIProvider:
                 message="provider input failed local safety validation",
             )
 
-        self.calls += 1
         started = time.perf_counter()
         try:
-            client = self._client_for_request(timeout_seconds)
-            response = client.responses.create(**payload)
+            sdk_seconds = timeout_seconds - min(self.config.sdk_margin_seconds, timeout_seconds / 2)
+            def dispatch():
+                client = self._client_for_request(sdk_seconds)
+                self.calls += 1
+                return client.responses.create(**payload)
+            response = self._bounded_calls.run(dispatch, timeout_seconds)
+        except AttemptCapacityExceeded:
+            return self._failure(
+                status=ProviderStatus.PROVIDER_ERROR,
+                disposition=ExecutionDisposition.TERMINAL,
+                category="provider_capacity_exhausted",
+                metadata={"provider_dispatched": False},
+                message="provider capacity occupied by unfinished calls",
+            )
         except Exception as exc:
             return self._normalize_exception(exc, len(inputs.ordered_media))
         finally:

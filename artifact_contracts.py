@@ -185,19 +185,22 @@ class ExtractionCount(StrictModel):
     source: Source
 
 
+ImageSlot = Literal[
+    "БУМАЖКА",
+    "ПОЛЕ",
+    "РЯДОК",
+    "РАСТЕНИЕ",
+    "ВПЛОТНУЮ",
+    "ИЗНАНКА",
+    "РАЗЛОМ",
+    "ЛИНЕЙКА",
+    "РАМКА",
+    "без_слота",
+]
+
+
 class Frame(StrictModel):
-    slot: Literal[
-        "БУМАЖКА",
-        "ПОЛЕ",
-        "РЯДОК",
-        "РАСТЕНИЕ",
-        "ВПЛОТНУЮ",
-        "ИЗНАНКА",
-        "РАЗЛОМ",
-        "ЛИНЕЙКА",
-        "РАМКА",
-        "без_слота",
-    ]
+    slot: ImageSlot
     file: StrictStr
     usable: StrictBool
     quality_note: StrictStr
@@ -251,7 +254,7 @@ class Observation(StrictModel):
     size: ObservationSize
     count: ObservationCount
     freshness: StrictStr | None
-    frames: list[StrictStr]
+    frames: list[ImageSlot]
     confidence: ConfidenceValue
     source: Source
     note: StrictStr

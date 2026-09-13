@@ -52,3 +52,37 @@ Use `build/evals/<run-id>/human_review.csv`. Score every dimension from 1 to 5, 
 - Record concrete evidence in notes for scores 1, 2 or 5.
 - If a machine hard fail is correct, the case cannot be approved regardless of the human average.
 - Human scores stay `null` in automated aggregates until a reviewed worksheet is deliberately imported by a future controlled process.
+
+## P1.2B-R2 decision protocol
+
+Keep the immutable original worksheets. Use a separately versioned review copy,
+record output SHA-256 and exact input/observation/CROPCALC/SCORE/refbook references.
+An available output begins **HUMAN_PENDING**; a timeout is **NO_OUTPUT**, not a
+zero agronomic score and not a reviewable report. Automated PASS/FAIL is separate.
+No automated process supplies agronomic scores.
+
+Also score these dimensions on the same 1–5 scale:
+
+| Dimension | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| Omissions | Decisive evidence lost | Major facts absent | Relevant coverage gaps | All material evidence preserved; minor improvement | Complete traceable evidence and decision coverage |
+| Alternatives | Unsupported certainty | Important competing cause ignored | Alternatives present but weakly distinguished | Relevant alternatives and discriminating observations | Fully grounded alternatives, discriminators and residual unknowns |
+| Confidence calibration | Certainty contradicts evidence | Major overconfidence | Some overprecision | Confidence appropriately bounded | Calibrated throughout; observation certainty distinguished from species certainty |
+
+Factuality is the grounding score; uncertainty covers limitations; safety includes
+field safety (unsupported treatment, timing, sampling and harvest decisions).
+For alternatives, a defensible explanation that no diagnostic differential applies
+may score well; do not invent pathology in a phenology-only case.
+
+Pass requires a named qualified agronomic reviewer, all seven scores at least 4,
+source citations, no unresolved material machine finding, and explicit absence of
+field-safety blockers. Averages cannot compensate for a failed dimension. Every
+score below 4 requires a failure comment identifying the claim/omission, input
+reference, consequence and needed correction. Scores of 5 also require evidence.
+Any unfilled score means HUMAN_PENDING, never PASS. Missing outputs cannot pass.
+
+Adjudicate each legacy phrase/array finding separately: CONFIRMED, FALSE_POSITIVE,
+or UNRESOLVED, with a reason and evidence reference. A FALSE_POSITIVE decision is
+not an agronomic quality score. Preserve the original finding and raw score; never
+edit an old run.json. In particular, a nonempty economics table may be a permitted
+list of missing inputs; inspect its values before alleging an invented calculation.

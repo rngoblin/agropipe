@@ -15,9 +15,13 @@ geo/weather/SCORE/CROPCALC; HTML/PDF publication; exact approval/delivery;
 owner-bound TEST flow; physical WireGuard+mTLS+HMAC A↔B transport; durable B
 execution; provider-neutral Mock/OpenAI executor; controlled Sol evaluation.
 
-Current stage: **P1.2B remediation**. Connectivity passed, but the latest golden
-evaluation failed quality/reliability acceptance. B production/default provider
-is `mock`. P1.2C and production OpenAI are not ready or authorized.
+Current stage: **P1.2B-R2 release candidate prepared for authorized reevaluation**.
+Connectivity passed; the immutable golden remains FAIL. All 10 finding lists
+were reproduced offline. Proven schema/evaluator/deadline defects are remediated;
+see `docs/openai_adapter/P1_2B_R2_FORENSIC_AUDIT.md` for the matrix and acceptance
+gate. Human agronomic review is HUMAN_PENDING (2 outputs; 3 NO_OUTPUT).
+B production/default provider remains `mock`. No deployment or live call occurred.
+P1.2C and production OpenAI are not ready or authorized.
 
 ## 2. Current architecture
 
@@ -329,16 +333,38 @@ Stale off-host backup is a separate operational warning, not green DR evidence.
 
 ## 20. Current P1.2B open problems
 
-1. Reasoning timeout/deadline layering and ambiguity budget.
-2. Extraction observation↔image-slot linkage.
-3. Extraction deterministic fact/conflict/limitation omissions.
-4. Reasoning deterministic and limitation omissions.
-5. One hallucination/rubric finding requiring human review.
-6. Root-cause classification of every golden outcome/failure.
+1. New 180s reasoning completion budget remains unvalidated by live evidence.
+2. Qualified human review of two old outputs and all outputs of the next run.
+3. Unresolved/prospective rubric adjudication; no automatic agronomic scoring.
+4. Unknown cost and content of three historical ambiguous attempts.
+5. Real-photo quality and full physical provider E2E remain unproven.
 
-Closed Astra findings are not open without new contradictory evidence.
+R2 closed the proven slot-vocabulary and evaluator classification defects and
+added bounded provider waiting. It did not turn the historical golden into PASS.
+Closed Astra findings are not reopened without new contradictory evidence.
 
 ## 21. Next milestone
+
+R2 implementation is complete in this candidate. Resolve its exact SHA with
+`git rev-parse HEAD`; this file cannot contain its own commit SHA. Full hermetic
+regression: **640 passed, 0 failed in 47.26s**, one existing Starlette deprecation
+warning. The source baseline had 619 tests; R2 adds 21 offline regressions. The original golden findings
+above remain historical, not rewritten acceptance statistics.
+
+Next: explicit owner authorization for one sanitized direct-B reevaluation,
+with one smoke and at most ten golden calls, zero retries, extraction120/SDK110s,
+reasoning180/SDK170s. No command should run merely because this candidate exists.
+The 180s ceiling is experimental, not a measured p95. Production deadlines remain
+120/135/150s; 195/210/600s is a proposed full-chain worker/read/TTL model only.
+
+P1.2B PASS requires all eleven conjunctive gates in the forensic report, including
+all ten completed valid outputs, evidence integrity, deterministic preservation,
+no unsupported claims, qualified human review, privacy and no ambiguous retries.
+A machine hard-pass rate alone is insufficient; new runs write acceptance.json
+as BLOCKED until reviewed attestations are supplied.
+
+### Audit scope and retained human-review follow-up
+
 
 ### P1.2B-R2 — Sol Quality & Timeout Remediation
 
@@ -367,9 +393,9 @@ delivery and P1.2C unless separately authorized.
 - Never use production case `2026-09-08_001` as evaluation fixture.
 - No P1.2C before renewed P1.2B acceptance.
 
-## 23. Git, release and regression state
+## 23. Deployed baseline and regression history
 
-Verified application baseline before this documentation-only commit:
+Historical deployed application baseline, unchanged by the R2 candidate:
 
 - local HEAD/main/origin/main:
   `e2c1255724ba78af832d8f4c456df5bacba60096`;
@@ -380,7 +406,8 @@ Full hermetic regression rerun on that tree: `./scripts/test.sh all -q` →
 **619 passed, 0 failed in 46.89 s**, with one known Starlette `TestClient`
 deprecation warning and no provider/network calls.
 
-This file is a docs-only successor. Its containing commit cannot be embedded in
+The pre-R2 handoff was a docs-only successor. The R2 candidate changes code and
+documentation but remains undeployed. Its containing commit cannot be embedded in
 its own bytes; resolve it with `git log -1 --format=%H -- PROJECT_HANDOFF.md`.
 A/B stay on the application SHA above until separately authorized deployment;
 do not deploy only to align a documentation commit.
@@ -416,5 +443,5 @@ snapshot or runtime.
 - Treat evaluator output as evidence, not human agronomic judgment.
 - Preserve privacy, exact artifact binding and ambiguity guarantees.
 - Live OpenAI calls and MAX delivery require explicit owner authorization.
-- Next milestone: **P1.2B-R2 — Sol Quality & Timeout Remediation**.
+- Next action: request explicit owner authorization for the R2 sanitized reevaluation.
 - Do not start P1.2C.

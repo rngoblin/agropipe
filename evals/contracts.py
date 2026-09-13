@@ -6,6 +6,7 @@ They describe evaluation inputs, deterministic checks, findings and aggregates.
 from __future__ import annotations
 
 from datetime import date, datetime
+import math
 from enum import Enum
 from typing import Annotated, Any, Literal
 
@@ -24,6 +25,7 @@ class FindingKind(str, Enum):
     OMISSION = "omission"
     PRIVACY = "privacy"
     EXECUTION = "execution"
+    REVIEW = "human_review"
 
 
 class Severity(str, Enum):
@@ -36,6 +38,8 @@ class Severity(str, Enum):
 class FactOperator(str, Enum):
     EXISTS = "exists"
     EQUALS = "equals"
+    ONE_OF = "one_of"
+    YIELD_RANGE_KG_HA = "yield_range_kg_ha"
     IS_NULL = "is_null"
     CONTAINS = "contains"
     LENGTH_AT_LEAST = "length_at_least"
@@ -65,6 +69,7 @@ class EvalExpectation(FrozenModel):
     group: str = "general"
     severity: Severity = Severity.MEDIUM
     hard_fail: bool = False
+    review_on_mismatch: bool = False
 
     @field_validator("pointer")
     @classmethod
@@ -77,6 +82,8 @@ class EvalExpectation(FrozenModel):
     def expected_value_matches_operator(self):
         operators_requiring_expected = {
             FactOperator.EQUALS,
+            FactOperator.ONE_OF,
+            FactOperator.YIELD_RANGE_KG_HA,
             FactOperator.CONTAINS,
             FactOperator.LENGTH_AT_LEAST,
             FactOperator.LESS_OR_EQUAL,
@@ -84,6 +91,15 @@ class EvalExpectation(FrozenModel):
         }
         if self.operator in operators_requiring_expected and self.expected is None:
             raise ValueError(f"{self.operator.value} requires expected")
+        if self.operator == FactOperator.ONE_OF and (not isinstance(self.expected, list) or not self.expected):
+            raise ValueError("one_of requires a nonempty list")
+        if self.operator == FactOperator.YIELD_RANGE_KG_HA:
+            value = self.expected
+            if (not isinstance(value, list) or len(value) != 2
+                    or any(isinstance(v, bool) or not isinstance(v, (int, float))
+                           or not math.isfinite(v) or v < 0 for v in value)
+                    or value[0] > value[1]):
+                raise ValueError("yield range requires two ordered finite kg/ha bounds")
         return self
 
 
@@ -118,6 +134,7 @@ class EvalCase(FrozenModel):
     required_facts: tuple[EvalExpectation, ...]
     prohibited_claims: tuple[EvalExpectation, ...]
     expected_uncertainty: tuple[str, ...] = Field(min_length=1)
+    uncertainty_requires_review: bool = False
     privacy_forbidden: tuple[str, ...] = ()
     reference_answer: str | None = None
 

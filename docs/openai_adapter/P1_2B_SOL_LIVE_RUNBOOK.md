@@ -4,6 +4,11 @@ This runbook is only for the sanitized golden suite on physical Server B. It
 does not route a production Server A job, read `cases/`, change the Server B
 service default, or deliver an artifact.
 
+See `P1_2B_R2_FORENSIC_AUDIT.md` for the evidence, experimental deadline
+budget and conjunctive acceptance gate. Automatic output includes BLOCKED
+`acceptance.json` until human review and evidence attestations are complete.
+Production B timeouts and provider selection are unchanged.
+
 ## Fixed evaluation profile
 
 - display name: GPT-5.6 Sol;
@@ -14,7 +19,9 @@ service default, or deliver an artifact.
 - reasoning effort: `medium` for extraction and reasoning;
 - temperature: omitted;
 - max output tokens: `16000`;
-- request timeout: `120` seconds;
+- extraction wall attempt / SDK timeout: `120` / `110` seconds;
+- reasoning wall attempt / SDK timeout: `180` / `170` seconds;
+- independently bounded local wait; late calls retain capacity and remain ambiguous;
 - concurrency: `1`;
 - SDK: `openai==3.8.0` from `requirements-server-b-openai.txt`.
 
