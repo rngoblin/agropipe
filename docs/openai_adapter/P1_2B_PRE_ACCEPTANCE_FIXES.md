@@ -111,6 +111,76 @@ This future step is a physical provider full-chain acceptance. The existing
 golden suite remains a direct-B model evaluation and must never be described as
 full-chain E2E.
 
+## Physical no-provider closure evidence — 2026-09-13
+
+The repository blocker implementation was committed and pushed as
+`79b1936b94926b65116f393809bf22e0a41bd831`. Before deployment the current
+working copy passed 202 targeted tests in 11.88 seconds and the full hermetic
+gate passed 619 tests in 49.07 seconds. The only warning was the already known
+Starlette `TestClient` dependency deprecation. No smoke, golden evaluation,
+production-case model execution or external provider request was made.
+
+Server B was installed from a locally built and independently reverified
+commit-bound archive (`sha256:e2b5344e12a2f3d2f7cd5ae34669d9f1cfa3f1e24a1d8ec42cf14f20560283a2`).
+The active manifest and configured expected release both matched the commit.
+Readiness reported `provider=mock`, SQLite `quick_check=ok`, WAL/FULL and schema
+version 1. The optional OpenAI 3.8.0 dependency remained confined to the B
+release-local virtual environment; the production service environment did not
+contain an OpenAI credential or proxy variable. Existing TLS/HMAC/evaluation
+credential files retained their restricted ownership and modes.
+
+Server A was fast-forwarded to the same commit. Its pre-existing modified
+`geo_cache.json` and four untracked public certificate files were preserved.
+Bot, dashboard, nginx and WireGuard remained active. The controlled installer
+created the owned `inet agropipe_a_egress` table and enabled its refresh timer.
+The oneshot service correctly returns to `inactive/dead` after a successful
+run; `Result=success`, `ExecMainStatus=0`, the timer remains active, and the nft
+table remains installed. This is intentional because `RemainAfterExit=yes`
+would prevent timer-driven refreshes.
+
+All four current `api.openai.com` addresses (two A and two AAAA answers) were
+tested by direct TCP connect and rejected. No HTTP request was sent to OpenAI.
+After enforcement, authenticated read-only MAX `GET /me`, geocoding, archive
+weather and historical-forecast checks each returned HTTP 200. A-to-B mTLS
+readiness, DNS, NTP, SSH administration and local bot/dashboard health also
+passed. OpenAI SDK absence, OpenAI credential/config absence and provider
+network denial were independently verified on A; process environments had no
+OpenAI or HTTP(S)/ALL proxy variables.
+
+Sanitized physical Mock acceptance passed both before and after the A firewall
+rollout. Numeric local media names were translated to canonical B names and
+back to authoritative A names; signed result integrity, request provenance,
+duplicate/replay/cancellation/expiry guards, B restart, durable result reuse,
+fresh reconciliation envelope and zero provider re-execution all passed. A
+separate process-loss probe confirmed B `running` before restart, durable B
+`ambiguous/restart_during_execution` after restart, A
+`unknown_ambiguous`, and unchanged ambiguity after reconciliation with no
+retry. An earlier orchestration probe was stopped too late and completed as a
+normal synthetic success; it is retained in the synthetic-job accounting and
+is not represented as ambiguity evidence.
+
+Production isolation fingerprints were identical before and after deployment:
+
+* entire A `cases/`: 53 files, 4,890,186 bytes,
+  `a9168f0e6a247ffa05ea415f3e423afec874452f4048eb87e621ef5e000b4a26`;
+* exact `2026-09-08_001`: 42 files, 4,887,676 bytes,
+  `1fd024f3455187025a8693960d8223c2ca13143b32789b1c18b4c77bc06935a8`;
+* publication manifest:
+  `9f65c5d69a1dd13341a25b5450f44ab4c3e5a19a861bfbcf797099f120b9312e`;
+* dashboard audit:
+  `d5faf66d4606fbd9ef3373005315b5c7f9b58b6b0d010fa23948272f883d89fd`;
+* active mutation, `SEND_REQUESTED`, `SENDING`, `STUCK` and `SENT`: zero;
+* every ingress table count, state distribution and logical digest: unchanged;
+* scanner: one case, zero drafts, zero findings.
+
+The B database changed only by the physical synthetic acceptance evidence:
+33 to 43 jobs, 21 to 27 attempts and zero to six accepted envelope nonces.
+The ten new jobs were five succeeded, two cancelled, two expired and one
+ambiguous; none has a production-case binding. B temporary materialization was
+empty after the runs. Metadata-only journal scanning found zero occurrences of
+provider-key, authorization, base64-image, MAX-token or A client-path patterns.
+External OpenAI calls for this blocker package remained exactly zero.
+
 ## Release gate
 
 Repository closure requires targeted tests, `./scripts/test.sh all -q`, clean
