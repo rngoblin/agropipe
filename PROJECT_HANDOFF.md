@@ -15,7 +15,19 @@ geo/weather/SCORE/CROPCALC; HTML/PDF publication; exact approval/delivery;
 owner-bound TEST flow; physical WireGuard+mTLS+HMAC A↔B transport; durable B
 execution; provider-neutral Mock/OpenAI executor; controlled Sol evaluation.
 
-Current stage: **P1.2B automatic machine acceptance passed; human review pending**.
+Current stage: **first physical owner-only OpenAI E2E attempt BLOCKED at Server A
+privacy preparation**. Real MAX case `2026-09-13_001` was durably committed,
+owner-bound and classified TEST. `owner_test_e2e.py prepare` failed before
+outbound bundle materialization because the free-text scanner reported
+organization-like content. Safe diagnostics confirmed markers `ООО`, `ИП` and
+`хозяйство` without exposing the surrounding text; the privacy hold is valid.
+No B job or OpenAI call was made; no provider,
+publication, approval or delivery artifact exists. The scoped B OpenAI unit was
+stopped and remains disabled. See
+`docs/openai_adapter/P1_2B_OWNER_E2E_DECISION_REPORT.md`.
+
+The preceding P1.2B machine result remains **automatic acceptance passed; human
+review pending**.
 Exact R8 candidate `523d659655105df610275ec68643c10108db0f79` fixes the
 nullable `FieldContext.harvest_target` semantic-checker incompatibility without
 changing `agro.extraction/v2.0`. All ten immutable R7 provider responses were
@@ -51,10 +63,11 @@ confidence 0.98 finding remain HUMAN_PENDING. External production use is not
 accepted until that review completes. Full R8 regression passed 675/675 with
 zero external provider calls.
 
-Production was not touched: the last verified A/B application baseline remains
-`e2c1255724ba78af832d8f4c456df5bacba60096`, and B production/default provider
-remains `mock`. No deploy, provider switch, full-chain provider E2E, P1.2C or
-MAX delivery occurred. The R7 live-call authorization remains consumed.
+A and B now run exact application release
+`f56d90489d63c856ae9800c206594f7154405522`, which adds the scoped owner-only
+composition and deployment profile. B production/default remains `mock` on
+8443. The separate OpenAI profile on 8444 is stopped/disabled after the blocked
+attempt. No provider switch, provider inference, P1.2C or MAX delivery occurred.
 
 ## 2. Current architecture
 
@@ -80,7 +93,7 @@ A→B→OpenAI→B→A provider E2E. Dashboard does not switch providers automat
 | Fact | Current value |
 |---|---|
 | jurisdiction | operator-confirmed RF |
-| deployed application SHA | `e2c1255724ba78af832d8f4c456df5bacba60096` |
+| deployed application SHA | `f56d90489d63c856ae9800c206594f7154405522` |
 | OS/resources | Ubuntu 26.04.1 LTS, x86-64, 4 vCPU, 7.7 GiB RAM |
 | disk/time | 77 GiB root, about 72 GiB free; UTC; NTP synchronized |
 | WireGuard | `10.77.0.1/32` |
@@ -143,13 +156,13 @@ certificate files. Preserve them and never use `git add .` on A.
 | host | KVM VPS; Ubuntu 24.04.4 LTS; x86-64 |
 | resources | 4 vCPU, 5.8 GiB RAM, 69 GiB disk, about 61 GiB free |
 | time/network | Asia/Yerevan, NTP synchronized; WG `10.77.0.2/32` |
-| listener | only `10.77.0.2:8443` |
-| deployed SHA | `e2c1255724ba78af832d8f4c456df5bacba60096` |
-| services | `agropipe-server-b` and `wg-quick@wg0`: active + enabled |
+| listener | default `10.77.0.2:8443`; scoped 8444 has no listener while stopped |
+| deployed SHA | `f56d90489d63c856ae9800c206594f7154405522` |
+| services | default `agropipe-server-b` active+enabled; owner-test OpenAI inactive+disabled |
 | provider | **`mock` production/default** |
 
 Active release link resolves to the exact SHA directory. Archive SHA-256 is
-`497e019aecbf4bd2b20de0eea844b490e76a1888b02b18af77528ba00dad2c91`;
+`3f1b6030d8b4ed32049a30c33e6d17c8ec95ffe2c7df0431a49ee7ed6d3ebce3`;
 base B requirements SHA-256 is
 `1bd1ae072872375cde7ba9544d219b6fb99fb41f176d623b87b39ed360065d27`.
 Observed WG handshake age was 36 s; B journal had no warning-or-higher entry in
@@ -163,7 +176,8 @@ the last hour.
 - Evaluation key: `/etc/agropipe/server-b/openai-eval.env`, same restricted
   ownership/mode; not loaded into production service.
 - Production process has no OpenAI credential or proxy.
-- OpenAI SDK `3.8.0` is confined to the B release-local optional environment.
+- Default B venv has no OpenAI SDK. OpenAI SDK `3.8.0` is confined to the
+  release-local `.venv-openai` used only by the stopped scoped unit.
 - `/health/ready`: ready, exact release, provider Mock.
 - SQLite: `quick_check=ok`, WAL, FULL, schema 1.
 - Protocols: job 1.1, result 1.0, envelope 1.0, privacy `agro.privacy/v1.0`.
@@ -422,7 +436,7 @@ operator action on the exact approved PDF.
 | Sol extraction automatic quality | PASS on combined R7 live + R8 replay evidence |
 | Sol reasoning automatic quality | PASS; qualified human review pending |
 | P1.2B | AUTOMATIC_P1_2B_PASS__HUMAN_REVIEW_PENDING |
-| First physical owner-only OpenAI E2E | NOT YET PREPARED |
+| First physical owner-only OpenAI E2E | BLOCKED at A privacy preparation; provider calls 0 |
 | P1.2C | NOT READY |
 | Production OpenAI switch | NOT READY |
 
@@ -430,13 +444,21 @@ Stale off-host backup is a separate operational warning, not green DR evidence.
 
 ## 20. Current P1.2B open problems
 
-1. Qualified agronomic review of all five reasoning outputs remains pending.
-2. `ext-weak-photo-evidence:adult-confidence-capped` remains HUMAN_PENDING at
+1. Real case free text contains organization-like markers and is correctly
+   held, but the current pipeline has no deterministic redaction/review step
+   that can create a safe exact bundle without editing the source intake.
+2. `owner_test_e2e.py prepare` does not durably record its pre-materialization
+   privacy failure in the case timeline.
+3. The current intake stores hashes of original attachment bytes but resizes the
+   case photo files in place; reconcile this with the physical acceptance
+   requirement for immutable original media.
+4. Qualified agronomic review of all five reasoning outputs remains pending.
+5. `ext-weak-photo-evidence:adult-confidence-capped` remains HUMAN_PENDING at
    confidence 0.98 for weak top-only evidence.
-3. The complete physical A→B→OpenAI→B→A owner-only path has not run.
-4. R7 did not live-exercise non-identity normalization or a nonempty
+6. The complete physical A→B→OpenAI→B→A owner-only path has not run.
+7. R7 did not live-exercise non-identity normalization or a nonempty
    `raw_tensions` path.
-5. Experimental deadlines do not establish production tail reliability;
+8. Experimental deadlines do not establish production tail reliability;
    real-photo quality remains unproven.
 
 The R7 nullable validator blocker is closed by exact candidate
@@ -451,13 +473,15 @@ unresolved machine defects: the four retained R7 findings plus the R8-visible
 
 ## 21. Next milestone
 
-PREPARE FIRST PHYSICAL OWNER-ONLY OPENAI E2E
+FIX AND RE-ACCEPT THE PRE-BUNDLE PRIVACY BOUNDARY
 
-Target path: MAX → Server A → deterministic processing → privacy clearance →
-Server B → OpenAI → validation → Server A → report/PDF → MANUAL APPROVAL → MAX
-OWNER. Preparation does not authorize a provider call, deployment, provider
-switch or delivery. Obtain the required owner authorization and exact call
-budget before execution. Do not start P1.2C.
+Reproduce the hold with synthetic identity-like content without copying private
+case text into fixtures. Add a contract-safe deterministic redaction/review step
+that keeps organization identity on A, durable failure evidence, and audit
+original-media retention. Then pass the full regression gate, build/deploy one
+new exact release and use a new real owner MAX case for another physical attempt.
+Do not edit the blocked case to force it through, start P1.2C or switch default B
+away from Mock.
 
 No new synthetic golden is required solely for an R8 iteration number: R7 is
 the live generation evidence and R8 is the deterministic replay acceptance.
@@ -541,8 +565,7 @@ the live generation evidence and R8 is the deterministic replay acceptance.
 
 R7 exact candidate:
 `41e46b58ac00029a7c62196349e734c8b9fb185b`. It was evaluated only as an
-isolated direct-B release and was not deployed. A and B production application SHA remains
-`e2c1255724ba78af832d8f4c456df5bacba60096`.
+isolated direct-B release and was not deployed.
 
 Exact-candidate full regression before R5: **656 passed, 0 failed in 49.00 s**;
 after R5: **656 passed, 0 failed in 46.40 s**. Both had the one known Starlette
@@ -572,6 +595,12 @@ manifest SHA-256 is
 `6fb0af76b6380335896893fed40748f37a8f13a3ab9b6a0736ed2daf6e375bc9`.
 The candidate was not installed or deployed.
 
+The owner-only composition successor
+`f56d90489d63c856ae9800c206594f7154405522` passed 682 tests with zero
+failures, was built as one exact archive and deployed to A and B. Default B
+remains Mock. The first real case stopped on A before an outbound bundle; scoped
+B job/attempt/nonce counts remained zero and the scoped unit was stopped.
+
 ## 24. Canonical documents
 
 1. `PROJECT_HANDOFF.md` — current status/decision boundary.
@@ -595,10 +624,14 @@ The candidate was not installed or deployed.
 19. `docs/openai_adapter/evidence/P1_2B_R7_EVIDENCE.json`.
 20. `docs/openai_adapter/P1_2B_R8_DECISION_REPORT.md`.
 21. `docs/openai_adapter/evidence/P1_2B_R8_EVIDENCE.json`.
-22. `docs/state_atomicity/STATE_MODEL.md`.
-23. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
-24. `docs/webhook_ingress/ACK_CONTRACT.md`.
-25. `docs/offhost_backup/DISASTER_RECOVERY.md` and
+22. `docs/openai_adapter/P1_2B_OWNER_E2E_GAP_AUDIT.md`.
+23. `docs/openai_adapter/P1_2B_OWNER_E2E_DEPLOYMENT_PLAN.md`.
+24. `docs/openai_adapter/P1_2B_OWNER_E2E_DECISION_REPORT.md`.
+25. `docs/openai_adapter/evidence/P1_2B_OWNER_E2E_EVIDENCE.json`.
+26. `docs/state_atomicity/STATE_MODEL.md`.
+27. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
+28. `docs/webhook_ingress/ACK_CONTRACT.md`.
+29. `docs/offhost_backup/DISASTER_RECOVERY.md` and
     `docs/regression_gate/README.md`.
 
 Old task/context files and `P1_2B_ASTRA_AUDIT.md` /
@@ -616,8 +649,10 @@ this snapshot or runtime.
   evaluation and full provider E2E; never report one as another.
 - Treat evaluator output as evidence, not human agronomic judgment.
 - Preserve privacy, exact artifact binding and ambiguity guarantees.
+- Preserve blocked case `2026-09-13_001` without manual repair or downstream
+  artifacts. It is evidence, not a fixture.
 - Any new live OpenAI call and any MAX delivery require explicit owner
-  authorization; the R7 call allowance is exhausted.
-- Next action: PREPARE FIRST PHYSICAL OWNER-ONLY OPENAI E2E. Preparation does
-  not authorize execution; do not make another live call autonomously.
+  authorization; this attempt made zero calls.
+- Next action: fix and re-accept the pre-bundle privacy boundary plus original
+  media retention semantics before creating a new physical case.
 - Do not deploy, switch the production provider, deliver to MAX or start P1.2C.
