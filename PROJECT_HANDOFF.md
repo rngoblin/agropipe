@@ -15,29 +15,36 @@ geo/weather/SCORE/CROPCALC; HTML/PDF publication; exact approval/delivery;
 owner-bound TEST flow; physical WireGuard+mTLS+HMAC A↔B transport; durable B
 execution; provider-neutral Mock/OpenAI executor; controlled Sol evaluation.
 
-Current stage: **P1.2B-R6 READY_FOR_AUTHORIZED_REEVALUATION**. Exact candidate
-`41e46b58ac00029a7c62196349e734c8b9fb185b` closes the confirmed R5 observation
-reference contract gap. `Observation.id`, `Frame.contains[]` and
-`RawTension.a/b` now share the closed `ObservationRef` vocabulary
-`obs_01`…`obs_99`; semantic membership remains fail-closed and now also rejects
-duplicate IDs and self-tensions. The exact archived R5 failure is structural
-invalid under the new contract. Archive-only replay made zero provider calls:
-all 9 previously valid outputs remained structural and semantic PASS, all 10
-provider response byte streams were reproduced and provenance did not change.
-Full regression is 665 passed, 0 failed. See
-`docs/openai_adapter/P1_2B_R6_DECISION_REPORT.md`.
+Current stage: **P1.2B-R7 BLOCKED**. The final authorized automatic sanitized
+direct-B live acceptance run used exact candidate
+`41e46b58ac00029a7c62196349e734c8b9fb185b`. Smoke passed and all ten golden
+provider responses returned, but only 8/10 became authoritative: extraction
+3/5, reasoning 5/5. Structural validity was 10/10; semantic validity was 8/10;
+timeouts, ambiguity, retries, provenance failures, confirmed unsupported claims
+and privacy findings were all zero.
 
-Historical R5 remains **BLOCKED**: its 10/10 provider responses produced only
-9/10 authoritative outputs because `ext-conflicting-dates` failed semantic
-validation. Its evidence and decision were not rewritten. Qualified agronomic
-review of five reasoning outputs and weak-photo calibration remain HUMAN_PENDING.
+The R5 descriptive `raw_tensions` defect did not recur and no other
+ObservationRef defect appeared. R7 exposed a different shared machine blocker:
+the versioned contract permits `FieldContext.harvest_target = null`, while
+`extraction/CHECK_EXTRACTION.py:187` calls `.get("value")` on that nullable
+value. `ext-conflicting-dates` and `ext-multiple-hypothesis-input` therefore
+passed strict JSON Schema but failed the semantic checker with the same
+reproduced `AttributeError`. Classification:
+**VALIDATOR/CONTRACT INCOMPATIBILITY**. See
+`docs/openai_adapter/P1_2B_R7_DECISION_REPORT.md`.
+
+All five reasoning outputs are authoritative and preserved; deterministic
+normalization was identity 5/5 with semantic mutations 0. Qualified agronomic
+review of those five outputs and weak-photo confidence 0.98 remain
+HUMAN_PENDING. A new R7 human-review package was not created because the owner
+condition allowed that update only after automatic PASS.
 
 Production remained unchanged: A and B stay on
-`e2c1255724ba78af832d8f4c456df5bacba60096`; B production/default provider
-is `mock`. No live OpenAI call, production inference, provider switch,
-deployment, full-chain provider E2E, P1.2C or MAX delivery occurred during R6.
-The R5 authorization is consumed; the final P1.2B automatic live acceptance run
-requires new explicit owner authorization.
+`e2c1255724ba78af832d8f4c456df5bacba60096`; B production/default provider is
+`mock`. The isolated candidate release never became `current`. No provider
+switch, production inference, full-chain provider E2E, P1.2C or MAX delivery
+occurred. R7 consumed exactly 1 smoke + 10 golden calls; no further provider
+calls are authorized.
 
 ## 2. Current architecture
 
@@ -254,7 +261,7 @@ statelessness, exact-model evidence, zero SDK retry and ambiguity semantics.
 
 This proves connectivity/adapter behavior, not production agronomic quality.
 
-## 13. P1.2B golden evaluation, R4 replay, R5 reevaluation and R6 remediation
+## 13. P1.2B golden evaluation through R7
 
 Historical R3 remains BLOCKED: 10/10 provider responses, 9/10 authoritative
 outputs, with one non-descending reasoning hypothesis list rejected. The R4
@@ -312,36 +319,59 @@ is 665 passed, 0 failed. Historical R5 remains BLOCKED; R6 only establishes that
 the exact candidate is ready for an explicitly authorized final live acceptance
 run.
 
+### R7 final automatic live result
+
+**RESULT: BLOCKED.** B evidence:
+`/var/lib/agropipe-server-b/evals/sol-live-20260913-123322-r7`.
+
+The exact R6 candidate was installed as an isolated non-current B release. One
+smoke passed, then one 5-extraction + 5-reasoning suite used exactly ten golden
+calls. Calls/attempts/retries including smoke were 11/11/0; exact model,
+Responses, medium effort, strict schema, `store=false` and concurrency 1 were
+preserved. Total cost was USD 1.2323088.
+
+| Stage | provider responses | authoritative | structural | semantic | mean total | cost |
+|---|---:|---:|---:|---:|---:|---:|
+| extraction | 5/5 | 3/5 | 5/5 | 3/5 | 44.104 s | USD 0.4487948 |
+| reasoning | 5/5 | 5/5 | 5/5 | 5/5 | 82.608 s | USD 0.7061140 |
+
+Both failed extraction payloads used contract-valid `harvest_target=null` and
+reproduced the same null-unsafe validator expression at
+`CHECK_EXTRACTION.py:187`. They contain no bad ObservationRef. All five
+reasoning outputs preserved deterministic values; confirmed omissions and
+unsupported claims are zero after field-aware structured review. Provenance,
+privacy, timeout and ambiguity failures are zero. Automatic P1.2B acceptance is
+not complete; a new live run would require new explicit owner authorization.
+
 ## 14. Cost picture
 
-R5 golden cost is USD 1.1740628; smoke plus golden is USD 1.2527908, below the
-USD 5.00 ceiling. Golden tokens: input 138,616, output 48,515, cached 97,417.
-Including smoke: input 149,083, output 50,358, cached 97,417. Every authorized
+R7 golden cost is USD 1.1549088; smoke plus golden is USD 1.2323088, below the
+USD 5.00 ceiling. Golden tokens: input 140,681, output 47,516, cached 99,482.
+Including smoke: input 151,561, output 49,210, cached 99,482. Every authorized
 call was used exactly once; no call was added to consume unused budget.
 
 ## 15. Timeout finding
 
-R5 used the authorized extraction SDK/wall budgets 110/120 seconds and reasoning
+R7 used the authorized extraction SDK/wall budgets 110/120 seconds and reasoning
 170/180 seconds. All eleven provider calls returned inside budget; timeout 0,
-ambiguity 0, retries 0. Golden mean provider/total latency was 63.125/63.228 s
-for extraction and 86.185/86.251 s for reasoning. This direct-B run does not
-establish a production tail-latency SLO or authorize production deadline
-changes.
+ambiguity 0, retries 0. Golden mean provider/total latency was 44.002/44.104 s
+for extraction and 82.539/82.608 s for reasoning. Max total was 51.872/99.411 s.
+This direct-B run does not establish a production tail-latency SLO or authorize
+production deadline changes.
 
 ## 16. Human review
 
-**INCOMPLETE / HUMAN_PENDING.** All five R5 reasoning outputs are valid, so the
-full qualified agronomic review package was prepared with exact input
-extraction, sanitized intake/media evidence, SCORE, CROPCALC, relevant refbook,
-deterministic assumptions, raw/normalized/validated output, findings and
-provenance hashes. All seven score dimensions and reviewer decisions remain
-blank.
+**INCOMPLETE / HUMAN_PENDING.** All five R7 reasoning outputs are valid and
+preserved in the raw evidence bundle with their exact inputs, normalization and
+provenance. A new formal R7 review package was not created because the owner's
+condition required automatic PASS first. The R5 package remains unchanged and
+all reviewer scores and decisions remain blank.
 
-The package also keeps a separate extraction-level question:
-`ext-weak-photo-evidence:adult-confidence-capped`. R5 returned confidence
-0.98 on weak top-only evidence without underside or lab evidence. A qualified
-reviewer must adjudicate it. Human review may proceed, but cannot remove the
-independent `ext-conflicting-dates` machine blocker.
+The R7 extraction-level question
+`ext-weak-photo-evidence:adult-confidence-capped` remains genuine
+HUMAN_PENDING. `obs_03.confidence=0.98` on weak top-only evidence without
+underside or lab evidence. A qualified reviewer must adjudicate it, but human
+review cannot remove the independent R7 machine blocker.
 
 ## 17. Evaluator and evidence limitations
 
@@ -349,10 +379,12 @@ independent `ext-conflicting-dates` machine blocker.
 - Direct-B golden is not full physical provider E2E.
 - Structural/semantic validation and the evaluator do not replace a qualified
   human agronomic reviewer.
-- R5 exercised only identity normalization; non-identity stable reorder remains
+- R7 exercised only identity normalization; non-identity stable reorder remains
   established by R4 replay and regression tests, not by a new live output.
-- The new raw-tensions defect is one observed MODEL output; its recurrence rate
-  is unknown, and no rerun is authorized.
+- R7's extraction blocker is a reproducible nullable contract/validator
+  incompatibility affecting two cases; no rerun is authorized.
+- R7 returned empty `raw_tensions` in all five extraction outputs, so the
+  nonempty live tension path was not observed even though its schema/tests pass.
 - The 180/170-second reasoning budgets remain experimental.
 
 ## 18. Production TEST case `2026-09-08_001`
@@ -377,9 +409,9 @@ operator action on the exact approved PDF.
 | A↔B transport | READY |
 | Privacy/jurisdiction | READY for sanitized evaluation |
 | OpenAI adapter connectivity | READY |
-| Sol extraction production quality | READY FOR AUTHORIZED FINAL REEVALUATION; not accepted |
+| Sol extraction production quality | BLOCKED; nullable contract/validator mismatch |
 | Sol reasoning production quality | NOT READY; human review pending |
-| P1.2B | R6 READY_FOR_AUTHORIZED_REEVALUATION; historical R5 BLOCKED |
+| P1.2B | R7 BLOCKED; automatic acceptance failed |
 | P1.2C | NOT READY |
 | Production OpenAI switch | NOT READY |
 
@@ -387,19 +419,21 @@ Stale off-host backup is a separate operational warning, not green DR evidence.
 
 ## 20. Current P1.2B open problems
 
-1. The R6 contract remediation has no new live provider evidence; one final
-   automatic acceptance run requires explicit owner authorization.
+1. `FieldContext.harvest_target=null` is contract-valid but crashes
+   `CHECK_EXTRACTION.py:187`; two R7 outputs were therefore not authoritative.
 2. Qualified agronomic review of all five reasoning outputs remains pending.
 3. `ext-weak-photo-evidence:adult-confidence-capped` remains HUMAN_PENDING
    at confidence 0.98 for weak top-only evidence.
-4. R5 did not live-exercise non-identity normalization.
+4. R7 did not live-exercise non-identity normalization or a nonempty
+   `raw_tensions` path.
 5. Experimental deadlines do not establish production tail reliability;
    real-photo quality and full physical provider E2E remain unproven.
 
-The former machine blocker `ext-conflicting-dates:executor` is closed in exact
-candidate `41e46b58ac00029a7c62196349e734c8b9fb185b`: arbitrary descriptive values
-cannot pass the observation reference schema, while valid-shaped missing targets
-still fail semantic validation. This does not change the historical R5 result.
+The former R5 ObservationRef blocker is closed in exact candidate
+`41e46b58ac00029a7c62196349e734c8b9fb185b`: arbitrary descriptive values cannot
+pass the observation reference schema, while valid-shaped missing targets still
+fail semantic validation. R7 produced zero ObservationRef failures. This does
+not change the historical R5 result or remove the new validator blocker.
 
 Four other R5 evaluator findings were technically closed as representation false
 positives based on available downstream structured fields. Closed R4 findings
@@ -407,15 +441,16 @@ stay closed unless new contradictory evidence reproduces them.
 
 ## 21. Next milestone
 
-REQUEST OWNER AUTHORIZATION FOR ONE FINAL P1.2B AUTOMATIC LIVE ACCEPTANCE RUN
+FIX NULLABLE HARVEST-TARGET VALIDATOR COMPATIBILITY OFFLINE
 
-Do not run that reevaluation until the owner explicitly authorizes its exact
-scope and call budget. Qualified human agronomic review may proceed independently
-using the completed immutable R5 package.
+Add an exact regression for `harvest_target=null` and replay the immutable R7
+provider responses without provider calls. A later live acceptance run requires
+new explicit owner authorization and a new exact call budget; the R7 allowance
+is exhausted.
 
-Do not start production deployment, provider switch, full provider E2E, P1.2C or
-MAX delivery. P1.2B acceptance still requires all eleven conjunctive gates,
-including 10/10 authoritative outputs and completed qualified human review.
+Do not start production deployment, provider switch, physical provider E2E,
+P1.2C or MAX delivery. P1.2B automatic acceptance still requires 10/10
+authoritative outputs and zero unresolved machine/contract/validator findings.
 
 ### R3 retained evidence
 
@@ -455,6 +490,21 @@ including 10/10 authoritative outputs and completed qualified human review.
 - Candidate was 0 behind / 7 ahead of `origin/main`, clean, not pushed or
   deployed. No OpenAI evaluation occurred.
 
+### R7 retained evidence
+
+- Server B run:
+  `/var/lib/agropipe-server-b/evals/sol-live-20260913-123322-r7`.
+- Exact candidate SHA: `41e46b58ac00029a7c62196349e734c8b9fb185b`.
+- Decision report: `docs/openai_adapter/P1_2B_R7_DECISION_REPORT.md`.
+- Machine-readable evidence:
+  `docs/openai_adapter/evidence/P1_2B_R7_EVIDENCE.json`.
+- Raw evidence bundle SHA-256:
+  `4c1baa19e8ffec5140b782d586729a0f1a107ff0210bdc43f7b3cac2e2a61d6b`.
+- Result BLOCKED: 10/10 provider responses, 8/10 authoritative, extraction 3/5,
+  reasoning 5/5, structural 10/10, semantic 8/10.
+- Provider calls/attempts/retries including smoke: 11/11/0. R7 authorization is
+  consumed; do not rerun or make any additional provider call.
+
 ## 22. Do-not-regress list
 
 - No OpenAI SDK/key/config/call on A; no raw identity or original media metadata
@@ -468,9 +518,9 @@ including 10/10 authoritative outputs and completed qualified human review.
 
 ## 23. Deployed baseline and regression history
 
-R6 reevaluation candidate:
-`41e46b58ac00029a7c62196349e734c8b9fb185b`. It has not been evaluated live or
-deployed. A and B production application SHA remains
+R7 exact candidate:
+`41e46b58ac00029a7c62196349e734c8b9fb185b`. It was evaluated only as an
+isolated direct-B release and was not deployed. A and B production application SHA remains
 `e2c1255724ba78af832d8f4c456df5bacba60096`.
 
 Exact-candidate full regression before R5: **656 passed, 0 failed in 49.00 s**;
@@ -482,10 +532,14 @@ critical release hashes are unchanged and no evaluation process remains.
 
 The R6 candidate passed **665 tests, 0 failures in 47.77 s** with the one known
 Starlette warning and no external provider calls. Its archive-only replay
-reproduced ten R5 provider responses without network/provider access. The
-following docs-only successor records the remediation; resolve current local
-HEAD with `git rev-parse HEAD` and do not confuse that commit with the exact
-candidate SHA.
+reproduced ten R5 provider responses without network/provider access.
+
+Before R7 the same exact candidate passed **665 tests, 0 failures in 48.98 s**;
+after R7 it passed **665 tests, 0 failures in 47.55 s**. Installed-release audit
+found 443 tracked regular files with zero missing/content/owner/mode findings.
+R7 added no candidate code changes. The following docs-only successor records
+the run; resolve current local HEAD with `git rev-parse HEAD` and do not confuse
+that commit with the exact candidate SHA.
 
 ## 24. Canonical documents
 
@@ -506,10 +560,12 @@ candidate SHA.
 15. `docs/openai_adapter/evidence/P1_2B_R5_EVIDENCE.json`.
 16. `docs/openai_adapter/P1_2B_R6_DECISION_REPORT.md`.
 17. `docs/openai_adapter/evidence/P1_2B_R5_CONTRACT_OFFLINE_REPLAY.json`.
-18. `docs/state_atomicity/STATE_MODEL.md`.
-19. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
-20. `docs/webhook_ingress/ACK_CONTRACT.md`.
-21. `docs/offhost_backup/DISASTER_RECOVERY.md` and
+18. `docs/openai_adapter/P1_2B_R7_DECISION_REPORT.md`.
+19. `docs/openai_adapter/evidence/P1_2B_R7_EVIDENCE.json`.
+20. `docs/state_atomicity/STATE_MODEL.md`.
+21. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
+22. `docs/webhook_ingress/ACK_CONTRACT.md`.
+23. `docs/offhost_backup/DISASTER_RECOVERY.md` and
     `docs/regression_gate/README.md`.
 
 Old task/context files and `P1_2B_ASTRA_AUDIT.md` /
@@ -519,7 +575,7 @@ this snapshot or runtime.
 ## 25. Instructions for next orchestrator
 
 - Treat this handoff as current snapshot, then verify runtime before action.
-- Preserve R5 raw/provider/normalization/acceptance artifacts as immutable.
+- Preserve R5 and R7 raw/provider/normalization/acceptance artifacts as immutable.
 - Do not reopen accepted stages or the four representation adjudications without
   reproduced contradictory evidence.
 - Distinguish hermetic tests, physical Mock acceptance, direct-B provider
@@ -527,7 +583,8 @@ this snapshot or runtime.
 - Treat evaluator output as evidence, not human agronomic judgment.
 - Preserve privacy, exact artifact binding and ambiguity guarantees.
 - Any new live OpenAI call and any MAX delivery require explicit owner
-  authorization; the R5 call allowance is exhausted.
-- Next action: REQUEST OWNER AUTHORIZATION FOR ONE FINAL P1.2B AUTOMATIC LIVE
-  ACCEPTANCE RUN. Do not start it autonomously.
+  authorization; the R7 call allowance is exhausted.
+- Next action: fix nullable harvest-target validator compatibility and replay R7
+  evidence offline. Do not start another live acceptance or physical E2E
+  autonomously.
 - Do not start P1.2C.

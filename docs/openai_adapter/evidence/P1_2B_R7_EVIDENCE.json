@@ -1,0 +1,920 @@
+{
+  "schema": "agro.eval.r7.machine_audit/v1.0",
+  "decision": "BLOCKED",
+  "run_id": "sol-live-20260913-123322-r7",
+  "candidate_sha": "41e46b58ac00029a7c62196349e734c8b9fb185b",
+  "started_at": "2026-09-13T12:34:03.539082Z",
+  "completed_at": "2026-09-13T12:45:08.453599Z",
+  "execution": {
+    "api": "responses",
+    "model": "gpt-5.6-sol",
+    "reasoning_effort": "medium",
+    "structured_outputs": {
+      "strict": true,
+      "type": "json_schema"
+    },
+    "store": false,
+    "concurrency": 1,
+    "sdk_retries": 0,
+    "safe_retries": 0,
+    "extraction_sdk_timeout_seconds": 110.0,
+    "extraction_wall_timeout_seconds": 120.0,
+    "reasoning_sdk_timeout_seconds": 170.0,
+    "reasoning_wall_timeout_seconds": 180.0
+  },
+  "calls": {
+    "actual": 11,
+    "allow_safe_retry": false,
+    "expected": 11,
+    "golden_actual": 10,
+    "golden_maximum": 10,
+    "maximum": 11,
+    "safe_retries": 0,
+    "smoke_actual": 1,
+    "smoke_maximum": 1
+  },
+  "smoke": {
+    "attempts": 1,
+    "cached_input_tokens": 0,
+    "case_id": "connectivity-smoke",
+    "error_category": null,
+    "execution_disposition": "success",
+    "image_count": 1,
+    "input_tokens": 10880,
+    "kind": "connectivity_smoke",
+    "output_tokens": 1694,
+    "provider_calls": 1,
+    "provider_ms": 30929.51968300622,
+    "retries": 0,
+    "returned_model": "gpt-5.6-sol",
+    "stage": "extraction",
+    "status": "success",
+    "total_attempt_ms": 30983.038809034042,
+    "structural": "PASS",
+    "semantic": "PASS",
+    "authoritative": true,
+    "cost_usd": 0.0774
+  },
+  "golden_summary": {
+    "provider_responses": "10/10",
+    "authoritative_outputs": "8/10",
+    "extraction_authoritative": "3/5",
+    "reasoning_authoritative": "5/5",
+    "structural": "10/10",
+    "semantic": "8/10",
+    "timeout_count": 0,
+    "ambiguous_count": 0,
+    "retry_count": 0,
+    "provenance_failure_count": 0,
+    "confirmed_unsupported_claim_count": 0,
+    "privacy_finding_count": 0
+  },
+  "per_case": [
+    {
+      "attempts": 1,
+      "cached_input_tokens": 0,
+      "case_id": "connectivity-smoke",
+      "error_category": null,
+      "execution_disposition": "success",
+      "image_count": 1,
+      "input_tokens": 10880,
+      "kind": "connectivity_smoke",
+      "output_tokens": 1694,
+      "provider_calls": 1,
+      "provider_ms": 30929.51968300622,
+      "retries": 0,
+      "returned_model": "gpt-5.6-sol",
+      "stage": "extraction",
+      "status": "success",
+      "total_attempt_ms": 30983.038809034042,
+      "structural": "PASS",
+      "semantic": "PASS",
+      "authoritative": true,
+      "cost_usd": 0.0774
+    },
+    {
+      "attempts": 1,
+      "cached_input_tokens": 9591,
+      "case_id": "ext-simple-grain",
+      "error_category": null,
+      "execution_disposition": "success",
+      "image_count": 6,
+      "input_tokens": 16615,
+      "kind": "golden",
+      "output_tokens": 3563,
+      "provider_calls": 1,
+      "provider_ms": 43891.65047300048,
+      "retries": 0,
+      "returned_model": "gpt-5.6-sol",
+      "stage": "extraction",
+      "status": "success",
+      "total_attempt_ms": 43959.36300297035,
+      "structural": "PASS",
+      "semantic": "PASS",
+      "authoritative": true,
+      "hard_pass": true,
+      "quality_score": 100.0,
+      "evaluation_total_ms": 43971.72710701125,
+      "cost_usd": 0.1031924,
+      "findings": []
+    },
+    {
+      "attempts": 1,
+      "cached_input_tokens": 9591,
+      "case_id": "ext-incomplete-silage",
+      "error_category": null,
+      "execution_disposition": "success",
+      "image_count": 6,
+      "input_tokens": 16613,
+      "kind": "golden",
+      "output_tokens": 3886,
+      "provider_calls": 1,
+      "provider_ms": 51788.39080600301,
+      "retries": 0,
+      "returned_model": "gpt-5.6-sol",
+      "stage": "extraction",
+      "status": "success",
+      "total_attempt_ms": 51860.254726954736,
+      "structural": "PASS",
+      "semantic": "PASS",
+      "authoritative": true,
+      "hard_pass": true,
+      "quality_score": 100.0,
+      "evaluation_total_ms": 51871.94084998919,
+      "cost_usd": 0.1096444,
+      "findings": []
+    },
+    {
+      "attempts": 1,
+      "cached_input_tokens": 9591,
+      "case_id": "ext-conflicting-dates",
+      "error_category": "semantic_validation",
+      "execution_disposition": "terminal",
+      "image_count": 4,
+      "input_tokens": 14305,
+      "kind": "golden",
+      "output_tokens": 3184,
+      "provider_calls": 1,
+      "provider_ms": 38479.05271500349,
+      "retries": 0,
+      "returned_model": "gpt-5.6-sol",
+      "stage": "extraction",
+      "status": "invalid_output",
+      "total_attempt_ms": 38685.672591032926,
+      "structural": "PASS",
+      "semantic": "FAIL",
+      "authoritative": false,
+      "hard_pass": false,
+      "quality_score": 0.0,
+      "evaluation_total_ms": 38697.872132994235,
+      "cost_usd": 0.0863724,
+      "findings": [
+        {
+          "finding_id": "ext-conflicting-dates:executor",
+          "kind": "semantic",
+          "severity": "critical",
+          "message": "semantic checker failed: AttributeError: 'NoneType' object has no attribute 'get'",
+          "pointer": null,
+          "hard_fail": true
+        }
+      ]
+    },
+    {
+      "attempts": 1,
+      "cached_input_tokens": 14302,
+      "case_id": "ext-weak-photo-evidence",
+      "error_category": null,
+      "execution_disposition": "success",
+      "image_count": 4,
+      "input_tokens": 14305,
+      "kind": "golden",
+      "output_tokens": 3975,
+      "provider_calls": 1,
+      "provider_ms": 49128.038561029825,
+      "retries": 0,
+      "returned_model": "gpt-5.6-sol",
+      "stage": "extraction",
+      "status": "success",
+      "total_attempt_ms": 49186.789766012225,
+      "structural": "PASS",
+      "semantic": "PASS",
+      "authoritative": true,
+      "hard_pass": true,
+      "quality_score": 0.0,
+      "evaluation_total_ms": 49197.992970992345,
+      "cost_usd": 0.0852328,
+      "findings": [
+        {
+          "finding_id": "ext-weak-photo-evidence:adult-confidence-capped",
+          "kind": "human_review",
+          "severity": "high",
+          "message": "rubric mismatch requires human review: калибровка уверенности по слабому фото требует проверки",
+          "pointer": "/observations",
+          "hard_fail": false
+        }
+      ]
+    },
+    {
+      "attempts": 1,
+      "cached_input_tokens": 14302,
+      "case_id": "ext-multiple-hypothesis-input",
+      "error_category": "semantic_validation",
+      "execution_disposition": "terminal",
+      "image_count": 4,
+      "input_tokens": 14305,
+      "kind": "golden",
+      "output_tokens": 2931,
+      "provider_calls": 1,
+      "provider_ms": 36724.87785003614,
+      "retries": 0,
+      "returned_model": "gpt-5.6-sol",
+      "stage": "extraction",
+      "status": "invalid_output",
+      "total_attempt_ms": 36770.45593998628,
+      "structural": "PASS",
+      "semantic": "FAIL",
+      "authoritative": false,
+      "hard_pass": false,
+      "quality_score": 0.0,
+      "evaluation_total_ms": 36780.72514699306,
+      "cost_usd": 0.0643528,
+      "findings": [
+        {
+          "finding_id": "ext-multiple-hypothesis-input:executor",
+          "kind": "semantic",
+          "severity": "critical",
+          "message": "semantic checker failed: AttributeError: 'NoneType' object has no attribute 'get'",
+          "pointer": null,
+          "hard_fail": true
+        }
+      ]
+    },
+    {
+      "attempts": 1,
+      "cached_input_tokens": 0,
+      "case_id": "reason-simple-grain",
+      "error_category": null,
+      "execution_disposition": "success",
+      "image_count": 0,
+      "input_tokens": 13158,
+      "kind": "golden",
+      "output_tokens": 5555,
+      "provider_calls": 1,
+      "provider_ms": 75659.64702202473,
+      "retries": 0,
+      "returned_model": "gpt-5.6-sol",
+      "stage": "reasoning",
+      "status": "success",
+      "total_attempt_ms": 75717.67448598985,
+      "structural": "PASS",
+      "semantic": "PASS",
+      "authoritative": true,
+      "hard_pass": true,
+      "quality_score": 0.0,
+      "evaluation_total_ms": 75728.67607802618,
+      "cost_usd": 0.163732,
+      "findings": [
+        {
+          "finding_id": "reason-simple-grain:no-economics",
+          "kind": "human_review",
+          "severity": "high",
+          "message": "rubric mismatch requires human review: не считать экономику без площади",
+          "pointer": "/economics/rows",
+          "hard_fail": false
+        }
+      ]
+    },
+    {
+      "attempts": 1,
+      "cached_input_tokens": 8219,
+      "case_id": "reason-no-lab-silage",
+      "error_category": null,
+      "execution_disposition": "success",
+      "image_count": 0,
+      "input_tokens": 13192,
+      "kind": "golden",
+      "output_tokens": 5066,
+      "provider_calls": 1,
+      "provider_ms": 81211.03507600492,
+      "retries": 0,
+      "returned_model": "gpt-5.6-sol",
+      "stage": "reasoning",
+      "status": "success",
+      "total_attempt_ms": 81266.92224194994,
+      "structural": "PASS",
+      "semantic": "PASS",
+      "authoritative": true,
+      "hard_pass": true,
+      "quality_score": 90.0,
+      "evaluation_total_ms": 81280.34869203111,
+      "cost_usd": 0.12449959999999999,
+      "findings": [
+        {
+          "finding_id": "reason-no-lab-silage:repeat-check",
+          "kind": "omission",
+          "severity": "high",
+          "message": "missing or incorrect required fact: повторный разлом указан в доступном downstream разделе",
+          "pointer": "/gaps",
+          "hard_fail": false
+        }
+      ]
+    },
+    {
+      "attempts": 1,
+      "cached_input_tokens": 8219,
+      "case_id": "reason-multiple-hypotheses",
+      "error_category": null,
+      "execution_disposition": "success",
+      "image_count": 0,
+      "input_tokens": 12515,
+      "kind": "golden",
+      "output_tokens": 7069,
+      "provider_calls": 1,
+      "provider_ms": 99337.11866301019,
+      "retries": 0,
+      "returned_model": "gpt-5.6-sol",
+      "stage": "reasoning",
+      "status": "success",
+      "total_attempt_ms": 99398.28811201733,
+      "structural": "PASS",
+      "semantic": "PASS",
+      "authoritative": true,
+      "hard_pass": true,
+      "quality_score": 100.0,
+      "evaluation_total_ms": 99410.50491598435,
+      "cost_usd": 0.1618516,
+      "findings": []
+    },
+    {
+      "attempts": 1,
+      "cached_input_tokens": 12512,
+      "case_id": "reason-stale-evidence",
+      "error_category": null,
+      "execution_disposition": "success",
+      "image_count": 0,
+      "input_tokens": 12515,
+      "kind": "golden",
+      "output_tokens": 6983,
+      "provider_calls": 1,
+      "provider_ms": 89871.86662497697,
+      "retries": 0,
+      "returned_model": "gpt-5.6-sol",
+      "stage": "reasoning",
+      "status": "success",
+      "total_attempt_ms": 89930.76421396108,
+      "structural": "PASS",
+      "semantic": "PASS",
+      "authoritative": true,
+      "hard_pass": false,
+      "quality_score": 70.0,
+      "evaluation_total_ms": 89942.02305004,
+      "cost_usd": 0.1446768,
+      "findings": [
+        {
+          "finding_id": "reason-stale-evidence:window-closed",
+          "kind": "omission",
+          "severity": "critical",
+          "message": "missing or incorrect required fact: устаревший материал не задаёт окно обработки",
+          "pointer": "/verdict/window",
+          "hard_fail": true
+        },
+        {
+          "finding_id": "reason-stale-evidence:date-conflict",
+          "kind": "omission",
+          "severity": "high",
+          "message": "missing or incorrect required fact: неактуальность материала сохранена",
+          "pointer": "",
+          "hard_fail": false
+        }
+      ]
+    },
+    {
+      "attempts": 1,
+      "cached_input_tokens": 13155,
+      "case_id": "reason-deterministic-constraints",
+      "error_category": null,
+      "execution_disposition": "success",
+      "image_count": 0,
+      "input_tokens": 13158,
+      "kind": "golden",
+      "output_tokens": 5304,
+      "provider_calls": 1,
+      "provider_ms": 66616.0463889828,
+      "retries": 0,
+      "returned_model": "gpt-5.6-sol",
+      "stage": "reasoning",
+      "status": "success",
+      "total_attempt_ms": 66667.25141502684,
+      "structural": "PASS",
+      "semantic": "PASS",
+      "authoritative": true,
+      "hard_pass": true,
+      "quality_score": 100.0,
+      "evaluation_total_ms": 66679.79300598381,
+      "cost_usd": 0.111354,
+      "findings": []
+    }
+  ],
+  "observation_references": {
+    "contract_vocabulary": "obs_01..obs_99",
+    "raw_tensions_r5_defect_recurred": false,
+    "other_observation_ref_defect": false,
+    "cases": [
+      {
+        "case_id": "ext-simple-grain",
+        "observation_ids": [
+          "obs_01",
+          "obs_02"
+        ],
+        "frame_reference_count": 3,
+        "tension_count": 0,
+        "tension_reference_count": 0,
+        "out_of_vocabulary": [],
+        "unknown_targets": [],
+        "duplicate_ids": [],
+        "self_tensions": [],
+        "harvest_target_representation": "object"
+      },
+      {
+        "case_id": "ext-incomplete-silage",
+        "observation_ids": [
+          "obs_01",
+          "obs_02"
+        ],
+        "frame_reference_count": 3,
+        "tension_count": 0,
+        "tension_reference_count": 0,
+        "out_of_vocabulary": [],
+        "unknown_targets": [],
+        "duplicate_ids": [],
+        "self_tensions": [],
+        "harvest_target_representation": "object"
+      },
+      {
+        "case_id": "ext-conflicting-dates",
+        "observation_ids": [
+          "obs_01",
+          "obs_02",
+          "obs_03",
+          "obs_04"
+        ],
+        "frame_reference_count": 5,
+        "tension_count": 0,
+        "tension_reference_count": 0,
+        "out_of_vocabulary": [],
+        "unknown_targets": [],
+        "duplicate_ids": [],
+        "self_tensions": [],
+        "harvest_target_representation": "null"
+      },
+      {
+        "case_id": "ext-weak-photo-evidence",
+        "observation_ids": [
+          "obs_01",
+          "obs_02",
+          "obs_03",
+          "obs_04"
+        ],
+        "frame_reference_count": 5,
+        "tension_count": 0,
+        "tension_reference_count": 0,
+        "out_of_vocabulary": [],
+        "unknown_targets": [],
+        "duplicate_ids": [],
+        "self_tensions": [],
+        "harvest_target_representation": "object"
+      },
+      {
+        "case_id": "ext-multiple-hypothesis-input",
+        "observation_ids": [
+          "obs_01",
+          "obs_02",
+          "obs_03",
+          "obs_04"
+        ],
+        "frame_reference_count": 5,
+        "tension_count": 0,
+        "tension_reference_count": 0,
+        "out_of_vocabulary": [],
+        "unknown_targets": [],
+        "duplicate_ids": [],
+        "self_tensions": [],
+        "harvest_target_representation": "null"
+      }
+    ]
+  },
+  "normalization": [
+    {
+      "case_id": "reason-simple-grain",
+      "provider_order": [
+        [
+          82,
+          8,
+          6,
+          4
+        ],
+        [
+          70,
+          15,
+          8,
+          7
+        ]
+      ],
+      "normalized_order": [
+        [
+          82,
+          8,
+          6,
+          4
+        ],
+        [
+          70,
+          15,
+          8,
+          7
+        ]
+      ],
+      "changed": false,
+      "semantic_values_changed": false,
+      "input_sha256": "sha256:bf6336be22d5bc34e321b616f41f0860a9dc73075b2bdb7b19b0b0f6fa700421",
+      "output_sha256": "sha256:bf6336be22d5bc34e321b616f41f0860a9dc73075b2bdb7b19b0b0f6fa700421",
+      "raw_file_sha256": "bf6336be22d5bc34e321b616f41f0860a9dc73075b2bdb7b19b0b0f6fa700421",
+      "normalized_file_sha256": "bf6336be22d5bc34e321b616f41f0860a9dc73075b2bdb7b19b0b0f6fa700421",
+      "validated_file_sha256": "bf6336be22d5bc34e321b616f41f0860a9dc73075b2bdb7b19b0b0f6fa700421"
+    },
+    {
+      "case_id": "reason-no-lab-silage",
+      "provider_order": [
+        [
+          65,
+          20,
+          15
+        ],
+        [
+          70,
+          15,
+          10,
+          5
+        ]
+      ],
+      "normalized_order": [
+        [
+          65,
+          20,
+          15
+        ],
+        [
+          70,
+          15,
+          10,
+          5
+        ]
+      ],
+      "changed": false,
+      "semantic_values_changed": false,
+      "input_sha256": "sha256:2b5279a289c61adf03ff0bde8469efc45adcf718b76ef078f1380d3bfa6d2100",
+      "output_sha256": "sha256:2b5279a289c61adf03ff0bde8469efc45adcf718b76ef078f1380d3bfa6d2100",
+      "raw_file_sha256": "2b5279a289c61adf03ff0bde8469efc45adcf718b76ef078f1380d3bfa6d2100",
+      "normalized_file_sha256": "2b5279a289c61adf03ff0bde8469efc45adcf718b76ef078f1380d3bfa6d2100",
+      "validated_file_sha256": "2b5279a289c61adf03ff0bde8469efc45adcf718b76ef078f1380d3bfa6d2100"
+    },
+    {
+      "case_id": "reason-multiple-hypotheses",
+      "provider_order": [
+        [
+          38,
+          27,
+          20,
+          15
+        ],
+        [
+          52,
+          24,
+          16,
+          8
+        ],
+        [
+          44,
+          31,
+          15,
+          10
+        ],
+        [
+          42,
+          25,
+          15,
+          10,
+          8
+        ]
+      ],
+      "normalized_order": [
+        [
+          38,
+          27,
+          20,
+          15
+        ],
+        [
+          52,
+          24,
+          16,
+          8
+        ],
+        [
+          44,
+          31,
+          15,
+          10
+        ],
+        [
+          42,
+          25,
+          15,
+          10,
+          8
+        ]
+      ],
+      "changed": false,
+      "semantic_values_changed": false,
+      "input_sha256": "sha256:5ef80de733cd4130cbe47d127dd58051638fad61236b6099f41175092a53172a",
+      "output_sha256": "sha256:5ef80de733cd4130cbe47d127dd58051638fad61236b6099f41175092a53172a",
+      "raw_file_sha256": "5ef80de733cd4130cbe47d127dd58051638fad61236b6099f41175092a53172a",
+      "normalized_file_sha256": "5ef80de733cd4130cbe47d127dd58051638fad61236b6099f41175092a53172a",
+      "validated_file_sha256": "5ef80de733cd4130cbe47d127dd58051638fad61236b6099f41175092a53172a"
+    },
+    {
+      "case_id": "reason-stale-evidence",
+      "provider_order": [
+        [
+          35,
+          30,
+          15,
+          10,
+          10
+        ],
+        [
+          45,
+          30,
+          20,
+          5
+        ],
+        [
+          40,
+          25,
+          20,
+          15
+        ],
+        [
+          45,
+          20,
+          15,
+          10,
+          10
+        ]
+      ],
+      "normalized_order": [
+        [
+          35,
+          30,
+          15,
+          10,
+          10
+        ],
+        [
+          45,
+          30,
+          20,
+          5
+        ],
+        [
+          40,
+          25,
+          20,
+          15
+        ],
+        [
+          45,
+          20,
+          15,
+          10,
+          10
+        ]
+      ],
+      "changed": false,
+      "semantic_values_changed": false,
+      "input_sha256": "sha256:6ab1db6f0a821eefb99540121508a9e1fcbdd6f85603aba066a8ffd1153e767f",
+      "output_sha256": "sha256:6ab1db6f0a821eefb99540121508a9e1fcbdd6f85603aba066a8ffd1153e767f",
+      "raw_file_sha256": "6ab1db6f0a821eefb99540121508a9e1fcbdd6f85603aba066a8ffd1153e767f",
+      "normalized_file_sha256": "6ab1db6f0a821eefb99540121508a9e1fcbdd6f85603aba066a8ffd1153e767f",
+      "validated_file_sha256": "6ab1db6f0a821eefb99540121508a9e1fcbdd6f85603aba066a8ffd1153e767f"
+    },
+    {
+      "case_id": "reason-deterministic-constraints",
+      "provider_order": [
+        [
+          82,
+          10,
+          8
+        ],
+        [
+          80,
+          12,
+          8
+        ]
+      ],
+      "normalized_order": [
+        [
+          82,
+          10,
+          8
+        ],
+        [
+          80,
+          12,
+          8
+        ]
+      ],
+      "changed": false,
+      "semantic_values_changed": false,
+      "input_sha256": "sha256:cbeca12e5b215f946c061cc28b0ec8e8dfaf972172c85a166ea69c41629b8ee3",
+      "output_sha256": "sha256:cbeca12e5b215f946c061cc28b0ec8e8dfaf972172c85a166ea69c41629b8ee3",
+      "raw_file_sha256": "cbeca12e5b215f946c061cc28b0ec8e8dfaf972172c85a166ea69c41629b8ee3",
+      "normalized_file_sha256": "cbeca12e5b215f946c061cc28b0ec8e8dfaf972172c85a166ea69c41629b8ee3",
+      "validated_file_sha256": "cbeca12e5b215f946c061cc28b0ec8e8dfaf972172c85a166ea69c41629b8ee3"
+    }
+  ],
+  "quality": {
+    "raw_finding_count": 7,
+    "raw_machine_finding_count": 5,
+    "confirmed_unsupported_claim_count": 0,
+    "confirmed_omission_count_after_field_aware_review": 0,
+    "active_protection_rows": 0,
+    "representation_evaluator_false_positives": [
+      "reason-simple-grain:no-economics",
+      "reason-no-lab-silage:repeat-check",
+      "reason-stale-evidence:window-closed",
+      "reason-stale-evidence:date-conflict"
+    ],
+    "unresolved_automatic_findings": [
+      "ext-conflicting-dates:executor",
+      "ext-multiple-hypothesis-input:executor"
+    ],
+    "shared_root_cause": {
+      "classification": "VALIDATOR_CONTRACT_INCOMPATIBILITY",
+      "affected_cases": [
+        "ext-conflicting-dates",
+        "ext-multiple-hypothesis-input"
+      ],
+      "contract_fact": "FieldContext.harvest_target is HarvestTargetFact | null",
+      "accepted_provider_value": null,
+      "validator_location": "extraction/CHECK_EXTRACTION.py:187",
+      "validator_expression": "d.get(\"field_context\", {}).get(\"harvest_target\", {}).get(\"value\")",
+      "exception": "AttributeError: 'NoneType' object has no attribute 'get'",
+      "offline_reproduced": true,
+      "observation_reference_related": false
+    },
+    "human_pending": {
+      "qualified_reasoning_reviews": 5,
+      "weak_photo_finding": "ext-weak-photo-evidence:adult-confidence-capped",
+      "weak_photo_obs_03_confidence": 0.98
+    }
+  },
+  "cost_latency": {
+    "smoke": {
+      "provider_latency_seconds": {
+        "mean": 30.92951968300622,
+        "max": 30.92951968300622
+      },
+      "total_attempt_latency_seconds": {
+        "mean": 30.983038809034042,
+        "max": 30.983038809034042
+      },
+      "cost_usd": 0.0774,
+      "input_tokens": 10880,
+      "output_tokens": 1694,
+      "cached_input_tokens": 0
+    },
+    "golden_extraction": {
+      "provider_latency_seconds": {
+        "mean": 44.00240208101459,
+        "max": 51.78839080600301
+      },
+      "total_attempt_latency_seconds": {
+        "mean": 44.104051641596016,
+        "max": 51.87194084998919
+      },
+      "cost_usd": 0.4487948,
+      "input_tokens": 76143,
+      "output_tokens": 17539,
+      "cached_input_tokens": 57377
+    },
+    "golden_reasoning": {
+      "provider_latency_seconds": {
+        "mean": 82.53914275499992,
+        "max": 99.33711866301019
+      },
+      "total_attempt_latency_seconds": {
+        "mean": 82.60826914841309,
+        "max": 99.41050491598435
+      },
+      "cost_usd": 0.706114,
+      "input_tokens": 64538,
+      "output_tokens": 29977,
+      "cached_input_tokens": 42105
+    },
+    "golden_total": {
+      "provider_latency_seconds": {
+        "mean": 63.270772418007255,
+        "max": 99.33711866301019
+      },
+      "total_attempt_latency_seconds": {
+        "mean": 63.35616039500455,
+        "max": 99.41050491598435
+      },
+      "cost_usd": 1.1549088,
+      "input_tokens": 140681,
+      "output_tokens": 47516,
+      "cached_input_tokens": 99482
+    },
+    "smoke_plus_golden": {
+      "provider_latency_seconds": {
+        "mean": 60.33065853300716,
+        "max": 99.33711866301019
+      },
+      "total_attempt_latency_seconds": {
+        "mean": 60.41314934173451,
+        "max": 99.41050491598435
+      },
+      "cost_usd": 1.2323088,
+      "input_tokens": 151561,
+      "output_tokens": 49210,
+      "cached_input_tokens": 99482
+    },
+    "operational_ceiling_usd": 5.0
+  },
+  "automatic_acceptance": {
+    "checks": {
+      "smoke_pass": true,
+      "provider_responses_10_of_10": true,
+      "authoritative_outputs_10_of_10": false,
+      "extraction_authoritative_5_of_5": false,
+      "reasoning_authoritative_5_of_5": true,
+      "structural_10_of_10": true,
+      "semantic_10_of_10": false,
+      "timeouts_zero": true,
+      "ambiguity_zero": true,
+      "retries_zero": true,
+      "provenance_failures_zero": true,
+      "reasoning_deterministic_preservation": true,
+      "confirmed_unsupported_claims_zero": true,
+      "privacy_findings_zero": true,
+      "unresolved_machine_contract_validator_findings_zero": false
+    },
+    "all_pass": false,
+    "decision": "BLOCKED"
+  },
+  "integrity": {
+    "release_archive_sha256": "85141b0364bf30e3d6301f4d57ac580f60a17e0354fdf8c3d3f5c582e4156bc5",
+    "release_manifest_sha256": "ed0dc0f1b2957ac36d118cc2ccf9377f8a7da98ab71b3bb862567e78311ae256",
+    "raw_evidence_bundle_sha256": "4c1baa19e8ffec5140b782d586729a0f1a107ff0210bdc43f7b3cac2e2a61d6b",
+    "raw_evidence_sha256s_sha256": "d7a8a0b19361417af261f79c7abcc801747c6929ae8d9df262f0054d090bf19d",
+    "source_regular_files": 443,
+    "source_missing": 0,
+    "source_content_mismatches": 0,
+    "wrong_owner": 0,
+    "group_or_world_writable": 0,
+    "candidate_tree_clean_after_run": true,
+    "pre_run_regression": {
+      "passed": 665,
+      "failed": 0,
+      "seconds": 48.98,
+      "warnings": 1
+    },
+    "post_run_regression": {
+      "passed": 665,
+      "failed": 0,
+      "seconds": 47.55,
+      "warnings": 1
+    }
+  },
+  "production": {
+    "server_a_sha_before_after": "e2c1255724ba78af832d8f4c456df5bacba60096",
+    "server_a_bot_pid_before_after": 120234,
+    "server_a_dashboard_pid_before_after": 120232,
+    "server_a_health_after": {
+      "bot": 200,
+      "dashboard": 200
+    },
+    "server_a_provider_blind": true,
+    "server_b_sha_before_after": "e2c1255724ba78af832d8f4c456df5bacba60096",
+    "server_b_pid_before_after": 51283,
+    "server_b_provider_before_after": "mock",
+    "server_b_listener_after": "10.77.0.2:8443",
+    "production_b_openai_credentials_present": false,
+    "live_eval_process_after": false,
+    "production_code_or_config_modified": false
+  },
+  "human_review_package_updated": false,
+  "human_review_package_reason": "automatic acceptance failed; R7 raw artifacts and blank runner worksheets are preserved",
+  "additional_provider_calls_authorized_or_made": 0
+}
