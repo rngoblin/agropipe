@@ -184,7 +184,12 @@ def check(path: str) -> list[str]:
         elif c["metric"] not in COUNT_METRICS:
             bad.append(f"counts[{i}]: metric вне словаря: {c['metric']}")
 
-    ht = d.get("field_context", {}).get("harvest_target", {}).get("value")
+    # ``harvest_target`` is an optional nullable object in agro.extraction/v2.0.
+    # Pydantic has already rejected every non-object/non-null representation at
+    # this boundary, so keep null/absence as the contract's "unknown" state and
+    # only dereference an object.  Do not manufacture a Fact from missing data.
+    harvest_target = d["field_context"].get("harvest_target")
+    ht = harvest_target.get("value") if harvest_target is not None else None
     if ht not in HARVEST_TARGETS:
         bad.append(f"harvest_target вне словаря: {ht}")
 
