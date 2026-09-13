@@ -206,7 +206,8 @@ Current prompt также требует `quality_protocol`, `yield_potential`,
 Nullable:
 
 * crop value и src;
-* protection active ingredient и class;
+* protection active ingredient и class только вместе: оба заполнены для
+  recommendation либо оба `null` в единственной explicit no-treatment строке;
 * harvest target, ready и window;
 * numeric vegetation fields;
 * весь legacy cropcalc-derived section может быть `null` в старых cases.
@@ -215,6 +216,13 @@ Probabilities, evidence refs, safety conditions и cropcalc transfer прове�
 `CHECK_REASONING.py`. Score не копируется в reasoning body: он является
 отдельным входом checker и build. Cropcalc provenance выражен передачей
 `cropcalc.json` в checker и дословной сверкой yield и vegetation.
+
+Перед semantic checker `LLMExecutor` стабильно сортирует каждый
+`objects[].versions` по integer `p` убыванию. При равенстве сохраняется provider
+order. Raw structured output, canonical output и transformation provenance с
+row hashes хранятся раздельно; `build_case.py` использует только canonical
+порядок. No-treatment строка не попадает в `case.json` как protection row, а её
+объяснение сохраняется через `protection_note`.
 
 ## `case.json`
 

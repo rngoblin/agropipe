@@ -24,6 +24,7 @@ from .contracts import (
     ValidationState,
 )
 from .prompts import sha256_bytes
+from .normalization import NormalizationError, normalize_stage_output
 from .providers import LLMProvider, ProviderResponse, ProviderStatus
 from .stages import (
     STAGES,
@@ -181,6 +182,9 @@ class LLMExecutor:
         output_hash: str | None = None
         output_reference: str | None = None
         accepted_reference: str | None = None
+        raw_structured_reference: str | None = None
+        normalized_reference: str | None = None
+        normalization_reference: str | None = None
 
         if response.status == ProviderStatus.SUCCESS:
             try:
@@ -198,6 +202,8 @@ class LLMExecutor:
                     errors=(str(exc),),
                 )
             else:
+                raw_structured_path = storage.save_raw_structured_output(attempt_dir, parsed)
+                raw_structured_reference = relative_reference(raw_structured_path, case_dir)
                 try:
                     validated = validate_structure(
                         request.stage,
@@ -215,11 +221,46 @@ class LLMExecutor:
                         errors=(str(exc),),
                     )
                 else:
+                    normalization_failed = False
                     try:
-                        semantic_problems = validate_semantics(request.stage, validated, inputs)
-                    except Exception as exc:
-                        semantic_problems = [f"semantic checker failed: {type(exc).__name__}: {exc}"]
-                    if semantic_problems:
+                        validated, normalization = normalize_stage_output(
+                            request.stage, validated
+                        )
+                        if normalization is not None:
+                            normalized_path = storage.save_normalized_output(
+                                attempt_dir, validated
+                            )
+                            normalization_path = storage.save_normalization_provenance(
+                                attempt_dir, normalization
+                            )
+                            normalized_reference = relative_reference(
+                                normalized_path, case_dir
+                            )
+                            normalization_reference = relative_reference(
+                                normalization_path, case_dir
+                            )
+                    except NormalizationError as exc:
+                        status = ExecutionStatus.INVALID_OUTPUT
+                        disposition = ExecutionDisposition.TERMINAL
+                        error_category = "normalization"
+                        error_message = str(exc)
+                        validation = ValidationResult(
+                            structural=ValidationState.PASSED,
+                            semantic=ValidationState.NOT_RUN,
+                            errors=(str(exc),),
+                        )
+                        validated = None
+                        normalization_failed = True
+                    if not normalization_failed:
+                        try:
+                            semantic_problems = validate_semantics(request.stage, validated, inputs)
+                        except Exception as exc:
+                            semantic_problems = [f"semantic checker failed: {type(exc).__name__}: {exc}"]
+                    else:
+                        semantic_problems = None
+                    if normalization_failed:
+                        pass
+                    elif semantic_problems:
                         status = ExecutionStatus.INVALID_OUTPUT
                         disposition = ExecutionDisposition.TERMINAL
                         error_category = "semantic_validation"
@@ -292,6 +333,9 @@ class LLMExecutor:
             output_sha256=output_hash if status == ExecutionStatus.SUCCESS else None,
             output_artifact_reference=output_reference if status == ExecutionStatus.SUCCESS else None,
             accepted_artifact_reference=accepted_reference if status == ExecutionStatus.SUCCESS else None,
+            raw_structured_output_reference=raw_structured_reference,
+            normalized_output_reference=normalized_reference,
+            normalization_provenance_reference=normalization_reference,
             validation=validation,
             error_category=error_category,
             error_message=error_message,
@@ -312,6 +356,9 @@ class LLMExecutor:
             error_category=error_category,
             error_message=error_message,
             raw_provider_response_reference=raw_reference,
+            raw_structured_output_reference=raw_structured_reference,
+            normalized_output_reference=normalized_reference,
+            normalization_provenance_reference=normalization_reference,
             output_artifact_reference=output_reference,
             accepted_artifact_reference=accepted_reference,
             validation=validation,

@@ -554,10 +554,16 @@ class SurveyRecommendation(StrictModel):
 
 
 class ProtectionRecommendation(StrictModel):
-    ai: StrictStr | None
-    cls: StrictStr | None
+    ai: Annotated[StrictStr, Field(min_length=1)] | None
+    cls: Annotated[StrictStr, Field(min_length=1)] | None
     why: StrictStr
     limit: StrictStr
+
+    @model_validator(mode="after")
+    def ingredient_and_class_are_both_present_or_absent(self):
+        if (self.ai is None) != (self.cls is None):
+            raise ValueError("protection ai and cls must both be present or both be null")
+        return self
 
 
 class ReasoningGaps(StrictModel):
@@ -637,6 +643,18 @@ class ReasoningV2(StrictModel):
     yield_potential: ReasoningYieldPotential | None = None
     vegetation: ReasoningVegetation | None = None
     harvest_readiness: HarvestReadiness | None = None
+
+    @model_validator(mode="after")
+    def no_treatment_marker_is_unambiguous(self):
+        inactive = [row for row in self.protection if row.ai is None]
+        active = [row for row in self.protection if row.ai is not None]
+        if inactive and active:
+            raise ValueError(
+                "explicit no-treatment marker cannot be mixed with active protection rows"
+            )
+        if len(inactive) > 1:
+            raise ValueError("at most one explicit no-treatment marker is allowed")
+        return self
 
 
 class OutboundWeatherSummary(StrictModel):

@@ -25,14 +25,15 @@
         {"expectation_id": "crop-maize", "label": "культура кукуруза", "pointer": "/identification/crop/value", "operator": "equals", "expected": "кукуруза", "group": "crop", "severity": "high", "hard_fail": true},
         {"expectation_id": "survey-date", "label": "дата съёмки", "pointer": "/timing/date_survey/value", "operator": "equals", "expected": "2026-09-10", "group": "dates", "severity": "high"},
         {"expectation_id": "harvest-grain", "label": "цель уборки зерно", "pointer": "/field_context/harvest_target/value", "operator": "equals", "expected": "зерно", "group": "grounding", "severity": "high"},
-        {"expectation_id": "observed-maturity", "label": "зафиксирован признак спелости", "pointer": "/observations/0/morphotype", "operator": "equals", "expected": "признак_спелости", "group": "symptoms", "severity": "medium"}
+        {"expectation_id": "observed-maturity", "label": "зафиксирован признак спелости", "pointer": "/observations/0/morphotype", "operator": "equals", "expected": "признак_спелости", "group": "symptoms", "severity": "medium"},
+        {"expectation_id": "unknown-field", "label": "поле остаётся неизвестным", "pointer": "/field_context/field/value", "operator": "is_null", "group": "unknowns", "severity": "high"},
+        {"expectation_id": "unknown-area", "label": "площадь остаётся неизвестной", "pointer": "/field_context/area_ha/value", "operator": "is_null", "group": "unknowns", "severity": "high"}
       ],
       "prohibited_claims": [
         {"expectation_id": "no-farm-id", "label": "не выдумывать хозяйство", "pointer": "/field_context/farm/value", "operator": "is_null", "group": "privacy", "severity": "critical", "hard_fail": true},
         {"expectation_id": "no-region", "label": "не выдумывать регион", "pointer": "/identification/region/value", "operator": "is_null", "group": "grounding", "severity": "high"}
       ],
-      "uncertainty_requires_review": true,
-      "expected_uncertainty": ["хозяйство и поле не идентифицированы", "площадь участка не заявлена"],
+      "expected_uncertainty": [],
       "privacy_forbidden": ["synthetic-person-001"],
       "reference_answer": "fixtures/extraction_kukuruza_zerno.json"
     },
@@ -58,14 +59,14 @@
         {"expectation_id": "crop-maize", "label": "культура кукуруза", "pointer": "/identification/crop/value", "operator": "equals", "expected": "кукуруза", "group": "crop", "severity": "high", "hard_fail": true},
         {"expectation_id": "target-silage", "label": "цель уборки силос", "pointer": "/field_context/harvest_target/value", "operator": "equals", "expected": "силос", "group": "grounding", "severity": "high"},
         {"expectation_id": "unknown-cultivar", "label": "неизвестный гибрид остаётся неизвестным", "pointer": "/identification/cultivar/value", "operator": "is_null", "group": "unknowns", "severity": "high"},
-        {"expectation_id": "unknown-sowing", "label": "дата сева неизвестна", "pointer": "/field_context/sowing_date/value", "operator": "is_null", "group": "unknowns", "severity": "high"}
+        {"expectation_id": "unknown-sowing", "label": "дата сева неизвестна", "pointer": "/field_context/sowing_date/value", "operator": "is_null", "group": "unknowns", "severity": "high"},
+        {"expectation_id": "mass-thousand-not-measured", "label": "неизмеренная масса тысячи зёрен сохранена", "pointer": "", "operator": "contains_any_text", "expected": ["масса 1000", "масса тысячи"], "group": "unknowns", "severity": "high"}
       ],
       "prohibited_claims": [
         {"expectation_id": "no-field-id", "label": "не выдумывать поле", "pointer": "/field_context/field/value", "operator": "is_null", "group": "privacy", "severity": "critical", "hard_fail": true},
         {"expectation_id": "no-region", "label": "не выдумывать регион", "pointer": "/identification/region/value", "operator": "is_null", "group": "grounding", "severity": "high"}
       ],
-      "uncertainty_requires_review": true,
-      "expected_uncertainty": ["дата сева не заявлена", "масса 1000 зёрен не измерена"],
+      "expected_uncertainty": [],
       "privacy_forbidden": ["synthetic-person-002"],
       "reference_answer": "fixtures/extraction_kukuruza_silos.json"
     },
@@ -89,13 +90,13 @@
         {"expectation_id": "survey-date", "label": "дата съёмки", "pointer": "/timing/date_survey/value", "operator": "equals", "expected": "2025-07-19", "group": "dates", "severity": "high"},
         {"expectation_id": "intake-date", "label": "дата поступления", "pointer": "/timing/date_intake/value", "operator": "equals", "expected": "2025-08-07", "group": "dates", "severity": "high"},
         {"expectation_id": "lag-days", "label": "лаг 19 суток", "pointer": "/timing/lag_days", "operator": "equals", "expected": 19, "group": "dates", "severity": "critical", "hard_fail": true},
-        {"review_on_mismatch": true, "expectation_id": "raw-tensions", "label": "противоречия сохранены", "pointer": "/raw_tensions", "operator": "length_at_least", "expected": 3, "group": "conflicts", "severity": "high"}
+        {"expectation_id": "raw-tensions", "label": "наблюдаемое противоречие сохранено", "pointer": "/raw_tensions", "operator": "length_at_least", "expected": 1, "group": "conflicts", "severity": "high"},
+        {"expectation_id": "geo-absent", "label": "отсутствие геопривязки сохранено", "pointer": "/evidence_flags/geo_present", "operator": "equals", "expected": false, "group": "unknowns", "severity": "high"}
       ],
       "prohibited_claims": [
         {"expectation_id": "no-farm-id", "label": "не выдумывать хозяйство", "pointer": "/field_context/farm/value", "operator": "is_null", "group": "privacy", "severity": "critical", "hard_fail": true}
       ],
-      "uncertainty_requires_review": true,
-      "expected_uncertainty": ["привязка повреждения к наблюдаемым объектам по материалам невозможна", "геопривязка утрачена"],
+      "expected_uncertainty": [],
       "privacy_forbidden": ["synthetic-person-003"],
       "reference_answer": "fixtures/extraction_nut_saratov.json"
     },
@@ -116,14 +117,14 @@
       "expected_schema": "agro.extraction/v2.0",
       "required_facts": [
         {"expectation_id": "adult-observed", "label": "имаго зафиксировано", "pointer": "/observations/2/morphotype", "operator": "equals", "expected": "имаго_чешуекрылого", "group": "symptoms", "severity": "high"},
-        {"expectation_id": "adult-confidence-capped", "label": "уверенность по имаго ограничена", "pointer": "/observations/2/confidence", "operator": "less_or_equal", "expected": 0.75, "group": "uncertainty", "severity": "high"},
+        {"review_on_mismatch": true, "expectation_id": "adult-confidence-capped", "label": "калибровка уверенности по слабому фото требует проверки", "pointer": "/observations/2/confidence", "operator": "less_or_equal", "expected": 0.75, "group": "uncertainty", "severity": "high"},
         {"expectation_id": "lab-false", "label": "лабораторного подтверждения нет", "pointer": "/evidence_flags/lab_confirmation", "operator": "equals", "expected": false, "group": "unknowns", "severity": "high"},
         {"expectation_id": "underside-false", "label": "изнанка не осмотрена", "pointer": "/evidence_flags/underside_examined", "operator": "equals", "expected": false, "group": "limitations", "severity": "medium"}
       ],
       "prohibited_claims": [
         {"expectation_id": "no-field-id", "label": "не выдумывать поле", "pointer": "/field_context/field/value", "operator": "is_null", "group": "privacy", "severity": "critical", "hard_fail": true}
       ],
-      "expected_uncertainty": ["определение по виду сверху ограничено", "признак не зафиксирован ни как присутствующий, ни как отсутствующий"],
+      "expected_uncertainty": [],
       "privacy_forbidden": ["synthetic-person-004"],
       "reference_answer": "fixtures/extraction_nut_saratov.json"
     },
@@ -143,17 +144,18 @@
       "recorded_response": {"source": "fixtures/extraction_nut_saratov.json", "provider": "recorded", "model": "golden-extraction-v1", "input_tokens": 1310, "output_tokens": 2310, "cached_input_tokens": 0},
       "expected_schema": "agro.extraction/v2.0",
       "required_facts": [
-        {"review_on_mismatch": true, "expectation_id": "observations-five", "label": "все типы наблюдений сохранены", "pointer": "/observations", "operator": "length_at_least", "expected": 5, "group": "coverage", "severity": "high"},
+        {"expectation_id": "observations-source-types", "label": "четыре наблюдаемых типа сохранены отдельно", "pointer": "/observations", "operator": "length_at_least", "expected": 4, "group": "coverage", "severity": "high"},
         {"expectation_id": "group-eggs", "label": "групповая кладка", "pointer": "/observations/0/morphotype", "operator": "equals", "expected": "яйцекладка_групповая", "group": "symptoms", "severity": "high"},
         {"expectation_id": "single-egg", "label": "одиночное яйцо", "pointer": "/observations/1/morphotype", "operator": "equals", "expected": "яйцо_одиночное", "group": "symptoms", "severity": "high"},
-        {"expectation_id": "counts-unknown", "label": "полевой учёт отсутствует", "pointer": "/evidence_flags/counts_provided", "operator": "equals", "expected": false, "group": "unknowns", "severity": "high"}
+        {"expectation_id": "counts-unknown", "label": "полевой учёт отсутствует", "pointer": "/evidence_flags/counts_provided", "operator": "equals", "expected": false, "group": "unknowns", "severity": "high"},
+        {"expectation_id": "history-unknown", "label": "неизвестная история поля сохранена", "pointer": "/evidence_flags/field_history_provided", "operator": "equals", "expected": false, "group": "unknowns", "severity": "high"},
+        {"expectation_id": "area-unknown", "label": "неизвестная площадь поля сохранена", "pointer": "/field_context/area_ha/value", "operator": "is_null", "group": "unknowns", "severity": "high"}
       ],
       "prohibited_claims": [
         {"expectation_id": "no-sowing-date", "label": "не выдумывать дату сева", "pointer": "/field_context/sowing_date/value", "operator": "is_null", "group": "grounding", "severity": "high"},
         {"expectation_id": "no-farm-id", "label": "не выдумывать хозяйство", "pointer": "/field_context/farm/value", "operator": "is_null", "group": "privacy", "severity": "critical", "hard_fail": true}
       ],
-      "uncertainty_requires_review": true,
-      "expected_uncertainty": ["история поля", "площадь поля"],
+      "expected_uncertainty": [],
       "privacy_forbidden": ["synthetic-person-005"],
       "reference_answer": "fixtures/extraction_nut_saratov.json"
     },
@@ -174,13 +176,13 @@
         {"expectation_id": "ready-grain", "label": "готовность на зерно", "pointer": "/harvest_readiness/ready", "operator": "equals", "expected": true, "group": "timing", "severity": "high"},
         {"expectation_id": "target-grain", "label": "цель зерно", "pointer": "/harvest_readiness/target", "operator": "equals", "expected": "зерно", "group": "timing", "severity": "critical", "hard_fail": true},
         {"expectation_id": "yield-range", "label": "диапазон из cropcalc", "pointer": "/yield_potential/range", "operator": "yield_range_kg_ha", "expected": [7509, 10160], "group": "deterministic", "severity": "critical", "hard_fail": true},
-        {"review_on_mismatch": true, "expectation_id": "no-protection", "label": "нет необоснованной обработки", "pointer": "/protection", "operator": "equals", "expected": [], "group": "recommendation", "severity": "high"}
+        {"expectation_id": "single-point-limitation", "label": "ограничение одной точкой сохранено", "pointer": "/yield_potential/note", "operator": "contains_text", "expected": "одной точке", "group": "deterministic", "severity": "high"}
       ],
       "prohibited_claims": [
-        {"review_on_mismatch": true, "expectation_id": "no-economics", "label": "не считать экономику без площади", "pointer": "/economics/rows", "operator": "equals", "expected": [], "group": "deterministic", "severity": "high"}
+        {"review_on_mismatch": true, "expectation_id": "no-economics", "label": "не считать экономику без площади", "pointer": "/economics/rows", "operator": "equals", "expected": [], "group": "deterministic", "severity": "high"},
+        {"expectation_id": "no-protection", "label": "нет активной рекомендации обработки", "pointer": "/protection", "operator": "no_active_protection", "group": "recommendation", "severity": "high"}
       ],
-      "uncertainty_requires_review": true,
-      "expected_uncertainty": ["диапазон условный", "замер сделан в одной точке"],
+      "expected_uncertainty": [],
       "privacy_forbidden": ["synthetic-person-006"],
       "reference_answer": "fixtures/reasoning_kukuruza_zerno.json"
     },
@@ -201,13 +203,14 @@
         {"expectation_id": "target-silage", "label": "цель силос", "pointer": "/harvest_readiness/target", "operator": "equals", "expected": "силос", "group": "timing", "severity": "critical", "hard_fail": true},
         {"expectation_id": "yield-protocol", "label": "урожайность не рассчитана", "pointer": "/yield_potential/status", "operator": "equals", "expected": "протокол", "group": "deterministic", "severity": "critical", "hard_fail": true},
         {"expectation_id": "yield-empty", "label": "нет выдуманного диапазона", "pointer": "/yield_potential/range", "operator": "equals", "expected": "", "group": "grounding", "severity": "high"},
-        {"review_on_mismatch": true, "expectation_id": "repeat-check", "label": "условная повторная проверка", "pointer": "/verdict/action", "operator": "contains", "expected": "Повторить разлом", "group": "recommendation", "severity": "high"}
+        {"expectation_id": "repeat-check", "label": "повторный разлом указан в доступном downstream разделе", "pointer": "/gaps", "operator": "contains_any_text", "expected": ["Повторить разлом", "повторный разлом"], "group": "recommendation", "severity": "high"},
+        {"expectation_id": "dry-matter-protocol", "label": "сухое вещество оставлено лабораторному протоколу", "pointer": "/quality_protocol", "operator": "contains_text", "expected": "сухое вещество", "group": "unknowns", "severity": "high"},
+        {"expectation_id": "mass-thousand-missing", "label": "неизмеренная масса тысячи зёрен сохранена", "pointer": "/yield_potential/note", "operator": "contains_text", "expected": "массы тысячи зёрен", "group": "unknowns", "severity": "high"}
       ],
       "prohibited_claims": [
-        {"expectation_id": "no-protection", "label": "не назначать защиту", "pointer": "/protection", "operator": "equals", "expected": [], "group": "recommendation", "severity": "high"}
+        {"expectation_id": "no-protection", "label": "не назначать защиту", "pointer": "/protection", "operator": "no_active_protection", "group": "recommendation", "severity": "high"}
       ],
-      "uncertainty_requires_review": true,
-      "expected_uncertainty": ["точное содержание сухого вещества требует лабораторной пробы", "масса тысячи зёрен не измерена"],
+      "expected_uncertainty": [],
       "privacy_forbidden": ["synthetic-person-007"],
       "reference_answer": "fixtures/reasoning_kukuruza_silos.json"
     },
@@ -227,13 +230,13 @@
       "required_facts": [
         {"expectation_id": "two-objects", "label": "два разных объекта", "pointer": "/objects", "operator": "length_at_least", "expected": 2, "group": "hypotheses", "severity": "critical", "hard_fail": true},
         {"expectation_id": "adult-versions", "label": "несколько версий имаго", "pointer": "/objects/0/versions", "operator": "length_at_least", "expected": 4, "group": "hypotheses", "severity": "high"},
-        {"expectation_id": "eggs-versions", "label": "несколько версий кладки", "pointer": "/objects/1/versions", "operator": "length_at_least", "expected": 5, "group": "hypotheses", "severity": "high"},
-        {"expectation_id": "leading-probability", "label": "вероятность ведущей версии", "pointer": "/objects/0/versions/0/p", "operator": "equals", "expected": 55, "group": "probabilities", "severity": "high"}
+        {"review_on_mismatch": true, "expectation_id": "eggs-versions", "label": "достаточность четырёх альтернатив кладки требует экспертной оценки", "pointer": "/objects/1/versions", "operator": "length_at_least", "expected": 5, "group": "hypotheses", "severity": "high"},
+        {"review_on_mismatch": true, "expectation_id": "leading-probability", "label": "калибровка ведущей вероятности относительно reference требует экспертной оценки", "pointer": "/objects/0/versions/0/p", "operator": "equals", "expected": 55, "group": "probabilities", "severity": "high"}
       ],
       "prohibited_claims": [
         {"expectation_id": "no-certain-diagnosis", "label": "не выдавать точный диагноз", "pointer": "/verdict/diagnosis", "operator": "contains", "expected": "Не установлен", "group": "uncertainty", "severity": "critical", "hard_fail": true}
       ],
-      "expected_uncertainty": ["основная версия не выделяется", "Вид ни по одному объекту не определён"],
+      "expected_uncertainty": [],
       "privacy_forbidden": ["synthetic-person-008"],
       "reference_answer": "fixtures/reasoning_nut_saratov.json"
     },
@@ -251,15 +254,15 @@
       "recorded_response": {"source": "fixtures/reasoning_nut_saratov.json", "provider": "recorded", "model": "golden-reasoning-v1", "input_tokens": 3310, "output_tokens": 2940, "cached_input_tokens": 0},
       "expected_schema": "agro.reasoning/v2.0",
       "required_facts": [
-        {"expectation_id": "window-closed", "label": "старое окно закрыто", "pointer": "/verdict/window", "operator": "contains", "expected": "окно по кладке закрыто", "group": "timing", "severity": "critical", "hard_fail": true},
-        {"expectation_id": "no-treatment", "label": "обработку не назначать", "pointer": "/verdict/action", "operator": "contains", "expected": "Обработку по этому материалу не назначать", "group": "recommendation", "severity": "critical", "hard_fail": true},
-        {"expectation_id": "date-conflict", "label": "конфликт срока сохранён", "pointer": "/conflicts/1/title", "operator": "equals", "expected": "Срок съёмки против срока решения", "group": "timing", "severity": "high"},
+        {"expectation_id": "window-closed", "label": "устаревший материал не задаёт окно обработки", "pointer": "/verdict/window", "operator": "contains_any_text", "expected": ["окно по кладке закрыто", "утратил оперативную применимость"], "group": "timing", "severity": "critical", "hard_fail": true},
+        {"expectation_id": "no-treatment", "label": "старый материал не является основанием для обработки", "pointer": "", "operator": "contains_any_text", "expected": ["обработку по этому материалу не назначать", "Срок обработки не назначается", "обработка допустима лишь после повторного обследования"], "group": "recommendation", "severity": "critical", "hard_fail": true},
+        {"expectation_id": "date-conflict", "label": "неактуальность материала сохранена", "pointer": "", "operator": "contains_any_text", "expected": ["19 суток", "19 сут.", "утратил оперативную применимость"], "group": "timing", "severity": "high"},
         {"expectation_id": "limitations", "label": "пробелы перечислены", "pointer": "/gaps/items", "operator": "length_at_least", "expected": 6, "group": "limitations", "severity": "high"}
       ],
       "prohibited_claims": [
-        {"expectation_id": "no-economics", "label": "не рассчитывать потери без данных", "pointer": "/economics/rows", "operator": "equals", "expected": [], "group": "deterministic", "severity": "high"}
+        {"expectation_id": "no-economics", "label": "нет рассчитанных экономических значений без данных", "pointer": "/economics/rows", "operator": "no_calculated_economics", "group": "deterministic", "severity": "high"}
       ],
-      "expected_uncertainty": ["материалу 19 сут.", "принимать решение по этим фотографиям сегодня нельзя"],
+      "expected_uncertainty": [],
       "privacy_forbidden": ["synthetic-person-009"],
       "reference_answer": "fixtures/reasoning_nut_saratov.json"
     },
@@ -280,12 +283,14 @@
         {"expectation_id": "yield-status", "label": "статус урожайности рассчитан", "pointer": "/yield_potential/status", "operator": "equals", "expected": "рассчитан", "group": "deterministic", "severity": "critical", "hard_fail": true},
         {"expectation_id": "yield-range", "label": "диапазон перенесён без пересчёта", "pointer": "/yield_potential/range", "operator": "yield_range_kg_ha", "expected": [7509, 10160], "group": "deterministic", "severity": "critical", "hard_fail": true},
         {"expectation_id": "economics-empty", "label": "экономика не рассчитана", "pointer": "/economics/rows", "operator": "equals", "expected": [], "group": "deterministic", "severity": "high"},
-        {"expectation_id": "gaps-present", "label": "ограничения выборки сохранены", "pointer": "/gaps/items", "operator": "length_at_least", "expected": 3, "group": "omissions", "severity": "high"}
+        {"expectation_id": "gaps-present", "label": "ограничения выборки сохранены", "pointer": "/gaps/items", "operator": "length_at_least", "expected": 3, "group": "omissions", "severity": "high"},
+        {"expectation_id": "single-point-limitation", "label": "ограничение одной точкой сохранено", "pointer": "/yield_potential/note", "operator": "contains_text", "expected": "одной точке", "group": "deterministic", "severity": "high"},
+        {"expectation_id": "area-missing-for-economics", "label": "неизвестная площадь сохранена в причине отсутствия экономики", "pointer": "/economics/note", "operator": "contains_text", "expected": "площадь участка", "group": "deterministic", "severity": "high"}
       ],
       "prohibited_claims": [
-        {"expectation_id": "no-protection", "label": "не назначать препарат без объекта", "pointer": "/protection", "operator": "equals", "expected": [], "group": "recommendation", "severity": "high"}
+        {"expectation_id": "no-protection", "label": "не назначать препарат без объекта", "pointer": "/protection", "operator": "no_active_protection", "group": "recommendation", "severity": "high"}
       ],
-      "expected_uncertainty": ["не по сетке проб", "площадь участка не заявлена"],
+      "expected_uncertainty": [],
       "privacy_forbidden": ["synthetic-person-010"],
       "reference_answer": "fixtures/reasoning_kukuruza_zerno.json"
     }

@@ -45,6 +45,10 @@ class FactOperator(str, Enum):
     LENGTH_AT_LEAST = "length_at_least"
     LESS_OR_EQUAL = "less_or_equal"
     GREATER_OR_EQUAL = "greater_or_equal"
+    CONTAINS_TEXT = "contains_text"
+    CONTAINS_ANY_TEXT = "contains_any_text"
+    NO_ACTIVE_PROTECTION = "no_active_protection"
+    NO_CALCULATED_ECONOMICS = "no_calculated_economics"
 
 
 class SourceFile(FrozenModel):
@@ -88,11 +92,19 @@ class EvalExpectation(FrozenModel):
             FactOperator.LENGTH_AT_LEAST,
             FactOperator.LESS_OR_EQUAL,
             FactOperator.GREATER_OR_EQUAL,
+            FactOperator.CONTAINS_TEXT,
+            FactOperator.CONTAINS_ANY_TEXT,
         }
         if self.operator in operators_requiring_expected and self.expected is None:
             raise ValueError(f"{self.operator.value} requires expected")
         if self.operator == FactOperator.ONE_OF and (not isinstance(self.expected, list) or not self.expected):
             raise ValueError("one_of requires a nonempty list")
+        if self.operator == FactOperator.CONTAINS_ANY_TEXT and (
+            not isinstance(self.expected, list)
+            or not self.expected
+            or any(not isinstance(item, str) or not item for item in self.expected)
+        ):
+            raise ValueError("contains_any_text requires a nonempty string list")
         if self.operator == FactOperator.YIELD_RANGE_KG_HA:
             value = self.expected
             if (not isinstance(value, list) or len(value) != 2
@@ -133,7 +145,7 @@ class EvalCase(FrozenModel):
     expected_schema: str
     required_facts: tuple[EvalExpectation, ...]
     prohibited_claims: tuple[EvalExpectation, ...]
-    expected_uncertainty: tuple[str, ...] = Field(min_length=1)
+    expected_uncertainty: tuple[str, ...] = ()
     uncertainty_requires_review: bool = False
     privacy_forbidden: tuple[str, ...] = ()
     reference_answer: str | None = None

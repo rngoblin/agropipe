@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from .contracts import LLMResult, model_payload
+from .contracts import LLMResult, NormalizationProvenance, model_payload
 from state_atomicity import AtomicWriteConflict, atomic_write_bytes, atomic_write_json
 
 
@@ -83,6 +83,27 @@ class ExecutionStorage:
     def save_provider_response(self, attempt_dir: Path, response: BaseModel) -> Path:
         path = attempt_dir / "provider_response.json"
         write_json_exclusive(path, response)
+        return path
+
+    def save_raw_structured_output(
+        self, attempt_dir: Path, payload: dict[str, Any]
+    ) -> Path:
+        path = attempt_dir / "raw_structured_output.json"
+        write_json_exclusive(path, payload)
+        return path
+
+    def save_normalized_output(
+        self, attempt_dir: Path, payload: dict[str, Any]
+    ) -> Path:
+        path = attempt_dir / "normalized_output.json"
+        write_json_exclusive(path, payload)
+        return path
+
+    def save_normalization_provenance(
+        self, attempt_dir: Path, provenance: NormalizationProvenance
+    ) -> Path:
+        path = attempt_dir / "normalization.json"
+        write_json_exclusive(path, provenance)
         return path
 
     def save_attempt(self, attempt_dir: Path, attempt: BaseModel) -> Path:

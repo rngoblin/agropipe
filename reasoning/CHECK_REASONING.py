@@ -262,6 +262,10 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
             bad.append(f"{o.get('label')}: сумма вероятностей {total}, нужно 100")
         if [v["p"] for v in vs] != sorted((v["p"] for v in vs), reverse=True):
             bad.append(f"{o.get('label')}: ряд не отсортирован по убыванию")
+        # ``не определено`` participates in the same probability ordering as
+        # every other version. Its presence and positive weight are semantic;
+        # a fixed physical last position would contradict descending order when
+        # the residual-uncertainty weight exceeds another alternative.
         if not any(v["name"].strip().lower().startswith("не определ") for v in vs):
             bad.append(f"{o.get('label')}: нет строки «не определено»")
         else:

@@ -176,6 +176,40 @@ class ValidationResult(FrozenModel):
     errors: tuple[str, ...] = ()
 
 
+class NormalizedHypothesisRow(FrozenModel):
+    original_index: int = Field(ge=0)
+    name: str
+    probability: int = Field(ge=0, le=100)
+    row_sha256: HashValue
+
+
+class HypothesisOrderEvidence(FrozenModel):
+    object_index: int = Field(ge=0)
+    object_label: str
+    before: tuple[NormalizedHypothesisRow, ...]
+    after: tuple[NormalizedHypothesisRow, ...]
+
+
+class NormalizationProvenance(FrozenModel):
+    schema_id: Literal["agro.llm.normalization/v1.0"] = Field(
+        default="agro.llm.normalization/v1.0", alias="schema"
+    )
+    stage: Literal[StageName.REASONING]
+    transformation_type: Literal["hypothesis_probability_ordering"] = (
+        "hypothesis_probability_ordering"
+    )
+    transformation_version: Literal["1.0"] = "1.0"
+    target_field: Literal["objects[].versions"] = "objects[].versions"
+    sort_key: Literal["p"] = "p"
+    sort_direction: Literal["descending"] = "descending"
+    tie_breaker: Literal["stable_provider_order"] = "stable_provider_order"
+    changed: bool
+    semantic_values_changed: Literal[False] = False
+    input_sha256: HashValue
+    output_sha256: HashValue
+    objects: tuple[HypothesisOrderEvidence, ...]
+
+
 class AttemptProvenance(FrozenModel):
     prompt_id: str
     prompt_version: str
@@ -203,6 +237,9 @@ class LLMAttempt(FrozenModel):
     error_category: str | None = None
     error_message: str | None = None
     raw_provider_response_reference: str | None = None
+    raw_structured_output_reference: str | None = None
+    normalized_output_reference: str | None = None
+    normalization_provenance_reference: str | None = None
     output_artifact_reference: str | None = None
     accepted_artifact_reference: str | None = None
     validation: ValidationResult
@@ -254,6 +291,9 @@ class LLMResult(FrozenModel):
     output_sha256: HashValue | None = None
     output_artifact_reference: str | None = None
     accepted_artifact_reference: str | None = None
+    raw_structured_output_reference: str | None = None
+    normalized_output_reference: str | None = None
+    normalization_provenance_reference: str | None = None
     validation: ValidationResult
     error_category: str | None = None
     error_message: str | None = None

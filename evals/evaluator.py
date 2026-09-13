@@ -138,6 +138,63 @@ def _matches(actual: Any, operator: FactOperator, expected: Any) -> bool:
         return isinstance(actual, (int, float)) and actual <= expected
     if operator == FactOperator.GREATER_OR_EQUAL:
         return isinstance(actual, (int, float)) and actual >= expected
+    if operator in {FactOperator.CONTAINS_TEXT, FactOperator.CONTAINS_ANY_TEXT}:
+        if actual is _MISSING:
+            return False
+        strings: list[str] = []
+
+        def collect(value: Any) -> None:
+            if isinstance(value, str):
+                strings.append(value)
+            elif isinstance(value, list):
+                for item in value:
+                    collect(item)
+            elif isinstance(value, dict):
+                for item in value.values():
+                    collect(item)
+
+        collect(actual)
+        needles = (
+            [str(item).casefold() for item in expected]
+            if operator == FactOperator.CONTAINS_ANY_TEXT
+            else [str(expected).casefold()]
+        )
+        return any(
+            needle in value.casefold()
+            for value in strings
+            for needle in needles
+        )
+    if operator == FactOperator.NO_ACTIVE_PROTECTION:
+        if not isinstance(actual, list):
+            return False
+        return all(
+            isinstance(row, dict)
+            and "ai" in row
+            and "cls" in row
+            and row.get("ai") is None
+            and row.get("cls") is None
+            for row in actual
+        )
+    if operator == FactOperator.NO_CALCULATED_ECONOMICS:
+        if not isinstance(actual, list):
+            return False
+        uncalculated = {
+            "не рассчитан",
+            "не рассчитана",
+            "не рассчитано",
+            "не рассчитаны",
+            "не определен",
+            "не определена",
+            "не определено",
+            "не определены",
+            "нет данных",
+        }
+        return all(
+            isinstance(row, dict)
+            and isinstance(row.get("value"), str)
+            and row["value"].strip().casefold() in uncalculated
+            for row in actual
+        )
     return False
 
 

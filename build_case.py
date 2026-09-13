@@ -385,6 +385,24 @@ def filter_consistency(consistency, objects, protection):
     return out
 
 
+def active_protection_rows(protection):
+    """Return only rows that carry an actual active-ingredient recommendation."""
+    return [
+        row for row in protection
+        if row.get("ai") is not None and row.get("cls") is not None
+    ]
+
+
+def protection_note_for_report(protection, protection_note):
+    """Keep an explicit no-treatment explanation when only a marker carries it."""
+    if isinstance(protection_note, str) and protection_note.strip():
+        return protection_note
+    for row in protection:
+        if row.get("ai") is None and row.get("cls") is None:
+            return row.get("why", "")
+    return protection_note
+
+
 def build_title(crop_rows, t):
     # crop[].param переводится задачей 3 (TRANSLATE_2.0.md): "Культура" ->
     # "Crop" в EN. Ищем оба варианта, а не жёстко русский – иначе заголовок
@@ -470,6 +488,11 @@ def build(reasoning, score, case_dir, lang="ru"):
     date_mismatch_note = (t["date_mismatch_note"].format(claimed=date_survey_claimed_ddmm)
                            if survey_timing.date_mismatch and date_survey_claimed_ddmm else None)
 
+    reasoning_protection = reasoning.get("protection", [])
+    protection = active_protection_rows(reasoning_protection)
+    protection_note = protection_note_for_report(
+        reasoning_protection, reasoning.get("protection_note", "")
+    )
     return {
         "meta": {
             "case_id": case_dir.name,
@@ -505,10 +528,10 @@ def build(reasoning, score, case_dir, lang="ru"):
         "conflicts": reasoning.get("conflicts", []),
         "consistency": filter_consistency(reasoning.get("consistency", []),
                                            reasoning.get("objects", []),
-                                           reasoning.get("protection", [])),
+                                           protection),
         "survey": reasoning.get("survey", []),
-        "protection": reasoning.get("protection", []),
-        "protection_note": reasoning.get("protection_note", ""),
+        "protection": protection,
+        "protection_note": protection_note,
         "technology": reasoning.get("technology", []),
         "donts": reasoning.get("donts", []),
         "gaps": reasoning.get("gaps", {}),
