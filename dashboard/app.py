@@ -494,6 +494,7 @@ def create_app(
             "detail": detail,
             "notice": notice,
             "privacy_bundles": privacy_bundles.list_case_bundles(case_id),
+            "privacy_redactions": privacy_bundles.list_case_redactions(case_id),
             "unresolved_audit_actions": [
                 row for row in unresolved if row.get("case_id") == case_id
             ] if audit_error is None else [],
@@ -558,7 +559,31 @@ def create_app(
         return render(
             request,
             "privacy.html.j2",
-            {"bundles": privacy_bundles.list_bundles()},
+            {
+                "bundles": privacy_bundles.list_bundles(),
+                "redactions": privacy_bundles.list_redactions(),
+            },
+        )
+
+    @application.get("/privacy-redactions/{case_id}/{evidence_id}")
+    def privacy_redaction_detail(
+        request: Request,
+        case_id: str,
+        evidence_id: str,
+    ):
+        try:
+            evidence = privacy_bundles.inspect_redaction(case_id, evidence_id)
+        except CommandError as exc:
+            return render(
+                request,
+                "error.html.j2",
+                {"error_code": exc.code, "message": exc.message},
+                status_code=exc.status_code,
+            )
+        return render(
+            request,
+            "privacy_redaction_detail.html.j2",
+            {"evidence": evidence},
         )
 
     @application.get("/privacy/{case_id}/{bundle_id}")

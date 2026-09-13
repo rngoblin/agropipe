@@ -1,0 +1,44 @@
+{% extends "base.html.j2" %}
+{% block title %}Privacy redaction · Agropipe{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">A-ONLY REDACTION EVIDENCE</p><h1>{{ evidence.case_id }} · {{ evidence.stage }} · {{ evidence.role }}</h1></div>
+  <div class="case-badges"><span class="badge badge-{{ evidence.classification }}">{{ evidence.classification|upper }}</span><span class="badge badge-{{ 'ok' if evidence.disposition == 'AUTO_CLEAR' else 'warn' }}">{{ evidence.disposition }}</span></div>
+</div>
+{% if evidence.stale %}<div class="alert alert-warn"><strong>STALE SOURCE</strong><span>Evidence остаётся historical; текущая source revision отличается.</span></div>{% endif %}
+{% if evidence.disposition == 'PRIVACY_REVIEW_REQUIRED' %}<div class="alert alert-error"><strong>FAIL CLOSED</strong><span>Outbound bundle и provider dispatch для этой редакции запрещены. Свободного редактирования или обхода проверки на этой странице нет.</span></div>{% endif %}
+
+<section class="split-grid">
+  <div class="panel">
+    <h2>Binding</h2>
+    <dl class="kv">
+      <dt>Evidence ID</dt><dd class="mono">{{ evidence.evidence_id }}</dd>
+      <dt>Evidence SHA-256</dt><dd class="mono">{{ evidence.evidence_sha256 }}</dd>
+      <dt>Source revision</dt><dd class="mono">{{ evidence.source_revision }}</dd>
+      <dt>Current revision</dt><dd class="mono">{{ evidence.current_source_revision or 'unavailable' }}</dd>
+      <dt>Sanitized SHA-256</dt><dd class="mono">{{ evidence.sanitized_text_sha256 }}</dd>
+      <dt>Rules</dt><dd class="mono">{{ evidence.rules_version }}</dd>
+      <dt>Created</dt><dd>{{ evidence.created_at|dt }}</dd>
+    </dl>
+  </div>
+  <div class="panel">
+    <h2>Leak scan</h2>
+    <dl class="kv"><dt>Before</dt><dd>{{ evidence.scan_before }}</dd><dt>After</dt><dd>{{ evidence.scan_after }}</dd></dl>
+    <p><strong>Before findings</strong></p><p>{{ evidence.findings_before|join(', ') if evidence.findings_before else 'none' }}</p>
+    <p><strong>After findings</strong></p><p>{{ evidence.findings_after|join(', ') if evidence.findings_after else 'none' }}</p>
+    {% if evidence.reason_codes %}<p><strong>Hold reasons</strong></p><p>{{ evidence.reason_codes|join(', ') }}</p>{% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Sanitized candidate</h2>
+  <pre>{{ evidence.sanitized_text }}</pre>
+</section>
+
+<section class="panel">
+  <h2>Redacted spans · {{ evidence.redacted_spans|length }}</h2>
+  <div class="table-wrap"><table><thead><tr><th>Range</th><th>Category</th><th>Placeholder</th><th>Rule</th><th>Matched SHA-256</th></tr></thead><tbody>
+  {% for span in evidence.redacted_spans %}<tr><td>{{ span.start }}–{{ span.end }}</td><td>{{ span.category }}</td><td class="mono">{{ span.placeholder }}</td><td class="mono">{{ span.rule_id }}</td><td class="mono">{{ span.matched_sha256 }}</td></tr>{% else %}<tr><td colspan="5" class="muted">Замен не потребовалось.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

@@ -8,7 +8,8 @@ The enforced chain is:
 
 ```text
 raw A-side material
-  → deterministic known-identity redaction
+  → deterministic identity detection and span redaction
+  → immutable A-only redaction evidence
   → recursive automated deny checks
   → canonical media sanitization
   → immutable content-addressed outbound bundle
@@ -63,7 +64,7 @@ form. This keeps benign agronomy such as `pH 5.5, влажность 37.6` valid
 tests also cover NPK, doses, percentages, dates, Latin crop names, temperature
 and GDD.
 
-## Known identity redaction
+## Deterministic identity redaction
 
 `RedactionContext` exists only on A and is never a wire model. It is built from
 known client, farm, field, representative, contact, MAX username, email, phone
@@ -76,8 +77,19 @@ and local identifier fields. Replacements are deterministic:
 
 Matching is NFKC-normalized and tolerates the basic Cyrillic/Latin homoglyphs
 that occur in known values. Unknown inflected forms are not claimed to be solved
-by morphology. Suspicious residue fails the automated gate and must be corrected
-before a new bundle can be cleared.
+by morphology. `deterministic-redaction-v1` additionally proposes canonical
+spans for organization forms/markers, obvious person names, field names,
+contacts, addresses, precise locations, URLs, paths and local identifiers.
+Organization scanner rules are unchanged; their markers must be absent from the
+sanitized candidate.
+
+Every intake/transcript pass creates immutable A-only evidence under
+`privacy_redactions/`, including raw/sanitized hashes, sanitized text, rule
+version, finding codes, hash-only span metadata, timestamp, source revision and
+before/after scan results. A clean re-scan produces `AUTO_CLEAR`. An ambiguous
+or secret-like case produces `PRIVACY_REVIEW_REQUIRED`, appends a safe durable
+case event to `privacy_timeline.jsonl`, and creates neither bundle nor provider
+job. The authenticated dashboard shows this sanitized evidence read-only.
 
 ## Outbound bundle
 
@@ -175,6 +187,13 @@ clearance. After clearance it may reach boundary preparation while Server B
 remains Mock-only.
 
 ## Media sanitization
+
+For cases assembled after the deterministic-redaction release, intake first
+persists exact attachment bytes as immutable content-addressed A-only blobs in
+`original_media/`. It then creates separate working photos/audio. The
+`media_provenance.json` chain binds original hash to working hash and to the
+sanitized outbound hash after bundle materialization. Historical case
+`2026-09-13_001` is not migrated or backfilled.
 
 Images are decoded on A and canonicalized to JPEG RGB by
 `pillow-jpeg-reencode-v2`. The converted image info is cleared before writing.

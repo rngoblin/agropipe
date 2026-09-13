@@ -22,6 +22,7 @@
 | `template/CHECK_artifacts.py` | render | Полный комплект PDF/HTML и маркеры review | Только во временном каталоге | Нет | WeasyPrint, Poppler | Cases и изображения подготавливаются в sandbox |
 | Проверка импорта и синтаксиса | fast | Импорт ключевых модулей и разбор Python-файлов | Нет | Нет | Python | Реализована в pytest-обвязке |
 | `tests/test_date_resolution.py` | integration/render | EXIF-first timing contract, fallback, mismatch и согласованность downstream/report | Только во временном каталоге | Нет | Pydantic, WeasyPrint | Четыре обезличенные fixture-сценария |
+| `tests/test_privacy_redaction_stage.py` | privacy | Детерминированная редакция организаций/лиц/контактов/локаций, AUTO_CLEAR/hold evidence, post-materialize scan, immutable originals и provenance chain | Только во временном каталоге | Нет | Pydantic, Pillow | Синтетический identity/agronomy corpus; historical replay только на созданной тестом копии |
 
 ## Проверки, не включённые как отдельные команды
 
@@ -43,6 +44,7 @@
 | `fixtures/photos/*` | Проверка ссылочной целостности имён файлов | Разрешены, но это нулевые placeholders, не эталон реальных изображений |
 | `fixtures/regression/outbound_case/intake.md` | Privacy/outbound сценарий | Разрешён: специально обезличенный синтетический intake |
 | JPEG, создаваемые pytest во время запуска | EXIF, outbound и render | Разрешены: синтетические изображения создаются только внутри sandbox |
+| Строки в `tests/test_privacy_redaction_stage.py` | Organization/person/mixed/false-positive/unresolved privacy | Разрешены: вымышленные имена, организации, контакты и credential sentinel; реальные case bytes не используются |
 
 Gate не читает и не копирует содержимое реальных `cases/`. Для проверок, которым нужна структура дела, данные собираются из репозиторных фикстур в новом временном каталоге.
 

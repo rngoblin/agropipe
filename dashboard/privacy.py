@@ -23,6 +23,7 @@ from server_boundary.privacy import (
     verify_sanitized_artifact,
     verify_sanitized_media,
 )
+from server_boundary.privacy_evidence import PrivacyEvidenceStore
 from state_atomicity import canonical_json_bytes, recovery_snapshot_lock, sha256_bytes
 
 from dashboard.audit import AuditIntegrityError, AuditLog, AuditWriteError
@@ -31,6 +32,37 @@ from dashboard.services import CommandError, load_operator_metadata
 
 _CASE_ID_RE = re.compile(r"^[^/\\]+$")
 _BUNDLE_ID_RE = re.compile(r"^[0-9a-f]{64}$")
+_EVIDENCE_ID_RE = re.compile(r"^redaction_[0-9a-f]{64}$")
+
+
+@dataclass(frozen=True)
+class PrivacyRedactionView:
+    case_id: str
+    classification: str
+    evidence_id: str
+    evidence_sha256: str
+    stage: str
+    role: str
+    created_at: datetime | None
+    source_revision: str
+    current_source_revision: str | None
+    rules_version: str
+    disposition: str
+    scan_before: str
+    scan_after: str
+    findings_before: tuple[str, ...]
+    findings_after: tuple[str, ...]
+    reason_codes: tuple[str, ...]
+    sanitized_text: str
+    sanitized_text_sha256: str
+    redacted_spans: tuple[dict[str, Any], ...]
+
+    @property
+    def stale(self) -> bool:
+        return bool(
+            self.current_source_revision
+            and self.current_source_revision != self.source_revision
+        )
 
 
 @dataclass(frozen=True)
@@ -344,6 +376,72 @@ class PrivacyBundleService:
                 ))
             else:
                 rows.append(self.inspect(case_id, directory.name))
+        rows.sort(
+            key=lambda row: row.created_at.timestamp() if row.created_at else float("-inf"),
+            reverse=True,
+        )
+        return rows
+
+    def inspect_redaction(
+        self, case_id: str, evidence_id: str
+    ) -> PrivacyRedactionView:
+        if not _EVIDENCE_ID_RE.fullmatch(evidence_id):
+            raise CommandError("not_found", "Privacy evidence не найден.", 404)
+        case_dir = self.case_dir(case_id)
+        try:
+            payload = PrivacyEvidenceStore(case_dir).load(evidence_id)
+            if payload["case_id"] != case_id:
+                raise IntegrityError("privacy evidence case binding mismatch")
+            created_at = datetime.fromisoformat(payload["created_at"])
+        except (IntegrityError, OSError, ValueError, KeyError) as exc:
+            raise CommandError(
+                "privacy_evidence_invalid",
+                "Privacy evidence не прошёл проверку целостности.",
+                409,
+            ) from exc
+        current = self._current_source_revision(case_dir, payload["stage"])
+        return PrivacyRedactionView(
+            case_id=case_id,
+            classification=self._classification(case_dir),
+            evidence_id=evidence_id,
+            evidence_sha256=payload["evidence_sha256"],
+            stage=payload["stage"],
+            role=payload["role"],
+            created_at=created_at,
+            source_revision=payload["source_revision"],
+            current_source_revision=current,
+            rules_version=payload["rules_version"],
+            disposition=payload["disposition"],
+            scan_before=payload["scan_before"],
+            scan_after=payload["scan_after"],
+            findings_before=tuple(payload["findings_before"]),
+            findings_after=tuple(payload["findings_after"]),
+            reason_codes=tuple(payload["reason_codes"]),
+            sanitized_text=payload["sanitized_text"],
+            sanitized_text_sha256=payload["sanitized_text_sha256"],
+            redacted_spans=tuple(payload["redacted_spans"]),
+        )
+
+    def list_case_redactions(self, case_id: str) -> list[PrivacyRedactionView]:
+        case_dir = self.case_dir(case_id)
+        rows = []
+        for payload in PrivacyEvidenceStore(case_dir).list():
+            rows.append(self.inspect_redaction(case_id, payload["evidence_id"]))
+        return rows
+
+    def list_redactions(self) -> list[PrivacyRedactionView]:
+        rows: list[PrivacyRedactionView] = []
+        if not self.cases_root.is_dir():
+            return rows
+        for candidate in sorted(self.cases_root.iterdir(), key=lambda item: item.name):
+            if (
+                not candidate.is_dir()
+                or candidate.is_symlink()
+                or candidate.name.startswith(("_", "."))
+                or not _CASE_ID_RE.fullmatch(candidate.name)
+            ):
+                continue
+            rows.extend(self.list_case_redactions(candidate.name))
         rows.sort(
             key=lambda row: row.created_at.timestamp() if row.created_at else float("-inf"),
             reverse=True,

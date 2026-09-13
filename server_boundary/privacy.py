@@ -9,6 +9,7 @@ import re
 import unicodedata
 import warnings
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from llm_execution.contracts import LLMRequest, StageName
 from llm_execution.providers import ProviderInputs
 from outbound import (
     _CONFIG,
+    _GENITIVE_NEAR_FIELD_RE,
     _clean_value,
     find_review_reasons,
     parse_intake_md,
@@ -28,10 +30,16 @@ from outbound import (
 
 from .contracts import MediaSlot, RemoteLLMJobV1, SanitizedArtifactV1, SanitizedMediaV1
 from .errors import IntegrityError, PrivacyError
+from .privacy_evidence import (
+    AUTO_CLEAR,
+    PRIVACY_REVIEW_REQUIRED,
+    PrivacyRedactionEvidence,
+    RedactedSpan,
+)
 from .security import canonical_json_bytes, sha256_bytes
 
 
-TEXT_SANITIZER_VERSION = "outbound-allowlist-v2"
+TEXT_SANITIZER_VERSION = "outbound-deterministic-redaction-v3"
 JSON_SANITIZER_VERSION = "structured-redaction-v2"
 IMAGE_SANITIZER_VERSION = "pillow-jpeg-reencode-v2"
 MAX_IMAGE_SOURCE_BYTES = 20 * 1024 * 1024
@@ -73,7 +81,11 @@ _EMAIL_RE = re.compile(
 _PHONE_CANDIDATE_RE = re.compile(r"(?<!\w)(?:\+?\d[\d\s().-]{8,}\d)(?!\w)")
 _COORDINATE_PAIR_RE = re.compile(
     r"(?<![\w.])([+-]?(?:\d{1,2}(?:\.\d+)|\d(?:\.\d+)?[eE][+-]?\d+))"
-    r"\s*[,;]\s*([+-]?(?:\d{1,3}(?:\.\d+)|\d(?:\.\d+)?[eE][+-]?\d+))(?![\w.])"
+    r"\s*[,;]\s*([+-]?(?:\d{1,3}(?:\.\d+)|\d(?:\.\d+)?[eE][+-]?\d+))(?!\w|\.\d)"
+)
+_GEOGRAPHIC_DETAIL_RE = re.compile(
+    r"(?<![\w-])(?:[А-ЯЁа-яё][А-ЯЁа-яё-]{2,40}\s+){1,2}(?:район|округ)\b",
+    re.IGNORECASE,
 )
 _OBVIOUS_PERSON_RE = re.compile(
     r"(?<![\w-])(?:[А-ЯЁ][а-яё]{2,}|[А-ЯЁ][а-яё]+-[А-ЯЁ][а-яё]+)\s+"
@@ -173,8 +185,8 @@ class RedactionContext:
             "контакт": "[CONTACT]",
             "email": "[CONTACT]",
             "телефон": "[CONTACT]",
-            "max_user_id": "[CONTACT]",
-            "username": "[CONTACT]",
+            "max_user_id": "[A_ONLY_ID]",
+            "username": "[A_ONLY_ID]",
         }
         rows = []
         for key, placeholder in roles.items():
@@ -311,6 +323,8 @@ def _assert_no_direct_private_text(text: str, local_case_id: str | None = None) 
         raise PrivacyError("local absolute filesystem path is present")
     if _COORDINATE_RE.search(text) or _contains_coordinate_pair(text):
         raise PrivacyError("explicit coordinate metadata is present")
+    if _GEOGRAPHIC_DETAIL_RE.search(text):
+        raise PrivacyError("geographic detail below the allowed region level is present")
     if _IDENTITY_RE.search(text):
         raise PrivacyError("client or messaging identity metadata is present")
     if _SECRET_RE.search(text):
@@ -429,13 +443,358 @@ def assert_result_privacy(stage: StageName, value: dict[str, Any]) -> None:
                 raise PrivacyError("result contains region detail below the allowed level")
 
 
-def sanitize_intake(raw: bytes, local_case_id: str) -> tuple[bytes, dict[str, str]]:
+@dataclass(frozen=True)
+class _RedactionCandidate:
+    start: int
+    end: int
+    placeholder: str
+    category: str
+    rule_id: str
+    priority: int
+
+
+_ORG_IDENTITY_RE = re.compile(
+    r"(?<![\w-])(?i:ООО|АО|ЗАО|ПАО|КФХ|ИП)\b"
+    r"(?:\s+(?:[«\"'“][^\n»\"'”]{1,80}[»\"'”]|"
+    r"[А-ЯЁA-Z][\w.-]*(?:\s+[А-ЯЁA-Z][\w.-]*){0,3}))?",
+)
+_FARM_IDENTITY_RE = re.compile(
+    r"\b(?i:хозяйств[оа]|агрофирм[ае])\b"
+    r"(?:\s+(?:[«\"'“][^\n»\"'”]{1,80}[»\"'”]|"
+    r"[А-ЯЁA-Z][\w.-]*(?:\s+[А-ЯЁA-Z][\w.-]*){0,3}))?",
+)
+_FIELD_IDENTITY_RE = re.compile(
+    r"\b(?i:пол[еяю]|участ(?:ок|ка|ке))\s+"
+    r"(?:№\s*)?(?:[«\"'“][^\n»\"'”]{1,80}[»\"'”]|[А-ЯЁA-Z][\w.-]*)",
+)
+_ADDRESS_RE = re.compile(
+    r"\b(?:адрес|улица|ул\.|село|деревня|пос[её]лок)\s*[:=]?\s+[^\n,;]{2,80}",
+    re.IGNORECASE,
+)
+_IDENTITY_VALUE_RE = re.compile(
+    r"\b(?:max[_\s-]?user[_\s-]?id|username|user[_\s-]?id|"
+    r"client[_\s-]?id|farm[_\s-]?id)\b\s*(?::|=|\s)\s*[^\s,;]+",
+    re.IGNORECASE,
+)
+_COORDINATE_VALUE_RE = re.compile(
+    r"\b(?:gps|latitude|longitude|lat|lon|координат[а-я]*|геометк[а-я]*)"
+    r"\b\s*[:=]\s*[^\n;]+",
+    re.IGNORECASE,
+)
+_PATH_VALUE_RE = re.compile(
+    r"(?<![\w/])(?:/(?!/)(?:[^/\s\"']+/)+[^/\s\"']+|[A-Za-z]:\\[^\s\"']+)",
+    re.IGNORECASE,
+)
+
+
+def _privacy_finding_codes(text: str, local_case_id: str | None = None) -> tuple[str, ...]:
+    """Stable scanner codes. Sensitive matches are never returned."""
+    normalized = normalize_privacy_text(text)
+    findings: list[str] = []
+
+    def add(code: str, condition: bool) -> None:
+        if condition and code not in findings:
+            findings.append(code)
+
+    add(
+        "local_case_identifier",
+        bool(local_case_id and normalize_privacy_text(local_case_id).casefold() in normalized.casefold()),
+    )
+    add("url", bool(_URL_RE.search(normalized)))
+    add("absolute_path", bool(_ABSOLUTE_PATH_RE.search(normalized)))
+    add(
+        "coordinates",
+        bool(_COORDINATE_RE.search(normalized) or _contains_coordinate_pair(normalized)),
+    )
+    add("address", bool(_GEOGRAPHIC_DETAIL_RE.search(normalized)))
+    add("identity_metadata", bool(_IDENTITY_RE.search(normalized)))
+    add("secret_metadata", bool(_SECRET_RE.search(normalized)))
+    add("handle", bool(_HANDLE_RE.search(normalized)))
+    add("email", bool(_EMAIL_RE.search(normalized)))
+    add("phone_or_tax_id", _contains_phone(normalized))
+    mixed = _normalize_mixed_script_tokens(normalized)
+    add("person", bool(_OBVIOUS_PERSON_RE.search(mixed)))
+    add(
+        "organization",
+        bool(_STRUCTURED_ORG_RE.search(normalized) or _NAMED_ORG_RE.search(normalized)),
+    )
+    for reason in find_review_reasons(normalized):
+        if reason.startswith("похоже на телефон"):
+            add("phone_or_tax_id", True)
+        elif reason.startswith("похоже на адрес электронной почты"):
+            add("email", True)
+        elif reason.startswith("слово-маркер организационной формы"):
+            add("organization", True)
+        elif reason.startswith("имя собственное"):
+            add("field_identity", True)
+        else:
+            add("legacy_scanner_finding", True)
+    return tuple(findings)
+
+
+def _add_candidates(
+    rows: list[_RedactionCandidate],
+    text: str,
+    pattern: re.Pattern[str],
+    *,
+    placeholder: str,
+    category: str,
+    rule_id: str,
+    priority: int,
+) -> None:
+    for match in pattern.finditer(text):
+        start, end = match.span()
+        while start < end and text[start].isspace():
+            start += 1
+        if start < end:
+            rows.append(_RedactionCandidate(
+                start=start,
+                end=end,
+                placeholder=placeholder,
+                category=category,
+                rule_id=rule_id,
+                priority=priority,
+            ))
+
+
+def _add_coordinate_pair_candidates(
+    rows: list[_RedactionCandidate], text: str
+) -> None:
+    for match in _COORDINATE_PAIR_RE.finditer(text):
+        raw_latitude, raw_longitude = match.group(1), match.group(2)
+        precise_pair = all(
+            "." in raw and len(raw.rsplit(".", 1)[1]) >= 3
+            for raw in (raw_latitude, raw_longitude)
+            if "e" not in raw.casefold()
+        )
+        explicit_numeric_form = (
+            raw_latitude.startswith(("+", "-"))
+            or raw_longitude.startswith(("+", "-"))
+            or "e" in raw_latitude.casefold()
+            or "e" in raw_longitude.casefold()
+        )
+        if not precise_pair and not explicit_numeric_form:
+            continue
+        try:
+            latitude, longitude = float(raw_latitude), float(raw_longitude)
+        except ValueError:
+            continue
+        if -90 <= latitude <= 90 and -180 <= longitude <= 180:
+            rows.append(_RedactionCandidate(
+                start=match.start(),
+                end=match.end(),
+                placeholder="[LOCATION]",
+                category="coordinates",
+                rule_id="coordinate_pair",
+                priority=90,
+            ))
+
+
+def _add_phone_candidates(rows: list[_RedactionCandidate], text: str) -> None:
+    for match in _PHONE_CANDIDATE_RE.finditer(text):
+        digit_count = len(re.sub(r"\D", "", match.group(0)))
+        if 10 <= digit_count <= 15:
+            rows.append(_RedactionCandidate(
+                start=match.start(),
+                end=match.end(),
+                placeholder="[CONTACT]",
+                category="phone_or_tax_id",
+                rule_id="phone",
+                priority=90,
+            ))
+
+
+def _known_category(placeholder: str) -> str:
+    return {
+        "[CLIENT]": "person",
+        "[FARM]": "organization",
+        "[PERSON]": "person",
+        "[ORGANIZATION]": "organization",
+        "[FIELD]": "field_identity",
+        "[CONTACT]": "contact",
+        "[A_ONLY_ID]": "identity_metadata",
+        "[ADDRESS]": "address",
+    }.get(placeholder, "identity")
+
+
+def redact_privacy_text(
+    text: str,
+    intake_fields: dict[str, str],
+    local_case_id: str,
+) -> tuple[str, tuple[RedactedSpan, ...], tuple[str, ...]]:
+    """Apply deterministic, non-LLM redaction and return audit-safe spans."""
+    normalized = unicodedata.normalize("NFKC", text)
+    candidates: list[_RedactionCandidate] = []
+    context = RedactionContext.from_intake_fields(intake_fields)
+    for known, placeholder in context.replacements:
+        _add_candidates(
+            candidates,
+            normalized,
+            _identity_pattern(known),
+            placeholder=placeholder,
+            category=_known_category(placeholder),
+            rule_id="known_intake_identity",
+            priority=100,
+        )
+
+    region = _clean_value(intake_fields.get("регион"))
+    coarse_region = region_oblast_only(region)
+    if region:
+        for segment in (item.strip() for item in region.split(",")):
+            if segment and segment != coarse_region:
+                _add_candidates(
+                    candidates,
+                    normalized,
+                    _identity_pattern(segment),
+                    placeholder="[ADDRESS]",
+                    category="address",
+                    rule_id="known_settlement",
+                    priority=100,
+                )
+
+    if local_case_id:
+        _add_candidates(
+            candidates,
+            normalized,
+            _identity_pattern(local_case_id),
+            placeholder="[A_ONLY_ID]",
+            category="local_case_identifier",
+            rule_id="local_case_identifier",
+            priority=100,
+        )
+    _add_candidates(candidates, normalized, _URL_RE, placeholder="[LINK]", category="url", rule_id="url", priority=95)
+    _add_candidates(candidates, normalized, _EMAIL_RE, placeholder="[CONTACT]", category="email", rule_id="email", priority=95)
+    _add_phone_candidates(candidates, normalized)
+    _add_candidates(candidates, normalized, _COORDINATE_VALUE_RE, placeholder="[LOCATION]", category="coordinates", rule_id="coordinate_label", priority=95)
+    _add_coordinate_pair_candidates(candidates, normalized)
+    _add_candidates(candidates, normalized, _PATH_VALUE_RE, placeholder="[LOCAL_PATH]", category="absolute_path", rule_id="absolute_path", priority=95)
+    _add_candidates(candidates, normalized, _IDENTITY_VALUE_RE, placeholder="[A_ONLY_ID]", category="identity_metadata", rule_id="identity_metadata", priority=95)
+    _add_candidates(candidates, normalized, _SECRET_VALUE_RE, placeholder="[SENSITIVE_VALUE]", category="secret_metadata", rule_id="secret_value", priority=100)
+    _add_candidates(candidates, normalized, _SECRET_RE, placeholder="[SENSITIVE_VALUE]", category="secret_metadata", rule_id="secret_marker", priority=80)
+    _add_candidates(candidates, normalized, _HANDLE_RE, placeholder="[CONTACT]", category="handle", rule_id="messaging_handle", priority=90)
+    _add_candidates(candidates, normalized, _ADDRESS_RE, placeholder="[ADDRESS]", category="address", rule_id="address_phrase", priority=85)
+    _add_candidates(candidates, normalized, _GEOGRAPHIC_DETAIL_RE, placeholder="[ADDRESS]", category="address", rule_id="geographic_detail", priority=85)
+    _add_candidates(candidates, normalized, _ORG_IDENTITY_RE, placeholder="[ORGANIZATION]", category="organization", rule_id="legal_form_organization", priority=90)
+    _add_candidates(candidates, normalized, _FARM_IDENTITY_RE, placeholder="[ORGANIZATION]", category="organization", rule_id="farm_marker_organization", priority=85)
+    _add_candidates(candidates, normalized, _FIELD_IDENTITY_RE, placeholder="[FIELD]", category="field_identity", rule_id="field_phrase", priority=85)
+    _add_candidates(candidates, normalized, _GENITIVE_NEAR_FIELD_RE, placeholder="[FIELD]", category="field_identity", rule_id="field_genitive", priority=85)
+    mixed = _normalize_mixed_script_tokens(normalized)
+    _add_candidates(candidates, mixed, _OBVIOUS_PERSON_RE, placeholder="[PERSON]", category="person", rule_id="obvious_person", priority=70)
+
+    selected: list[_RedactionCandidate] = []
+    for row in sorted(candidates, key=lambda item: (-item.priority, item.start, -(item.end - item.start))):
+        if any(row.start < existing.end and existing.start < row.end for existing in selected):
+            continue
+        selected.append(row)
+    selected.sort(key=lambda item: item.start)
+
+    output: list[str] = []
+    spans: list[RedactedSpan] = []
+    cursor = 0
+    for row in selected:
+        output.append(normalized[cursor:row.start])
+        output.append(row.placeholder)
+        matched = normalized[row.start:row.end]
+        spans.append(RedactedSpan(
+            start=row.start,
+            end=row.end,
+            category=row.category,
+            placeholder=row.placeholder,
+            rule_id=row.rule_id,
+            matched_sha256=sha256_bytes(matched.encode("utf-8")),
+        ))
+        cursor = row.end
+    output.append(normalized[cursor:])
+    result = "".join(output)
+    hard_review = tuple(sorted({
+        row.category for row in selected if row.category == "secret_metadata"
+    }))
+    return result, tuple(spans), hard_review
+
+
+def _redaction_evidence(
+    *,
+    case_id: str,
+    source_revision: str,
+    stage: str,
+    role: str,
+    created_at: datetime,
+    raw: bytes,
+    sanitized_text: str,
+    spans: tuple[RedactedSpan, ...],
+    hard_review: tuple[str, ...],
+) -> PrivacyRedactionEvidence:
+    try:
+        raw_text = raw.decode("utf-8")
+        before = _privacy_finding_codes(raw_text, case_id)
+    except UnicodeDecodeError:
+        before = ("invalid_utf8",)
+    after = _privacy_finding_codes(sanitized_text, case_id)
+    reasons = tuple(sorted(set((*after, *hard_review))))
+    disposition = AUTO_CLEAR if not reasons else PRIVACY_REVIEW_REQUIRED
+    return PrivacyRedactionEvidence(
+        case_id=case_id,
+        source_revision=source_revision,
+        stage=stage,
+        role=role,
+        created_at=created_at,
+        raw_text_sha256=sha256_bytes(raw),
+        sanitized_text=sanitized_text,
+        sanitized_text_sha256=sha256_bytes(sanitized_text.encode("utf-8")),
+        findings_before=before,
+        findings_after=after,
+        redacted_spans=spans,
+        disposition=disposition,
+        reason_codes=reasons,
+    )
+
+
+def _invalid_utf8_evidence(
+    *,
+    case_id: str,
+    source_revision: str,
+    stage: str,
+    role: str,
+    created_at: datetime,
+    raw: bytes,
+) -> PrivacyRedactionEvidence:
+    return PrivacyRedactionEvidence(
+        case_id=case_id,
+        source_revision=source_revision,
+        stage=stage,
+        role=role,
+        created_at=created_at,
+        raw_text_sha256=sha256_bytes(raw),
+        sanitized_text="",
+        sanitized_text_sha256=sha256_bytes(b""),
+        findings_before=("invalid_utf8",),
+        findings_after=("invalid_utf8",),
+        redacted_spans=(),
+        disposition=PRIVACY_REVIEW_REQUIRED,
+        reason_codes=("invalid_utf8",),
+    )
+
+
+def sanitize_intake_with_evidence(
+    raw: bytes,
+    local_case_id: str,
+    *,
+    source_revision: str,
+    stage: str,
+    created_at: datetime,
+) -> tuple[bytes, dict[str, str], PrivacyRedactionEvidence]:
     try:
         text = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise PrivacyError("intake is not UTF-8") from exc
+    except UnicodeDecodeError:
+        return b"", {}, _invalid_utf8_evidence(
+            case_id=local_case_id,
+            source_revision=source_revision,
+            stage=stage,
+            role="intake",
+            created_at=created_at,
+            raw=raw,
+        )
     fields, tail = parse_intake_md(text)
-    context = RedactionContext.from_intake_fields(fields)
     rows = []
     for key in SAFE_EXTRACTION_FIELDS:
         value = _clean_value(fields.get(key))
@@ -448,25 +807,92 @@ def sanitize_intake(raw: bytes, local_case_id: str) -> tuple[bytes, dict[str, st
     coarse_region = region_oblast_only(_clean_value(fields.get("регион")))
     if coarse_region:
         rows.append(f"регион: {coarse_region}")
-    redacted_tail, _ = redact_known_strings(tail, fields)
-    redacted_tail = context.redact(redacted_tail)
+    redacted_tail, spans, hard_review = redact_privacy_text(
+        tail, fields, local_case_id
+    )
     if redacted_tail:
-        _assert_free_text_safe(redacted_tail, local_case_id)
         rows.extend(("", redacted_tail))
-    sanitized = (unicodedata.normalize("NFKC", "\n".join(rows)).rstrip() + "\n").encode("utf-8")
+    sanitized_text = unicodedata.normalize("NFKC", "\n".join(rows)).rstrip() + "\n"
+    evidence = _redaction_evidence(
+        case_id=local_case_id,
+        source_revision=source_revision,
+        stage=stage,
+        role="intake",
+        created_at=created_at,
+        raw=raw,
+        sanitized_text=sanitized_text,
+        spans=spans,
+        hard_review=hard_review,
+    )
+    return sanitized_text.encode("utf-8"), fields, evidence
+
+
+def sanitize_intake(raw: bytes, local_case_id: str) -> tuple[bytes, dict[str, str]]:
+    sanitized, fields, evidence = sanitize_intake_with_evidence(
+        raw,
+        local_case_id,
+        source_revision=sha256_bytes(raw),
+        stage="standalone",
+        created_at=datetime(1970, 1, 1, tzinfo=timezone.utc),
+    )
+    if evidence.disposition != AUTO_CLEAR:
+        raise PrivacyError("privacy redaction requires A-side review")
     _assert_free_text_safe(sanitized.decode("utf-8"), local_case_id)
     return sanitized, fields
 
 
-def sanitize_transcript(raw: bytes, intake_fields: dict[str, str], local_case_id: str) -> bytes:
+def sanitize_transcript_with_evidence(
+    raw: bytes,
+    intake_fields: dict[str, str],
+    local_case_id: str,
+    *,
+    source_revision: str,
+    stage: str,
+    created_at: datetime,
+) -> tuple[bytes, PrivacyRedactionEvidence]:
     try:
         text = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise PrivacyError("transcript is not UTF-8") from exc
-    redacted, _ = redact_known_strings(text, intake_fields)
-    redacted = RedactionContext.from_intake_fields(intake_fields).redact(redacted)
-    _assert_free_text_safe(redacted, local_case_id)
-    return (redacted.rstrip() + "\n").encode("utf-8")
+    except UnicodeDecodeError:
+        evidence = _invalid_utf8_evidence(
+            case_id=local_case_id,
+            source_revision=source_revision,
+            stage=stage,
+            role="transcript",
+            created_at=created_at,
+            raw=raw,
+        )
+        return b"", evidence
+    redacted, spans, hard_review = redact_privacy_text(
+        text, intake_fields, local_case_id
+    )
+    sanitized_text = redacted.rstrip() + "\n"
+    evidence = _redaction_evidence(
+        case_id=local_case_id,
+        source_revision=source_revision,
+        stage=stage,
+        role="transcript",
+        created_at=created_at,
+        raw=raw,
+        sanitized_text=sanitized_text,
+        spans=spans,
+        hard_review=hard_review,
+    )
+    return sanitized_text.encode("utf-8"), evidence
+
+
+def sanitize_transcript(raw: bytes, intake_fields: dict[str, str], local_case_id: str) -> bytes:
+    sanitized, evidence = sanitize_transcript_with_evidence(
+        raw,
+        intake_fields,
+        local_case_id,
+        source_revision=sha256_bytes(raw),
+        stage="standalone",
+        created_at=datetime(1970, 1, 1, tzinfo=timezone.utc),
+    )
+    if evidence.disposition != AUTO_CLEAR:
+        raise PrivacyError("privacy redaction requires A-side review")
+    _assert_free_text_safe(sanitized.decode("utf-8"), local_case_id)
+    return sanitized
 
 
 def _null_evidence_value(container: dict[str, Any], key: str) -> None:
@@ -618,15 +1044,35 @@ def sanitize_provider_inputs(
     inputs: ProviderInputs,
     *,
     image_limits: ImageSafetyLimits = DEFAULT_IMAGE_LIMITS,
+    redaction_records: list[PrivacyRedactionEvidence] | None = None,
 ) -> tuple[tuple[SanitizedArtifactV1, ...], tuple[SanitizedMediaV1, ...]]:
     intake_fields: dict[str, str] = {}
     artifact_rows = []
+    records: list[PrivacyRedactionEvidence] = []
     for position, artifact in enumerate(inputs.artifacts, start=1):
+        text_evidence: PrivacyRedactionEvidence | None = None
         if artifact.role == "intake":
-            content, intake_fields = sanitize_intake(artifact.content, request.case_id)
+            content, intake_fields, evidence = sanitize_intake_with_evidence(
+                artifact.content,
+                request.case_id,
+                source_revision=request.case_revision,
+                stage=request.stage.value,
+                created_at=request.created_at,
+            )
+            records.append(evidence)
+            text_evidence = evidence
             sanitizer_version = TEXT_SANITIZER_VERSION
         elif artifact.role == "transcript":
-            content = sanitize_transcript(artifact.content, intake_fields, request.case_id)
+            content, evidence = sanitize_transcript_with_evidence(
+                artifact.content,
+                intake_fields,
+                request.case_id,
+                source_revision=request.case_revision,
+                stage=request.stage.value,
+                created_at=request.created_at,
+            )
+            records.append(evidence)
+            text_evidence = evidence
             sanitizer_version = TEXT_SANITIZER_VERSION
         elif artifact.media_type == "application/json":
             content = sanitize_json_artifact(artifact.content, artifact.role, request.case_id)
@@ -636,6 +1082,8 @@ def sanitize_provider_inputs(
             _assert_free_text_safe(text, request.case_id)
             content = unicodedata.normalize("NFKC", text).encode("utf-8")
             sanitizer_version = JSON_SANITIZER_VERSION
+        if text_evidence is not None and text_evidence.disposition != AUTO_CLEAR:
+            continue
         artifact_rows.append(SanitizedArtifactV1(
             position=position,
             role=artifact.role,
@@ -645,6 +1093,11 @@ def sanitize_provider_inputs(
             sha256=sha256_bytes(content),
             sanitizer_version=sanitizer_version,
         ))
+
+    if redaction_records is not None:
+        redaction_records.extend(records)
+    if any(row.disposition != AUTO_CLEAR for row in records):
+        raise PrivacyError("privacy redaction requires A-side review")
 
     media_rows = []
     for media in inputs.ordered_media:

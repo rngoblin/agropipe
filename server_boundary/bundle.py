@@ -87,6 +87,16 @@ def verify_outbound_bundle(bundle: OutboundBundleV1) -> None:
         raise IntegrityError("materialized outbound media manifest mismatch")
 
 
+def verify_outbound_content_clear(bundle: OutboundBundleV1) -> None:
+    """Run the canonical leak scanner on the exact bytes being materialized."""
+    from .privacy import verify_sanitized_artifact, verify_sanitized_media
+
+    for artifact in bundle.input_artifacts:
+        verify_sanitized_artifact(artifact)
+    for media in bundle.ordered_media:
+        verify_sanitized_media(media)
+
+
 def _semantic_bundle_hash(bundle: OutboundBundleV1) -> str:
     manifest = bundle.manifest.model_dump(mode="json", by_alias=True)
     manifest.pop("created_at", None)
@@ -180,6 +190,7 @@ class OutboundBundleStore:
 
     def materialize(self, bundle: OutboundBundleV1) -> OutboundBundleV1:
         verify_outbound_bundle(bundle)
+        verify_outbound_content_clear(bundle)
         self._secure_directory(self.root)
         with bounded_file_lock(self.root / ".bundle.lock"):
             semantic_hash = _semantic_bundle_hash(bundle)
@@ -196,6 +207,7 @@ class OutboundBundleStore:
                     raise IntegrityError("outbound bundle material index is corrupt") from exc
                 if _semantic_bundle_hash(persisted) != semantic_hash:
                     raise IntegrityError("outbound bundle material index is inconsistent")
+                verify_outbound_content_clear(persisted)
                 return persisted
             directory = self.bundle_dir(bundle.manifest.bundle_sha256)
             target = directory / "bundle.json"
@@ -210,6 +222,9 @@ class OutboundBundleStore:
             persisted = self.load(bundle.manifest.bundle_sha256)
             if persisted != bundle:
                 raise IntegrityError("content-addressed outbound bundle is not immutable")
+            # Rescan the bytes read back from durable storage. Passing the
+            # in-memory candidate is insufficient evidence of materialization.
+            verify_outbound_content_clear(persisted)
             try:
                 write_json_exclusive(
                     index_path,

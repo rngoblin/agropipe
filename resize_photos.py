@@ -15,7 +15,7 @@ import sys
 from io import BytesIO
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 import exif_extract
 from state_atomicity import atomic_write_bytes
@@ -31,14 +31,14 @@ def resize_one(path: Path) -> bool:
     геометрия (для CLI-вывода ниже); чистка EXIF в возврат не входит –
     вызывающему коду в intake.py она не нужна, там своя проверка "был ли
     EXIF" по возврату exif_extract.read_one()."""
-    img = Image.open(path)
-    had_exif = bool(img.info.get("exif"))
-    resized = max(img.size) > MAX_SIDE
-    if resized:
-        img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
-    if resized or had_exif:
+    with Image.open(path) as source:
+        resized = max(source.size) > MAX_SIDE
+        img = ImageOps.exif_transpose(source).copy()
+        img.info.clear()
+        if resized:
+            img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
         output = BytesIO()
-        image_format = img.format or {
+        image_format = source.format or {
             ".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP",
         }.get(path.suffix.lower())
         if image_format is None:

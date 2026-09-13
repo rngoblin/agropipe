@@ -24,6 +24,7 @@ from server_boundary.errors import (
     ReplayRejected,
 )
 from server_boundary.privacy import decode_content
+from server_boundary.privacy_evidence import AUTO_CLEAR, PRIVACY_REVIEW_REQUIRED, PrivacyEvidenceStore
 from server_boundary.security import (
     calculate_job_checksum,
     calculate_job_payload_hash,
@@ -663,13 +664,38 @@ def test_a_rejects_private_identity_in_validly_signed_result(tmp_path):
         "Напишите agronom@example.org",
         "GPS: 55.751, 37.617",
         "/Users/customer/private/case.json",
-        "api_key: secret-value",
         "local_customer_case",
     ),
 )
-def test_a_privacy_gate_blocks_job_creation(leak, tmp_path):
+def test_a_privacy_stage_redacts_classifiable_identity_before_job_creation(leak, tmp_path):
     case_dir = _extraction_case(tmp_path)
     (case_dir / "voice.txt").write_text(leak + "\n", encoding="utf-8")
+    client, _, _ = _components(tmp_path)
+    request = build_request("extraction", case_dir)
+
+    clearance = client.approve_privacy_clearance(
+        request,
+        case_dir,
+        actor="hermetic-test-operator",
+    )
+    job = client.create_job(
+        request,
+        case_dir,
+        privacy_clearance_id=clearance.clearance_id,
+    )
+    wire = client.serialize_job(job).decode("utf-8")
+    assert leak not in wire
+    assert all(
+        row["disposition"] == AUTO_CLEAR
+        for row in PrivacyEvidenceStore(case_dir).list()
+    )
+
+
+@pytest.mark.privacy
+def test_a_privacy_gate_blocks_unresolved_secret_job_creation(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    sensitive = "api_key: secret-value"
+    (case_dir / "voice.txt").write_text(sensitive + "\n", encoding="utf-8")
     client, _, _ = _components(tmp_path)
     request = build_request("extraction", case_dir)
 
@@ -680,6 +706,10 @@ def test_a_privacy_gate_blocks_job_creation(leak, tmp_path):
             actor="hermetic-test-operator",
         )
     assert not (case_dir / "remote_jobs").exists()
+    assert not (case_dir / "remote_bundles").exists()
+    records = PrivacyEvidenceStore(case_dir).list()
+    assert any(row["disposition"] == PRIVACY_REVIEW_REQUIRED for row in records)
+    assert sensitive not in (case_dir / "privacy_timeline.jsonl").read_text(encoding="utf-8")
 
 
 @pytest.mark.privacy

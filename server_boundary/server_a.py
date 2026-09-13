@@ -9,6 +9,8 @@ from typing import Mapping, Protocol
 
 from pydantic import ValidationError
 
+import media_retention
+
 from llm_execution.contracts import (
     ArtifactScope,
     ExecutionStatus,
@@ -46,6 +48,11 @@ from .privacy import (
     assert_result_privacy,
     canonical_media_filename,
     sanitize_provider_inputs,
+)
+from .privacy_evidence import (
+    PRIVACY_REVIEW_REQUIRED,
+    PrivacyEvidenceStore,
+    PrivacyRedactionEvidence,
 )
 from .security import (
     calculate_job_checksum,
@@ -181,9 +188,37 @@ class ServerAClient:
             raise CorrelationError("local request case identity does not match its directory")
         assert_request_fresh(request, case_dir)
         inputs = hydrate_request(request, case_dir)
-        artifacts, media = sanitize_provider_inputs(
-            request, inputs, image_limits=self.image_limits
-        )
+        redaction_records: list[PrivacyRedactionEvidence] = []
+        try:
+            artifacts, media = sanitize_provider_inputs(
+                request,
+                inputs,
+                image_limits=self.image_limits,
+                redaction_records=redaction_records,
+            )
+        except PrivacyError:
+            if not any(
+                row.disposition == PRIVACY_REVIEW_REQUIRED
+                for row in redaction_records
+            ):
+                redaction_records.append(PrivacyRedactionEvidence(
+                    case_id=request.case_id,
+                    source_revision=request.case_revision,
+                    stage=request.stage.value,
+                    role="privacy_pipeline",
+                    created_at=request.created_at,
+                    raw_text_sha256=request.input_manifest_hash,
+                    sanitized_text="",
+                    sanitized_text_sha256=sha256_bytes(b""),
+                    findings_before=("sanitizer_rejected",),
+                    findings_after=("sanitizer_rejected",),
+                    redacted_spans=(),
+                    disposition=PRIVACY_REVIEW_REQUIRED,
+                    reason_codes=("sanitizer_rejected",),
+                ))
+            PrivacyEvidenceStore(case_dir).persist_many(redaction_records)
+            raise
+        PrivacyEvidenceStore(case_dir).persist_many(redaction_records)
         bundle = build_outbound_bundle(
             stage=request.stage,
             source_revision_hash=request.case_revision,
@@ -193,6 +228,16 @@ class ServerAClient:
         )
         return case_dir, bundle
 
+    @staticmethod
+    def _materialize_bundle(
+        request: LLMRequest,
+        case_dir: Path,
+        bundle: OutboundBundleV1,
+    ) -> OutboundBundleV1:
+        persisted = OutboundBundleStore(case_dir).materialize(bundle)
+        media_retention.record_outbound_derivatives(case_dir, request, persisted)
+        return persisted
+
     def prepare_privacy_preview(
         self,
         request: LLMRequest,
@@ -200,7 +245,7 @@ class ServerAClient:
     ) -> dict:
         """Materialize and return the minimal operator review payload."""
         resolved, bundle = self._bundle_for_request(request, case_dir)
-        persisted = OutboundBundleStore(resolved).materialize(bundle)
+        persisted = self._materialize_bundle(request, resolved, bundle)
         return OutboundBundleStore(resolved).preview(persisted)
 
     def approve_privacy_clearance(
@@ -215,7 +260,7 @@ class ServerAClient:
         """Human clearance for the exact bytes shown in a privacy preview."""
         resolved, bundle = self._bundle_for_request(request, case_dir)
         store = OutboundBundleStore(resolved)
-        persisted = store.materialize(bundle)
+        persisted = self._materialize_bundle(request, resolved, bundle)
         return store.approve(
             persisted,
             actor=actor,
@@ -244,7 +289,7 @@ class ServerAClient:
         if media and privacy_clearance_id is None:
             raise PrivacyError("media requires a pre-existing exact privacy clearance")
         bundle_store = OutboundBundleStore(case_dir)
-        bundle = bundle_store.materialize(bundle)
+        bundle = self._materialize_bundle(request, case_dir, bundle)
         media_bindings = _build_media_bindings(request, bundle)
         media_binding_sha256 = _media_binding_hash(media_bindings)
         expected_b_input_manifest_hash = _expected_b_input_manifest_hash(

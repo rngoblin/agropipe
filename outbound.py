@@ -119,6 +119,14 @@ def get_or_create_token(case_dir: Path) -> str:
 # ---------- intake.md: поля + свободный хвост ----------
 
 _FIELD_LINE_RE = re.compile(r"^([^:\n]{1,40}?):\s?(.*)$")
+_INTAKE_HEADER_KEYS = {
+    "съёмка", "обращение", "тип", "хозяйство", "поле", "культура",
+    "гибрид/сорт", "фаза", "регион", "площадь", "дата сева",
+    "предшественник", "обработки сезона", "норма высева", "цель уборки",
+    "подсчёты", "exif", "геометка", "комментарий", "представитель",
+    "контакт", "клиент", "email", "телефон", "max_user_id", "username",
+    "отправитель", "кадров", "голосовое",
+}
 
 
 def parse_intake_md(text: str) -> tuple[dict, str]:
@@ -132,12 +140,18 @@ def parse_intake_md(text: str) -> tuple[dict, str]:
     while i < len(lines):
         line = lines[i]
         if not line.strip():
+            if fields:
+                i += 1
+                break
             i += 1
             continue
         m = _FIELD_LINE_RE.match(line)
         if not m:
             break
-        fields[m.group(1).strip().lower()] = m.group(2).strip()
+        key = m.group(1).strip().lower()
+        if key not in _INTAKE_HEADER_KEYS:
+            break
+        fields[key] = m.group(2).strip()
         i += 1
     tail = "\n".join(lines[i:]).strip()
     return fields, tail

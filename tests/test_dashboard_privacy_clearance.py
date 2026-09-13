@@ -180,11 +180,13 @@ def test_privacy_bundle_views_are_authenticated_and_show_only_sanitized_material
     privacy_env,
 ):
     case_dir, _, _, bundle_id = _prepare_media_bundle(privacy_env)
+    evidence_id = next((case_dir / "privacy_redactions").glob("redaction_*.json")).stem
     client = privacy_env["client"]
     for path in (
         "/privacy",
         f"/privacy/{case_dir.name}/{bundle_id}",
         f"/privacy/{case_dir.name}/{bundle_id}/media/1",
+        f"/privacy-redactions/{case_dir.name}/{evidence_id}",
     ):
         response = client.get(path, follow_redirects=False)
         assert response.status_code == 303
@@ -193,10 +195,12 @@ def test_privacy_bundle_views_are_authenticated_and_show_only_sanitized_material
     _login(client)
     listing = client.get("/privacy")
     detail = client.get(f"/privacy/{case_dir.name}/{bundle_id}")
+    redaction = client.get(f"/privacy-redactions/{case_dir.name}/{evidence_id}")
     media = client.get(f"/privacy/{case_dir.name}/{bundle_id}/media/1")
 
     assert listing.status_code == 200
     assert "NEEDS_REVIEW" in listing.text
+    assert "Deterministic text redaction" in listing.text
     assert detail.status_code == 200
     assert "[CLIENT]" in detail.text
     assert "Иван Петров" not in detail.text
@@ -209,6 +213,11 @@ def test_privacy_bundle_views_are_authenticated_and_show_only_sanitized_material
         "photos/" in link
         for link in re.findall(r'href="([^"]+)"', detail.text)
     )
+    assert redaction.status_code == 200
+    assert "AUTO_CLEAR" in redaction.text
+    assert "Sanitized candidate" in redaction.text
+    assert "Иван Петров" not in redaction.text
+    assert "ООО Ромашка" not in redaction.text
 
 
 def test_privacy_clearance_requires_auth_csrf_and_post(privacy_env):
@@ -359,39 +368,16 @@ def _materialize_blocked_bundle(case_dir: Path, bundle_id: str) -> str:
         "input_artifacts": artifact_rows,
         "ordered_media": media_rows,
     })
-    store.materialize(blocked)
+    with pytest.raises(PrivacyError):
+        store.materialize(blocked)
     return blocked.manifest.bundle_sha256.removeprefix("sha256:")
 
 
 def test_automated_hard_block_cannot_be_overridden(privacy_env):
     case_dir, _, _, bundle_id = _prepare_media_bundle(privacy_env)
     blocked_id = _materialize_blocked_bundle(case_dir, bundle_id)
-    client = privacy_env["client"]
-    _login(client)
-    view = privacy_env["app"].state.privacy_bundles.inspect(
-        case_dir.name,
-        blocked_id,
-    )
-    assert view.automated_gate == "blocked"
-    assert view.clearance_state == "BLOCKED"
-
-    csrf = re.search(
-        r'name="csrf_token" value="([^"]+)"',
-        client.get("/").text,
-    ).group(1)
-    response = client.post(
-        f"/privacy/{case_dir.name}/{blocked_id}/clearance",
-        data={
-            "csrf_token": csrf,
-            "expected_bundle_sha256": view.bundle_sha256,
-            "expected_policy_version": view.policy_version,
-            "expected_state_token": view.state_token,
-            "confirm": "approve_privacy_clearance",
-        },
-    )
-    assert response.status_code == 422
+    assert not (case_dir / "remote_bundles" / blocked_id).exists()
     assert not _clearance_path(case_dir, blocked_id).exists()
-    assert "agronom@example.org" not in response.text
 
 
 def test_double_submit_is_idempotent_audited_and_actor_stays_a_only(privacy_env):

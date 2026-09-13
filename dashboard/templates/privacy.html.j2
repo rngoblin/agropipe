@@ -2,10 +2,33 @@
 {% block title %}Privacy bundles · Agropipe{% endblock %}
 {% block content %}
 <div class="page-heading">
-  <div><p class="eyebrow">A-SIDE PRIVACY</p><h1>Prepared outbound bundles</h1></div>
-  <span>{{ bundles|length }} bundles</span>
+  <div><p class="eyebrow">A-SIDE PRIVACY</p><h1>Redaction evidence and outbound bundles</h1></div>
+  <span>{{ redactions|length }} redactions · {{ bundles|length }} bundles</span>
 </div>
 <p class="muted">Только sanitized immutable material. Raw source и operator identity не пересекают границу Server A.</p>
+<section class="panel">
+<h2>Deterministic text redaction</h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Reference</th><th>Stage / role</th><th>Created</th><th>Rules</th><th>Before</th><th>After</th><th>Disposition</th></tr></thead>
+  <tbody>
+  {% for evidence in redactions %}
+  <tr>
+    <td><a href="/privacy-redactions/{{ evidence.case_id|urlencode }}/{{ evidence.evidence_id }}"><strong>{{ evidence.case_id }}</strong></a><small class="mono">{{ evidence.evidence_id|short_hash }}</small></td>
+    <td>{{ evidence.stage }}<small>{{ evidence.role }}</small></td>
+    <td>{{ evidence.created_at|dt }}</td>
+    <td class="mono">{{ evidence.rules_version }}</td>
+    <td>{{ evidence.scan_before }}</td>
+    <td>{{ evidence.scan_after }}</td>
+    <td><span class="badge badge-{{ 'ok' if evidence.disposition == 'AUTO_CLEAR' else 'warn' }}">{{ evidence.disposition }}</span>{% if evidence.stale %}<small>STALE SOURCE</small>{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="muted">Redaction evidence пока отсутствует.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+</section>
+<section class="panel">
+<h2>Prepared outbound bundles</h2>
 <div class="table-wrap">
 <table>
   <thead><tr><th>Reference</th><th>Stage</th><th>Created</th><th>Bundle</th><th>Policy</th><th>Media</th><th>Automated gate</th><th>Clearance</th></tr></thead>
@@ -25,4 +48,5 @@
   </tbody>
 </table>
 </div>
+</section>
 {% endblock %}

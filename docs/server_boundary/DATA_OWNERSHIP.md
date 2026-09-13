@@ -39,9 +39,11 @@ Purpose on B – extraction needs the agronomic facts stated by the client.
 
 Transfer form – a newly constructed allowlisted document. Safe agronomic
 fields reuse the whitelist from `outbound_config.yaml`. Farm and field identity
-are omitted. Region is reduced to oblast, krai or republic. Known names in free
-text are replaced through existing outbound redaction. Remaining contact,
-identity, coordinate, path or secret patterns reject the whole job.
+are omitted. Region is reduced to oblast, krai or republic. The explicit
+`deterministic-redaction-v1` A-side stage replaces known and detected identity
+spans with canonical placeholders, records immutable hash/span evidence and
+runs the unchanged scanner again. Unresolved or secret-like findings enter
+`PRIVACY_REVIEW_REQUIRED` and reject bundle creation.
 
 Original required – no. B receives only the sanitized reconstruction.
 
@@ -52,8 +54,8 @@ Identity substitute – none. The job has an opaque `job_id`.
 Purpose on B – extraction may need observations and harvest intent supplied by
 voice.
 
-Transfer form – UTF-8 text after the same known-string redaction and fail-closed
-privacy scan as intake free text.
+Transfer form – UTF-8 text after the same deterministic redaction, A-only
+evidence record and fail-closed re-scan as intake free text.
 
 Original required – no. Audio and original transcript provenance remain on A.
 
@@ -62,11 +64,18 @@ Original required – no. Audio and original transcript provenance remain on A.
 Purpose on B – extraction needs visual evidence.
 
 Transfer form – an A-side re-encoded JPEG copy after explicit media privacy
-approval. The copy is opened again to prove that EXIF is empty. Its manifest
+approval. The exact original attachment is stored separately as an immutable
+content-addressed A-only blob; the working image and outbound JPEG are distinct
+derivatives. The outbound copy is opened again to prove that EXIF is empty. Its manifest
 contains only position, a controlled semantic slot, MIME, byte count, hash,
 sanitized flag and sanitizer version.
 
 Original required – no. Original filename, path and metadata do not cross.
+
+A-side provenance – `media_provenance.json` binds original hash → working hash
+→ exact sanitized outbound hash. This invariant applies to newly assembled
+intake cases. Historical `2026-09-13_001` is not backfilled because its original
+attachment bytes no longer exist as distinct blobs.
 
 Identity substitute – controlled slot names such as `field` and `split`, or
 `other`, plus ordinal position.

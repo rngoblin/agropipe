@@ -30,6 +30,7 @@ from PIL import Image
 
 import backup_cases
 import exif_extract
+import media_retention
 import outcome
 from audio_safety import canonicalize_audio
 from artifact_contracts import validate_outcome
@@ -757,12 +758,20 @@ def append_photo_to_case(
         return None
     n = len(existing) + 1
     p = d / f"{n:03d}.{ext}"
+    original = media_retention.preserve_original(case_dir, content, "photo")
     atomic_write_bytes(p, content, expected_sha256=None)
     extracted = exif_extract.read_one(p)
     if extracted["date"] is None and extracted["lat"] is None:
         print(f"! кадр {p.name}: EXIF пуст или нечитаем")
     exif_extract.update_case_file(case_dir, {p.name: extracted})
     resize_one(p)
+    media_retention.record_working_derivative(
+        case_dir,
+        kind="photo",
+        position=n,
+        original=original,
+        working_path=p,
+    )
     return p
 
 
@@ -791,9 +800,17 @@ def append_voice_to_case(
         return None
     stem = "voice" if not existing else f"voice_{len(existing) + 1}"
     raw = case_dir / f"_raw_{stem}.{ext}"
+    original = media_retention.preserve_original(case_dir, content, "voice")
     atomic_write_bytes(raw, content, expected_sha256=None)
     dst = case_dir / f"{stem}.mp3"
     _canonicalize_case_raw_audio(raw, dst, case_dir)
+    media_retention.record_working_derivative(
+        case_dir,
+        kind="voice",
+        position=len(existing) + 1,
+        original=original,
+        working_path=dst,
+    )
     return dst
 
 
@@ -986,6 +1003,7 @@ def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
         content = src.read_bytes()
         hashes.append(hashlib.sha256(content).hexdigest())
         dst = dst_dir / src.name
+        original = media_retention.preserve_original(dst_dir.parent, content, "photo")
         atomic_write_bytes(dst, content, expected_sha256=None)
         with Image.open(dst) as im:
             if im.info.get("exif"):
@@ -996,6 +1014,13 @@ def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
             print(f"! кадр {dst.name}: EXIF пуст или нечитаем")
         resize_one(dst)
         n += 1
+        media_retention.record_working_derivative(
+            dst_dir.parent,
+            kind="photo",
+            position=n,
+            original=original,
+            working_path=dst,
+        )
     atomic_write_json(dst_dir.parent / "photo_hashes.json", hashes, expected_sha256=None)
     if new_entries:
         exif_extract.update_case_file(dst_dir.parent, new_entries)
@@ -1008,9 +1033,18 @@ def _collect_voice(draft: Path, case_dir: Path) -> int:
     )
     hashes = []
     for i, src in enumerate(voice_files, start=1):
-        hashes.append(hashlib.sha256(src.read_bytes()).hexdigest())
+        content = src.read_bytes()
+        hashes.append(hashlib.sha256(content).hexdigest())
+        original = media_retention.preserve_original(case_dir, content, "voice")
         name = "voice.mp3" if i == 1 else f"voice_{i}.mp3"
         _ensure_mp3(src, case_dir / name)
+        media_retention.record_working_derivative(
+            case_dir,
+            kind="voice",
+            position=i,
+            original=original,
+            working_path=case_dir / name,
+        )
     atomic_write_json(case_dir / "voice_hashes.json", sorted(set(hashes)), expected_sha256=None)
     return len(voice_files)
 
