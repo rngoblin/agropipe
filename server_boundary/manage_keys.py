@@ -12,6 +12,7 @@ from pathlib import Path
 
 
 KEY_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+NAMESPACE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,20}$")
 
 
 def _write_private(path: Path, content: str, force: bool) -> None:
@@ -35,6 +36,7 @@ def generate_pair(
     server_b_output: Path | str,
     *,
     force: bool = False,
+    namespace: str | None = None,
 ) -> dict[str, str]:
     a_path = Path(server_a_output)
     b_path = Path(server_b_output)
@@ -42,9 +44,12 @@ def generate_pair(
         raise RuntimeError("Server A and Server B HMAC files must be separate")
     if not force and (a_path.exists() or b_path.exists()):
         raise RuntimeError("HMAC output already exists; use rotation instead of overwriting")
+    if namespace is not None and not NAMESPACE_PATTERN.fullmatch(namespace):
+        raise RuntimeError("HMAC key namespace is invalid")
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    a_key_id = f"a-{timestamp}-{secrets.token_hex(4)}"
-    b_key_id = f"b-{timestamp}-{secrets.token_hex(4)}"
+    label = f"{namespace}-" if namespace else ""
+    a_key_id = f"a-{label}{timestamp}-{secrets.token_hex(4)}"
+    b_key_id = f"b-{label}{timestamp}-{secrets.token_hex(4)}"
     a_secret = secrets.token_hex(32)
     b_secret = secrets.token_hex(32)
     a_content = (
@@ -123,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     generate.add_argument("--server-a-output", required=True)
     generate.add_argument("--server-b-output", required=True)
     generate.add_argument("--force", action="store_true")
+    generate.add_argument("--namespace")
     validate = subparsers.add_parser("validate")
     validate.add_argument("--input", required=True)
     args = parser.parse_args(argv)
@@ -131,6 +137,7 @@ def main(argv: list[str] | None = None) -> int:
             args.server_a_output,
             args.server_b_output,
             force=args.force,
+            namespace=args.namespace,
         )
         print(json.dumps({"ok": True, "written": 2, **identifiers}, sort_keys=True))
     else:

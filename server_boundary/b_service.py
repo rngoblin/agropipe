@@ -62,6 +62,7 @@ class RuntimeConfig:
     certificate_warning_days: int
     certificate_critical_days: int
     openai_config: OpenAIProviderConfig | None = None
+    execution_profile: str = "default-mock"
 
 
 def _required(name: str) -> str:
@@ -154,6 +155,17 @@ def _provider_name() -> str:
     return value
 
 
+def _execution_profile(provider_name: str) -> str:
+    value = os.environ.get("AGROPIPE_B_EXECUTION_PROFILE", "default-mock").strip()
+    allowed = {"default-mock", "owner-test-openai"}
+    if value not in allowed:
+        raise RuntimeError("unsupported Server B execution profile")
+    expected = "default-mock" if provider_name == "mock" else "owner-test-openai"
+    if value != expected:
+        raise RuntimeError("Server B provider and execution profile do not match")
+    return value
+
+
 def _mock_delay_seconds() -> float:
     try:
         value = float(os.environ.get("AGROPIPE_B_MOCK_DELAY_SECONDS", "0"))
@@ -205,6 +217,12 @@ def _openai_provider_config(
             model=_required("AGROPIPE_B_OPENAI_MODEL"),
             timeout_seconds=limits.max_provider_timeout_seconds,
             max_output_tokens=_positive_int("AGROPIPE_B_OPENAI_MAX_OUTPUT_TOKENS", 16000),
+            sdk_margin_seconds=float(
+                os.environ.get("AGROPIPE_B_OPENAI_SDK_MARGIN_SECONDS", "0")
+            ),
+            max_concurrent_calls=_positive_int(
+                "AGROPIPE_B_OPENAI_MAX_CONCURRENT_CALLS", 2
+            ),
             reasoning_effort=(
                 os.environ.get("AGROPIPE_B_OPENAI_REASONING_EFFORT") or None
             ),
@@ -233,6 +251,37 @@ def _validate_provider_config(config: RuntimeConfig) -> None:
         raise RuntimeError("OpenAI provider SDK version does not match the pinned profile")
 
 
+def _validate_execution_profile(config: RuntimeConfig) -> None:
+    if config.execution_profile == "default-mock":
+        if config.provider_name != "mock":
+            raise RuntimeError("default Server B execution profile must remain Mock")
+        return
+    if config.execution_profile != "owner-test-openai":
+        raise RuntimeError("unsupported Server B execution profile")
+    if config.provider_name != "openai" or config.openai_config is None:
+        raise RuntimeError("owner-test execution profile requires OpenAI")
+    if config.port == 8443:
+        raise RuntimeError("owner-test execution profile cannot use the default Mock port")
+    if config.limits.max_concurrent_jobs != 1 or config.limits.max_pending_jobs != 0:
+        raise RuntimeError("owner-test execution profile requires one worker and no queue")
+    if len(config.a_verification_keys) != 1 or not all(
+        key_id.startswith("a-owner-test-") for key_id in config.a_verification_keys
+    ):
+        raise RuntimeError("owner-test execution profile requires its isolated A HMAC key")
+    if not config.signing_key_id.startswith("b-owner-test-"):
+        raise RuntimeError("owner-test execution profile requires its isolated B HMAC key")
+    provider = config.openai_config
+    if (
+        provider.model != "gpt-5.6-sol"
+        or provider.reasoning_effort != "medium"
+        or provider.temperature is not None
+        or provider.max_output_tokens != 16_000
+        or provider.sdk_margin_seconds != 10.0
+        or provider.max_concurrent_calls != 1
+    ):
+        raise RuntimeError("owner-test OpenAI execution profile is not exact")
+
+
 def _build_provider(config: RuntimeConfig):
     if config.provider_name == "mock":
         return MockLLMProvider(delay_seconds=config.mock_delay_seconds)
@@ -250,6 +299,7 @@ def _runtime_config() -> RuntimeConfig:
         raise RuntimeError("Server B signing secret must contain at least 256 bits")
     limits = _limits()
     provider_name = _provider_name()
+    execution_profile = _execution_profile(provider_name)
     return RuntimeConfig(
         limits=limits,
         environment_file=_absolute_path("AGROPIPE_B_ENV_FILE"),
@@ -275,6 +325,7 @@ def _runtime_config() -> RuntimeConfig:
         certificate_warning_days=_positive_int("AGROPIPE_B_CERT_WARNING_DAYS", 30),
         certificate_critical_days=_positive_int("AGROPIPE_B_CERT_CRITICAL_DAYS", 7),
         openai_config=_openai_provider_config(provider_name, limits),
+        execution_profile=execution_profile,
     )
 
 
@@ -388,6 +439,7 @@ def _ntp_status(required: bool) -> str:
 
 def _validate_runtime_paths(config: RuntimeConfig) -> dict:
     _validate_provider_config(config)
+    _validate_execution_profile(config)
     _validate_secret_file(config.environment_file, "AGROPIPE_B_ENV_FILE")
     _validate_secret_file(config.hmac_file, "AGROPIPE_B_HMAC_FILE")
     _validate_secret_file(config.tls_private_key, "AGROPIPE_B_TLS_KEY")
@@ -473,6 +525,7 @@ def _safe_config_status(config: RuntimeConfig, validated: dict) -> dict:
     return {
         "ok": True,
         "provider": config.provider_name,
+        "execution_profile": config.execution_profile,
         "provider_config": provider_config,
         "mock_delay_seconds": config.mock_delay_seconds,
         "host": config.host,
@@ -520,6 +573,18 @@ def _runtime_readiness(config: RuntimeConfig, state_store: SQLiteBJobStore) -> d
         "database": database,
         "directories": "ready" if directories_ok else "unavailable",
         "free_bytes": free_bytes,
+        "execution_profile": config.execution_profile,
+        "model": (
+            config.openai_config.model
+            if config.openai_config is not None
+            else "deterministic-mock-v1"
+        ),
+        "reasoning_effort": (
+            config.openai_config.reasoning_effort
+            if config.openai_config is not None
+            else None
+        ),
+        "store": False if config.openai_config is not None else None,
     }
 
 
