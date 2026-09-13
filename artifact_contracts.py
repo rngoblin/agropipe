@@ -13,6 +13,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, Mapping, TypeVar
 
+from typing_extensions import TypeAliasType
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -64,6 +66,12 @@ ComponentSource = Literal[
     "photo", "voice", "text", "geo", "exif", "inferred", "cropcalc"
 ]
 PartialFlag = Literal["full", "partial", "minimal", "none"] | StrictBool | None
+
+# Observation identities are provider-authored cross-reference keys. Keep the
+# syntax finite and shared by every field that points at an observation; the
+# semantic checker still verifies that a referenced ID exists in this output.
+OBSERVATION_REFS = tuple(f"obs_{index:02d}" for index in range(1, 100))
+ObservationRef = TypeAliasType("ObservationRef", Literal[*OBSERVATION_REFS])
 
 
 def _require_iso_date(value: str | None) -> str | None:
@@ -206,7 +214,7 @@ class Frame(StrictModel):
     quality_note: StrictStr
     scale_reference: StrictStr | None
     persons_in_frame: StrictBool
-    contains: list[StrictStr]
+    contains: list[ObservationRef]
 
 
 class ObservationSize(StrictModel):
@@ -221,7 +229,7 @@ class ObservationCount(StrictModel):
 
 
 class Observation(StrictModel):
-    id: StrictStr
+    id: ObservationRef
     morphotype: Literal[
         "имаго_чешуекрылого",
         "гусеница",
@@ -272,8 +280,8 @@ class NotChecked(StrictModel):
 
 
 class RawTension(StrictModel):
-    a: StrictStr
-    b: StrictStr
+    a: ObservationRef
+    b: ObservationRef
     fact: StrictStr
     note: StrictStr
 

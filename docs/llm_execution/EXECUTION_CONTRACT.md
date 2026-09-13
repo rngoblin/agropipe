@@ -89,6 +89,12 @@ rate limit, refusal, truncation и generic provider failure.
 3. Provider text разбирается как JSON object.
 4. Parsed object сохраняется отдельно, затем `ExtractionV2` или `ReasoningV2`
    проверяет shape, types и schema ID.
+   В extraction единый `ObservationRef` ограничивает `Observation.id`,
+   `Frame.contains` и `RawTension.a/b` закрытым словарём `obs_01`…`obs_99`.
+   Descriptive text в этих reference fields является structural failure.
+   Следующий semantic checker независимо проверяет существование каждого ID в
+   текущем `observations`, уникальность observation IDs и запрещает tension с
+   самим собой. Порядок массива `observations` на смысл ID-ссылок не влияет.
 5. Для reasoning stable normalization сортирует `objects[].versions` по `p`
    убыванию. Equal probabilities сохраняют provider order. Row count, full row
    hashes и все non-order fields должны остаться идентичными, иначе fail closed.

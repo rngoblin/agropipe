@@ -6,6 +6,7 @@
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -73,6 +74,39 @@ def _is_vacuous(d: dict) -> bool:
     return all_null(d.get("identification", {})) and all_null(d.get("field_context", {}))
 
 
+def _check_observation_references(d: dict) -> list[str]:
+    """Validate relationships that cannot be expressed by the static schema."""
+    bad: list[str] = []
+    observation_ids = [o["id"] for o in d.get("observations", [])]
+    duplicate_ids = sorted(
+        observation_id
+        for observation_id, count in Counter(observation_ids).items()
+        if count > 1
+    )
+    if duplicate_ids:
+        bad.append(f"повторяются идентификаторы observations: {duplicate_ids}")
+
+    ids = set(observation_ids)
+    for tension in d.get("raw_tensions", []):
+        for key in ("a", "b"):
+            if tension[key] not in ids:
+                bad.append(
+                    f"raw_tensions ссылается на несуществующее {tension[key]}"
+                )
+        if tension["a"] == tension["b"]:
+            bad.append(
+                f"raw_tensions не может связывать наблюдение {tension['a']} само с собой"
+            )
+    for frame in d.get("frames", []):
+        for observation_id in frame.get("contains", []):
+            if observation_id not in ids:
+                bad.append(
+                    f"кадр {frame.get('file')} ссылается на несуществующее "
+                    f"{observation_id}"
+                )
+    return bad
+
+
 def check(path: str) -> list[str]:
     case_dir = Path(path).resolve().parent
     d = load_extraction(path)
@@ -111,17 +145,10 @@ def check(path: str) -> list[str]:
     if et not in EVENT_TYPES:
         bad.append(f"event_type вне словаря: {et}")
 
-    ids = {o["id"] for o in d.get("observations", [])}
-    for t in d.get("raw_tensions", []):
-        for k in ("a", "b"):
-            if t[k] not in ids:
-                bad.append(f"raw_tensions ссылается на несуществующее {t[k]}")
+    bad.extend(_check_observation_references(d))
     for f in d.get("frames", []):
         if f.get("slot") not in SLOTS:
             bad.append(f"кадр {f.get('file')}: слот вне словаря: {f.get('slot')}")
-        for c in f.get("contains", []):
-            if c not in ids:
-                bad.append(f"кадр {f.get('file')} ссылается на несуществующее {c}")
         # AUDIT4, дефект 15: frames[].file может назвать файл, которого нет в
         # photos/ – раньше это не проверялось нигде, и в документ уходила
         # аккуратная плашка вместо фото без единого предупреждения по дороге.
