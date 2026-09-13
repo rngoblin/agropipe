@@ -1,6 +1,7 @@
 """Authoritative Server A client with privacy, correlation and publication."""
 from __future__ import annotations
 
+import copy
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -8,7 +9,14 @@ from typing import Mapping, Protocol
 
 from pydantic import ValidationError
 
-from llm_execution.contracts import ExecutionStatus, LLMRequest
+from llm_execution.contracts import (
+    ArtifactScope,
+    ExecutionStatus,
+    InputArtifact,
+    LLMRequest,
+    OrderedMedia,
+    StageName,
+)
 from llm_execution.stages import (
     STAGES,
     StaleCaseRevision,
@@ -17,9 +25,12 @@ from llm_execution.stages import (
     validate_semantics,
     validate_structure,
 )
+from llm_execution.storage import canonical_json_bytes as execution_canonical_json_bytes
 
 from .contracts import (
+    AAuthoritativeOutputBindingV1,
     AJobMappingV1,
+    ALocalMediaBindingV1,
     OutboundBundleV1,
     PrivacyClearanceRecordV1,
     RemoteJobStatus,
@@ -33,6 +44,7 @@ from .privacy import (
     DEFAULT_IMAGE_LIMITS,
     ImageSafetyLimits,
     assert_result_privacy,
+    canonical_media_filename,
     sanitize_provider_inputs,
 )
 from .security import (
@@ -54,6 +66,93 @@ class ByteTransport(Protocol):
 class ReconciliationTransport(ByteTransport, Protocol):
     def reconcile(self, serialized: bytes) -> bytes: ...
     def cancel(self, serialized: bytes) -> str: ...
+
+
+_B_ARTIFACT_FILENAMES = {
+    "intake": "intake.md",
+    "transcript": "voice.txt",
+    "extraction": "extraction.json",
+    "score": "score.json",
+    "cropcalc": "cropcalc.json",
+}
+
+
+def _media_binding_hash(bindings: tuple[ALocalMediaBindingV1, ...]) -> str | None:
+    if not bindings:
+        return None
+    return sha256_bytes(canonical_json_bytes([
+        item.model_dump(mode="json", by_alias=True) for item in bindings
+    ]))
+
+
+def _build_media_bindings(
+    request: LLMRequest,
+    bundle: OutboundBundleV1,
+) -> tuple[ALocalMediaBindingV1, ...]:
+    if len(request.ordered_media) != len(bundle.ordered_media):
+        raise CorrelationError("local and sanitized media counts differ")
+    rows = []
+    for local, sanitized in zip(
+        request.ordered_media, bundle.ordered_media, strict=True
+    ):
+        if local.position != sanitized.position:
+            raise CorrelationError("local and sanitized media order differs")
+        rows.append(ALocalMediaBindingV1(
+            position=local.position,
+            canonical_filename=canonical_media_filename(
+                sanitized.slot, sanitized.position
+            ),
+            local_relative_path=local.relative_path,
+            local_sha256=local.sha256,
+            sanitized_sha256=sanitized.sha256,
+        ))
+    return tuple(rows)
+
+
+def _expected_b_input_manifest_hash(
+    request: LLMRequest,
+    bundle: OutboundBundleV1,
+) -> str:
+    """Reproduce the provider-neutral manifest B builds from sanitized bytes."""
+    if len(request.input_artifacts) != len(bundle.input_artifacts):
+        raise CorrelationError("local and sanitized artifact counts differ")
+    artifact_rows = []
+    for local, sanitized in zip(
+        request.input_artifacts, bundle.input_artifacts, strict=True
+    ):
+        if local.role != sanitized.role:
+            raise CorrelationError("local and sanitized artifact roles differ")
+        relative_path = _B_ARTIFACT_FILENAMES.get(sanitized.role)
+        scope = ArtifactScope.CASE
+        if relative_path is None:
+            if local.scope != ArtifactScope.REPOSITORY:
+                raise CorrelationError("unsupported sanitized artifact role")
+            relative_path = local.relative_path
+            scope = ArtifactScope.REPOSITORY
+        artifact_rows.append(InputArtifact(
+            role=sanitized.role,
+            scope=scope,
+            relative_path=relative_path,
+            media_type=sanitized.media_type,
+            size_bytes=sanitized.size_bytes,
+            sha256=sanitized.sha256,
+            revision=sanitized.sha256,
+        ).model_dump(mode="json"))
+    bindings = _build_media_bindings(request, bundle)
+    media_rows = [OrderedMedia(
+        position=binding.position,
+        relative_path="photos/" + binding.canonical_filename,
+        media_type="image/jpeg",
+        size_bytes=sanitized.size_bytes,
+        sha256=sanitized.sha256,
+        revision=sanitized.sha256,
+    ).model_dump(mode="json") for binding, sanitized in zip(
+        bindings, bundle.ordered_media, strict=True
+    )]
+    manifest = {"artifacts": artifact_rows, "ordered_media": media_rows}
+    with_prompt = dict(manifest)
+    with_prompt["prompt_hash"] = request.prompt_hash
+    return sha256_bytes(execution_canonical_json_bytes(with_prompt))
 
 
 class ServerAClient:
@@ -146,6 +245,11 @@ class ServerAClient:
             raise PrivacyError("media requires a pre-existing exact privacy clearance")
         bundle_store = OutboundBundleStore(case_dir)
         bundle = bundle_store.materialize(bundle)
+        media_bindings = _build_media_bindings(request, bundle)
+        media_binding_sha256 = _media_binding_hash(media_bindings)
+        expected_b_input_manifest_hash = _expected_b_input_manifest_hash(
+            request, bundle
+        )
         if privacy_clearance_id is not None:
             clearance = bundle_store.load_clearance(bundle.manifest.bundle_sha256)
             if clearance.clearance_id != privacy_clearance_id:
@@ -234,6 +338,9 @@ class ServerAClient:
             local_case_revision=request.case_revision,
             local_request_id=request.request_id,
             local_input_manifest_hash=request.input_manifest_hash,
+            expected_b_input_manifest_hash=expected_b_input_manifest_hash,
+            media_bindings=media_bindings,
+            media_binding_sha256=media_binding_sha256,
             stage=request.stage,
             expected_output_schema=request.expected_output_schema,
             remote_request_checksum=job.request_checksum,
@@ -260,6 +367,117 @@ class ServerAClient:
             now=now,
         )
 
+    @staticmethod
+    def _verify_durable_media_binding(
+        store: AJobStore,
+        mapping: AJobMappingV1,
+    ) -> tuple[LLMRequest, RemoteLLMJobV1]:
+        request = store.load_request(mapping.job_id)
+        job = store.load_remote_job(mapping.job_id)
+        if mapping.expected_b_input_manifest_hash is None:
+            raise CorrelationError("A mapping lacks the B input manifest binding")
+        bundle = OutboundBundleStore(store.case_dir).load(
+            mapping.outbound_bundle_sha256
+        )
+        calculated_bindings = _build_media_bindings(request, bundle)
+        if calculated_bindings != mapping.media_bindings:
+            raise CorrelationError("A media binding differs from its immutable bundle")
+        if _media_binding_hash(mapping.media_bindings) != mapping.media_binding_sha256:
+            raise CorrelationError("A media binding hash is inconsistent")
+        if (
+            _expected_b_input_manifest_hash(request, bundle)
+            != mapping.expected_b_input_manifest_hash
+        ):
+            raise CorrelationError("A mapping has an inconsistent B input manifest hash")
+        if (
+            mapping.job_id != job.job_id
+            or mapping.correlation_id != job.correlation_id
+            or mapping.remote_request_checksum != job.request_checksum
+            or mapping.stage != job.stage
+            or mapping.expected_output_schema != job.expected_output_schema
+            or mapping.outbound_bundle_sha256 != job.outbound_bundle.bundle_sha256
+            or mapping.privacy_clearance_id != job.privacy_clearance.clearance_id
+            or mapping.idempotency_key != job.idempotency_key
+        ):
+            raise CorrelationError("A mapping differs from its durable remote job")
+        if len(mapping.media_bindings) != len(request.ordered_media):
+            raise CorrelationError("A media binding count is inconsistent")
+        if len(mapping.media_bindings) != len(job.ordered_media):
+            raise CorrelationError("A media binding does not match the remote job")
+        for binding, local, remote in zip(
+            mapping.media_bindings,
+            request.ordered_media,
+            job.ordered_media,
+            strict=True,
+        ):
+            if (
+                binding.position != local.position
+                or binding.position != remote.position
+                or binding.local_relative_path != local.relative_path
+                or binding.local_sha256 != local.sha256
+                or binding.sanitized_sha256 != remote.sha256
+                or binding.canonical_filename
+                != canonical_media_filename(remote.slot, remote.position)
+            ):
+                raise CorrelationError("A media binding differs from durable media evidence")
+        return request, job
+
+    @classmethod
+    def _verify_result_request_binding(
+        cls,
+        store: AJobStore,
+        mapping: AJobMappingV1,
+        result: RemoteLLMResultV1,
+    ) -> tuple[LLMRequest, RemoteLLMJobV1]:
+        request, job = cls._verify_durable_media_binding(store, mapping)
+        provenance = result.provenance
+        if result.output_schema_id != job.expected_output_schema:
+            raise CorrelationError("result declares an unexpected output schema")
+        if (
+            result.job_id != job.job_id
+            or result.correlation_id != job.correlation_id
+            or result.request_checksum != job.request_checksum
+            or provenance.prompt_id != job.prompt_id
+            or provenance.prompt_version != job.prompt_version
+            or provenance.prompt_hash != job.prompt_hash
+            or provenance.b_input_manifest_hash
+            != mapping.expected_b_input_manifest_hash
+            or provenance.attempt_number != job.attempt_number
+        ):
+            raise CorrelationError(
+                "signed result provenance does not match the durable A request"
+            )
+        return request, job
+
+    @staticmethod
+    def _authoritative_output(
+        mapping: AJobMappingV1,
+        canonical: dict,
+    ) -> dict:
+        translated = copy.deepcopy(canonical)
+        if mapping.stage != StageName.EXTRACTION:
+            if mapping.media_bindings:
+                raise CorrelationError("reasoning mapping unexpectedly contains media")
+            return translated
+        names = {
+            item.canonical_filename: Path(item.local_relative_path).name
+            for item in mapping.media_bindings
+        }
+        frames = translated.get("frames")
+        if not isinstance(frames, list):
+            raise ProtocolError("extraction result has no frame list")
+        for frame in frames:
+            if not isinstance(frame, dict) or not isinstance(frame.get("file"), str):
+                raise ProtocolError("extraction result contains a malformed frame")
+            canonical_name = frame["file"]
+            local_name = names.get(canonical_name)
+            if local_name is None:
+                raise CorrelationError(
+                    "result references media outside the immutable A mapping"
+                )
+            frame["file"] = local_name
+        return translated
+
     def _recover_accepted_output(
         self,
         store: AJobStore,
@@ -276,7 +494,7 @@ class ServerAClient:
             or accepted.output_schema_id != mapping.expected_output_schema
         ):
             raise CorrelationError("accepted result no longer matches its A-side mapping")
-        request = store.load_request(mapping.job_id)
+        request, _ = self._verify_result_request_binding(store, mapping, accepted)
         if (
             request.request_id != mapping.local_request_id
             or request.case_revision != mapping.local_case_revision
@@ -297,8 +515,27 @@ class ServerAClient:
         )
         if sha256_bytes(canonical_json_bytes(validated_candidate)) != accepted.output_sha256:
             raise CorrelationError("accepted output no longer matches its durable hash")
+        authoritative_candidate = self._authoritative_output(
+            mapping, validated_candidate
+        )
+        authoritative_candidate = validate_structure(
+            mapping.stage,
+            authoritative_candidate,
+            f"authoritative result {accepted.job_id}",
+        )
+        authoritative_sha256 = sha256_bytes(
+            canonical_json_bytes(authoritative_candidate)
+        )
+        output_binding = AAuthoritativeOutputBindingV1(
+            job_id=accepted.job_id,
+            result_checksum=accepted.result_checksum,
+            canonical_output_sha256=accepted.output_sha256,
+            authoritative_output_sha256=authoritative_sha256,
+            media_binding_sha256=mapping.media_binding_sha256,
+        )
+        store.save_authoritative_output_binding(output_binding)
         exact_inputs = hydrate_request(request, case_dir)
-        if validate_semantics(mapping.stage, validated_candidate, exact_inputs):
+        if validate_semantics(mapping.stage, authoritative_candidate, exact_inputs):
             raise ProtocolError("accepted output failed recovery semantic validation")
         target = Path(case_dir).resolve() / STAGES[mapping.stage].output_filename
 
@@ -311,15 +548,15 @@ class ServerAClient:
                     mapping.stage, loaded, f"existing target {target}"
                 )
                 actual = sha256_bytes(canonical_json_bytes(validated_target))
-                if actual != accepted.output_sha256:
-                    raise ValueError("target canonical hash differs from accepted output")
+                if actual != authoritative_sha256:
+                    raise ValueError("target canonical hash differs from authoritative output")
                 if validate_semantics(mapping.stage, validated_target, exact_inputs):
                     raise ValueError("target semantic validation failed")
             except Exception as exc:
                 store.save_publication_conflict(
                     mapping.job_id,
                     target,
-                    expected_output_sha256=accepted.output_sha256,
+                    expected_output_sha256=authoritative_sha256,
                     reason=type(exc).__name__,
                 )
                 raise CorrelationError(
@@ -333,7 +570,7 @@ class ServerAClient:
             store.publish_output(
                 mapping.job_id,
                 target.name,
-                validated_candidate,
+                authoritative_candidate,
             )
         except ProtocolError:
             if not target.is_file():
@@ -351,7 +588,9 @@ class ServerAClient:
     ) -> Path | None:
         store = AJobStore(case_dir)
         mapping = store.load_mapping(job.job_id)
-        request = store.load_request(job.job_id)
+        request, persisted_job = self._verify_durable_media_binding(store, mapping)
+        if persisted_job != job:
+            raise CorrelationError("remote job differs from its durable A snapshot")
         if (
             mapping.outbound_bundle_sha256 != job.outbound_bundle.bundle_sha256
             or mapping.privacy_clearance_id != job.privacy_clearance.clearance_id
@@ -408,8 +647,17 @@ class ServerAClient:
         *,
         now: datetime | None = None,
     ) -> str:
+        # B is authoritative about whether execution has already crossed the
+        # cancellation boundary. Never commit CANCELLED on A first: a
+        # recovered RUNNING/AMBIGUOUS/SUCCEEDED B job cannot be made cancelled
+        # by an A-side marker.
+        remote_state = transport.cancel(self.serialize_job(job, now=now))
+        if remote_state != RemoteJobStatus.CANCELLED.value:
+            raise ProtocolError(
+                f"Server B did not confirm cancellation; durable state is {remote_state}"
+            )
         self.cancel_job(case_dir, job.job_id, now=now)
-        return transport.cancel(self.serialize_job(job, now=now))
+        return remote_state
 
     def accept_result(
         self,
@@ -445,6 +693,7 @@ class ServerAClient:
             now=current,
         )
         mapping = store.load_mapping(result.job_id)
+        request, _ = self._verify_result_request_binding(store, mapping, result)
         accepted = store.accepted_result(result.job_id)
         if replay_disposition == ReplayDisposition.PENDING_EXACT and accepted is None:
             raise ReplayAmbiguous(
@@ -454,18 +703,22 @@ class ServerAClient:
             if accepted.result_checksum != result.result_checksum:
                 raise CorrelationError("a different result arrived after acceptance")
             target = self._recover_accepted_output(store, mapping, accepted, case_dir)
-            if store.status(result.job_id) not in {
+            current_status = store.status(result.job_id)
+            recovered_status = (
+                RemoteJobStatus.SUCCEEDED
+                if accepted.status == RemoteJobStatus.SUCCEEDED
+                else RemoteJobStatus.UNKNOWN_AMBIGUOUS
+                if accepted.status == RemoteJobStatus.UNKNOWN_AMBIGUOUS
+                else RemoteJobStatus.CANCELLED
+                if accepted.attempt_status == ExecutionStatus.CANCELLED
+                else RemoteJobStatus.FAILED
+            )
+            if current_status == recovered_status or current_status not in {
                 RemoteJobStatus.SUCCEEDED,
                 RemoteJobStatus.FAILED,
                 RemoteJobStatus.CANCELLED,
+                RemoteJobStatus.UNKNOWN_AMBIGUOUS,
             }:
-                recovered_status = (
-                    RemoteJobStatus.SUCCEEDED
-                    if accepted.status == RemoteJobStatus.SUCCEEDED
-                    else RemoteJobStatus.CANCELLED
-                    if accepted.attempt_status == ExecutionStatus.CANCELLED
-                    else RemoteJobStatus.FAILED
-                )
                 store.append_event(
                     result.job_id,
                     recovered_status,
@@ -493,7 +746,6 @@ class ServerAClient:
         if state in {RemoteJobStatus.CANCELLED, RemoteJobStatus.EXPIRED, RemoteJobStatus.REJECTED}:
             raise CorrelationError(f"result arrived after terminal state {state.value}")
 
-        request = store.load_request(result.job_id)
         if request.request_id != mapping.local_request_id:
             raise CorrelationError("local request snapshot identity mismatch")
         if request.case_revision != mapping.local_case_revision:
@@ -508,7 +760,9 @@ class ServerAClient:
 
         if result.status != RemoteJobStatus.SUCCEEDED:
             final_state = (
-                RemoteJobStatus.CANCELLED
+                RemoteJobStatus.UNKNOWN_AMBIGUOUS
+                if result.status == RemoteJobStatus.UNKNOWN_AMBIGUOUS
+                else RemoteJobStatus.CANCELLED
                 if result.attempt_status == ExecutionStatus.CANCELLED
                 else RemoteJobStatus.FAILED
             )
@@ -527,8 +781,12 @@ class ServerAClient:
             raise ProtocolError("successful remote result has no candidate output")
         assert_result_privacy(mapping.stage, candidate)
         validated = validate_structure(mapping.stage, candidate, f"remote result {result.job_id}")
+        authoritative = self._authoritative_output(mapping, validated)
+        authoritative = validate_structure(
+            mapping.stage, authoritative, f"authoritative result {result.job_id}"
+        )
         exact_inputs = hydrate_request(request, case_dir)
-        semantic_problems = validate_semantics(mapping.stage, validated, exact_inputs)
+        semantic_problems = validate_semantics(mapping.stage, authoritative, exact_inputs)
         if semantic_problems:
             raise ProtocolError("remote result failed A-side semantic validation")
         target = Path(case_dir).resolve() / STAGES[mapping.stage].output_filename

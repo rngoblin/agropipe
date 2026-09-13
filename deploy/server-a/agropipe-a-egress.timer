@@ -1,0 +1,13 @@
+[Unit]
+Description=Refresh Server A provider endpoint address sets
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=15s
+RandomizedDelaySec=15s
+Persistent=true
+Unit=agropipe-a-egress.service
+
+[Install]
+WantedBy=timers.target

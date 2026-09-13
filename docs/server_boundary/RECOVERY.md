@@ -12,7 +12,7 @@ The `jobs` table stores:
 * request checksum and stage;
 * state and execution owner;
 * attempt reference;
-* result checksum and exact signed result bytes;
+* result checksum, immutable result payload and its original signed envelope;
 * created, updated and expiry timestamps;
 * normalized failure category.
 
@@ -31,13 +31,17 @@ accepted
     └─ running
          ├─ succeeded with durable signed result
          ├─ failed with durable signed result
-         └─ ambiguous after restart, outer timeout or worker loss
+         └─ ambiguous
+              ├─ with durable signed provider outcome
+              └─ without result after restart, outer timeout or worker loss
 ```
 
 Only an atomic compare from `accepted` can claim execution. A second delivery
 sees `running` or a terminal state and cannot claim another attempt. A
-completed duplicate returns the exact stored signed bytes. Reusing a job ID or
-idempotency key with a different request checksum is rejected.
+completed duplicate returns the stored immutable result. While the original
+envelope is fresh its exact bytes are reused; late reconciliation receives a
+new transport signature over the same payload and checksum. Reusing a job ID
+or idempotency key with a different request checksum is rejected.
 
 ## Restart rules
 
@@ -46,8 +50,9 @@ They are never automatically run again. This is deliberately conservative:
 the provider might have completed even when B did not persist the response.
 
 An `accepted` row proves execution was not claimed, so the identical job may
-resume after restart. A `succeeded` or `failed` row already has an exact durable
-result and returns it without another provider call.
+resume after restart. A `succeeded`, `failed`, or result-bearing `ambiguous`
+row already has an exact durable result and returns it without another
+provider call. Ambiguous rows are excluded from normal terminal cleanup.
 
 If the process stops after provider completion but before the durable result
 transaction, the row was already `running`; restart therefore yields
@@ -56,23 +61,28 @@ P0.6 never silently repeats it.
 
 ## A recovery
 
-A persists the immutable remote job beside its local mapping and request before
-send. After a network failure it records `unknown_ambiguous`. A restarted A
-loads the exact job and calls authenticated reconciliation.
+A persists the immutable remote job beside its local request, the expected B
+input-manifest hash, and an A-only local↔canonical media mapping before send.
+No original local filename crosses the boundary. After a network failure A
+records `unknown_ambiguous`; a restarted A loads the exact job and calls
+authenticated reconciliation.
 
 Reconciliation outcomes:
 
 * unknown – B has no durable row, so A may safely send the same unexpired job;
 * accepted – wait or send the identical job so B can claim it;
 * running – wait and reconcile again;
-* succeeded or failed – validate and accept the exact signed result;
+* succeeded, failed or result-bearing ambiguous – validate the request-bound
+  provenance and accept the exact immutable result disposition;
 * ambiguous – stop automatic execution and require policy or operator action;
 * cancelled or expired – do not publish.
 
-A acceptance is also crash tolerant. The accepted signed result is written
-before the authoritative stage artifact. If A stops between those writes, a
-duplicate result republishes only the already accepted checksum. If the output
-already exists, no second publication is created.
+A acceptance is also crash tolerant. The accepted provider-facing result is
+written before the authoritative stage artifact. Extraction frame references
+are translated deterministically through the persisted A-only mapping, and a
+separate binding records canonical and authoritative output hashes. If A stops
+between those writes, a duplicate result republishes only the already accepted
+checksum. If the output already exists, no second publication is created.
 
 ## Required crash scenarios
 
@@ -80,8 +90,9 @@ already exists, no second publication is created.
    one execution succeeds.
 2. B stops with `running` – startup converts it to `ambiguous`; no automatic
    provider call occurs.
-3. B stops after durable result and before response – restart returns the exact
-   stored result with zero extra provider calls.
+3. B stops after durable result and before response – restart returns the same
+   immutable result (with a fresh envelope when required) and zero extra
+   provider calls.
 4. A loses the connection after send – A records `unknown_ambiguous`.
 5. A repeats the identical job – B returns pending state or the exact result;
    it does not execute twice.

@@ -9,8 +9,10 @@ from evals.evaluator import _materialize, load_suite
 from evals.live_openai import (
     DEFAULT_PRICING_PATH,
     EXACT_MODEL_ID,
+    LiveCallBudget,
     SMOKE_IMAGE_PATH,
     LiveEvaluationError,
+    _BudgetedProvider,
     run_live_evaluation,
 )
 from llm_execution import build_request
@@ -125,6 +127,16 @@ class FixtureOpenAIProvider:
                 error_message="sanitized timeout",
                 sanitized_response={"api": "responses", "store": False},
             )
+        if scenario == "terminal":
+            return ProviderResponse(
+                status=ProviderStatus.PROVIDER_ERROR,
+                provider="openai",
+                model=EXACT_MODEL_ID,
+                execution_disposition=ExecutionDisposition.TERMINAL,
+                error_category="synthetic_terminal",
+                error_message="sanitized terminal failure",
+                sanitized_response={"api": "responses", "store": False},
+            )
         if scenario == "rate_limit":
             return ProviderResponse(
                 status=ProviderStatus.RATE_LIMITED,
@@ -162,7 +174,15 @@ class FixtureOpenAIProvider:
             payload["field_context"]["harvest_target"] = {
                 "value": "зерно", "confidence": 1.0, "source": "text"
             }
-            payload["frames"] = []
+            payload["frames"] = [{
+                "slot": "БУМАЖКА",
+                "file": "paper.jpg",
+                "usable": True,
+                "quality_note": "synthetic connectivity card is readable",
+                "scale_reference": None,
+                "persons_in_frame": False,
+                "contains": [],
+            }]
             payload["observations"] = []
             payload["counts"] = []
             payload["raw_tensions"] = []
@@ -185,6 +205,10 @@ class FixtureOpenAIProvider:
                 "lab_confirmation": False,
             })
             payload["followup_question"] = "Укажите дату сева?"
+            if scenario == "structural":
+                payload = {}
+            elif scenario == "semantic":
+                payload["followup_question"] = "Уточните " + "данные " * 40 + "?"
         return ProviderResponse(
             status=ProviderStatus.SUCCESS,
             provider="openai",
@@ -220,7 +244,12 @@ def test_live_sol_runner_is_sequential_bounded_and_writes_required_evidence(tmp_
         "expected": 11,
         "actual": 11,
         "safe_retries": 0,
-        "maximum": 13,
+        "maximum": 11,
+        "smoke_actual": 1,
+        "smoke_maximum": 1,
+        "golden_actual": 10,
+        "golden_maximum": 10,
+        "allow_safe_retry": False,
     }
     assert len(run.results) == 10
     assert all(result.hard_pass for result in run.results)
@@ -232,6 +261,7 @@ def test_live_sol_runner_is_sequential_bounded_and_writes_required_evidence(tmp_
     assert (run_dir / "human_review.csv").is_file()
     assert (run_dir / "call_ledger.json").is_file()
     assert (run_dir / "metadata.json").is_file()
+    assert json.loads((run_dir / "key_leak_scan.json").read_text())["status"] == "pass"
     assert all(row.factuality_1_5 is None for row in run.human_review)
     assert "reason-simple-grain" in (run_dir / "human_review.md").read_text(encoding="utf-8")
 
@@ -240,7 +270,7 @@ def test_live_sol_runner_is_sequential_bounded_and_writes_required_evidence(tmp_
 def test_ambiguous_live_call_is_not_retried_and_remaining_cases_continue(tmp_path):
     sha = "d" * 40
     provider = FixtureOpenAIProvider({"ext-simple-grain": ("timeout",)})
-    run, _, metadata = run_live_evaluation(
+    run, run_dir, metadata = run_live_evaluation(
         SUITE_PATH,
         output_root=tmp_path / "evals",
         run_id="sol-live-20260909-000002-amb",
@@ -257,6 +287,7 @@ def test_ambiguous_live_call_is_not_retried_and_remaining_cases_continue(tmp_pat
     assert provider.calls == 11
     assert metadata["calls"]["safe_retries"] == 0
     assert len(run.results) == 10
+    assert json.loads((run_dir / "key_leak_scan.json").read_text())["status"] == "pass"
 
 
 @pytest.mark.integration
@@ -275,6 +306,12 @@ def test_safe_retry_budget_is_global_and_bounded(tmp_path):
         release_manifest=_release_manifest(tmp_path, sha),
         expected_release_sha=sha,
         provider=provider,
+        call_budget=LiveCallBudget(
+            max_provider_calls=13,
+            max_smoke_attempts=1,
+            max_golden_calls=12,
+            allow_safe_retry=True,
+        ),
     )
 
     third = next(result for result in run.results if result.case_id == "ext-conflicting-dates")
@@ -283,12 +320,46 @@ def test_safe_retry_budget_is_global_and_bounded(tmp_path):
     assert provider.calls == 13
     assert metadata["calls"]["safe_retries"] == 2
     assert metadata["calls"]["maximum"] == 13
+    assert metadata["calls"]["golden_maximum"] == 12
+    assert metadata["calls"]["allow_safe_retry"] is True
 
 
 @pytest.mark.integration
-def test_failed_smoke_stops_before_golden_cases(tmp_path):
+def test_default_live_budget_forbids_even_safe_retry(tmp_path):
+    sha = "2" * 40
+    provider = FixtureOpenAIProvider({"ext-simple-grain": ("rate_limit", "success")})
+
+    run, _, metadata = run_live_evaluation(
+        SUITE_PATH,
+        output_root=tmp_path / "evals",
+        run_id="sol-live-20260909-000006-noretry",
+        pricing_path=DEFAULT_PRICING_PATH,
+        release_manifest=_release_manifest(tmp_path, sha),
+        expected_release_sha=sha,
+        provider=provider,
+    )
+
+    row = next(result for result in run.results if result.case_id == "ext-simple-grain")
+    assert row.timing.attempts == 1
+    assert not row.hard_pass
+    assert provider.calls == 11
+    assert metadata["calls"]["safe_retries"] == 0
+    assert metadata["calls"]["allow_safe_retry"] is False
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("scenario", "error_category"),
+    (
+        ("timeout", "ambiguous_provider_timeout"),
+        ("terminal", "synthetic_terminal"),
+        ("structural", "structural_validation"),
+        ("semantic", "semantic_validation"),
+    ),
+)
+def test_failed_smoke_stops_before_golden_cases(tmp_path, scenario, error_category):
     sha = "f" * 40
-    provider = FixtureOpenAIProvider({"connectivity-smoke": ("timeout",)})
+    provider = FixtureOpenAIProvider({"connectivity-smoke": (scenario,)})
     with pytest.raises(LiveEvaluationError, match="golden evaluation was not started"):
         run_live_evaluation(
             SUITE_PATH,
@@ -300,6 +371,88 @@ def test_failed_smoke_stops_before_golden_cases(tmp_path):
             provider=provider,
         )
     assert provider.calls == 1
+    status = tmp_path / "evals" / "sol-live-20260909-000004-smoke" / "key_leak_scan.json"
+    assert json.loads(status.read_text())["status"] == "pass"
+    failure = json.loads(status.with_name("failure.json").read_text())
+    assert failure["error_category"] == error_category
+
+
+@pytest.mark.fast
+def test_live_call_budget_defaults_and_pre_dispatch_denial():
+    budget = LiveCallBudget()
+    assert budget == LiveCallBudget(
+        max_provider_calls=11,
+        max_smoke_attempts=1,
+        max_golden_calls=10,
+        allow_safe_retry=False,
+    )
+    delegate = FixtureOpenAIProvider()
+    guarded = _BudgetedProvider(delegate, budget)
+    guarded.calls = budget.max_provider_calls
+    guarded.golden_calls = budget.max_golden_calls
+    denied = guarded.execute(
+        type("Request", (), {"case_id": "golden-case", "attempt_number": 1})(),
+        None,
+    )
+    assert denied.error_category == "CALL_BUDGET_EXHAUSTED"
+    assert denied.sanitized_response["provider_dispatched"] is False
+    assert delegate.calls == 0
+
+
+@pytest.mark.integration
+def test_failed_exit_records_leak_scan_failure_after_actual_scan(tmp_path):
+    sha = "3" * 40
+    secret = "sk-synthetic-never-a-real-key-1234567890"
+
+    class LeakingProvider(FixtureOpenAIProvider):
+        def execute(self, request, inputs):
+            response = super().execute(request, inputs)
+            return response.model_copy(update={
+                "sanitized_response": {"leaked_for_test": secret},
+            })
+
+    provider = LeakingProvider({"connectivity-smoke": ("timeout",)})
+    with pytest.raises(LiveEvaluationError, match="failed key leak scan"):
+        run_live_evaluation(
+            SUITE_PATH,
+            output_root=tmp_path / "evals",
+            run_id="sol-live-20260909-000007-leak",
+            pricing_path=DEFAULT_PRICING_PATH,
+            release_manifest=_release_manifest(tmp_path, sha),
+            expected_release_sha=sha,
+            provider=provider,
+            api_key=secret,
+        )
+    status = tmp_path / "evals" / "sol-live-20260909-000007-leak" / "key_leak_scan.json"
+    assert json.loads(status.read_text())["status"] == "fail"
+
+
+@pytest.mark.integration
+def test_duplicate_run_id_never_scans_or_mutates_preexisting_evidence(tmp_path):
+    sha = "4" * 40
+    run_id = "sol-live-20260909-000008-existing"
+    run_dir = tmp_path / "evals" / run_id
+    run_dir.mkdir(parents=True)
+    sentinel = run_dir / "immutable.txt"
+    secret = "sk-synthetic-preexisting-evidence-1234567890"
+    sentinel.write_text(secret, encoding="utf-8")
+    provider = FixtureOpenAIProvider()
+
+    with pytest.raises(FileExistsError):
+        run_live_evaluation(
+            SUITE_PATH,
+            output_root=tmp_path / "evals",
+            run_id=run_id,
+            pricing_path=DEFAULT_PRICING_PATH,
+            release_manifest=_release_manifest(tmp_path, sha),
+            expected_release_sha=sha,
+            provider=provider,
+            api_key=secret,
+        )
+
+    assert list(run_dir.iterdir()) == [sentinel]
+    assert sentinel.read_text(encoding="utf-8") == secret
+    assert provider.calls == 0
 
 
 @pytest.mark.fast

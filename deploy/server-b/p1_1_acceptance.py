@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
-import hashlib
 import json
 import os
 import re
@@ -15,13 +13,15 @@ from pathlib import Path
 from PIL import Image
 
 from llm_execution import build_request
-from server_boundary.contracts import RemoteLLMJobV1
+from server_boundary.contracts import RemoteLLMJobV1, RemoteLLMResultV1
 from server_boundary.errors import RemoteJobPending, RemoteServiceError
 from server_boundary.network_client import HTTPSRemoteTransport
 from server_boundary.security import (
     calculate_job_checksum,
     calculate_job_payload_hash,
     sign_payload,
+    verify_envelope,
+    verify_result_integrity,
 )
 from server_boundary.server_a import ServerAClient
 from server_boundary.tls_preflight import inspect_certificate, validate_key_pair
@@ -87,7 +87,7 @@ def _extraction_case(root: Path) -> Path:
     )
     (case / "voice.txt").write_text("Синтетический материал для P1.1.\n", encoding="utf-8")
     for index, filename in enumerate(
-        ("paper.jpg", "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg"),
+        tuple(f"{position:03d}.jpg" for position in range(1, 7)),
         start=1,
     ):
         Image.new("RGB", (32, 32), color=(index * 20, index * 15, index * 10)).save(
@@ -194,7 +194,7 @@ def run_initial(args, repository_root: Path) -> dict[str, object]:
         job = _cleared_job(client, stage, case)
         serialized = client.serialize_job(job)
         response = transport.send(serialized)
-        client.accept_result(response, case)
+        authoritative = client.accept_result(response, case)
         duplicate = transport.send(serialized)
         if duplicate != response:
             raise RuntimeError("duplicate delivery returned different bytes")
@@ -207,9 +207,26 @@ def run_initial(args, repository_root: Path) -> dict[str, object]:
             raise RuntimeError("conflicting replay was accepted")
         evidence[stage] = {"result": "pass", "duplicate": "pass", "replay": "rejected"}
         if stage == "extraction":
+            verified = verify_envelope(
+                response,
+                expected_direction="b_to_a",
+                expected_payload_type="remote_result",
+                keyring=client.b_verification_keys,
+            )
+            result = RemoteLLMResultV1.model_validate(verified.payload)
+            verify_result_integrity(result)
+            if authoritative is None or not authoritative.is_file():
+                raise RuntimeError("numeric extraction did not publish on Server A")
+            extracted = json.loads(authoritative.read_text(encoding="utf-8"))
+            expected_local = [f"{position:03d}.jpg" for position in range(1, 7)]
+            if [frame.get("file") for frame in extracted.get("frames", [])] != expected_local:
+                raise RuntimeError("canonical extraction names were not translated to A names")
+            evidence[stage]["canonical_local_mapping"] = "pass"
             persisted = {
-                "serialized": base64.b64encode(serialized).decode("ascii"),
-                "response_sha256": hashlib.sha256(response).hexdigest(),
+                "job_id": job.job_id,
+                "request_checksum": job.request_checksum,
+                "result_checksum": result.result_checksum,
+                "response_payload_sha256": verified.payload_sha256,
             }
 
     cancel_case = _extraction_case(work_root / "cancel-root")
@@ -264,11 +281,37 @@ def run_after_restart(args, repository_root: Path) -> dict[str, object]:
     readiness = transport.health_status("ready")
     if readiness.get("provider") != "mock" or readiness.get("release") != args.expected_release:
         raise RuntimeError("Server B identity changed across restart")
-    serialized = base64.b64decode(state["serialized"], validate=True)
+    case_dir = work_root / "synthetic-extraction"
+    job = client.resume_job(case_dir, state["job_id"])
+    if job.request_checksum != state["request_checksum"]:
+        raise RuntimeError("restart request checksum differs from initial evidence")
+    serialized = client.serialize_job(job)
     reconciled = transport.reconcile(serialized)
-    if hashlib.sha256(reconciled).hexdigest() != state["response_sha256"]:
-        raise RuntimeError("restart reconciliation returned different result bytes")
-    result = {"ok": True, "phase": "after-restart", "persistence": "pass"}
+    verified = verify_envelope(
+        reconciled,
+        expected_direction="b_to_a",
+        expected_payload_type="remote_result",
+        keyring=client.b_verification_keys,
+    )
+    remote_result = RemoteLLMResultV1.model_validate(verified.payload)
+    verify_result_integrity(remote_result)
+    if (
+        verified.payload_sha256 != state["response_payload_sha256"]
+        or remote_result.result_checksum != state["result_checksum"]
+        or remote_result.job_id != state["job_id"]
+        or remote_result.request_checksum != state["request_checksum"]
+    ):
+        raise RuntimeError("restart reconciliation changed immutable result evidence")
+    authoritative = client.accept_result(reconciled, case_dir)
+    if authoritative is None or not authoritative.is_file():
+        raise RuntimeError("fresh reconciliation envelope was not accepted on Server A")
+    result = {
+        "ok": True,
+        "phase": "after-restart",
+        "persistence": "pass",
+        "fresh_transport_envelope": "pass",
+        "immutable_inner_result": "pass",
+    }
     target = work_root / "after-restart-evidence.json"
     target.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     target.chmod(0o600)

@@ -192,6 +192,17 @@ class MockLLMProvider:
             output = "{invalid json"
         else:
             payload = copy.deepcopy(self._fixture(request))
+            if request.stage.value == "extraction":
+                frames = payload.get("frames")
+                if isinstance(frames, list) and len(frames) == len(inputs.ordered_media):
+                    # The Mock provider must obey the same provider-facing media
+                    # identity contract as a real structured-output provider.
+                    # On B, numeric/local A names have already become canonical
+                    # media_NNN.jpg names; bind the fixture references to those
+                    # exact inputs without changing any observation semantics.
+                    for frame, media in zip(frames, inputs.ordered_media, strict=True):
+                        if isinstance(frame, dict):
+                            frame["file"] = Path(media.relative_path).name
             if scenario == MockScenario.INVALID_SCHEMA:
                 payload.pop("schema", None)
             elif scenario == MockScenario.SEMANTIC_INVALID:

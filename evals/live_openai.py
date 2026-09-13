@@ -17,12 +17,14 @@ import shutil
 import statistics
 import sys
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from llm_execution import LLMExecutor, RetryPolicy, build_request
 from llm_execution.contracts import (
+    ExecutionDisposition,
     ExecutionStatus,
     GenerationRequirements,
     LLMAttempt,
@@ -58,8 +60,10 @@ EXACT_MODEL_ID = "gpt-5.6-sol"
 REASONING_EFFORT = "medium"
 EXPECTED_GOLDEN_CALLS = 10
 EXPECTED_TOTAL_CALLS = 11
-MAX_SAFE_RETRIES_TOTAL = 2
-MAX_TOTAL_CALLS = EXPECTED_TOTAL_CALLS + MAX_SAFE_RETRIES_TOTAL
+DEFAULT_MAX_PROVIDER_CALLS = 11
+DEFAULT_MAX_SMOKE_ATTEMPTS = 1
+DEFAULT_MAX_GOLDEN_CALLS = 10
+DEFAULT_ALLOW_SAFE_RETRY = False
 DEFAULT_MAX_OUTPUT_TOKENS = 16_000
 DEFAULT_TIMEOUT_SECONDS = 120.0
 DEFAULT_PRICING_PATH = FIXTURES_ROOT / "eval" / "openai-gpt-5.6-sol-pricing.json"
@@ -72,6 +76,122 @@ _RUN_ID = re.compile(r"^sol-live-[0-9]{8}-[0-9]{6}(?:-[a-z0-9]{1,12})?$")
 
 class LiveEvaluationError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class LiveCallBudget:
+    """Explicit hard limits checked immediately before provider dispatch."""
+
+    max_provider_calls: int = DEFAULT_MAX_PROVIDER_CALLS
+    max_smoke_attempts: int = DEFAULT_MAX_SMOKE_ATTEMPTS
+    max_golden_calls: int = DEFAULT_MAX_GOLDEN_CALLS
+    allow_safe_retry: bool = DEFAULT_ALLOW_SAFE_RETRY
+
+    def __post_init__(self) -> None:
+        integer_limits = (
+            self.max_provider_calls,
+            self.max_smoke_attempts,
+            self.max_golden_calls,
+        )
+        if any(isinstance(value, bool) or not isinstance(value, int) for value in integer_limits):
+            raise LiveEvaluationError("live call budgets must be integers")
+        if self.max_provider_calls < EXPECTED_TOTAL_CALLS:
+            raise LiveEvaluationError("provider call budget cannot complete the required suite")
+        if self.max_smoke_attempts < 1:
+            raise LiveEvaluationError("smoke attempt budget must allow the required smoke")
+        if self.max_golden_calls < EXPECTED_GOLDEN_CALLS:
+            raise LiveEvaluationError("golden call budget cannot complete the required suite")
+        if self.max_provider_calls > self.max_smoke_attempts + self.max_golden_calls:
+            raise LiveEvaluationError("provider call budget exceeds its phase budgets")
+
+
+@dataclass
+class _RunScanState:
+    run_dir: Path | None = None
+
+
+class _BudgetedProvider:
+    """Fail closed before delegating any call beyond the explicit live budget."""
+
+    def __init__(self, provider: Any, budget: LiveCallBudget):
+        self._provider = provider
+        self.budget = budget
+        self.calls = 0
+        self.smoke_calls = 0
+        self.golden_calls = 0
+        self.retry_calls = 0
+        self.smoke_retry_calls = 0
+        self.golden_retry_calls = 0
+
+    @property
+    def provider_name(self) -> str:
+        return self._provider.provider_name
+
+    @property
+    def model_name(self) -> str:
+        return self._provider.model_name
+
+    @property
+    def provider_durations_ms(self):
+        return getattr(self._provider, "provider_durations_ms", ())
+
+    def retry_available(self, *, smoke: bool) -> bool:
+        if not self.budget.allow_safe_retry:
+            return False
+        total_retry_limit = self.budget.max_provider_calls - EXPECTED_TOTAL_CALLS
+        phase_retry_limit = (
+            self.budget.max_smoke_attempts - 1
+            if smoke
+            else self.budget.max_golden_calls - EXPECTED_GOLDEN_CALLS
+        )
+        phase_retries = self.smoke_retry_calls if smoke else self.golden_retry_calls
+        return self.retry_calls < total_retry_limit and phase_retries < phase_retry_limit
+
+    def execute(self, request, inputs):
+        is_smoke = request.case_id == "connectivity-smoke"
+        is_retry = request.attempt_number > 1
+        phase_calls = self.smoke_calls if is_smoke else self.golden_calls
+        phase_limit = (
+            self.budget.max_smoke_attempts
+            if is_smoke
+            else self.budget.max_golden_calls
+        )
+        retry_forbidden = is_retry and not self.retry_available(smoke=is_smoke)
+        if (
+            self.calls >= self.budget.max_provider_calls
+            or phase_calls >= phase_limit
+            or retry_forbidden
+        ):
+            from llm_execution.providers import ProviderResponse, ProviderStatus
+
+            return ProviderResponse(
+                status=ProviderStatus.CANCELLED,
+                provider=self.provider_name,
+                model=self.model_name,
+                execution_disposition=ExecutionDisposition.TERMINAL,
+                error_category="CALL_BUDGET_EXHAUSTED",
+                error_message="live provider dispatch blocked by the explicit call budget",
+                sanitized_response={
+                    "provider_dispatched": False,
+                    "budget_phase": "smoke" if is_smoke else "golden",
+                },
+            )
+        self.calls += 1
+        if is_smoke:
+            self.smoke_calls += 1
+        else:
+            self.golden_calls += 1
+        if is_retry:
+            self.retry_calls += 1
+            if is_smoke:
+                self.smoke_retry_calls += 1
+            else:
+                self.golden_retry_calls += 1
+        return self._provider.execute(request, inputs)
+
+
+def _retry_policy(provider: _BudgetedProvider, *, smoke: bool) -> RetryPolicy:
+    return RetryPolicy(max_attempts=2 if provider.retry_available(smoke=smoke) else 1)
 
 
 def _write_json(path: Path, value: Any) -> None:
@@ -194,6 +314,7 @@ def _ledger_row(
         "stage": stage.value,
         "status": result.status.value,
         "execution_disposition": result.execution_disposition.value,
+        "error_category": result.error_category,
         "returned_model": result.provenance.model,
         "provider_calls": provider_calls,
         "attempts": len(attempts),
@@ -363,7 +484,7 @@ def _physical_b_preflight(release_manifest: Path, output_root: Path) -> None:
         raise LiveEvaluationError("physical live evaluation output must stay in the B eval state root")
 
 
-def run_live_evaluation(
+def _run_live_evaluation(
     suite_path: Path,
     *,
     output_root: Path,
@@ -373,6 +494,8 @@ def run_live_evaluation(
     expected_release_sha: str,
     provider=None,
     api_key: str | None = None,
+    call_budget: LiveCallBudget | None = None,
+    _scan_state: _RunScanState | None = None,
 ) -> tuple[EvalRun, Path, dict[str, Any]]:
     _validate_run_id(run_id)
     suite = load_suite(suite_path)
@@ -402,14 +525,16 @@ def run_live_evaluation(
         ))
     if provider.provider_name != "openai" or provider.model_name != EXACT_MODEL_ID:
         raise LiveEvaluationError("live evaluation provider/model is not exact GPT-5.6 Sol")
+    budget = call_budget or LiveCallBudget()
 
     run_dir = output_root / run_id
     run_dir.mkdir(parents=True, exist_ok=False)
+    if _scan_state is not None:
+        _scan_state.run_dir = run_dir
     work_root = run_dir / "work"
     work_root.mkdir()
     started_at = datetime.now(timezone.utc)
     ledger: list[dict[str, Any]] = []
-    safe_retries_remaining = MAX_SAFE_RETRIES_TOTAL
 
     prepared_cases = []
     for case in suite.cases:
@@ -425,6 +550,8 @@ def run_live_evaluation(
                 ) from exc
         prepared_cases.append((case, case_dir, request))
 
+    provider = _BudgetedProvider(provider, budget)
+
     smoke_dir = work_root / "connectivity-smoke"
     _materialize_smoke(smoke_dir)
     smoke_request = build_request(StageName.EXTRACTION, smoke_dir, generation=_generation())
@@ -432,11 +559,9 @@ def run_live_evaluation(
     duration_index = len(getattr(provider, "provider_durations_ms", ()))
     smoke_result = LLMExecutor(
         provider,
-        RetryPolicy(max_attempts=2 if safe_retries_remaining else 1),
+        _retry_policy(provider, smoke=True),
     ).execute(smoke_request, smoke_dir)
     smoke_attempts = _load_attempts(smoke_dir, smoke_request.request_id)
-    smoke_retries = max(0, len(smoke_attempts) - 1)
-    safe_retries_remaining -= smoke_retries
     smoke_provider_ms = _provider_duration(provider, duration_index)
     ledger.append(_ledger_row(
         kind="connectivity_smoke",
@@ -469,12 +594,11 @@ def run_live_evaluation(
         timer = time.perf_counter()
         result = LLMExecutor(
             provider,
-            RetryPolicy(max_attempts=2 if safe_retries_remaining else 1),
+            _retry_policy(provider, smoke=False),
         ).execute(request, case_dir)
         total_ms = (time.perf_counter() - timer) * 1000
         attempts = _load_attempts(case_dir, request.request_id)
         retries = max(0, len(attempts) - 1)
-        safe_retries_remaining -= retries
         provider_ms = _provider_duration(provider, duration_index)
         _ensure_model(result)
         row = score_execution(
@@ -498,8 +622,8 @@ def run_live_evaluation(
             image_count=len(request.ordered_media),
         ))
         _write_json(run_dir / "call_ledger.json", ledger)
-        if provider.calls > MAX_TOTAL_CALLS:
-            raise LiveEvaluationError("OpenAI call budget exceeded")
+        if result.error_category == "CALL_BUDGET_EXHAUSTED":
+            raise LiveEvaluationError("OpenAI call budget exhausted before provider dispatch")
 
     run = EvalRun(
         run_id=run_id,
@@ -543,18 +667,73 @@ def run_live_evaluation(
         "calls": {
             "expected": EXPECTED_TOTAL_CALLS,
             "actual": provider.calls,
-            "safe_retries": MAX_SAFE_RETRIES_TOTAL - safe_retries_remaining,
-            "maximum": MAX_TOTAL_CALLS,
+            "safe_retries": provider.retry_calls,
+            "maximum": budget.max_provider_calls,
+            "smoke_actual": provider.smoke_calls,
+            "smoke_maximum": budget.max_smoke_attempts,
+            "golden_actual": provider.golden_calls,
+            "golden_maximum": budget.max_golden_calls,
+            "allow_safe_retry": budget.allow_safe_retry,
         },
         "smoke": ledger[0],
         "stage_stats": stats,
         "projected": projected,
         "client_data": False,
-        "key_leak_scan": "pass",
     }
     _write_json(run_dir / "metadata.json", metadata)
     _write_summary(run, run_dir, metadata=metadata, stage_stats=stats, projected=projected)
-    _assert_no_key_leak(run_dir, api_key)
+    return run, run_dir, metadata
+
+
+def _finalize_key_leak_scan(run_dir: Path, api_key: str | None) -> None:
+    status_path = run_dir / "key_leak_scan.json"
+    try:
+        _assert_no_key_leak(run_dir, api_key)
+    except BaseException as exc:
+        _write_json(status_path, {"status": "fail"})
+        raise LiveEvaluationError("generated evaluation artifacts failed key leak scan") from exc
+    _write_json(status_path, {"status": "pass"})
+
+
+def run_live_evaluation(
+    suite_path: Path,
+    *,
+    output_root: Path,
+    run_id: str,
+    pricing_path: Path,
+    release_manifest: Path,
+    expected_release_sha: str,
+    provider=None,
+    api_key: str | None = None,
+    call_budget: LiveCallBudget | None = None,
+) -> tuple[EvalRun, Path, dict[str, Any]]:
+    """Run live evaluation and scan every created run on every exit path."""
+    scan_state = _RunScanState()
+    try:
+        run, run_dir, metadata = _run_live_evaluation(
+            suite_path,
+            output_root=output_root,
+            run_id=run_id,
+            pricing_path=pricing_path,
+            release_manifest=release_manifest,
+            expected_release_sha=expected_release_sha,
+            provider=provider,
+            api_key=api_key,
+            call_budget=call_budget,
+            _scan_state=scan_state,
+        )
+    except BaseException as primary:
+        run_dir = scan_state.run_dir
+        if run_dir is not None:
+            try:
+                _finalize_key_leak_scan(run_dir, api_key)
+            except BaseException as scan_error:
+                raise scan_error from primary
+        raise
+
+    _finalize_key_leak_scan(run_dir, api_key)
+    metadata["key_leak_scan"] = "pass"
+    _write_json(run_dir / "metadata.json", metadata)
     return run, run_dir, metadata
 
 
@@ -568,6 +747,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-release-sha", required=True)
     parser.add_argument("--model", default=EXACT_MODEL_ID)
     parser.add_argument("--reasoning-effort", default=REASONING_EFFORT)
+    parser.add_argument("--max-provider-calls", type=int, default=DEFAULT_MAX_PROVIDER_CALLS)
+    parser.add_argument("--max-smoke-attempts", type=int, default=DEFAULT_MAX_SMOKE_ATTEMPTS)
+    parser.add_argument("--max-golden-calls", type=int, default=DEFAULT_MAX_GOLDEN_CALLS)
+    parser.add_argument("--allow-safe-retry", action="store_true")
     parser.add_argument("--confirm", required=True)
     args = parser.parse_args(argv)
 
@@ -580,6 +763,12 @@ def main(argv: list[str] | None = None) -> int:
             raise LiveEvaluationError("P1.2B requires medium reasoning effort")
         output_root = _safe_output_root(args.output_root)
         _physical_b_preflight(args.release_manifest, output_root / args.run_id)
+        call_budget = LiveCallBudget(
+            max_provider_calls=args.max_provider_calls,
+            max_smoke_attempts=args.max_smoke_attempts,
+            max_golden_calls=args.max_golden_calls,
+            allow_safe_retry=args.allow_safe_retry,
+        )
         run, run_dir, metadata = run_live_evaluation(
             args.suite,
             output_root=output_root,
@@ -588,6 +777,7 @@ def main(argv: list[str] | None = None) -> int:
             release_manifest=args.release_manifest,
             expected_release_sha=args.expected_release_sha,
             api_key=os.environ.get("OPENAI_API_KEY"),
+            call_budget=call_budget,
         )
     except LiveEvaluationError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True), file=sys.stderr)

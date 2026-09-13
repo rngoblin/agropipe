@@ -93,11 +93,12 @@ class _FakeClient:
 
 
 class _SDKError(Exception):
-    def __init__(self, *, status_code=None, code=None, request_id=None):
+    def __init__(self, *, status_code=None, code=None, request_id=None, body=None):
         super().__init__("synthetic secret-bearing provider detail")
         self.status_code = status_code
         self.code = code
         self.request_id = request_id
+        self.body = body
 
 
 class _PreSendError(ConnectionError):
@@ -312,6 +313,10 @@ def test_request_uses_responses_api_store_false_and_exact_prompt(tmp_path):
     assert outgoing["text"]["format"]["type"] == "json_schema"
     assert outgoing["text"]["format"]["strict"] is True
     assert "messages" not in outgoing
+    assert response.model == MODEL
+    assert response.sanitized_response["requested_model"] == MODEL
+    assert response.sanitized_response["returned_model"] == MODEL
+    assert response.sanitized_response["model_match"] is True
 
 
 @pytest.mark.fast
@@ -471,6 +476,41 @@ def test_malformed_json_is_not_repaired_or_published(tmp_path):
     assert not (case_dir / "extraction.json").exists()
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("returned_model", "persisted_model"),
+    (
+        ("gpt-5.6-terra", "gpt-5.6-terra"),
+        (None, None),
+        ("malformed model value", None),
+    ),
+)
+def test_returned_model_is_exact_and_never_substituted(
+    tmp_path,
+    returned_model,
+    persisted_model,
+):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    raw = _success(_payload("extraction_kukuruza_zerno.json"))
+    raw.model = returned_model
+    provider, _ = _provider(raw)
+
+    result = LLMExecutor(provider).execute(request, case_dir)
+
+    assert result.status == ExecutionStatus.PROVIDER_ERROR
+    assert result.execution_disposition == ExecutionDisposition.TERMINAL
+    assert result.error_category == "provider_model_mismatch"
+    assert not (case_dir / "extraction.json").exists()
+    stored_path = next(case_dir.glob("llm_attempts/*/attempts/*/provider_response.json"))
+    stored = json.loads(stored_path.read_text(encoding="utf-8"))
+    evidence = stored["sanitized_response"]
+    assert evidence["requested_model"] == MODEL
+    assert evidence["returned_model"] == persisted_model
+    assert evidence["model_match"] is False
+    assert stored["model"] == (persisted_model or "unavailable")
+
+
 @pytest.mark.fast
 def test_refusal_is_normalized_without_raw_refusal_text(tmp_path):
     case_dir = _extraction_case(tmp_path)
@@ -521,6 +561,89 @@ def test_rate_limit_is_safe_retryable_and_owned_by_executor(tmp_path):
     assert result.status == ExecutionStatus.SUCCESS
     assert provider.calls == 2
     assert len(client.responses.calls) == 2
+
+
+@pytest.mark.integration
+def test_usage_bearing_failed_rate_limit_is_ambiguous_and_never_retried(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    failed = SimpleNamespace(
+        id="resp_generated_rate_limit",
+        _request_id="req_generated_rate_limit",
+        status="failed",
+        model=MODEL,
+        output_text=None,
+        output=[],
+        usage=_usage(),
+        error=SimpleNamespace(code="rate_limit_exceeded"),
+        incomplete_details=None,
+    )
+    client = _FakeClient(
+        failed,
+        _success(_payload("extraction_kukuruza_zerno.json")),
+    )
+    provider = OpenAIProvider(_config(), client=client)
+
+    result = LLMExecutor(provider, RetryPolicy(max_attempts=2)).execute(request, case_dir)
+
+    assert result.status == ExecutionStatus.AMBIGUOUS
+    assert result.execution_disposition == ExecutionDisposition.AMBIGUOUS
+    assert result.error_category == "ambiguous_rate_limit_after_generation"
+    assert result.provenance.usage.output_tokens == 80
+    assert provider.calls == 1
+    assert len(client.responses.calls) == 1
+
+
+@pytest.mark.integration
+def test_partial_output_failed_rate_limit_is_ambiguous_and_never_retried(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    failed = SimpleNamespace(
+        id="resp_partial_rate_limit",
+        _request_id="req_partial_rate_limit",
+        status="failed",
+        model=MODEL,
+        output_text="partial generated output",
+        output=[],
+        usage=None,
+        error=SimpleNamespace(code="rate_limit_exceeded"),
+        incomplete_details=None,
+    )
+    client = _FakeClient(failed, _success(_payload("extraction_kukuruza_zerno.json")))
+    provider = OpenAIProvider(_config(), client=client)
+
+    result = LLMExecutor(provider, RetryPolicy(max_attempts=2)).execute(request, case_dir)
+
+    assert result.status == ExecutionStatus.AMBIGUOUS
+    assert result.error_category == "ambiguous_rate_limit_after_generation"
+    assert provider.calls == 1
+    assert len(client.responses.calls) == 1
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("error_code", ("rate_limit_exceeded", "insufficient_quota"))
+def test_usage_bearing_rate_limit_exception_is_ambiguous_and_never_retried(
+    tmp_path,
+    error_code,
+):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    client = _FakeClient(
+        _SDKError(
+            status_code=429,
+            code=error_code,
+            body={"error": {"usage": {"output_tokens": 5}}},
+        ),
+        _success(_payload("extraction_kukuruza_zerno.json")),
+    )
+    provider = OpenAIProvider(_config(), client=client)
+
+    result = LLMExecutor(provider, RetryPolicy(max_attempts=2)).execute(request, case_dir)
+
+    assert result.status == ExecutionStatus.AMBIGUOUS
+    assert result.error_category == "ambiguous_rate_limit_after_generation"
+    assert provider.calls == 1
+    assert len(client.responses.calls) == 1
 
 
 @pytest.mark.fast

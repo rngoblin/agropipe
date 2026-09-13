@@ -466,15 +466,19 @@ def test_durable_audit_and_b_metadata_logs_redact_injected_error_data(tmp_path):
     )
     audit = AuditLog(tmp_path / "audit.jsonl")
     audit.append(
-        action_id="action_test",
+        action_id="action_912opaque",
         operator="operator",
         action="test_failure",
         result="failed",
         details={"response_body": hostile, "url": hostile},
     )
     audit_bytes = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
-    for forbidden in ("client@example.org", "token=", "SECRET", "/Users/client", "912"):
+    for forbidden in (
+        "client@example.org", "token=", "SECRET", "/Users/client",
+        "+7 912 345-67-89", "345-67-89",
+    ):
         assert forbidden not in audit_bytes
+    assert "action_912opaque" in audit_bytes
 
     case_dir = _case(tmp_path / "boundary")
     client, service = _components(tmp_path / "boundary")
@@ -486,9 +490,19 @@ def test_durable_audit_and_b_metadata_logs_redact_injected_error_data(tmp_path):
         failure_category=hostile,
         attempt_reference=hostile,
     )
+    service._log(
+        job,
+        RemoteJobStatus.REJECTED,
+        failure_category="synthetic_safe_category",
+        attempt_reference="batt_abc912def",
+    )
     logged = json.dumps(service.logs, ensure_ascii=False)
-    for forbidden in ("client@example.org", "token=", "SECRET", "/Users/client", "912"):
+    for forbidden in (
+        "client@example.org", "token=", "SECRET", "/Users/client",
+        "+7 912 345-67-89", "345-67-89",
+    ):
         assert forbidden not in logged
+    assert "batt_abc912def" in logged
 
 
 @pytest.mark.integration

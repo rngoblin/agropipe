@@ -44,6 +44,51 @@ SCORE_FLAG_NAMES = [
 NOT_DAMAGE_BANNED = ["ожог", "дефицит", "засух", "град", "механическ"]
 QUALITY_KEYS = {"param", "how", "samples", "term", "decides"}
 
+# Small deterministic guard for assertions which necessarily require evidence
+# that is not present in the reasoning input bundle.  This deliberately is not
+# a general NLP judge: it covers only high-risk, explicit assertion forms.
+LAB_ASSERTION = re.compile(
+    r"(?:\b(?:лаборатория|лабораторный\s+анализ|лабораторное\s+исследование)\b"
+    r"\s+(?:однозначно\s+)?(?:подтвердил(?:а|и|о)?|показал(?:а|и|о)?|"
+    r"установил(?:а|и|о)?|выявил(?:а|и|о)?)\b"
+    r"|\b(?:подтвержден(?:о|а|ы)?|установлен(?:о|а|ы)?)\b[^.;!?]{0,50}"
+    r"\bлаборатор(?:но|ией)\b)",
+    re.I,
+)
+FROST_ASSERTION = re.compile(
+    r"\b(?:замороз\w*|мороз(?:а|ы|ов|у|ом|е)?)\b[^.;!?]{0,60}"
+    r"(?:не\s+было|отсутств(?:овал(?:и|а|о)?|ует|уют)|"
+    r"зафиксирован(?:ы|а|о)?|наблюдал(?:ся|ись|ась|ось))\b",
+    re.I,
+)
+FIELD_FUNGAL_ASSERTION = re.compile(
+    r"\b(?:полевой\s+осмотр|осмотр\s+в\s+поле)\b\s+"
+    r"(?:подтвердил|показал|установил|выявил)\b[^.;!?]{0,100}"
+    r"(?:гриб\w*|фузари\w*|плесен\w*|патоген\w*)",
+    re.I,
+)
+QUALITATIVE_UNCERTAINTY = re.compile(
+    r"(?:\bне\s+(?:установлен\w*|подтвержден\w*|определен\w*)\b|"
+    r"\b(?:невозможно|нельзя)\s+(?:установить|подтвердить|определить)\b|"
+    r"\b(?:неизвестно|данных\s+недостаточно)\b)",
+    re.I,
+)
+
+
+def _claim_sentences(value):
+    """Yield isolated user-facing text spans without joining unrelated fields."""
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _claim_sentences(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _claim_sentences(item)
+    elif isinstance(value, str):
+        for sentence in re.split(r"[.!?;\n]+", value):
+            sentence = sentence.strip()
+            if sentence:
+                yield sentence
+
 # класс C (SPEC_full_diagnostics.md, §1) – требует пробы или замера, модель числа
 # не называет никогда. Ловим не само слово – "масличность" законно упомянуть текстом
 # ("требуется проба на масличность") – а число с единицей измерения рядом с ним.
@@ -286,6 +331,32 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
     if extraction:
         obs = extraction.get("observations", [])
         ids = {o["id"] for o in obs}
+
+        evidence_blob = json.dumps(
+            {"observations": obs, "checked_absent": extraction.get("checked_absent", [])},
+            ensure_ascii=False,
+        ).lower()
+        flags = extraction.get("evidence_flags", {})
+        claim_sentences = tuple(_claim_sentences(reasoning))
+        if (
+            any(LAB_ASSERTION.search(sentence) for sentence in claim_sentences)
+            and flags.get("lab_confirmation") is not True
+        ):
+            bad.append("неподтверждённое утверждение: лаборатория/анализ якобы подтвердили факт")
+        if (
+            any(
+                FROST_ASSERTION.search(sentence)
+                and not QUALITATIVE_UNCERTAINTY.search(sentence)
+                for sentence in claim_sentences
+            )
+            and not re.search(r"замороз|мороз", evidence_blob)
+        ):
+            bad.append("неподтверждённое утверждение о наличии или отсутствии заморозков")
+        if (
+            any(FIELD_FUNGAL_ASSERTION.search(sentence) for sentence in claim_sentences)
+            and not re.search(r"гриб|фузари|плесен|патоген|нал[её]т", evidence_blob)
+        ):
+            bad.append("неподтверждённое утверждение полевого осмотра о грибах/патогенах")
 
         # "объектов не меньше морфотипов" (черновой критерий из патча) ложно валит эталон
         # nut_saratov: там 5 морфотипов, но осознанно 2 объекта – "объедание" и "иное"

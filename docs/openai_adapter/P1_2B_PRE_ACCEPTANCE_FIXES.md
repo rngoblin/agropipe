@@ -1,0 +1,121 @@
+# P1.2B pre-acceptance blocker closure
+
+Date: 2026-09-09
+
+This change set starts from independently re-verified `main`
+`28b1c8ec1a69c614892c69611dc0a2527e2f9758`. The exact fixed release SHA is
+assigned only by the final commit. This document does not authorize or record
+an OpenAI request, a smoke run, a golden run, a production case run, or P1.2C.
+
+No prompt, ExtractionV2/ReasoningV2 domain contract, evaluator score, or
+provider default is changed. The Server B service default remains `mock`.
+
+Physical command output is sensitive operational evidence and is not committed.
+The controlled deployment stores redacted evidence under the ignored local root
+`build/audits/p1_2b_pre_acceptance_fixes/` and binds it to the exact pushed and
+deployed SHA. A finding is not physically closed merely because its repository
+row below is green.
+
+## Closure matrix
+
+| Astra finding | Repository status | Code and deterministic test evidence | Required physical evidence |
+| --- | --- | --- | --- |
+| A-01 direct provider path from A | implemented; physical gate required | `deploy/server-a/egress_policy.py`, controlled installer/units, `tests/test_server_a_egress.py` | owned nft table active; every current A/AAAA provider address rejects TCP/UDP 443; MAX/Open-Meteo/A→B, bot, dashboard, nginx, SSH administration and NTP remain healthy |
+| BND-01 filename privacy multi-match | closed in code | recursive all-match and JSON-key scan in `server_boundary/privacy.py`; adversarial A and coherently signed B paths in `tests/test_boundary_astra_fixes.py` | Mock boundary request remains privacy-clean; no original filename appears in wire/log evidence |
+| BND-02 canonical/local filenames | closed in code | immutable A-only ordered/hash-bound mapping and separate canonical/authoritative output hashes; six-numeric-photo restart roundtrip test | physical A→B→A Mock extraction with normal numeric media names; authoritative A result accepted, wire contains canonical names only |
+| PRV-01 returned model substitution | closed in code | raw-safe returned model required, exact match required, requested/returned/match evidence stored; missing, malformed and different model tests | next separately authorized smoke must show exact returned `gpt-5.6-sol`; no call is made in this task |
+| EA-01 hard call budget | closed in code | explicit provider/smoke/golden/retry limits and pre-dispatch wrapper in `evals/live_openai.py`; no-retry and exhaustion tests | next separately authorized run must use 11 total, one smoke attempt, ten golden calls, safe retry disabled |
+| BND-03 ambiguity collapse | closed in code | signed `unknown_ambiguous`, durable B `AMBIGUOUS`, A `UNKNOWN_AMBIGUOUS`, non-purge and no-retry tests including timeout/reset/5xx and process death/restart/reconciliation | physical Mock restart/reconciliation retains ambiguity and makes zero provider re-executions |
+| BND-04 expired cached envelope | closed in code | immutable inner result/checksum plus freshly signed reconciliation transport envelope; late reconciliation test | physical Mock restart/reconciliation accepts the immutable result without another provider execution |
+| BND-05 A request provenance | closed in code | A verifies prompt ID/version/hash, schema, expected B input-manifest hash, attempt and durable job binding; signed mismatch matrix | physical Mock result accepted only for the exact persisted A job |
+| PRV-02 usage-bearing 429 | closed in code | generation evidence makes rate-limit outcome ambiguous/non-retry; pre-inference 429 remains policy-controlled; quota remains terminal | no live provider test in this task; next authorized runner must keep safe retry disabled |
+| EA-06 final leak scan | closed in code | scan status is absent until the post-run scan completes and is finalized on success and every created-run failure path | next authorized live evidence must contain final scan status; failure/unknown cannot be reported as pass |
+| EA-07 opaque `912` flake | closed in test | assertions target full sensitive values/patterns; deterministic opaque IDs containing `912` remain valid | full physical post-deploy regression green |
+| PRV-03 image evidence consistency | closed for explicit flag consistency | photos-present requires frames, frames must belong to the exact materialized media manifest, counts-present requires meaningful structured counts; targeted tests | human reviewer still judges whether optional observations are complete and agronomically adequate |
+| EA-02 unsupported qualitative facts | improved; human review remains mandatory | narrow deterministic guards cover asserted lab results, frost observations and field fungal observations without turning recommendations into assertions | independent agronomic factuality worksheet is mandatory before any P1.2C decision |
+| EA-03 vision benchmark validity | documented limitation | current fixtures remain synthetic/OCR-like and are not evidence of real field-photo recognition | a separately authorized, privacy-cleared vision benchmark is required for a broad quality claim |
+| EA-04 full-chain terminology | documented and future step prepared below | direct-B golden, physical A→B→A Mock and future provider full-chain are named separately | provider full-chain is permitted only after the live golden gate and separate operator approval |
+| EA-05 latency label | documented limitation | current `validation_ms` is interpreted as local post-provider attempt overhead, not pure validator or network latency | future evidence reports provider, local post-provider and transport timings separately |
+
+## Server A provider-blindness invariant
+
+Provider blindness is enforced only when all three statements are independently
+true for the same deployed release:
+
+1. the provider SDK is absent from the Server A runtime environment;
+2. provider credentials and provider configuration are absent from Server A
+   service/process environments and allowed configuration scope;
+3. provider API network egress is denied by the active version-controlled
+   policy.
+
+The policy owns only `table inet agropipe_a_egress`. Its OUTPUT chain defaults
+to accept and rejects only TCP and UDP port 443 to all currently resolved A/AAAA
+addresses of configured provider API hosts. It does not flush or take ownership
+of the host firewall. DNS refresh keeps one preceding answer generation and
+last-known-good state. Install and refresh failures restore the preceding owned
+table and cache. The detailed legitimate-egress inventory and rollback procedure
+are in `deploy/server-a/README.md`.
+
+Jurisdiction placement remains an operator evidence question, not an inference
+from timezone, hostname or IP. Use
+`docs/openai_adapter/P1_2B_PLACEMENT_EVIDENCE_CHECKLIST.md`.
+
+## Evidence and review semantics
+
+The provider-facing extraction is retained with canonical `media_NNN.jpg` or
+approved slot names. A translates only `frames[].file` through the exact
+persisted A-only mapping after verifying the signed result against the durable
+request. The canonical provider output hash is never relabelled as the
+authoritative local output hash; both are bound in additive A-side evidence.
+
+An ambiguous outcome is not a normal failure. It is never automatically
+retried or removed by normal failed-result retention. A result-bearing
+ambiguity may be replayed in a fresh signed transport envelope, but its inner
+result and checksum remain immutable. A worker-loss ambiguity without a result
+requires explicit operator resolution.
+
+Automated structural, semantic and scoring checks do not replace human
+agronomic review. Before a P1.2C decision, a reviewer must compare every
+observation, diagnosis and recommendation with the supplied synthetic/live
+evidence and explicitly score factual grounding, material omissions,
+alternative hypotheses, limitations and confidence.
+
+## Future physical provider full-chain step — not authorized here
+
+This step is prepared for a separate task after a live smoke and direct-B golden
+suite both pass. It must not be run from this document alone.
+
+1. Keep the production Server B service on `mock`, port 8443, and its production
+   SQLite database untouched.
+2. Start an exact-release, transient B acceptance instance on a separate private
+   port, isolated temporary root and isolated SQLite database. Bind it to
+   WireGuard, allow only Server A, use concurrency one, and load the evaluation
+   credential only into that instance.
+3. On A create a synthetic normal-MAX-shaped case outside repository/production
+   `cases/`, with six generated numeric-named JPEGs and no client data. Bind a
+   human privacy clearance to the exact bytes.
+4. Enforce a hard total budget of two provider dispatches: one extraction and,
+   only after its complete A-side acceptance and deterministic SCORE/CropCalc,
+   one reasoning request. Disable safe retry. Stop on any ambiguity or failed
+   validation.
+5. Verify A sanitize→B canonicalize→OpenAI→B durable result→A provenance check,
+   canonical/local translation, deterministic stages, and reasoning acceptance.
+   Do not render, approve or deliver a client report.
+6. Stop and remove only the transient instance and its isolated work/database;
+   retain sanitized metadata evidence, then prove production A cases/ingress/
+   delivery and production B jobs are fingerprint-identical to their baselines.
+7. Confirm the production B service is still `mock` and Server A still satisfies
+   all three provider-blindness controls.
+
+This future step is a physical provider full-chain acceptance. The existing
+golden suite remains a direct-B model evaluation and must never be described as
+full-chain E2E.
+
+## Release gate
+
+Repository closure requires targeted tests, `./scripts/test.sh all -q`, clean
+tracked state, one exact commit and `main == origin/main`. Operational closure
+additionally requires exact deployment to A and B, physical no-provider Mock
+acceptance, active A egress denial, healthy legitimate routes, provider `mock`,
+and unchanged production fingerprints. Smoke, golden and P1.2C remain separate
+operator-authorized tasks.

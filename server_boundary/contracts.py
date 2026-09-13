@@ -272,7 +272,45 @@ class RemoteLLMResultV1(FrozenModel):
                 raise ValueError("succeeded result requires validated output and hash")
         elif self.validated_structured_output is not None:
             raise ValueError("non-success result cannot carry structured output")
+        if self.status == RemoteJobStatus.UNKNOWN_AMBIGUOUS:
+            if self.attempt_status != ExecutionStatus.AMBIGUOUS:
+                raise ValueError("ambiguous result requires an ambiguous attempt")
+        elif self.attempt_status == ExecutionStatus.AMBIGUOUS:
+            raise ValueError("ambiguous attempt requires an ambiguous result status")
         return self
+
+
+class ALocalMediaBindingV1(FrozenModel):
+    """A-only link between immutable local media and its provider-safe name."""
+
+    position: int = Field(ge=1)
+    canonical_filename: str = Field(
+        pattern=r"^(?:paper|field|row|plant|close|back|split|ruler|frame|media_\d{3})\.jpg$"
+    )
+    local_relative_path: str = Field(min_length=1)
+    local_sha256: HashValue
+    sanitized_sha256: HashValue
+
+    @field_validator("local_relative_path")
+    @classmethod
+    def local_path_stays_relative(cls, value: str) -> str:
+        parts = value.replace("\\", "/").split("/")
+        if value.startswith("/") or ".." in parts:
+            raise ValueError("local media binding must stay inside the case")
+        return value
+
+
+class AAuthoritativeOutputBindingV1(FrozenModel):
+    """Hashes both forms without confusing provider evidence with A output."""
+
+    schema_id: Literal["agro.remote_llm.a_output_binding/v1.0"] = Field(
+        default="agro.remote_llm.a_output_binding/v1.0", alias="schema"
+    )
+    job_id: JobId
+    result_checksum: HashValue
+    canonical_output_sha256: HashValue
+    authoritative_output_sha256: HashValue
+    media_binding_sha256: HashValue | None = None
 
 
 class SignedEnvelopeV1(FrozenModel):
@@ -307,6 +345,9 @@ class AJobMappingV1(FrozenModel):
     local_case_revision: HashValue
     local_request_id: str = Field(pattern=r"^req_[0-9a-f]{32}$")
     local_input_manifest_hash: HashValue
+    expected_b_input_manifest_hash: HashValue | None = None
+    media_bindings: tuple[ALocalMediaBindingV1, ...] = ()
+    media_binding_sha256: HashValue | None = None
     stage: StageName
     expected_output_schema: str
     remote_request_checksum: HashValue
@@ -315,6 +356,29 @@ class AJobMappingV1(FrozenModel):
     idempotency_key: IdempotencyKey
     created_at: datetime
     expires_at: datetime
+
+    @model_validator(mode="after")
+    def media_bindings_are_ordered_and_complete(self):
+        if not self.media_bindings:
+            if self.media_binding_sha256 is not None:
+                raise ValueError("empty media binding cannot declare a hash")
+            return self
+        positions = [item.position for item in self.media_bindings]
+        if positions != list(range(1, len(positions) + 1)):
+            raise ValueError("media binding positions must be contiguous")
+        if len({item.canonical_filename for item in self.media_bindings}) != len(positions):
+            raise ValueError("canonical media binding names must be unique")
+        if len({item.local_relative_path for item in self.media_bindings}) != len(positions):
+            raise ValueError("local media binding paths must be unique")
+        local_basenames = [
+            item.local_relative_path.replace("\\", "/").rsplit("/", 1)[-1]
+            for item in self.media_bindings
+        ]
+        if len(set(local_basenames)) != len(positions):
+            raise ValueError("local media binding basenames must be unique")
+        if self.media_binding_sha256 is None:
+            raise ValueError("media bindings require an immutable hash")
+        return self
 
 
 class AJobEventV1(FrozenModel):

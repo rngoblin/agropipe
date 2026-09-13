@@ -23,7 +23,14 @@ class BJobState(str, Enum):
     CANCELLED = "cancelled"
 
 
-TERMINAL_RESULT_STATES = {BJobState.SUCCEEDED, BJobState.FAILED}
+# AMBIGUOUS is terminal for automatic execution (and may carry signed evidence),
+# but deliberately is not retainable by normal terminal cleanup. It remains
+# until an explicit operator resolution.
+TERMINAL_RESULT_STATES = {
+    BJobState.SUCCEEDED,
+    BJobState.FAILED,
+    BJobState.AMBIGUOUS,
+}
 RETAINABLE_TERMINAL_STATES = {
     BJobState.SUCCEEDED,
     BJobState.FAILED,

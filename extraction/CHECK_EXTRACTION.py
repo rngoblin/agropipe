@@ -166,6 +166,35 @@ def check(path: str) -> list[str]:
     if missing:
         bad.append(f"нет признаков достоверности: {sorted(missing)}")
 
+    # Evidence flags are assertions about the material, not decorative metadata.
+    # Keep optional evidence optional, but reject a flag that claims evidence
+    # exists while the corresponding structured evidence is empty.  In the LLM
+    # path ``case_dir/photos`` is materialized from the exact canonical media
+    # manifest, so this also binds frame references to that manifest.
+    photo_files = {
+        item.name
+        for item in (case_dir / "photos").iterdir()
+        if item.is_file() and not item.is_symlink()
+    } if (case_dir / "photos").is_dir() else set()
+    frames = d.get("frames", [])
+    if evidence_flags.get("photos_present") is True and not frames:
+        bad.append("evidence_flags.photos_present=true, но нет ни одной ссылки frames "
+                   "на переданный media manifest")
+    for index, frame in enumerate(frames):
+        filename = Path(frame.get("file") or "").name
+        if not filename:
+            bad.append(f"frames[{index}]: не указано имя файла из media manifest")
+        elif filename not in photo_files:
+            bad.append(f"frames[{index}]: файл {filename} отсутствует в media manifest")
+
+    if evidence_flags.get("counts_provided") is True:
+        meaningful_counts = [
+            item for item in d.get("counts", [])
+            if item.get("what") and item.get("value") is not None and item.get("source")
+        ]
+        if not meaningful_counts:
+            bad.append("evidence_flags.counts_provided=true, но meaningful counts/evidence нет")
+
     # AUDIT4, дефект 12: наличие всех 14 ключей проверялось выше, тип значения –
     # нет. Нечисловой angles_count ронял reasoning/SCORE.py на int(val) молча
     # для читателя (падение с трассировкой вместо понятного отказа здесь)

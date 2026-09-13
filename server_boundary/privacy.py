@@ -359,9 +359,9 @@ def _assert_structured_text_safe(text: str, local_case_id: str | None = None) ->
         raise PrivacyError("structured free text contains secret-like data")
     if _EXIF_VALUE_RE.search(normalized):
         raise PrivacyError("structured free text contains EXIF-like metadata")
-    filename = _SOURCE_FILENAME_RE.search(normalized)
-    if filename and not _SAFE_BOUNDARY_FILENAME_RE.fullmatch(filename.group(0)):
-        raise PrivacyError("structured free text contains a source filename")
+    for filename in _SOURCE_FILENAME_RE.finditer(normalized):
+        if not _SAFE_BOUNDARY_FILENAME_RE.fullmatch(filename.group(0)):
+            raise PrivacyError("structured free text contains a source filename")
 
 
 def _has_meaningful_value(value: Any) -> bool:
@@ -391,6 +391,10 @@ def assert_json_safe(value: Any, local_case_id: str | None = None) -> None:
         value = value.model_dump(mode="json", by_alias=True)
     if isinstance(value, dict):
         for key, item in value.items():
+            # JSON object names are content too. A schema may permit arbitrary
+            # keys, so scanning values alone leaves a route for filenames or
+            # URLs to cross the boundary as an object name.
+            _assert_structured_text_safe(str(key), local_case_id)
             key_folded = _normalized_key(key)
             if (
                 key_folded in _FORBIDDEN_VALUE_KEYS
@@ -600,6 +604,13 @@ def _slot_from_path(value: str) -> MediaSlot:
         return MediaSlot(stem)
     except ValueError:
         return MediaSlot.OTHER
+
+
+def canonical_media_filename(slot: MediaSlot, position: int) -> str:
+    """Return the only provider-facing name for an ordered media item."""
+    if position < 1:
+        raise ValueError("media position must be positive")
+    return SLOT_FILENAMES.get(slot, f"media_{position:03d}.jpg")
 
 
 def sanitize_provider_inputs(

@@ -52,14 +52,19 @@ to the provider. Only the fixed slot names and the canonical `img_NN.jpg` or
 
 ## Call and retry boundary
 
-The runner performs one connectivity smoke and then exactly ten golden calls:
-five extraction and five reasoning. Normal expected calls are `11`.
+The runner takes four explicit hard controls: `max_provider_calls`,
+`max_smoke_attempts`, `max_golden_calls`, and `allow_safe_retry`. The conservative
+default performs at most one connectivity smoke attempt followed, only after a
+complete smoke PASS, by exactly ten direct-B golden calls: five extraction and
+five reasoning. The default maximum is therefore `11`, and safe retry is off.
 
-The OpenAI SDK has retries disabled. The executor may retry only a response
-classified `safe_retryable`, with a global maximum of two safe retries for the
-whole run. Timeout, connection-reset-after-dispatch, ambiguous 5xx and every
-other ambiguous outcome are never retried. The remaining golden cases continue
-when doing so is locally safe. Total calls cannot exceed `13`.
+Every limit is checked immediately before provider dispatch. Exhaustion records
+`CALL_BUDGET_EXHAUSTED` and stops without a provider interaction. The OpenAI SDK
+also has its own retries disabled. Timeout, connection reset after dispatch,
+usage/output-bearing rate limit, ambiguous 5xx and every other ambiguous outcome
+are never retried. Enabling a proven pre-inference safe retry requires separate
+operator authorization and explicit larger total and phase budgets; it is not
+part of the next acceptance run.
 
 ## Physical B preconditions
 
@@ -97,8 +102,14 @@ python -m evals.live_openai \
   --expected-release-sha <FULL_SHA> \
   --model gpt-5.6-sol \
   --reasoning-effort medium \
+  --max-provider-calls 11 \
+  --max-smoke-attempts 1 \
+  --max-golden-calls 10 \
   --confirm sanitized-golden-only
 ```
+
+Do not pass `--allow-safe-retry` for the next acceptance. The command above is
+one no-retry smoke attempt and ten golden calls only if smoke passes.
 
 The physical-host guard rejects non-Linux execution, any user other than
 `agropipe-b`, a manifest outside an installed B release, and output outside the
@@ -114,6 +125,7 @@ The runner creates `build/evals/sol-live-<timestamp>/` in a developer replay or
 - `human_review.md` and `human_review.csv` with blank human scores;
 - `metadata.json` with release, model, generation, pricing and call counts;
 - `call_ledger.json` with metadata-only per-call evidence;
+- `key_leak_scan.json`, written only after the final scan actually completes;
 - `work/` with sanitized case execution evidence and validated outputs.
 
 Generated live results are not committed automatically. Only reviewed,
@@ -129,4 +141,10 @@ sanitized aggregate metrics and findings may be copied into
   credential leakage;
 - verify Server A has no OpenAI SDK, key or provider configuration;
 - record transport latency separately from provider latency;
+- interpret the legacy `validation_ms` field as broader local post-provider
+  attempt overhead, not as pure validator or network time;
 - do not start P1.2C or switch the production pipeline.
+
+This is a **direct-B golden evaluation**, not a physical full-chain E2E. A
+physical A→B→OpenAI→B→A synthetic acceptance is a separate, later-authorized
+step described in `P1_2B_PRE_ACCEPTANCE_FIXES.md`; it runs only after this gate.

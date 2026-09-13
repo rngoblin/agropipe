@@ -20,6 +20,7 @@ from state_atomicity import (
 )
 
 from .contracts import (
+    AAuthoritativeOutputBindingV1,
     AJobEventV1,
     AJobMappingV1,
     RemoteJobStatus,
@@ -59,6 +60,7 @@ LEGAL_A_TRANSITIONS = {
         RemoteJobStatus.REJECTED,
     },
     RemoteJobStatus.UNKNOWN_AMBIGUOUS: {
+        RemoteJobStatus.UNKNOWN_AMBIGUOUS,
         RemoteJobStatus.ACCEPTED_BY_B,
         RemoteJobStatus.SUCCEEDED,
         RemoteJobStatus.FAILED,
@@ -284,7 +286,16 @@ class AJobStore:
             if previous.status == status:
                 if previous.result_checksum == result_checksum:
                     return previous
-                raise ProtocolError("duplicate A job state has conflicting evidence")
+                # A may first learn only that transport outcome is unknown and
+                # later reconcile a signed B ambiguity result. Preserve both
+                # facts as append-only evidence; never overwrite or discard the
+                # original no-checksum UNKNOWN event.
+                if not (
+                    status == RemoteJobStatus.UNKNOWN_AMBIGUOUS
+                    and previous.result_checksum is None
+                    and result_checksum is not None
+                ):
+                    raise ProtocolError("duplicate A job state has conflicting evidence")
             if status not in LEGAL_A_TRANSITIONS.get(previous.status, set()):
                 raise ProtocolError(
                     f"illegal A job transition: {previous.status.value} -> {status.value}"
@@ -338,6 +349,42 @@ class AJobStore:
         if not path.is_file():
             return None
         return RemoteLLMResultV1.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def save_authoritative_output_binding(
+        self,
+        binding: AAuthoritativeOutputBindingV1,
+    ) -> None:
+        path = self.job_dir(binding.job_id) / "authoritative_output_binding.json"
+        with bounded_file_lock(self._job_lock_path(binding.job_id), timeout_seconds=10.0):
+            if path.is_file():
+                try:
+                    existing = AAuthoritativeOutputBindingV1.model_validate_json(
+                        path.read_text(encoding="utf-8")
+                    )
+                except Exception as exc:
+                    raise CorrelationError(
+                        "authoritative output binding is corrupt"
+                    ) from exc
+                if existing != binding:
+                    raise CorrelationError(
+                        "authoritative output binding conflicts with durable evidence"
+                    )
+                return
+            write_json_exclusive(path, binding)
+
+    def authoritative_output_binding(
+        self,
+        job_id: str,
+    ) -> AAuthoritativeOutputBindingV1 | None:
+        path = self.job_dir(job_id) / "authoritative_output_binding.json"
+        if not path.is_file():
+            return None
+        try:
+            return AAuthoritativeOutputBindingV1.model_validate_json(
+                path.read_text(encoding="utf-8")
+            )
+        except Exception as exc:
+            raise CorrelationError("authoritative output binding is corrupt") from exc
 
     def publish_output(self, job_id: str, filename: str, value: dict) -> Path:
         target = self.case_dir / filename

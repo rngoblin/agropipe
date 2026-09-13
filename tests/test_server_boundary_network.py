@@ -673,7 +673,8 @@ def test_real_b_process_restart_returns_same_durable_result(tmp_path, mtls_mater
     try:
         reconciled = second_b.transport.reconcile(serialized)
         second_response = second_b.transport.send(serialized)
-        assert reconciled == first_response
+        assert reconciled != first_response
+        assert json.loads(reconciled)["payload"] == json.loads(first_response)["payload"]
         assert second_response == first_response
         assert client.accept_result(second_response, case_dir).is_file()
         with sqlite3.connect(second_b.database) as connection:

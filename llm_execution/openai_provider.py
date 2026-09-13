@@ -157,6 +157,36 @@ def _exception_status(exc: BaseException) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _generation_evidence(value: Any, *, depth: int = 0) -> bool:
+    """Detect usage or generated output without persisting provider content."""
+    if value is None or depth > 3:
+        return False
+    if isinstance(value, dict):
+        if value.get("usage") is not None:
+            return True
+        if isinstance(value.get("output_text"), str) and value["output_text"]:
+            return True
+        if value.get("output"):
+            return True
+        return any(
+            _generation_evidence(value.get(key), depth=depth + 1)
+            for key in ("error", "response", "body")
+            if key in value
+        )
+    if _value(value, "usage") is not None:
+        return True
+    output_text = _value(value, "output_text")
+    if isinstance(output_text, str) and output_text:
+        return True
+    if _value(value, "output", ()):
+        return True
+    return any(
+        _generation_evidence(_value(value, key), depth=depth + 1)
+        for key in ("error", "response", "body")
+        if _value(value, key) is not None
+    )
+
+
 def _usage(response: Any) -> TokenUsage | None:
     raw = _value(response, "usage")
     if raw is None:
@@ -181,14 +211,30 @@ def _usage(response: Any) -> TokenUsage | None:
         return None
 
 
-def _response_metadata(response: Any, image_count: int) -> dict[str, Any]:
+def _safe_model_id(value: Any) -> str | None:
+    """Return a persistable provider model identifier without substituting it."""
+    if isinstance(value, str) and _SAFE_IDENTIFIER.fullmatch(value):
+        return value
+    return None
+
+
+def _response_metadata(
+    response: Any,
+    image_count: int,
+    *,
+    requested_model: str,
+) -> dict[str, Any]:
     provider_response_id = _safe_provider_id(_value(response, "id"))
     provider_request_id = _safe_provider_id(
         _value(response, "_request_id") or _value(response, "request_id")
     )
+    returned_model = _safe_model_id(_value(response, "model"))
     metadata: dict[str, Any] = {
         "api": "responses",
         "image_count": image_count,
+        "requested_model": requested_model,
+        "returned_model": returned_model,
+        "model_match": returned_model == requested_model,
         "response_status": _safe_code(_value(response, "status")) or "unknown",
         "store": False,
     }
@@ -419,6 +465,9 @@ class OpenAIProvider:
             "api": "responses",
             "exception_type": name if _SAFE_IDENTIFIER.fullmatch(name) else "provider_exception",
             "image_count": image_count,
+            "requested_model": self.model_name,
+            "returned_model": None,
+            "model_match": None,
             "store": False,
         }
         if status_code is not None:
@@ -427,8 +476,13 @@ class OpenAIProvider:
             metadata["provider_error_code"] = code
         if request_id is not None:
             metadata["provider_request_id"] = request_id
+        generation_evidence = _generation_evidence(exc)
+        metadata["generation_evidence"] = generation_evidence
 
-        if getattr(exc, "request_not_sent", False) is True:
+        if (
+            getattr(exc, "request_not_sent", False) is True
+            and not generation_evidence
+        ):
             return self._failure(
                 status=ProviderStatus.PROVIDER_ERROR,
                 disposition=ExecutionDisposition.SAFE_RETRYABLE,
@@ -461,6 +515,14 @@ class OpenAIProvider:
                 message="provider permission or configured model is unavailable",
             )
         if status_code == 429 or "ratelimit" in folded:
+            if generation_evidence:
+                return self._failure(
+                    status=ProviderStatus.RATE_LIMITED,
+                    disposition=ExecutionDisposition.AMBIGUOUS,
+                    category="ambiguous_rate_limit_after_generation",
+                    metadata=metadata,
+                    message="rate-limited provider failure contains generation evidence",
+                )
             if code in _QUOTA_ERROR_CODES:
                 return self._failure(
                     status=ProviderStatus.PROVIDER_ERROR,
@@ -526,10 +588,29 @@ class OpenAIProvider:
 
     def _normalize_response(self, response: Any, image_count: int) -> ProviderResponse:
         usage = _usage(response)
-        metadata = _response_metadata(response, image_count)
-        returned_model = _value(response, "model")
-        model = returned_model if _safe_provider_id(returned_model) else self.model_name
+        metadata = _response_metadata(
+            response,
+            image_count,
+            requested_model=self.model_name,
+        )
+        returned_model = metadata["returned_model"]
+        model = returned_model or "unavailable"
         status = _value(response, "status")
+
+        # The returned envelope, not local configuration, is authoritative
+        # about which model executed the request. Missing, malformed, or
+        # substituted provenance must fail before any JSON can be accepted.
+        if metadata["model_match"] is not True:
+            return ProviderResponse(
+                status=ProviderStatus.PROVIDER_ERROR,
+                provider=self.provider_name,
+                model=model,
+                execution_disposition=ExecutionDisposition.TERMINAL,
+                usage=usage,
+                error_category="provider_model_mismatch",
+                error_message="provider returned missing or unexpected model provenance",
+                sanitized_response=metadata,
+            )
 
         if status == "incomplete":
             reason = _incomplete_reason(response)
@@ -561,8 +642,17 @@ class OpenAIProvider:
                 disposition = ExecutionDisposition.TERMINAL
                 category = "content_policy_block"
             elif error_code == "rate_limit_exceeded":
-                disposition = ExecutionDisposition.SAFE_RETRYABLE
-                category = "rate_limit_before_inference"
+                generation_evidence = _generation_evidence(response)
+                disposition = (
+                    ExecutionDisposition.AMBIGUOUS
+                    if generation_evidence
+                    else ExecutionDisposition.SAFE_RETRYABLE
+                )
+                category = (
+                    "ambiguous_rate_limit_after_generation"
+                    if generation_evidence
+                    else "rate_limit_before_inference"
+                )
             elif error_code == "server_error":
                 disposition = ExecutionDisposition.AMBIGUOUS
                 category = "ambiguous_provider_5xx"
@@ -581,7 +671,15 @@ class OpenAIProvider:
                 usage=usage,
                 error_category=category,
                 error_message="provider returned a failed response",
-                sanitized_response={**metadata, "provider_error_code": error_code or "unknown"},
+                sanitized_response={
+                    **metadata,
+                    "provider_error_code": error_code or "unknown",
+                    "generation_evidence": (
+                        _generation_evidence(response)
+                        if error_code == "rate_limit_exceeded"
+                        else False
+                    ),
+                },
             )
 
         if status == "cancelled":

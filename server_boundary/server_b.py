@@ -29,6 +29,7 @@ from .contracts import (
     RemoteLLMJobV1,
     RemoteLLMResultV1,
     RemoteResultProvenanceV1,
+    SignedEnvelopeV1,
 )
 from .durable_store import (
     BJobState,
@@ -54,7 +55,11 @@ from .replay import (
     SQLiteReplayStore,
 )
 from .limits import BoundaryLimits
-from .privacy import SLOT_FILENAMES, assert_result_privacy, verify_remote_job_privacy
+from .privacy import (
+    assert_result_privacy,
+    canonical_media_filename,
+    verify_remote_job_privacy,
+)
 from .security import (
     VerifiedEnvelope,
     calculate_result_checksum,
@@ -63,6 +68,7 @@ from .security import (
     sign_payload,
     verify_envelope,
     verify_job_integrity,
+    verify_result_integrity,
 )
 
 
@@ -198,19 +204,17 @@ class ServerBService:
             )
             raise
         self._mark_replay_accepted(envelope, current)
-        if record.state in TERMINAL_RESULT_STATES:
-            if record.signed_result is None:
-                raise ProtocolError("completed durable job has no signed result")
-            self.limits.validate_response_bytes(record.signed_result)
+        if record.state in TERMINAL_RESULT_STATES and record.signed_result is not None:
             self._log(
                 job,
-                RemoteJobStatus.SUCCEEDED if record.state == BJobState.SUCCEEDED
-                else RemoteJobStatus.FAILED,
+                self._remote_status(record.state),
                 failure_category="duplicate_delivery",
                 payload_bytes=len(serialized),
                 attempt_reference=record.attempt_reference,
             )
-            return bytes(record.signed_result)
+            return self._cached_transport_result(record, current, refresh=False)
+        if record.state in {BJobState.SUCCEEDED, BJobState.FAILED}:
+            raise ProtocolError("completed durable job has no signed result")
         if current > job.expires_at:
             record = self.state_store.expire_pending(job.job_id, job.request_checksum, current)
             self._log(job, RemoteJobStatus.EXPIRED, failure_category="job_expired")
@@ -235,7 +239,7 @@ class ServerBService:
         )
         if not claimed:
             if record.state in TERMINAL_RESULT_STATES and record.signed_result is not None:
-                return bytes(record.signed_result)
+                return self._cached_transport_result(record, current, refresh=False)
             raise RemoteJobPending(record.state.value)
         self._log(
             job,
@@ -261,6 +265,7 @@ class ServerBService:
             ).model_copy(update={"idempotency_key": job.idempotency_key})
             self._verify_materialized_request(job, request)
             result = LLMExecutor(self.provider, self.retry_policy).execute(request, case_dir)
+            self._verify_execution_result(request, result)
             if result.validated_structured_output is not None:
                 try:
                     assert_result_privacy(job.stage, result.validated_structured_output)
@@ -276,7 +281,11 @@ class ServerBService:
                         "error_message": None,
                     })
             response_payload = self._build_result(job, result, started_at)
-        response = self._sign_result(response_payload)
+        # Production execution can outlive the transport envelope lifetime.
+        # Sign only after provider execution and validation have completed.
+        # Explicit ``now`` remains an injectable deterministic clock for tests.
+        completed_at = now or datetime.now(timezone.utc)
+        response = self._sign_result(response_payload, now=completed_at)
         if len(response) > self.limits.max_response_bytes:
             result = result.model_copy(update={
                 "status": ExecutionStatus.INVALID_OUTPUT,
@@ -289,11 +298,14 @@ class ServerBService:
                 "error_message": None,
             })
             response_payload = self._build_result(job, result, started_at)
-            response = self._sign_result(response_payload)
+            completed_at = now or datetime.now(timezone.utc)
+            response = self._sign_result(response_payload, now=completed_at)
             self.limits.validate_response_bytes(response)
         durable_state = (
             BJobState.SUCCEEDED
             if response_payload.status == RemoteJobStatus.SUCCEEDED
+            else BJobState.AMBIGUOUS
+            if response_payload.status == RemoteJobStatus.UNKNOWN_AMBIGUOUS
             else BJobState.FAILED
         )
         self.state_store.complete(
@@ -304,7 +316,7 @@ class ServerBService:
             response_payload.result_checksum,
             response,
             response_payload.error_category,
-            datetime.now(timezone.utc),
+            completed_at,
         )
         self._checkpoint("after_durable_result", job)
         self._log(
@@ -407,8 +419,7 @@ class ServerBService:
         job, _, _, envelope = self._open_job(serialized, now=now, content=False)
         record = self._accept_existing_envelope(job, envelope, current)
         if record.state in TERMINAL_RESULT_STATES and record.signed_result is not None:
-            self.limits.validate_response_bytes(record.signed_result)
-            return bytes(record.signed_result)
+            return self._cached_transport_result(record, current, refresh=True)
         raise RemoteJobPending(record.state.value)
 
     def cancel_pending(self, serialized: bytes, *, now: datetime | None = None) -> str:
@@ -439,13 +450,69 @@ class ServerBService:
         )
         return record.state.value
 
-    def _sign_result(self, response_payload: RemoteLLMResultV1) -> bytes:
+    @staticmethod
+    def _remote_status(state: BJobState) -> RemoteJobStatus:
+        if state == BJobState.SUCCEEDED:
+            return RemoteJobStatus.SUCCEEDED
+        if state == BJobState.AMBIGUOUS:
+            return RemoteJobStatus.UNKNOWN_AMBIGUOUS
+        return RemoteJobStatus.FAILED
+
+    def _durable_result(self, record) -> tuple[RemoteLLMResultV1, SignedEnvelopeV1]:
+        if record.signed_result is None or record.result_checksum is None:
+            raise ProtocolError("completed durable job has no result evidence")
+        try:
+            stored_envelope = SignedEnvelopeV1.model_validate_json(record.signed_result)
+            verified = verify_envelope(
+                record.signed_result,
+                expected_direction="b_to_a",
+                expected_payload_type="remote_result",
+                keyring={self.signing_key_id: self.signing_secret},
+                now=stored_envelope.issued_at,
+            )
+            result = RemoteLLMResultV1.model_validate(verified.payload)
+            verify_result_integrity(result)
+        except BoundaryError:
+            raise
+        except Exception as exc:
+            raise IntegrityError("durable remote result is corrupt") from exc
+        if (
+            result.job_id != record.job_id
+            or result.request_checksum != record.request_checksum
+            or result.result_checksum != record.result_checksum
+            or self._remote_status(record.state) != result.status
+        ):
+            raise IntegrityError("durable remote result does not match its job record")
+        return result, stored_envelope
+
+    def _cached_transport_result(
+        self,
+        record,
+        now: datetime,
+        *,
+        refresh: bool,
+    ) -> bytes:
+        result, stored_envelope = self._durable_result(record)
+        if not refresh and now <= stored_envelope.expires_at:
+            self.limits.validate_response_bytes(record.signed_result)
+            return bytes(record.signed_result)
+        response = self._sign_result(result, now=now)
+        self.limits.validate_response_bytes(response)
+        return response
+
+    def _sign_result(
+        self,
+        response_payload: RemoteLLMResultV1,
+        *,
+        now: datetime | None = None,
+    ) -> bytes:
         return sign_payload(
             response_payload.model_dump(mode="json", by_alias=True),
             direction="b_to_a",
             payload_type="remote_result",
             key_id=self.signing_key_id,
             secret=self.signing_secret,
+            now=now,
         )
 
     def _checkpoint(self, name: str, job: RemoteLLMJobV1) -> None:
@@ -487,7 +554,7 @@ class ServerBService:
             photos = case_dir / "photos"
             photos.mkdir()
             for media, content in zip(job.ordered_media, media_bytes, strict=True):
-                filename = SLOT_FILENAMES.get(media.slot, f"media_{media.position:03d}.jpg")
+                filename = canonical_media_filename(media.slot, media.position)
                 (photos / filename).write_bytes(content)
 
     @staticmethod
@@ -512,6 +579,21 @@ class ServerBService:
                 raise IntegrityError("materialized media manifest mismatch")
 
     @staticmethod
+    def _verify_execution_result(request, result: LLMResult) -> None:
+        provenance = result.provenance
+        if (
+            result.request_id != request.request_id
+            or result.output_schema_id != request.expected_output_schema
+            or provenance.prompt_id != request.prompt_id
+            or provenance.prompt_version != request.prompt_version
+            or provenance.prompt_hash != request.prompt_hash
+            or provenance.input_manifest_hash != request.input_manifest_hash
+            or provenance.case_revision != request.case_revision
+            or provenance.attempt_number != request.attempt_number
+        ):
+            raise IntegrityError("execution result provenance differs from B request")
+
+    @staticmethod
     def _build_result(
         job: RemoteLLMJobV1,
         result: LLMResult,
@@ -520,6 +602,8 @@ class ServerBService:
         status = (
             RemoteJobStatus.SUCCEEDED
             if result.status == ExecutionStatus.SUCCESS
+            else RemoteJobStatus.UNKNOWN_AMBIGUOUS
+            if result.execution_disposition == ExecutionDisposition.AMBIGUOUS
             else RemoteJobStatus.CANCELLED
             if result.status == ExecutionStatus.CANCELLED
             else RemoteJobStatus.FAILED

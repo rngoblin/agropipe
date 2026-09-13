@@ -1385,7 +1385,16 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
             loader = None
         else:
             loader = TYPED_LOADERS.get(path.name)
-            if loader is None and path.name.startswith("case_") and path.suffix == ".json":
+            # Legacy translated case artifacts (for example case_en.json) live
+            # only at the case root. Nested A-side boundary metadata such as
+            # remote_jobs/case_operation_identity.json is generic JSON and must
+            # never be parsed as the final Case contract merely by its prefix.
+            if (
+                loader is None
+                and path.parent == case_dir
+                and path.name.startswith("case_")
+                and path.suffix == ".json"
+            ):
                 loader = load_case
         try:
             if path.name in WORKFLOW_MARKERS:

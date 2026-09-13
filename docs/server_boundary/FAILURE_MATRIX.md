@@ -20,17 +20,20 @@ rule.
   retry execution automatically or publish.
 * Provider completes before result commit and B stops – B is `running`, then
   `ambiguous`. Operator or future provider policy is required.
-* Result commits before B stops – B is terminal with a signed result.
-  Reconciliation or a duplicate delivery returns the exact bytes, and A
-  accepts the checksum once.
+* Result commits before B stops – B is terminal with an immutable result and
+  checksum. An immediate duplicate returns the cached signed bytes. A late
+  reconciliation may receive a freshly signed transport envelope around the
+  identical result payload; it never re-executes the provider. A accepts the
+  checksum once.
 * Identical duplicate reaches B – the key, job ID and checksum match. Return
-  pending state or the exact cached result without duplicate publication.
+  pending state or the cached immutable result without duplicate publication.
 * Conflicting duplicate reaches B – the key or job ID conflicts with the
   checksum. Reject it as an integrity failure.
 * A stops before accepting a response – B has a terminal result and A may be
   ambiguous. Restart A, reload the job and reconcile. Accept once.
 * Duplicate result reaches A – the accepted result checksum already exists.
-  Return the existing artifact without a second publication.
+  Revalidate the request provenance and A-only media mapping, then return the
+  existing authoritative artifact without a second publication.
 * Different result follows acceptance – reject the checksum conflict and keep
   the existing artifact.
 * Local case revision changes – A freshness check fails. Create a new request
@@ -67,6 +70,8 @@ disabled or included in the application-owned P0.4 policy.
 
 ## Ambiguous state
 
-`ambiguous` means execution might have reached the provider but no durable
-result exists. It is an intentional stop state, not a retryable failure. This
-prevents a restart from silently billing or publishing a second execution.
+`ambiguous` means execution might have reached the provider and no safe retry
+is proven. It can hold either a signed ambiguous provider outcome or only the
+durable running-attempt evidence left by a worker loss. It is an intentional
+non-purgeable stop state, not a retryable failure. This prevents a restart from
+silently billing or publishing a second execution.
