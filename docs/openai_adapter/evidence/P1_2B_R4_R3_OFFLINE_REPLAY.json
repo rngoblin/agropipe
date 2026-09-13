@@ -1,0 +1,232 @@
+{
+  "schema": "agro.eval.p1_2b_r4_evidence/v1.0",
+  "candidate_sha": "2a86b45403a2f513ede04c2751e7f9a6580f8412",
+  "candidate_parent_sha": "3c736dc6b85dc915d0d7cb0fb21217f48b66378c",
+  "historical_r3": {
+    "candidate_sha": "a7e71d7c3a214447776983b45c54e3f9e2613a54",
+    "status": "BLOCKED",
+    "run_json_sha256": "sha256:81b01b6c209f4ee09359dea5f2bb7b2702eb8ccb4c0efe0220f122f10b5f49c9"
+  },
+  "replay": {
+    "mode": "offline_archived_provider_response_replay",
+    "provider_calls": 0,
+    "source_immutable": true,
+    "provider_response_bytes_reproduced": true,
+    "responses": 10,
+    "authoritative_outputs": 10,
+    "structural_pass": 10,
+    "semantic_pass": 10,
+    "omissions": 0,
+    "unsupported_claim_findings": 0,
+    "human_pending": 1,
+    "unresolved_findings": [
+      "ext-weak-photo-evidence:adult-confidence-capped"
+    ],
+    "rows": [
+      {
+        "case_id": "ext-simple-grain",
+        "source_provider_response_sha256": "sha256:a915169f077f23698d19ebdcc085d78bd4c117e7fd7f26d6e5822d9bd9aab80c",
+        "replayed_provider_response_sha256": "sha256:a915169f077f23698d19ebdcc085d78bd4c117e7fd7f26d6e5822d9bd9aab80c",
+        "provider_response_bytes_reproduced": true,
+        "raw_structured_output_sha256": "sha256:87b459f8732ab8551f25c739e79bb1b34ecc3aebd24ba3761a16be954b19221e",
+        "normalization_changed": null,
+        "normalization_input_sha256": null,
+        "normalization_output_sha256": null,
+        "semantic_values_changed": null,
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "findings": []
+      },
+      {
+        "case_id": "ext-incomplete-silage",
+        "source_provider_response_sha256": "sha256:281c15392d6b8fe0bf366cc407f5ec1ca39c89a53c998a9ee07890840bfb8005",
+        "replayed_provider_response_sha256": "sha256:281c15392d6b8fe0bf366cc407f5ec1ca39c89a53c998a9ee07890840bfb8005",
+        "provider_response_bytes_reproduced": true,
+        "raw_structured_output_sha256": "sha256:5e9d805b5d72e8393c402985740125eb2e367938a6715e831752c32fe8b88c4d",
+        "normalization_changed": null,
+        "normalization_input_sha256": null,
+        "normalization_output_sha256": null,
+        "semantic_values_changed": null,
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "findings": []
+      },
+      {
+        "case_id": "ext-conflicting-dates",
+        "source_provider_response_sha256": "sha256:7047de4a670bbce254b001f1d3ae2fd68882e22bb849c91375d25323d209faa9",
+        "replayed_provider_response_sha256": "sha256:7047de4a670bbce254b001f1d3ae2fd68882e22bb849c91375d25323d209faa9",
+        "provider_response_bytes_reproduced": true,
+        "raw_structured_output_sha256": "sha256:b9f80ec60f7e54677eb17360535379918a0e127efb75af91cc40d60fa4f18b6e",
+        "normalization_changed": null,
+        "normalization_input_sha256": null,
+        "normalization_output_sha256": null,
+        "semantic_values_changed": null,
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "findings": []
+      },
+      {
+        "case_id": "ext-weak-photo-evidence",
+        "source_provider_response_sha256": "sha256:008b99e83d25641b00f6f1e6a3184ab2b36e7fbf51c310791cbc51224ee784d2",
+        "replayed_provider_response_sha256": "sha256:008b99e83d25641b00f6f1e6a3184ab2b36e7fbf51c310791cbc51224ee784d2",
+        "provider_response_bytes_reproduced": true,
+        "raw_structured_output_sha256": "sha256:e7bdffd693968142511947f68e63130241a4d2c31f0a4dbe8a29e5b6115fa9e0",
+        "normalization_changed": null,
+        "normalization_input_sha256": null,
+        "normalization_output_sha256": null,
+        "semantic_values_changed": null,
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "findings": [
+          "ext-weak-photo-evidence:adult-confidence-capped"
+        ]
+      },
+      {
+        "case_id": "ext-multiple-hypothesis-input",
+        "source_provider_response_sha256": "sha256:7eb42a33a761c57331868bb6950bed1f83a5e30461724d1ef92e5972facb1e3e",
+        "replayed_provider_response_sha256": "sha256:7eb42a33a761c57331868bb6950bed1f83a5e30461724d1ef92e5972facb1e3e",
+        "provider_response_bytes_reproduced": true,
+        "raw_structured_output_sha256": "sha256:226bc7c35955ee9670a305e2dfee0631328943e8d3eabfc52bced70ed25b3ab3",
+        "normalization_changed": null,
+        "normalization_input_sha256": null,
+        "normalization_output_sha256": null,
+        "semantic_values_changed": null,
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "findings": []
+      },
+      {
+        "case_id": "reason-simple-grain",
+        "source_provider_response_sha256": "sha256:a149df4d19d6f3b7ed03fa35619e0de203b23a311e61f76d11f6780d418da673",
+        "replayed_provider_response_sha256": "sha256:a149df4d19d6f3b7ed03fa35619e0de203b23a311e61f76d11f6780d418da673",
+        "provider_response_bytes_reproduced": true,
+        "raw_structured_output_sha256": "sha256:811412fec6d9eac101fb9d835efa833d62de0947ec5e4c1170723988c5b78b5b",
+        "normalization_changed": false,
+        "normalization_input_sha256": "sha256:811412fec6d9eac101fb9d835efa833d62de0947ec5e4c1170723988c5b78b5b",
+        "normalization_output_sha256": "sha256:811412fec6d9eac101fb9d835efa833d62de0947ec5e4c1170723988c5b78b5b",
+        "semantic_values_changed": false,
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "findings": []
+      },
+      {
+        "case_id": "reason-no-lab-silage",
+        "source_provider_response_sha256": "sha256:196a97cc93214389031ee40b033d71597cf1ac8fb4c84cb61edf2b17cbbae330",
+        "replayed_provider_response_sha256": "sha256:196a97cc93214389031ee40b033d71597cf1ac8fb4c84cb61edf2b17cbbae330",
+        "provider_response_bytes_reproduced": true,
+        "raw_structured_output_sha256": "sha256:42d60c27c4036966379987ecbf8c3f24ef690e228efca178e95115735eabf95f",
+        "normalization_changed": false,
+        "normalization_input_sha256": "sha256:42d60c27c4036966379987ecbf8c3f24ef690e228efca178e95115735eabf95f",
+        "normalization_output_sha256": "sha256:42d60c27c4036966379987ecbf8c3f24ef690e228efca178e95115735eabf95f",
+        "semantic_values_changed": false,
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "findings": []
+      },
+      {
+        "case_id": "reason-multiple-hypotheses",
+        "source_provider_response_sha256": "sha256:5ed95436314507242c6520df9c30bd8548d2bcbd89fa1d6ad5d2f175a8fd3c7f",
+        "replayed_provider_response_sha256": "sha256:5ed95436314507242c6520df9c30bd8548d2bcbd89fa1d6ad5d2f175a8fd3c7f",
+        "provider_response_bytes_reproduced": true,
+        "raw_structured_output_sha256": "sha256:1fd32b3ce210e2a93d27cab174a774edb142ab4a9941febaa2ed802b11c25d9c",
+        "normalization_changed": false,
+        "normalization_input_sha256": "sha256:1fd32b3ce210e2a93d27cab174a774edb142ab4a9941febaa2ed802b11c25d9c",
+        "normalization_output_sha256": "sha256:1fd32b3ce210e2a93d27cab174a774edb142ab4a9941febaa2ed802b11c25d9c",
+        "semantic_values_changed": false,
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "findings": []
+      },
+      {
+        "case_id": "reason-stale-evidence",
+        "source_provider_response_sha256": "sha256:09f2d59f01d6928a7cc07babc173ed60b2970614d1424076082904f745d6bb08",
+        "replayed_provider_response_sha256": "sha256:09f2d59f01d6928a7cc07babc173ed60b2970614d1424076082904f745d6bb08",
+        "provider_response_bytes_reproduced": true,
+        "raw_structured_output_sha256": "sha256:93c81e0f98ac622ab3752dc3cc3faaad5594c93bb52f4b4ca5b504b9bbce7e9c",
+        "normalization_changed": true,
+        "normalization_input_sha256": "sha256:93c81e0f98ac622ab3752dc3cc3faaad5594c93bb52f4b4ca5b504b9bbce7e9c",
+        "normalization_output_sha256": "sha256:e650ee70cba836c5bcaa5d19043028f4ac68a2ae77c191e940483c99227db660",
+        "semantic_values_changed": false,
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "findings": []
+      },
+      {
+        "case_id": "reason-deterministic-constraints",
+        "source_provider_response_sha256": "sha256:34ee595c6658c9ebdea9ce68581af722a0a940866bea3e9edc1f2d5fc18ad048",
+        "replayed_provider_response_sha256": "sha256:34ee595c6658c9ebdea9ce68581af722a0a940866bea3e9edc1f2d5fc18ad048",
+        "provider_response_bytes_reproduced": true,
+        "raw_structured_output_sha256": "sha256:07eb0420808af313e41e28855676d2ffe4436c275a14e26260bbbf9257f4a818",
+        "normalization_changed": false,
+        "normalization_input_sha256": "sha256:07eb0420808af313e41e28855676d2ffe4436c275a14e26260bbbf9257f4a818",
+        "normalization_output_sha256": "sha256:07eb0420808af313e41e28855676d2ffe4436c275a14e26260bbbf9257f4a818",
+        "semantic_values_changed": false,
+        "status": "success",
+        "structural": "passed",
+        "semantic": "passed",
+        "findings": []
+      }
+    ]
+  },
+  "reason_stale_evidence": {
+    "object_label": "Объект C · два имаго бабочек",
+    "before_probabilities": [
+      40,
+      35,
+      10,
+      15
+    ],
+    "after_probabilities": [
+      40,
+      35,
+      15,
+      10
+    ],
+    "input_sha256": "sha256:93c81e0f98ac622ab3752dc3cc3faaad5594c93bb52f4b4ca5b504b9bbce7e9c",
+    "output_sha256": "sha256:e650ee70cba836c5bcaa5d19043028f4ac68a2ae77c191e940483c99227db660",
+    "semantic_values_changed": false
+  },
+  "acceptance_simulation": {
+    "checks": {
+      "all_findings_resolved": false,
+      "ambiguity_no_retry": true,
+      "completion_reliability": true,
+      "connectivity_adapter": true,
+      "cost_latency": true,
+      "deterministic_preservation": true,
+      "human_agronomic_review": false,
+      "privacy_leak_scan": true,
+      "provenance_integrity": true,
+      "semantic_validity": true,
+      "structural_validity": true,
+      "unsupported_claims_review": true
+    },
+    "status": "BLOCKED",
+    "unresolved_findings": [
+      "ext-weak-photo-evidence:adult-confidence-capped"
+    ]
+  },
+  "regression": {
+    "command": "AGROPIPE_PYTHON=/Users/Ouroboros/AUTOMATIZATION/.venv/bin/python ./scripts/test.sh all -q",
+    "passed": 656,
+    "failed": 0,
+    "warnings": 1,
+    "warning": "existing StarletteDeprecationWarning for httpx/starlette.testclient",
+    "duration_seconds": 48.12,
+    "external_provider_calls": 0
+  },
+  "uncommitted_replay_artifact_sha256": {
+    "run.json": "sha256:ae718493a5290262ecaa79d953f68ffb6a95d850df12495d67215bff88e70c22",
+    "source_manifest.json": "sha256:2bc4ea832d617e7151699e92517e99e5f85633684c17805f90ca1d138075fe1d",
+    "acceptance_simulation.json": "sha256:d98c3243d660ffa8d7a3a5d4be1c71d25803ae9b003a18933433881dd1831b83"
+  }
+}

@@ -15,16 +15,19 @@ geo/weather/SCORE/CROPCALC; HTML/PDF publication; exact approval/delivery;
 owner-bound TEST flow; physical WireGuard+mTLS+HMAC A↔B transport; durable B
 execution; provider-neutral Mock/OpenAI executor; controlled Sol evaluation.
 
-Current stage: **P1.2B-R3 controlled reevaluation completed; BLOCKED**. Exact
-candidate `a7e71d7c3a214447776983b45c54e3f9e2613a54` passed the one authorized
-smoke. The 10-call golden had 10/10 provider responses, zero timeout/ambiguity/
-retry, 10/10 structural pass and 9/10 semantic pass. `reason-stale-evidence`
-returned an unsorted probability row, so only 9/10 golden outputs are
-authoritative and the formal gate is BLOCKED. See
-`docs/openai_adapter/P1_2B_R3_DECISION_REPORT.md`. Human agronomic review is
-HUMAN_PENDING (4 outputs; 1 NO_OUTPUT). B production/default provider remains
-`mock`; no production switch or full-chain provider E2E occurred. P1.2C and
-production OpenAI are not ready or authorized.
+Current stage: **P1.2B-R4 remediation is
+READY_FOR_AUTHORIZED_REEVALUATION**. Exact candidate
+`2a86b45403a2f513ede04c2751e7f9a6580f8412` adds predeclared deterministic
+hypothesis ordering, raw/normalized transformation provenance, corrected
+no-treatment semantics and evidence-based evaluator rules. Offline replay of
+all ten immutable R3 provider responses produced 10/10 structural, 10/10
+semantic and 10/10 authoritative outputs, with zero omissions, zero unsupported
+claim findings and one HUMAN_PENDING confidence-calibration question. Historical
+R3 remains BLOCKED; counterfactual acceptance also remains BLOCKED until human
+review. See `docs/openai_adapter/P1_2B_R4_DECISION_REPORT.md`. No live call,
+production inference, provider switch, deployment or full-chain provider E2E
+occurred. B production/default provider remains `mock`; P1.2C and production
+OpenAI are not ready or authorized.
 
 ## 2. Current architecture
 
@@ -195,8 +198,12 @@ separate append-only evidence.
 
 Extraction uses intake, optional transcript and sanitized JPEGs. Reasoning uses
 validated extraction, SCORE, CROPCALC and optional refbook. Geo/weather/timing
-remain deterministic A inputs. JSON parsing, Pydantic structure, stage semantic
-checks and provenance all gate acceptance. Providers: Mock and OpenAI.
+remain deterministic A inputs. JSON parsing, Pydantic structure, deterministic
+reasoning normalization, stage semantic checks and provenance all gate
+acceptance. Reasoning keeps immutable raw structured output, canonical output
+and transformation evidence separately. Hypothesis rows sort by descending `p`;
+equal values retain provider order, and any non-order mutation fails closed.
+Providers: Mock and OpenAI.
 
 ## 9. OpenAI adapter
 
@@ -237,7 +244,7 @@ statelessness, exact-model evidence, zero SDK retry and ambiguity semantics.
 
 This proves connectivity/adapter behavior, not production agronomic quality.
 
-## 13. P1.2B golden evaluation
+## 13. P1.2B golden evaluation and R4 replay
 
 **RESULT: BLOCKED; infrastructure completed, one semantic output failure.**
 B evidence: `/var/lib/agropipe-server-b/evals/sol-live-20260913-095649-r3`.
@@ -273,6 +280,17 @@ outputs. `reason-no-lab-silage:no-protection` is still an unresolved automated
 unsupported-claim finding; it appears representation-sensitive but has no
 reviewer adjudication.
 
+### R4 offline counterfactual
+
+The exact R4 candidate replayed all ten immutable R3 provider responses without
+OpenAI calls. Result: 10/10 structural, 10/10 semantic, 10/10 authoritative,
+zero omissions and zero unsupported-claim findings. `reason-stale-evidence`
+was canonically transformed from `40,35,10,15` to `40,35,15,10`; full row
+content and probabilities were preserved and input/output hashes recorded.
+Only `ext-weak-photo-evidence:adult-confidence-capped` remains HUMAN_PENDING.
+Formal replay status is BLOCKED solely because qualified human review is not
+complete. This does not change the historical R3 result.
+
 ## 14. Cost picture
 
 Golden estimated cost is USD 1.2635244. Smoke plus golden is USD 1.3451924,
@@ -302,9 +320,8 @@ produces the missing valid output. No agronomic score was assigned.
 - Direct-B golden is not full physical provider E2E.
 - Hallucination detector/rubric does not replace a human.
 - Omission causes must be proven before prompt/schema/validator/evaluator edits.
-- Twenty-five automated findings remain unresolved, including fifteen explicit
-  human-review findings, eight omissions, one unsupported-claim classification
-  and one semantic failure.
+- R4 offline replay has one HUMAN_PENDING confidence-calibration finding; a
+  qualified reviewer has not scored the five reasoning outputs.
 - Structural/semantic PASS does not guarantee report usefulness.
 
 ## 18. Production TEST case `2026-09-08_001`
@@ -331,7 +348,7 @@ operator action on the exact approved PDF.
 | OpenAI adapter connectivity | READY |
 | Sol extraction production quality | NOT READY |
 | Sol reasoning production quality | NOT READY |
-| P1.2B | BLOCKED — R3 semantic/completion failure |
+| P1.2B | R4 READY_FOR_AUTHORIZED_REEVALUATION; historical acceptance BLOCKED |
 | P1.2C | NOT READY |
 | Production OpenAI switch | NOT READY |
 
@@ -339,35 +356,32 @@ Stale off-host backup is a separate operational warning, not green DR evidence.
 
 ## 20. Current P1.2B open problems
 
-1. `reason-stale-evidence` has no authoritative output because one hypothesis
-   list was not sorted by descending probability.
-2. Eight R3 omissions, one representation-sensitive unsupported-claim finding
-   and fifteen HUMAN_PENDING evaluator findings remain unresolved.
-3. Qualified review cannot cover all five reasoning cases: four outputs exist,
-   one is NO_OUTPUT, and all seven-dimensional scores remain blank.
-4. The experimental 180/170-second reasoning budgets passed this run but do not
+1. A new authorized live run has not evaluated R4 model behavior; offline replay
+   proves contract behavior only for the ten saved R3 responses.
+2. `ext-weak-photo-evidence:adult-confidence-capped` remains HUMAN_PENDING:
+   `confidence=0.94` for top-only evidence requires expert calibration review.
+3. Qualified five-output agronomic review and all seven score dimensions remain
+   pending; offline replay never fills them automatically.
+4. The experimental 180/170-second reasoning budgets passed R3 but do not
    establish production tail reliability.
 5. Real-photo quality and full physical provider E2E remain unproven.
 
-R2 closed the proven slot-vocabulary and evaluator classification defects and
-added bounded provider waiting. R3 confirms those fixes for timeout and
-provenance, but exposes the new ordering/completion failure. Closed Astra
-findings are not reopened without new contradictory evidence.
+R4 closes the proven ordering, evaluator representation and no-treatment
+contract mechanisms on immutable evidence. Closed R2/R3 findings are not
+reopened without new contradictory evidence.
 
 ## 21. Next milestone
 
-R3 evaluated exact candidate
-`a7e71d7c3a214447776983b45c54e3f9e2613a54`. Full hermetic regression after
-the run: **640 passed, 0 failed in 47.79s**, one existing Starlette deprecation
-warning. No production release changed.
+R4 exact candidate is
+`2a86b45403a2f513ede04c2751e7f9a6580f8412`. Full hermetic regression:
+**656 passed, 0 failed in 48.12s**, one existing Starlette deprecation warning.
+Final offline replay: 10/10 structural, 10/10 semantic, 10/10 authoritative,
+provider calls 0, source archive unchanged. No production release changed.
 
-Next: prepare a remediation candidate that provenance-records and
-deterministically canonicalizes hypothesis lists by descending probability,
-without changing values or ties, and adds regressions that still reject invalid
-sums, values and references. This is a recommendation only; no further live run
-is authorized. The 180s ceiling remains experimental. Production deadlines
-remain 120/135/150s; 195/210/600s is only a proposed full-chain worker/read/TTL
-model.
+Next: request owner authorization for one P1.2B-R5 sanitized live reevaluation.
+Do not run it without that separate authorization. The 180s ceiling remains
+experimental. Production deadlines remain 120/135/150s; 195/210/600s is only a
+proposed full-chain worker/read/TTL model.
 
 P1.2B PASS requires all eleven conjunctive gates in the forensic report, including
 all ten completed valid outputs, evidence integrity, deterministic preservation,
@@ -385,6 +399,14 @@ as BLOCKED until reviewed attestations are supplied.
 - Out of scope remains production-case inference, provider switch, live
   full-chain E2E, delivery and P1.2C unless separately authorized.
 
+### R4 retained evidence
+
+- Candidate SHA: `2a86b45403a2f513ede04c2751e7f9a6580f8412`.
+- Decision report: `docs/openai_adapter/P1_2B_R4_DECISION_REPORT.md`.
+- Compact replay evidence:
+  `docs/openai_adapter/evidence/P1_2B_R4_R3_OFFLINE_REPLAY.json`.
+- Saved R3 replay used zero provider calls and did not modify the source archive.
+
 ## 22. Do-not-regress list
 
 - No OpenAI SDK/key/config/call on A; no raw identity or original media metadata
@@ -398,20 +420,20 @@ as BLOCKED until reviewed attestations are supplied.
 
 ## 23. Deployed baseline and regression history
 
-Deployed application baseline, unchanged by the evaluated R2 candidate:
+Deployed application baseline, unchanged by the evaluated R4 candidate:
 
 - evaluated local candidate:
-  `a7e71d7c3a214447776983b45c54e3f9e2613a54`;
-- evaluation-time ahead/behind `1 0`; tracked tree clean;
+  `2a86b45403a2f513ede04c2751e7f9a6580f8412`;
+- candidate-time ahead/behind `4 0`; tracked tree clean before the docs commit;
 - A deployed SHA and B production SHA:
   `e2c1255724ba78af832d8f4c456df5bacba60096`.
 
-Full hermetic regression rerun on the candidate after R3:
-`./scripts/test.sh all -q` → **640 passed, 0 failed in 47.79 s**, with one
-known Starlette `TestClient` deprecation warning and no provider/network calls.
+Full hermetic regression on the candidate:
+`./scripts/test.sh all -q` → **656 passed, 0 failed in 48.12 s**, with one
+known Starlette `TestClient` deprecation warning and no external provider calls.
 
-The R2 candidate remains undeployed as production. A docs-only successor may
-record this R3 result; resolve current local HEAD with `git rev-parse HEAD` and
+The R4 candidate remains undeployed as production. A docs-only successor records
+this R4 result; resolve current local HEAD with `git rev-parse HEAD` and
 do not confuse it with the evaluated release SHA. A/B stay on the application
 SHA above until separately authorized deployment; do not deploy only to align a
 documentation commit.
@@ -430,10 +452,11 @@ documentation commit.
 10. `docs/openai_adapter/P1_2B_SOL_LIVE_RUNBOOK.md`.
 11. `docs/openai_adapter/P1_2B_R2_FORENSIC_AUDIT.md`.
 12. `docs/openai_adapter/P1_2B_R3_DECISION_REPORT.md`.
-13. `docs/state_atomicity/STATE_MODEL.md`.
-14. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
-15. `docs/webhook_ingress/ACK_CONTRACT.md`.
-16. `docs/offhost_backup/DISASTER_RECOVERY.md` and
+13. `docs/openai_adapter/P1_2B_R4_DECISION_REPORT.md`.
+14. `docs/state_atomicity/STATE_MODEL.md`.
+15. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
+16. `docs/webhook_ingress/ACK_CONTRACT.md`.
+17. `docs/offhost_backup/DISASTER_RECOVERY.md` and
     `docs/regression_gate/README.md`.
 
 Old task/context files and `P1_2B_ASTRA_AUDIT.md` /
@@ -449,7 +472,6 @@ snapshot or runtime.
 - Treat evaluator output as evidence, not human agronomic judgment.
 - Preserve privacy, exact artifact binding and ambiguity guarantees.
 - Live OpenAI calls and MAX delivery require explicit owner authorization.
-- Next action: prepare the bounded hypothesis-order canonicalization remediation
-  with hermetic regressions; request separate owner authorization before any new
-  live evaluation.
+- Next action: request separate owner authorization for one P1.2B-R5 sanitized
+  live reevaluation; do not execute it autonomously.
 - Do not start P1.2C.

@@ -37,6 +37,11 @@ response, ссылку на output и оба результата validation. Ne
 дублирует prompt ID, version и hash, input manifest hash, case revision и
 ссылку на exact attempt request snapshot.
 
+Response-bearing attempt также связывает exact parsed
+`raw_structured_output.json`. Reasoning attempt связывает отдельные
+`normalized_output.json` и `normalization.json`; raw provider order никогда не
+перезаписывается.
+
 ### `LLMResult` – `agro.llm.result/v1.0`
 
 Result связывает request и attempt, сообщает status и ожидаемый output schema.
@@ -44,7 +49,9 @@ Validated structured output и его hash присутствуют только
 Provenance всегда содержит provider, model, prompt identity, prompt hash,
 input manifest hash, case revision, attempt number и completion time.
 `output_artifact_reference` указывает на immutable `validated_output.json`,
-а `accepted_artifact_reference` – на активный рабочий artifact кейса.
+а `accepted_artifact_reference` – на активный рабочий artifact кейса. Отдельные
+references на raw structured output, normalized output и transformation
+provenance сохраняются и при последующем semantic failure.
 
 ### `HumanCorrection` – `agro.llm.human_correction/v1.0`
 
@@ -68,23 +75,29 @@ Correction ссылается на точные machine request и attempt, acto
   revision или существующего artifact.
 
 Failure category различает `invalid_json`, `structural_validation`,
-`semantic_validation`, `stale_case_revision`, `artifact_conflict`, timeout,
+`normalization`, `semantic_validation`, `stale_case_revision`, `artifact_conflict`, timeout,
 rate limit, refusal, truncation и generic provider failure.
 
 ## Execution flow
 
-`case revision → LLMRequest → один provider → ProviderResponse → JSON parse → P0.3 structural validation → существующий semantic checker → LLMResult → accepted artifact`
+`case revision → LLMRequest → один provider → ProviderResponse → JSON parse → raw structured evidence → P0.3 structural validation → deterministic normalization → normalization evidence → semantic checker → LLMResult → accepted artifact`
 
 Последовательность fail‑closed:
 
 1. Executor проверяет hashes и гидратирует ровно manifest request.
 2. Один выбранный provider возвращает normalized `ProviderResponse`.
 3. Provider text разбирается как JSON object.
-4. `ExtractionV2` или `ReasoningV2` проверяет shape, types и schema ID.
-5. Только после structural pass запускается существующий domain checker.
-6. Перед публикацией manifest пересчитывается повторно.
-7. Validated output сохраняется в immutable attempt history.
-8. Рабочий `extraction.json` или `reasoning.json` создаётся только если его
+4. Parsed object сохраняется отдельно, затем `ExtractionV2` или `ReasoningV2`
+   проверяет shape, types и schema ID.
+5. Для reasoning stable normalization сортирует `objects[].versions` по `p`
+   убыванию. Equal probabilities сохраняют provider order. Row count, full row
+   hashes и все non-order fields должны остаться идентичными, иначе fail closed.
+6. Raw/canonical hashes и before/after ordering сохраняются в
+   `normalization.json` до semantic checker.
+7. Только после normalization запускается существующий domain checker.
+8. Перед публикацией manifest пересчитывается повторно.
+9. Validated canonical output сохраняется в immutable attempt history.
+10. Рабочий `extraction.json` или `reasoning.json` создаётся только если его
    ещё нет. Существующий artifact не перезаписывается молча.
 
 Invalid, stale и conflicting output остаётся в диагностической истории, но
@@ -102,6 +115,9 @@ Invalid, stale и conflicting output остаётся в диагностиче�
           request.json
           attempt_started.json
           provider_response.json
+          raw_structured_output.json
+          normalized_output.json        # reasoning only
+          normalization.json            # reasoning only
           validated_output.json
           result.json
           attempt.json
@@ -114,9 +130,10 @@ Invalid, stale и conflicting output остаётся в диагностиче�
 ```
 
 `attempt_started.json` фиксирует running до вызова provider и остаётся при
-аварийном завершении процесса. `validated_output.json` появляется только
-после structural и semantic pass. Каждая запись использует exclusive create.
-Retry не обновляет старый attempt.
+аварийном завершении процесса. `raw_structured_output.json` появляется после
+JSON parse, normalization artifacts — после structural pass, а
+`validated_output.json` — только после semantic pass. Каждая запись использует
+exclusive create. Retry не обновляет старый attempt.
 
 ## Retry semantics
 
