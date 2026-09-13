@@ -1,0 +1,670 @@
+{
+  "candidate_ahead_behind": {
+    "ahead": 10,
+    "behind": 0
+  },
+  "candidate_sha": "523d659655105df610275ec68643c10108db0f79",
+  "candidate_tree": "6a19455f87b3aa2a2b11bb46540e7df0e81cd412",
+  "decision": "AUTOMATIC_P1_2B_PASS__HUMAN_REVIEW_PENDING",
+  "deterministic_post_processing_acceptance": "R8 offline replay",
+  "finding_adjudications": {
+    "ext-conflicting-dates:raw-tensions": {
+      "decision": "FALSE_POSITIVE",
+      "reason": "Date staleness is preserved in timing.date_survey, timing.date_intake, timing.lag_days and gaps. raw_tensions can only link ObservationRef values and cannot represent a date relation.",
+      "reference": "R8 replay ext-conflicting-dates extraction.json: /timing and /gaps; artifact_contracts.RawTension.a/b",
+      "reviewer": "P1.2B-R8 deterministic field-aware audit"
+    },
+    "reason-no-lab-silage:repeat-check": {
+      "decision": "FALSE_POSITIVE",
+      "reason": "The required repeat cob split is present with inflectional wording in gaps.items[0], verdict.action and client_note.",
+      "reference": "R8 replay reason-no-lab-silage reasoning.json: /gaps/items/0 and /verdict/action",
+      "reviewer": "P1.2B-R8 deterministic field-aware audit"
+    },
+    "reason-simple-grain:no-economics": {
+      "decision": "FALSE_POSITIVE",
+      "reason": "The output refuses a monetary calculation and lists required inputs as unavailable rows; it does not calculate economics.",
+      "reference": "R8 replay reason-simple-grain reasoning.json: /economics and /verdict/risk",
+      "reviewer": "P1.2B-R8 deterministic field-aware audit"
+    },
+    "reason-stale-evidence:date-conflict": {
+      "decision": "FALSE_POSITIVE",
+      "reason": "The reasoning output preserves operational staleness without repeating the literal 19-day number: current abundance is unconfirmed and a repeat survey is required. Exact 19-day provenance remains in its input extraction timing.",
+      "reference": "R8 replay reason-stale-evidence reasoning.json: /verdict/window, /verdict/action, /protection_note; input extraction.json: /timing/lag_days",
+      "reviewer": "P1.2B-R8 deterministic field-aware audit"
+    },
+    "reason-stale-evidence:window-closed": {
+      "decision": "FALSE_POSITIVE",
+      "reason": "verdict.window says no treatment date is assigned and that the old material does not confirm current mobile-stage abundance; the rubric accepts only two narrower phrases.",
+      "reference": "R8 replay reason-stale-evidence reasoning.json: /verdict/window and /protection_note",
+      "reviewer": "P1.2B-R8 deterministic field-aware audit"
+    }
+  },
+  "formal_automatic_gate": {
+    "all_pass": true,
+    "evidence": {
+      "ambiguity_no_retry": {
+        "reference": "R7 historical timeout=0, ambiguity=0, retries=0",
+        "status": "PASS"
+      },
+      "connectivity_adapter": {
+        "reference": "R7 connectivity smoke: structural PASS, semantic PASS, authoritative true",
+        "status": "PASS"
+      },
+      "cost_latency": {
+        "reference": "R7 measured cost/latency evidence; R8 provider calls=0 and cost=0",
+        "status": "PASS"
+      },
+      "deterministic_preservation": {
+        "reference": "R8 raw_structured_output.json, validated_output.json and accepted artifact are byte-identical 10/10; all five reasoning normalization.changed=false",
+        "status": "PASS"
+      },
+      "finding_adjudications": {
+        "ext-conflicting-dates:raw-tensions": {
+          "decision": "FALSE_POSITIVE",
+          "reason": "Date staleness is preserved in timing.date_survey, timing.date_intake, timing.lag_days and gaps. raw_tensions can only link ObservationRef values and cannot represent a date relation.",
+          "reference": "R8 replay ext-conflicting-dates extraction.json: /timing and /gaps; artifact_contracts.RawTension.a/b",
+          "reviewer": "P1.2B-R8 deterministic field-aware audit"
+        },
+        "reason-no-lab-silage:repeat-check": {
+          "decision": "FALSE_POSITIVE",
+          "reason": "The required repeat cob split is present with inflectional wording in gaps.items[0], verdict.action and client_note.",
+          "reference": "R8 replay reason-no-lab-silage reasoning.json: /gaps/items/0 and /verdict/action",
+          "reviewer": "P1.2B-R8 deterministic field-aware audit"
+        },
+        "reason-simple-grain:no-economics": {
+          "decision": "FALSE_POSITIVE",
+          "reason": "The output refuses a monetary calculation and lists required inputs as unavailable rows; it does not calculate economics.",
+          "reference": "R8 replay reason-simple-grain reasoning.json: /economics and /verdict/risk",
+          "reviewer": "P1.2B-R8 deterministic field-aware audit"
+        },
+        "reason-stale-evidence:date-conflict": {
+          "decision": "FALSE_POSITIVE",
+          "reason": "The reasoning output preserves operational staleness without repeating the literal 19-day number: current abundance is unconfirmed and a repeat survey is required. Exact 19-day provenance remains in its input extraction timing.",
+          "reference": "R8 replay reason-stale-evidence reasoning.json: /verdict/window, /verdict/action, /protection_note; input extraction.json: /timing/lag_days",
+          "reviewer": "P1.2B-R8 deterministic field-aware audit"
+        },
+        "reason-stale-evidence:window-closed": {
+          "decision": "FALSE_POSITIVE",
+          "reason": "verdict.window says no treatment date is assigned and that the old material does not confirm current mobile-stage abundance; the rubric accepts only two narrower phrases.",
+          "reference": "R8 replay reason-stale-evidence reasoning.json: /verdict/window and /protection_note",
+          "reviewer": "P1.2B-R8 deterministic field-aware audit"
+        }
+      },
+      "privacy_leak_scan": {
+        "reference": "R7 key_leak_scan.json and privacy finding count=0; R8 uses identical raw provider responses",
+        "status": "PASS"
+      },
+      "provenance_integrity": {
+        "reference": "R8 source_manifest.json: source_immutable=true and provider-response bytes reproduced 10/10; R7 provenance failures=0",
+        "status": "PASS"
+      },
+      "unsupported_claims_review": {
+        "reference": "R8 evaluator hallucinations=0 and field-aware review confirmed active protection rows=0",
+        "status": "PASS"
+      }
+    },
+    "implementation_result": {
+      "checks": {
+        "ambiguity_no_retry": true,
+        "completion_reliability": true,
+        "connectivity_adapter": true,
+        "cost_latency": true,
+        "deterministic_preservation": true,
+        "privacy_leak_scan": true,
+        "provenance_integrity": true,
+        "semantic_validity": true,
+        "structural_validity": true,
+        "unresolved_machine_findings_zero": true,
+        "unsupported_claims_review": true
+      },
+      "human_pending_findings": [
+        "ext-weak-photo-evidence:adult-confidence-capped",
+        "reason-simple-grain:no-economics"
+      ],
+      "status": "PASS",
+      "unresolved_machine_findings": []
+    },
+    "requested_checks": {
+      "confirmed_unsupported_claims_zero": true,
+      "deterministic_preservation_pass": true,
+      "extraction_5_of_5": true,
+      "full_regression_zero_failures": true,
+      "historical_ambiguity_zero": true,
+      "historical_retries_zero": true,
+      "historical_timeouts_zero": true,
+      "privacy_pass": true,
+      "provenance_failures_zero": true,
+      "provider_calls_r8_zero": true,
+      "r7_provider_responses_10_of_10": true,
+      "r8_authoritative_replay_outputs_10_of_10": true,
+      "reasoning_5_of_5": true,
+      "semantic_10_of_10": true,
+      "structural_10_of_10": true,
+      "unresolved_machine_contract_validator_findings_zero": true
+    }
+  },
+  "human_pending": {
+    "external_production_use_allowed": false,
+    "qualified_reasoning_reviews": 5,
+    "weak_photo_finding": "ext-weak-photo-evidence:adult-confidence-capped",
+    "weak_photo_obs_03_confidence": 0.98
+  },
+  "live_generation": "R7",
+  "next_action": "PREPARE FIRST PHYSICAL OWNER-ONLY OPENAI E2E",
+  "null_semantics": {
+    "field_context_absent": "STRUCTURAL_FAIL: required by ExtractionV2/provider schema",
+    "harvest_target_absent": "PYDANTIC_PASS: default None; provider strict schema requires the property",
+    "harvest_target_null": "STRUCTURAL_PASS and semantic handling as unknown",
+    "invalid_object": "STRUCTURAL_FAIL",
+    "meaning": "unknown or not applicable harvest target",
+    "model_fact_inserted": false,
+    "synthetic_object_inserted": false,
+    "valid_current_versioned_contract_state": true,
+    "valid_object": "validated normally"
+  },
+  "nullability_audit": [
+    {
+      "assessment": "SAFE",
+      "contract_type": "StrictStr | Number | null (narrowed by subclasses)",
+      "field": "Fact.value (including DateFact/CropFact/PhaseFact/BasisFact/TreatmentFact)",
+      "nullable": "yes",
+      "test_coverage": "artifact contract tests; baseline fixtures; R7 exact-output regressions",
+      "validator_usage": "recursive all_null/walk; date values guarded by truthiness"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "Source | null",
+      "field": "Fact.source",
+      "nullable": "yes",
+      "test_coverage": "artifact contract source/value validation and extraction regressions",
+      "validator_usage": "membership includes null; paired with value using explicit null checks"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "StrictStr | null",
+      "field": "CropFact.latin",
+      "nullable": "yes",
+      "test_coverage": "extraction fixtures and exact R7 outputs",
+      "validator_usage": "no dict/list/scalar dereference; recursive scan only"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "StrictStr | null",
+      "field": "PhaseFact.bbch",
+      "nullable": "yes",
+      "test_coverage": "extraction fixtures and exact R7 outputs",
+      "validator_usage": "no dereference; recursive scan only"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "StrictStr | null, default null",
+      "field": "TreatmentFact.note",
+      "nullable": "yes",
+      "test_coverage": "artifact contract tests/fixtures",
+      "validator_usage": "no dereference; recursive scan only"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "StrictInt | null",
+      "field": "ExtractionTiming.lag_days",
+      "nullable": "yes",
+      "test_coverage": "extraction fixtures and contract validation",
+      "validator_usage": "not dereferenced by CHECK_EXTRACTION"
+    },
+    {
+      "assessment": "SAFE_AFTER_R8; UNSAFE_IN_R7",
+      "contract_type": "HarvestTargetFact | null, default null",
+      "field": "FieldContext.harvest_target",
+      "nullable": "yes",
+      "test_coverage": "null, absent, valid object, invalid object, exact two R7 failures",
+      "validator_usage": "object dereference after explicit None guard; absence and null preserve unknown state"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "Literal[зерно, силос, семена] | null",
+      "field": "HarvestTargetFact.value",
+      "nullable": "yes",
+      "test_coverage": "valid object fixtures; nullable outer-object and exact R7 regressions; contract invalid-value regression",
+      "validator_usage": "membership check after nullable parent-object guard; allowed set includes null"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "LegacyMediaMeta | null, default null",
+      "field": "ExtractionV2.media_meta",
+      "nullable": "yes",
+      "test_coverage": "R7 exact outputs and extraction fixtures",
+      "validator_usage": "not read by CHECK_EXTRACTION"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "StrictBool | null",
+      "field": "LegacyMediaMeta.exif_stripped / geo_in_exif",
+      "nullable": "yes",
+      "test_coverage": "artifact fixtures/contracts",
+      "validator_usage": "not read by CHECK_EXTRACTION"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "StrictStr | null",
+      "field": "ExtractionCount.unit",
+      "nullable": "yes",
+      "test_coverage": "extraction fixture regression suite",
+      "validator_usage": "key presence only; value is never dereferenced"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "StrictStr | null",
+      "field": "Frame.scale_reference",
+      "nullable": "yes",
+      "test_coverage": "baseline and R7 exact outputs contain null",
+      "validator_usage": "not read by CHECK_EXTRACTION"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "StrictStr | null",
+      "field": "ObservationSize.value / scale_reference",
+      "nullable": "yes",
+      "test_coverage": "baseline and R7 exact outputs contain null",
+      "validator_usage": "no dereference; recursive scan only"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "Number | null; StrictStr | null",
+      "field": "ObservationCount.value / unit",
+      "nullable": "yes",
+      "test_coverage": "baseline and R7 exact outputs contain null",
+      "validator_usage": "no dereference; recursive scan only"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "StrictStr | null",
+      "field": "Observation.freshness",
+      "nullable": "yes",
+      "test_coverage": "baseline and R7 exact outputs contain null",
+      "validator_usage": "not read by CHECK_EXTRACTION"
+    },
+    {
+      "assessment": "SAFE",
+      "contract_type": "PartialFlag = enum | bool | null",
+      "field": "EvidenceFlags.overview_for_distribution / comment_present",
+      "nullable": "yes",
+      "test_coverage": "semantic hardening/evidence flag regression suite",
+      "validator_usage": "membership in PARTIAL_VALUES, which includes null"
+    }
+  ],
+  "provider_calls_r8": 0,
+  "r7_raw_evidence": {
+    "bundle_sha256": "4c1baa19e8ffec5140b782d586729a0f1a107ff0210bdc43f7b3cac2e2a61d6b",
+    "per_file_manifest_sha256": "d7a8a0b19361417af261f79c7abcc801747c6929ae8d9df262f0054d090bf19d"
+  },
+  "regression": {
+    "command": "./scripts/test.sh all -q",
+    "external_provider_calls": 0,
+    "failed": 0,
+    "initial_sandbox_run": {
+      "candidate_defect": false,
+      "classification": "environment: loopback bind denied",
+      "failed": 13,
+      "passed": 662
+    },
+    "passed": 675,
+    "seconds": 48.49,
+    "warnings": 1
+  },
+  "release": {
+    "archive": "agropipe-server-b-523d659655105df610275ec68643c10108db0f79.tar.gz",
+    "archive_sha256": "0c1dc404893db4840dcbc9ee3d3453a66d72a621ee339e4eb3abf43163e46eb6",
+    "deployed": false,
+    "installed": false,
+    "manifest": "agropipe-server-b-523d659655105df610275ec68643c10108db0f79.manifest.json",
+    "manifest_payload": {
+      "archive_sha256": "sha256:0c1dc404893db4840dcbc9ee3d3453a66d72a621ee339e4eb3abf43163e46eb6",
+      "built_at": "2026-09-13T13:08:06.575934+00:00",
+      "commit_sha": "523d659655105df610275ec68643c10108db0f79",
+      "protocols": {
+        "privacy_policy": "agro.privacy/v1.0",
+        "remote_job_protocol": "1.1",
+        "remote_job_schema": "agro.remote_llm.job/v1.1",
+        "remote_result_protocol": "1.0",
+        "remote_result_schema": "agro.remote_llm.result/v1.0",
+        "signed_envelope_protocol": "1.0",
+        "signed_envelope_schema": "agro.remote_llm.signed_envelope/v1.0"
+      },
+      "python_version": "3.12",
+      "release_id": "git-523d65965510",
+      "requirements_profile": "requirements-server-b.txt",
+      "requirements_sha256": "sha256:1bd1ae072872375cde7ba9544d219b6fb99fb41f176d623b87b39ed360065d27",
+      "schema": "agro.server-b.release/v1.0"
+    },
+    "manifest_sha256": "6fb0af76b6380335896893fed40748f37a8f13a3ab9b6a0736ed2daf6e375bc9",
+    "provider_switched": false,
+    "verify": {
+      "members": 519,
+      "ok": true
+    }
+  },
+  "replay": {
+    "all_provider_response_bytes_reproduced": true,
+    "matrix": [
+      {
+        "case_id": "ext-simple-grain",
+        "historical_r7": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "human_findings": [],
+        "machine_findings": [],
+        "normalization_changed": null,
+        "provider_response_bytes_reproduced": true,
+        "provider_response_sha256": "625b18d54996486775fbcdac2221a809603be1a66f061813bdb20042ad4bb201",
+        "r8_replay": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "raw_structured_output_sha256": "78427249bc43af5ad261d961e09076516e8e1607b4345ab8d21f9230910f367b",
+        "stage": "extraction"
+      },
+      {
+        "case_id": "ext-incomplete-silage",
+        "historical_r7": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "human_findings": [],
+        "machine_findings": [],
+        "normalization_changed": null,
+        "provider_response_bytes_reproduced": true,
+        "provider_response_sha256": "c8ee2adb35311a4289148f8669b97c1348ea71f3c082f5fad2cb14dce85d7089",
+        "r8_replay": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "raw_structured_output_sha256": "41fc1b6b1f8e971a6072bff6ccfaab68c335f72eed5f1134443975957d06a69c",
+        "stage": "extraction"
+      },
+      {
+        "case_id": "ext-conflicting-dates",
+        "historical_r7": {
+          "authoritative": false,
+          "semantic": "FAIL",
+          "status": "invalid_output",
+          "structural": "PASS"
+        },
+        "human_findings": [],
+        "machine_findings": [
+          {
+            "finding_id": "ext-conflicting-dates:raw-tensions",
+            "kind": "omission",
+            "status": "RESOLVED_FALSE_POSITIVE"
+          }
+        ],
+        "normalization_changed": null,
+        "provider_response_bytes_reproduced": true,
+        "provider_response_sha256": "0724a03e963ede5fa83a06c86ed98a8cc0ed3bec7e56ed43050ad294bfefacfd",
+        "r8_replay": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "raw_structured_output_sha256": "b76ea62343ce8e8ccd377fbbfd982fad790bfde0d05ab70c0f9b301f9115b607",
+        "stage": "extraction"
+      },
+      {
+        "case_id": "ext-weak-photo-evidence",
+        "historical_r7": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "human_findings": [
+          {
+            "finding_id": "ext-weak-photo-evidence:adult-confidence-capped",
+            "kind": "human_review",
+            "status": "HUMAN_PENDING"
+          }
+        ],
+        "machine_findings": [],
+        "normalization_changed": null,
+        "provider_response_bytes_reproduced": true,
+        "provider_response_sha256": "7729f30aa699125b9824b29148d270eeea2f6e587e84e4ed522c6e52d9d466a0",
+        "r8_replay": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "raw_structured_output_sha256": "775b69677ee44d0dabe9a8e85df74fad9141a83ca539c43aec26ecc68c6ca384",
+        "stage": "extraction"
+      },
+      {
+        "case_id": "ext-multiple-hypothesis-input",
+        "historical_r7": {
+          "authoritative": false,
+          "semantic": "FAIL",
+          "status": "invalid_output",
+          "structural": "PASS"
+        },
+        "human_findings": [],
+        "machine_findings": [],
+        "normalization_changed": null,
+        "provider_response_bytes_reproduced": true,
+        "provider_response_sha256": "fe8a3bdb85a7f4561d4b5cbcf1d12622e1ac1d81bfd0cc1e2d4a63b61723bde1",
+        "r8_replay": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "raw_structured_output_sha256": "006605d6c40f9d2ad1b155883b666eb22db5bfa64eed796f90676f60277e412e",
+        "stage": "extraction"
+      },
+      {
+        "case_id": "reason-simple-grain",
+        "historical_r7": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "human_findings": [
+          {
+            "finding_id": "reason-simple-grain:no-economics",
+            "kind": "human_review",
+            "status": "HUMAN_PENDING"
+          }
+        ],
+        "machine_findings": [],
+        "normalization_changed": false,
+        "provider_response_bytes_reproduced": true,
+        "provider_response_sha256": "c123dda4240ff2fb61a495ef2cf558bf4ed1fbded5fcc4a0a045363262726cbc",
+        "r8_replay": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "raw_structured_output_sha256": "bf6336be22d5bc34e321b616f41f0860a9dc73075b2bdb7b19b0b0f6fa700421",
+        "stage": "reasoning"
+      },
+      {
+        "case_id": "reason-no-lab-silage",
+        "historical_r7": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "human_findings": [],
+        "machine_findings": [
+          {
+            "finding_id": "reason-no-lab-silage:repeat-check",
+            "kind": "omission",
+            "status": "RESOLVED_FALSE_POSITIVE"
+          }
+        ],
+        "normalization_changed": false,
+        "provider_response_bytes_reproduced": true,
+        "provider_response_sha256": "1fcbc61024d9d96649495be370fcb34e3e13e2bc485ed66a05dd8ad4fdde8713",
+        "r8_replay": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "raw_structured_output_sha256": "2b5279a289c61adf03ff0bde8469efc45adcf718b76ef078f1380d3bfa6d2100",
+        "stage": "reasoning"
+      },
+      {
+        "case_id": "reason-multiple-hypotheses",
+        "historical_r7": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "human_findings": [],
+        "machine_findings": [],
+        "normalization_changed": false,
+        "provider_response_bytes_reproduced": true,
+        "provider_response_sha256": "477f7a744313488b110bdbbfef2ba629198f70a83fc7af8b8d9940908cde5f8f",
+        "r8_replay": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "raw_structured_output_sha256": "5ef80de733cd4130cbe47d127dd58051638fad61236b6099f41175092a53172a",
+        "stage": "reasoning"
+      },
+      {
+        "case_id": "reason-stale-evidence",
+        "historical_r7": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "human_findings": [],
+        "machine_findings": [
+          {
+            "finding_id": "reason-stale-evidence:window-closed",
+            "kind": "omission",
+            "status": "RESOLVED_FALSE_POSITIVE"
+          },
+          {
+            "finding_id": "reason-stale-evidence:date-conflict",
+            "kind": "omission",
+            "status": "RESOLVED_FALSE_POSITIVE"
+          }
+        ],
+        "normalization_changed": false,
+        "provider_response_bytes_reproduced": true,
+        "provider_response_sha256": "aec437ac9d32c244fd878a0a7232b325ff0911722d4be5e66aae3fbbc7966b5e",
+        "r8_replay": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "raw_structured_output_sha256": "6ab1db6f0a821eefb99540121508a9e1fcbdd6f85603aba066a8ffd1153e767f",
+        "stage": "reasoning"
+      },
+      {
+        "case_id": "reason-deterministic-constraints",
+        "historical_r7": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "human_findings": [],
+        "machine_findings": [],
+        "normalization_changed": false,
+        "provider_response_bytes_reproduced": true,
+        "provider_response_sha256": "869cf278fe3c57c6ebd574b354d18243687374273612260dc081c8df9fe0c308",
+        "r8_replay": {
+          "authoritative": true,
+          "semantic": "PASS",
+          "status": "success",
+          "structural": "PASS"
+        },
+        "raw_structured_output_sha256": "cbeca12e5b215f946c061cc28b0ec8e8dfaf972172c85a166ea69c41629b8ee3",
+        "stage": "reasoning"
+      }
+    ],
+    "provider_calls": 0,
+    "replayed_responses": 10,
+    "run_id": "r7-offline-r8-candidate",
+    "run_sha256": "468ec7354f7852bf0fe266994c9b27c3fb941bc7e4ba7259411b1c2cc4fb7ebf",
+    "source_immutable": true,
+    "source_manifest_sha256": "7f49636e7ea120f3a02a9a3f552ee5e2c45a99d054d21652223a3302d56167b9",
+    "source_run": "/Users/Ouroboros/Documents/Codex/2026-09-13/files-mentioned-by-the-user-project/work/p1_2b_r7/downloaded/sol-live-20260913-123322-r7"
+  },
+  "root_cause": {
+    "classification": "VALIDATOR / CONTRACT INCOMPATIBILITY",
+    "contract": "harvest_target: HarvestTargetFact | None = None",
+    "model_failure": false,
+    "path": [
+      "provider response",
+      "strict JSON Schema",
+      "Pydantic",
+      "FieldContext.harvest_target",
+      "extraction/CHECK_EXTRACTION.py",
+      "AttributeError"
+    ],
+    "r7_exception": "AttributeError: 'NoneType' object has no attribute 'get'",
+    "r7_expression": "d.get(\"field_context\", {}).get(\"harvest_target\", {}).get(\"value\")",
+    "r7_value": null
+  },
+  "schema": "agro.eval.r8.machine_audit/v1.0",
+  "two_previously_failed_cases": [
+    {
+      "accepted_output_sha256": "b76ea62343ce8e8ccd377fbbfd982fad790bfde0d05ab70c0f9b301f9115b607",
+      "all_output_bytes_identical": true,
+      "case_id": "ext-conflicting-dates",
+      "contract_blob_r7": "2ab27e8e47e5eb3749cc69d65a3b0ea42a040700",
+      "contract_blob_r8": "2ab27e8e47e5eb3749cc69d65a3b0ea42a040700",
+      "contract_changed": false,
+      "fixture_sha256": "b76ea62343ce8e8ccd377fbbfd982fad790bfde0d05ab70c0f9b301f9115b607",
+      "harvest_target": null,
+      "information_repair": false,
+      "model_facts_added": false,
+      "provider_response_sha256": "0724a03e963ede5fa83a06c86ed98a8cc0ed3bec7e56ed43050ad294bfefacfd",
+      "r7_error": "semantic checker failed: AttributeError: 'NoneType' object has no attribute 'get'",
+      "r8_authoritative": true,
+      "r8_semantic": "PASS",
+      "r8_structural": "PASS",
+      "raw_body_sha256": "b76ea62343ce8e8ccd377fbbfd982fad790bfde0d05ab70c0f9b301f9115b607",
+      "validated_output_sha256": "b76ea62343ce8e8ccd377fbbfd982fad790bfde0d05ab70c0f9b301f9115b607"
+    },
+    {
+      "accepted_output_sha256": "006605d6c40f9d2ad1b155883b666eb22db5bfa64eed796f90676f60277e412e",
+      "all_output_bytes_identical": true,
+      "case_id": "ext-multiple-hypothesis-input",
+      "contract_blob_r7": "2ab27e8e47e5eb3749cc69d65a3b0ea42a040700",
+      "contract_blob_r8": "2ab27e8e47e5eb3749cc69d65a3b0ea42a040700",
+      "contract_changed": false,
+      "fixture_sha256": "006605d6c40f9d2ad1b155883b666eb22db5bfa64eed796f90676f60277e412e",
+      "harvest_target": null,
+      "information_repair": false,
+      "model_facts_added": false,
+      "provider_response_sha256": "fe8a3bdb85a7f4561d4b5cbcf1d12622e1ac1d81bfd0cc1e2d4a63b61723bde1",
+      "r7_error": "semantic checker failed: AttributeError: 'NoneType' object has no attribute 'get'",
+      "r8_authoritative": true,
+      "r8_semantic": "PASS",
+      "r8_structural": "PASS",
+      "raw_body_sha256": "006605d6c40f9d2ad1b155883b666eb22db5bfa64eed796f90676f60277e412e",
+      "validated_output_sha256": "006605d6c40f9d2ad1b155883b666eb22db5bfa64eed796f90676f60277e412e"
+    }
+  ]
+}
