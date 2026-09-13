@@ -1,0 +1,47 @@
+{
+  "agronomic_preservation_basis": "allowlisted header values and every non-redacted free-text span are copied byte-for-byte after NFKC normalization",
+  "bundle_sha256": "sha256:cc94c9f41691199e01b9a0be244969456252859c79e25568f987bf0f167f697e",
+  "copy_path": "/tmp/agropipe-privacy-replay-4f06ea1/2026-09-13_001",
+  "error_code": null,
+  "evidence": [
+    {
+      "disposition": "AUTO_CLEAR",
+      "evidence_id": "redaction_a43730ec6c9471224a05b00ee709bd23c06326714a4de5e5323d17187af6bf2a",
+      "evidence_sha256": "sha256:09ecc3dda93f448f0f1b7e9bbfb287dde69deb0d21cb1ebc8632238456de2b54",
+      "findings_after": [],
+      "findings_before": [
+        "coordinates",
+        "address",
+        "identity_metadata",
+        "organization"
+      ],
+      "redacted_span_count": 2,
+      "redaction_categories": [
+        "address",
+        "organization"
+      ],
+      "role": "intake",
+      "rules_version": "deterministic-redaction-v1",
+      "sanitized_text_sha256": "sha256:4f7de98880c729aa77c681feaf7a0cfcb0885e3954a0a094d017d5526a90bc04",
+      "scan_after": "PASS",
+      "scan_before": "FINDINGS"
+    }
+  ],
+  "historical_case_id": "2026-09-13_001",
+  "outbound_bundle_created": true,
+  "provider_calls": 0,
+  "remote_jobs_created": 0,
+  "result": "AUTO_CLEAR",
+  "sanitized_previews": [
+    {
+      "content": "обращение: 13.09.2026\nтип: обращение\n\nбашкортостан, [ADDRESS], [ORGANIZATION]\nпредшественник: черный пар\nосновная обработка: вспашка \nудобрения: при посеве NPKS 100 кг/га\nдата сева: 19.05.2026\nвысев: 65,000 шт/га \nобработки пестицидами: 29.05 и 19.06 (спецназ 0,5 г/га; клетодим плюс микс 0,6л/га; цепелин 0,1л/га; альбит 0,04л/га)\nподсолнечник Экселент\n",
+      "role": "intake",
+      "sha256": "sha256:4f7de98880c729aa77c681feaf7a0cfcb0885e3954a0a094d017d5526a90bc04"
+    }
+  ],
+  "schema": "agro.historical-privacy-replay/v1.0",
+  "source_revision": "sha256:5d586ced4a910248443edb6b997d7dd4c5316c33e4bf1d33eee23f9f58116f47",
+  "source_tree_sha256_after": "sha256:dd7e7fc90acfafca69b49eb10190e7d44fcfd276bf8a9c21ac075b43e67cec4b",
+  "source_tree_sha256_before": "sha256:dd7e7fc90acfafca69b49eb10190e7d44fcfd276bf8a9c21ac075b43e67cec4b",
+  "source_unchanged": true
+}

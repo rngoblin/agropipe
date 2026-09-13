@@ -15,16 +15,23 @@ geo/weather/SCORE/CROPCALC; HTML/PDF publication; exact approval/delivery;
 owner-bound TEST flow; physical WireGuard+mTLS+HMAC A↔B transport; durable B
 execution; provider-neutral Mock/OpenAI executor; controlled Sol evaluation.
 
-Current stage: **first physical owner-only OpenAI E2E attempt BLOCKED at Server A
-privacy preparation**. Real MAX case `2026-09-13_001` was durably committed,
-owner-bound and classified TEST. `owner_test_e2e.py prepare` failed before
-outbound bundle materialization because the free-text scanner reported
-organization-like content. Safe diagnostics confirmed markers `ООО`, `ИП` and
-`хозяйство` without exposing the surrounding text; the privacy hold is valid.
-No B job or OpenAI call was made; no provider,
-publication, approval or delivery artifact exists. The scoped B OpenAI unit was
-stopped and remains disabled. See
-`docs/openai_adapter/P1_2B_OWNER_E2E_DECISION_REPORT.md`.
+Current stage: **READY_FOR_SECOND_PHYSICAL_E2E** after remediation of the first
+physical attempt's A-side privacy and original-media gaps. Exact code candidate
+`4f06ea137300f07bec60d47e3a07de6afdace462` adds deterministic non-LLM span
+redaction, immutable A-only evidence and hold timeline, pre/post materialization
+scanner enforcement, authenticated read-only dashboard visibility, immutable
+content-addressed original attachments and original→working→outbound
+provenance. Full regression passed 702/702; external provider calls 0.
+
+Historical real MAX case `2026-09-13_001` remains unchanged evidence of the
+first failure. An exact-candidate replay on a separate A-side copy detected
+organization/address/identity/location findings, produced `[ORGANIZATION]` and
+`[ADDRESS]`, preserved the agronomic facts and passed re-scan. Source content
+tree hashes matched before/after; remote jobs/provider calls were 0/0. See
+`docs/openai_adapter/P1_2B_PRIVACY_REMEDIATION_DECISION_REPORT.md` and its
+machine-readable replay evidence. The candidate archive is verified but not
+installed. The scoped B OpenAI unit remains stopped/disabled; the owner must
+create a new TEST MAX case before any separately authorized second attempt.
 
 The preceding P1.2B machine result remains **automatic acceptance passed; human
 review pending**.
@@ -40,7 +47,8 @@ Live generation evidence remains R7: all ten exact golden provider responses
 returned with no timeout, ambiguity, retry, provenance, privacy or confirmed
 unsupported-claim failure. Deterministic post-processing acceptance is the R8
 offline replay of those same byte-identical responses. No new synthetic golden
-is required before the first physical owner-only E2E. R8 made no live OpenAI
+is required for the privacy remediation. The second physical owner-only E2E
+must use a newly created TEST MAX case. R8 made no live OpenAI
 call.
 
 The R7 root cause is closed. The provider strict schema and Pydantic contract
@@ -437,6 +445,8 @@ operator action on the exact approved PDF.
 | Sol reasoning automatic quality | PASS; qualified human review pending |
 | P1.2B | AUTOMATIC_P1_2B_PASS__HUMAN_REVIEW_PENDING |
 | First physical owner-only OpenAI E2E | BLOCKED at A privacy preparation; provider calls 0 |
+| Privacy/media remediation | READY; exact candidate built, replay PASS, 702 tests |
+| Second physical owner-only OpenAI E2E | READY after candidate install and a new owner TEST MAX case |
 | P1.2C | NOT READY |
 | Production OpenAI switch | NOT READY |
 
@@ -444,22 +454,20 @@ Stale off-host backup is a separate operational warning, not green DR evidence.
 
 ## 20. Current P1.2B open problems
 
-1. Real case free text contains organization-like markers and is correctly
-   held, but the current pipeline has no deterministic redaction/review step
-   that can create a safe exact bundle without editing the source intake.
-2. `owner_test_e2e.py prepare` does not durably record its pre-materialization
-   privacy failure in the case timeline.
-3. The current intake stores hashes of original attachment bytes but resizes the
-   case photo files in place; reconcile this with the physical acceptance
-   requirement for immutable original media.
-4. Qualified agronomic review of all five reasoning outputs remains pending.
-5. `ext-weak-photo-evidence:adult-confidence-capped` remains HUMAN_PENDING at
+1. Qualified agronomic review of all five reasoning outputs remains pending.
+2. `ext-weak-photo-evidence:adult-confidence-capped` remains HUMAN_PENDING at
    confidence 0.98 for weak top-only evidence.
-6. The complete physical A→B→OpenAI→B→A owner-only path has not run.
-7. R7 did not live-exercise non-identity normalization or a nonempty
+3. The complete physical A→B→OpenAI→B→A owner-only path has not run.
+4. R7 did not live-exercise non-identity normalization or a nonempty
    `raw_tensions` path.
-8. Experimental deadlines do not establish production tail reliability;
+5. Experimental deadlines do not establish production tail reliability;
    real-photo quality remains unproven.
+
+The former privacy/media problems are closed in exact candidate
+`4f06ea137300f07bec60d47e3a07de6afdace462`: deterministic redaction creates
+reviewable A-only evidence, unresolved findings create a durable fail-closed
+event, materialization rescans exact persisted bytes, and new intake cases keep
+immutable original media plus derivative provenance.
 
 The R7 nullable validator blocker is closed by exact candidate
 `523d659655105df610275ec68643c10108db0f79`. Contract-valid null and absence no
@@ -473,15 +481,13 @@ unresolved machine defects: the four retained R7 findings plus the R8-visible
 
 ## 21. Next milestone
 
-FIX AND RE-ACCEPT THE PRE-BUNDLE PRIVACY BOUNDARY
+SECOND PHYSICAL OWNER-ONLY E2E ON A NEW TEST CASE
 
-Reproduce the hold with synthetic identity-like content without copying private
-case text into fixtures. Add a contract-safe deterministic redaction/review step
-that keeps organization identity on A, durable failure evidence, and audit
-original-media retention. Then pass the full regression gate, build/deploy one
-new exact release and use a new real owner MAX case for another physical attempt.
-Do not edit the blocked case to force it through, start P1.2C or switch default B
-away from Mock.
+Ask the owner to create a new TEST case in MAX after the exact privacy-remediation
+release is installed on A/B. Bind the attempt to that new case and exact release;
+do not reuse or edit `2026-09-13_001`. Do not start the live provider call without
+separate explicit owner authorization, start P1.2C or switch default B away from
+Mock.
 
 No new synthetic golden is required solely for an R8 iteration number: R7 is
 the live generation evidence and R8 is the deterministic replay acceptance.
@@ -601,6 +607,15 @@ failures, was built as one exact archive and deployed to A and B. Default B
 remains Mock. The first real case stopped on A before an outbound bundle; scoped
 B job/attempt/nonce counts remained zero and the scoped unit was stopped.
 
+Privacy-remediation exact candidate
+`4f06ea137300f07bec60d47e3a07de6afdace462` passed **702 tests, 0 failures in
+48.55 s** with zero external provider calls. Archive SHA-256 is
+`bf63cd6cc6bb9b97ceee198876cb354eab261465c43b5463af6359d3fe7b6bf3`;
+manifest file SHA-256 is
+`fcacdc2ca64f53a7bf49285033178db42505bbe233aa6d30206126978b8b5002`;
+release verification found 537 safe members and the exact commit. It is built
+and replay-tested on A but not installed or activated.
+
 ## 24. Canonical documents
 
 1. `PROJECT_HANDOFF.md` — current status/decision boundary.
@@ -628,10 +643,13 @@ B job/attempt/nonce counts remained zero and the scoped unit was stopped.
 23. `docs/openai_adapter/P1_2B_OWNER_E2E_DEPLOYMENT_PLAN.md`.
 24. `docs/openai_adapter/P1_2B_OWNER_E2E_DECISION_REPORT.md`.
 25. `docs/openai_adapter/evidence/P1_2B_OWNER_E2E_EVIDENCE.json`.
-26. `docs/state_atomicity/STATE_MODEL.md`.
-27. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
-28. `docs/webhook_ingress/ACK_CONTRACT.md`.
-29. `docs/offhost_backup/DISASTER_RECOVERY.md` and
+26. `docs/openai_adapter/P1_2B_PRIVACY_REMEDIATION_DECISION_REPORT.md`.
+27. `docs/openai_adapter/evidence/P1_2B_PRIVACY_REMEDIATION_REPLAY.json`.
+28. `docs/server_boundary/PRIVACY_REDACTION_AND_MEDIA_RETENTION.md`.
+29. `docs/state_atomicity/STATE_MODEL.md`.
+30. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
+31. `docs/webhook_ingress/ACK_CONTRACT.md`.
+32. `docs/offhost_backup/DISASTER_RECOVERY.md` and
     `docs/regression_gate/README.md`.
 
 Old task/context files and `P1_2B_ASTRA_AUDIT.md` /
@@ -653,6 +671,7 @@ this snapshot or runtime.
   artifacts. It is evidence, not a fixture.
 - Any new live OpenAI call and any MAX delivery require explicit owner
   authorization; this attempt made zero calls.
-- Next action: fix and re-accept the pre-bundle privacy boundary plus original
-  media retention semantics before creating a new physical case.
+- Next action: install the exact candidate on A/B, then ask the owner to create a
+  new TEST MAX case for the second physical owner-only E2E. Do not reuse
+  `2026-09-13_001`.
 - Do not deploy, switch the production provider, deliver to MAX or start P1.2C.
