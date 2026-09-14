@@ -8,6 +8,7 @@ import json
 import socket
 import ssl
 import subprocess
+import time
 from pathlib import Path
 
 from egress_policy import TABLE, load_hosts, resolve_hosts
@@ -63,13 +64,48 @@ def _provider_is_blocked(address: str, timeout: float) -> None:
 
 
 def _local_http_ready(port: int, path: str, timeout: float) -> None:
-    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as stream:
-        stream.sendall(
-            f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".encode()
-        )
-        response = stream.recv(4096)
-    if not response.startswith((b"HTTP/1.0 200", b"HTTP/1.1 200")):
-        raise RuntimeError(f"local health failed on 127.0.0.1:{port}{path}")
+    deadline = time.monotonic() + timeout
+    last_error: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            remaining = max(0.1, deadline - time.monotonic())
+            with socket.create_connection(
+                ("127.0.0.1", port), timeout=remaining
+            ) as stream:
+                stream.sendall(
+                    f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                    "Connection: close\r\n\r\n".encode()
+                )
+                response = stream.recv(4096)
+            if response.startswith((b"HTTP/1.0 200", b"HTTP/1.1 200")):
+                return
+            last_error = RuntimeError(
+                f"local health failed on 127.0.0.1:{port}{path}"
+            )
+        except OSError as exc:
+            last_error = exc
+        time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+    raise RuntimeError(
+        f"local health did not become ready on 127.0.0.1:{port}{path}"
+    ) from last_error
+
+
+def _local_tcp_ready(port: int, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    last_error: OSError | None = None
+    while time.monotonic() < deadline:
+        try:
+            remaining = max(0.1, deadline - time.monotonic())
+            with socket.create_connection(
+                ("127.0.0.1", port), timeout=remaining
+            ):
+                return
+        except OSError as exc:
+            last_error = exc
+        time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+    raise RuntimeError(
+        f"local TCP service did not become ready on 127.0.0.1:{port}"
+    ) from last_error
 
 
 def _b_ready(args: argparse.Namespace) -> None:
@@ -113,8 +149,7 @@ def verify(args: argparse.Namespace) -> dict:
     _local_http_ready(8000, "/health", args.timeout)
     # Dashboard root intentionally redirects/authenticates; TCP reachability is
     # enough here and the service state is checked by the deployment runbook.
-    with socket.create_connection(("127.0.0.1", 8080), timeout=args.timeout):
-        pass
+    _local_tcp_ready(8080, args.timeout)
     _b_ready(args)
     ntp = subprocess.run(
         ["timedatectl", "show", "--property=NTPSynchronized", "--value"],

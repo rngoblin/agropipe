@@ -30,6 +30,8 @@ EVENT_STAGES = {
     "cropcalc_completed": "DETERMINISTIC_RUNNING",
     "score_completed": "DETERMINISTIC_COMPLETE",
     "reasoning_job_created": "REASONING_RUNNING",
+    "extraction_failed": "EXTRACTION_RUNNING",
+    "reasoning_failed": "REASONING_RUNNING",
     "reasoning_reconciliation_started": "REASONING_RECONCILING",
     "reasoning_succeeded": "REASONING_ACCEPTED",
     "case_built": "BUILDING",
@@ -40,7 +42,11 @@ EVENT_STAGES = {
     "workflow_failed": "BLOCKED",
 }
 
-SUCCESS_EVENTS = frozenset(EVENT_STAGES) - {"workflow_failed"}
+SUCCESS_EVENTS = frozenset(
+    event
+    for event in EVENT_STAGES
+    if event != "workflow_failed" and not event.endswith("_failed")
+)
 
 
 def utc_now() -> str:
@@ -140,8 +146,8 @@ def record_event(
             if isinstance(job_id, str):
                 jobs[event.removesuffix("_job_created")] = job_id
             updated["provider_jobs"] = jobs
-        if event.endswith("_succeeded"):
-            stage_name = event.removesuffix("_succeeded")
+        if event.endswith(("_succeeded", "_failed")):
+            stage_name = event.removesuffix("_succeeded").removesuffix("_failed")
             jobs = updated.get("provider_jobs") or {}
             if stage_name in jobs:
                 updated["provider_calls_accepted"] = len(jobs)

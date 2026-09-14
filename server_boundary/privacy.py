@@ -443,6 +443,40 @@ def assert_result_privacy(stage: StageName, value: dict[str, Any]) -> None:
                 raise PrivacyError("result contains region detail below the allowed level")
 
 
+def privacy_error_code(error: PrivacyError) -> str:
+    """Return an audit-safe rule code without retaining the rejected value."""
+    message = str(error)
+    rules = (
+        ("local case identity", "local_case_identifier"),
+        ("arbitrary URL", "url"),
+        ("absolute filesystem path", "absolute_path"),
+        ("explicit coordinate metadata", "coordinates"),
+        ("geographic detail", "address"),
+        ("client or messaging identity", "identity_metadata"),
+        ("credential or delivery secret", "secret_metadata"),
+        ("username-like handle", "handle"),
+        ("email address", "email"),
+        ("phone number", "phone_or_tax_id"),
+        ("contact data", "contact"),
+        ("obvious natural-language identity", "person"),
+        ("obvious identity", "person"),
+        ("identity-like data", "identity_like"),
+        ("organization identity", "organization"),
+        ("secret-like data", "secret_metadata"),
+        ("EXIF-like metadata", "exif"),
+        ("source filename", "source_filename"),
+        ("forbidden metadata key", "forbidden_metadata_key"),
+        ("prohibited farm identity", "farm_identity"),
+        ("prohibited field identity", "field_identity"),
+        ("region detail", "address"),
+        ("requires privacy review", "scanner_finding"),
+    )
+    for fragment, code in rules:
+        if fragment in message:
+            return code
+    return "privacy_policy"
+
+
 @dataclass(frozen=True)
 class _RedactionCandidate:
     start: int

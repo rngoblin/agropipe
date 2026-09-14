@@ -903,6 +903,27 @@ def _remote_stage(
     accepted = AJobStore(case_dir).accepted_result(job.job_id)
     if output is None or accepted is None or accepted.status.value != "succeeded":
         category = accepted.error_category if accepted is not None else "no_accepted_result"
+        if accepted is not None:
+            usage = (
+                accepted.provenance.usage.model_dump(mode="json")
+                if accepted.provenance.usage
+                else None
+            )
+            _event(
+                case_dir,
+                f"{stage.value}_failed",
+                job_id=job.job_id,
+                request_checksum=job.request_checksum,
+                result_checksum=accepted.result_checksum,
+                provider=accepted.provenance.provider,
+                model=accepted.provenance.model,
+                provider_request_id=accepted.provenance.provider_request_id,
+                prompt_hash=accepted.provenance.prompt_hash,
+                usage=usage,
+                attempt_number=accepted.provenance.attempt_number,
+                failure_category=category,
+                validation=accepted.validation.model_dump(mode="json"),
+            )
         raise OwnerTestE2EError(f"{stage.value} remote execution failed: {category}")
     usage = accepted.provenance.usage.model_dump(mode="json") if accepted.provenance.usage else None
     details = {

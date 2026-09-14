@@ -25,6 +25,50 @@ def _load():
 policy = _load()
 
 
+def _load_verifier():
+    sys.modules["egress_policy"] = policy
+    path = ROOT / "deploy/server-a/verify_egress_policy.py"
+    spec = importlib.util.spec_from_file_location("server_a_verify_egress_policy", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+verifier = _load_verifier()
+
+
+class _HealthySocket:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+    def sendall(self, _content):
+        return None
+
+    def recv(self, _size):
+        return b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
+
+
+@pytest.mark.fast
+def test_local_health_waits_through_service_restart_gap(monkeypatch):
+    attempts = iter((ConnectionRefusedError("starting"), _HealthySocket()))
+
+    def connect(*_args, **_kwargs):
+        result = next(attempts)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(verifier.socket, "create_connection", connect)
+    monkeypatch.setattr(verifier.time, "sleep", lambda _seconds: None)
+
+    verifier._local_http_ready(8000, "/health", 1.0)
+
+
 def _answers(host: str):
     assert host == "api.openai.com"
     return [

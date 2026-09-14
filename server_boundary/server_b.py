@@ -58,6 +58,7 @@ from .limits import BoundaryLimits
 from .privacy import (
     assert_result_privacy,
     canonical_media_filename,
+    privacy_error_code,
     verify_remote_job_privacy,
 )
 from .security import (
@@ -269,7 +270,7 @@ class ServerBService:
             if result.validated_structured_output is not None:
                 try:
                     assert_result_privacy(job.stage, result.validated_structured_output)
-                except PrivacyError:
+                except PrivacyError as exc:
                     result = result.model_copy(update={
                         "status": ExecutionStatus.INVALID_OUTPUT,
                         "execution_disposition": ExecutionDisposition.TERMINAL,
@@ -277,7 +278,9 @@ class ServerBService:
                         "output_sha256": None,
                         "output_artifact_reference": None,
                         "accepted_artifact_reference": None,
-                        "error_category": "result_privacy_rejected",
+                        "error_category": (
+                            "result_privacy_rejected_" + privacy_error_code(exc)
+                        ),
                         "error_message": None,
                     })
             response_payload = self._build_result(job, result, started_at)

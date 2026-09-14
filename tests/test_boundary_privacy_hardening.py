@@ -15,6 +15,7 @@ from server_boundary.privacy import (
     TEXT_SANITIZER_VERSION,
     assert_json_safe,
     encode_content,
+    privacy_error_code,
     sanitize_json_artifact,
     verify_sanitized_artifact,
 )
@@ -22,6 +23,20 @@ from server_boundary.security import canonical_json_bytes, sha256_bytes
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.mark.privacy
+@pytest.mark.parametrize(
+    ("message", "code"),
+    [
+        ("structured free text contains organization identity", "organization"),
+        ("structured free text contains a source filename", "source_filename"),
+        ("explicit coordinate metadata is present", "coordinates"),
+        ("unexpected privacy failure", "privacy_policy"),
+    ],
+)
+def test_privacy_failure_codes_are_stable_and_content_free(message, code):
+    assert privacy_error_code(PrivacyError(message)) == code
 
 
 @pytest.mark.privacy

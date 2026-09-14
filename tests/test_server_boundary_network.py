@@ -810,6 +810,46 @@ class SlowProvider:
                 self.active -= 1
 
 
+class PrivacyLeakingReasoningProvider:
+    provider_name = "mock"
+    model_name = "deterministic-fixture"
+
+    def __init__(self):
+        self.mock = MockLLMProvider()
+        self.calls = 0
+
+    def execute(self, request, inputs: ProviderInputs) -> ProviderResponse:
+        self.calls += 1
+        response = self.mock.execute(request, inputs)
+        payload = json.loads(response.output_text)
+        payload["client_note"][0] = "Материал подготовило ООО Ромашка."
+        return response.model_copy(
+            update={
+                "output_text": json.dumps(payload, ensure_ascii=False),
+            }
+        )
+
+
+@pytest.mark.integration
+def test_b_returns_safe_privacy_rule_code_without_rejected_output(tmp_path):
+    case_dir = _reasoning_case(tmp_path)
+    client, job, serialized = _job(case_dir, stage="reasoning")
+    store = SQLiteBJobStore(tmp_path / "privacy-result.sqlite3")
+    provider = PrivacyLeakingReasoningProvider()
+    service = _b_service(tmp_path, store, provider=provider)
+
+    response = service.handle(serialized)
+    assert client.accept_result(response, case_dir) is None
+    accepted = AJobStore(case_dir).accepted_result(job.job_id)
+
+    assert provider.calls == 1
+    assert accepted.status.value == "failed"
+    assert accepted.error_category == "result_privacy_rejected_organization"
+    assert accepted.validated_structured_output is None
+    assert accepted.output_sha256 is None
+    assert not (case_dir / "reasoning.json").exists()
+
+
 @pytest.mark.integration
 def test_real_network_execution_timeout_becomes_ambiguous(tmp_path, mtls_material):
     limits = BoundaryLimits(

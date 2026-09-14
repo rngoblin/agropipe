@@ -100,6 +100,40 @@ def test_workflow_state_counts_logical_provider_jobs_once(tmp_path):
     assert state["current_stage"] == "EXTRACTION_ACCEPTED"
 
 
+@pytest.mark.fast
+def test_failed_provider_result_is_counted_without_becoming_a_successful_stage(tmp_path):
+    case = tmp_path / "cases" / "case_failed"
+    case.mkdir(parents=True)
+    owner_workflow_state.initialize(
+        case,
+        policy_version="owner-bound-test-auto/v1.0",
+        release=RELEASE,
+    )
+    owner_workflow_state.record_event(
+        case,
+        event_id="created",
+        event="reasoning_job_created",
+        occurred_at="2026-09-14T00:00:01+00:00",
+        details={"job_id": "job_reasoning"},
+    )
+    before = owner_workflow_state.load(case)
+    owner_workflow_state.record_event(
+        case,
+        event_id="failed",
+        event="reasoning_failed",
+        occurred_at="2026-09-14T00:00:02+00:00",
+        details={
+            "job_id": "job_reasoning",
+            "failure_category": "result_privacy_rejected_organization",
+        },
+    )
+    state = owner_workflow_state.load(case)
+
+    assert state["provider_calls_accepted"] == 1
+    assert state["last_successful_stage"] == before["last_successful_stage"]
+    assert state["current_stage"] == "REASONING_RUNNING"
+
+
 class _API:
     def __init__(self):
         self.messages = []
