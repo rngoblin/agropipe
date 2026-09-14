@@ -1216,6 +1216,7 @@ def refresh_committed_media_invariants(case_dir: Path) -> dict:
 
 
 def _assembly_identity(user_id, meta: dict, draft: Path) -> str:
+    session = ensure_intake_session(user_id)
     files = []
     if draft.is_dir():
         for path in sorted(candidate for candidate in draft.rglob("*") if candidate.is_file()):
@@ -1226,6 +1227,8 @@ def _assembly_identity(user_id, meta: dict, draft: Path) -> str:
                 "sha256": sha256_file(path),
             })
     material = {
+        "identity_schema": "agro.case-assembly-identity/v2.0",
+        "intake_session_id": session["session_id"],
         "user_id": str(user_id),
         "name": meta.get("name"),
         "fields": meta.get("fields") or {},

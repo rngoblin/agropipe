@@ -261,6 +261,32 @@ def test_case_assembly_recovers_to_one_case(tmp_path, monkeypatch, checkpoint):
     )["original_references"] == 3
 
 
+def test_identical_material_in_a_new_intake_session_creates_a_new_case(
+    tmp_path, monkeypatch
+):
+    cases = tmp_path / "cases"
+    monkeypatch.setattr(intake, "CASES_DIR", cases)
+
+    first_meta = _draft(cases)
+    first_case, _ = asyncio.run(intake.assemble_case(42, first_meta))
+    first_session = intake._load_intake_session(42)
+    assert first_session["status"] == "finalized"
+
+    second_meta = _draft(cases)
+    second_case, _ = asyncio.run(intake.assemble_case(42, second_meta))
+    second_session = intake._load_intake_session(42)
+
+    assert first_case != second_case
+    assert first_session["session_id"] != second_session["session_id"]
+    assert second_session["status"] == "finalized"
+    committed = sorted(
+        path.name
+        for path in cases.iterdir()
+        if path.is_dir() and not path.name.startswith(("_", "."))
+    )
+    assert committed == sorted([first_case, second_case])
+
+
 def test_case_commit_fails_closed_when_staged_media_provenance_is_missing(
     tmp_path, monkeypatch
 ):
