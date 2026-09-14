@@ -47,6 +47,14 @@ heartbeat_stale_hours: 2
 # повторов нет (см. cases/<id>/.outcome_reminder_sent).
 outcome_reminder_days: 7
 
+# Автономный путь применяется только к новым owner-bound intake после
+# durable activation cutoff. CLIENT и существовавшие кейсы он не затрагивает.
+owner_workflow:
+  enabled: true
+  policy_version: owner-bound-test-auto/v1.0
+  route_config: ~/.config/agropipe-owner-test/owner-test.env
+  poll_seconds: 5
+
 required_fields:
   - key: культура
     intake_line: культура

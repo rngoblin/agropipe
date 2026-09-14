@@ -51,6 +51,9 @@ fi
 chown -R root:root "$release"
 find "$release" -type d -exec chmod go-w {} +
 find "$release" -type f -exec chmod go-w {} +
+# The unprivileged service validates this root-owned public provenance file.
+# secure-transfer may have supplied it as 0600, so normalize explicitly.
+chmod 0644 "$release/release-manifest.json"
 install -o root -g root -m 0644 \
   "$release/deploy/server-b/agropipe-server-b.service" \
   /etc/systemd/system/agropipe-server-b.service

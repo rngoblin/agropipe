@@ -44,5 +44,17 @@ chmod 0644 "$release/installed-freeze-openai.txt"
 install -o root -g root -m 0644 \
   "$release/deploy/server-b/agropipe-server-b-openai-test.service" \
   /etc/systemd/system/agropipe-server-b-openai-test.service
+install -o root -g root -m 0644 \
+  "$release/deploy/server-b/agropipe-server-b-openai-test.socket" \
+  /etc/systemd/system/agropipe-server-b-openai-test.socket
 systemctl daemon-reload
-echo "Installed scoped OpenAI test profile for $expected; service was not enabled or started."
+systemctl disable --now agropipe-server-b-openai-test.service >/dev/null 2>&1 || true
+systemctl enable --now agropipe-server-b-openai-test.socket
+systemctl is-active --quiet agropipe-server-b-openai-test.socket
+systemctl is-enabled --quiet agropipe-server-b-openai-test.socket
+systemctl is-active --quiet agropipe-server-b.service
+if systemctl is-active --quiet agropipe-server-b-openai-test.service; then
+  echo "Scoped credential-bearing service must be idle after installation." >&2
+  exit 1
+fi
+echo "Installed scoped OpenAI activation for $expected; credential-bearing service is idle."

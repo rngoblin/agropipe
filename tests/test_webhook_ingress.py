@@ -117,7 +117,13 @@ def test_bot_release_health_reports_process_loaded_code_identity(tmp_path):
     payload = response.json()
     assert payload["status"] == "ok"
     assert payload["release"] == bot.STARTUP_RELEASE_SHA
-    assert set(payload["sources"]) == {"bot.py", "intake.py", "media_retention.py"}
+    assert set(payload["sources"]) == {
+        "bot.py",
+        "intake.py",
+        "media_retention.py",
+        "owner_workflow.py",
+        "owner_workflow_state.py",
+    }
     assert all(
         value.startswith("sha256:") and len(value) == 71
         for value in payload["sources"].values()

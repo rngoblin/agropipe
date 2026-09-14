@@ -1,7 +1,8 @@
-"""Приёмщик MAX: копит фото/голосовое/текст в черновик, по кнопке собирает
-кейс по структуре RUNBOOK, а фоновый цикл разносит готовые заключения после
-того, как Никита пометит их `APPROVED`. Разбор (EXTRACTION, REASONING)
-здесь не идёт – его по-прежнему прогоняют руками по RUNBOOK.
+"""Приёмщик MAX и автономный owner-only TEST workflow.
+
+Webhook копит фото/голосовое/текст, durable собирает кейс, а отдельный
+фоновый worker выполняет privacy, Server B stages и публикацию. Доставка
+остаётся заблокированной до exact approval владельца в dashboard.
 
 Webhook сначала аутентифицируется и транзакционно принимается в SQLite.
 Полные заголовки и тела запросов в операционный лог не пишутся.
@@ -35,6 +36,8 @@ load_dotenv(HERE / ".env")
 # None, потому что import intake стоял раньше load_dotenv – подтверждено
 # прогоном, не только чтением).
 import intake
+import owner_workflow
+import owner_workflow_state
 from case_state import startup_recovery_scan
 from state_atomicity import (
     atomic_append_text,
@@ -59,7 +62,7 @@ INGRESS_PAYLOAD_RETENTION_DAYS = int(
 # ничего о кейсах и клиентах, доступен снаружи в отличие от /webhook GET
 # (то тоже отвечает 200, но существует ради самой платформы MAX, не ради
 # внешнего мониторинга – смысл держать оба, менять поведение старого незачем).
-BOT_VERSION = "1.2"
+BOT_VERSION = "1.3"
 
 
 def _startup_release_sha() -> str:
@@ -80,7 +83,13 @@ def _startup_release_sha() -> str:
 STARTUP_RELEASE_SHA = _startup_release_sha()
 STARTUP_SOURCE_SHA256 = {
     path.name: "sha256:" + sha256_file(path)
-    for path in (Path(__file__), Path(intake.__file__), HERE / "media_retention.py")
+    for path in (
+        Path(__file__),
+        Path(intake.__file__),
+        Path(owner_workflow.__file__),
+        Path(owner_workflow_state.__file__),
+        HERE / "media_retention.py",
+    )
 }
 
 SUBMIT_PAYLOAD = "intake_submit"
@@ -201,14 +210,30 @@ async def lifespan(app: FastAPI):
     # и заметит, что heartbeat.txt перестал обновляться.
     watchdog_task = asyncio.create_task(intake.run_heartbeat_watchdog(api, log=_log))
     ingress_task = asyncio.create_task(_run_ingress_worker(app))
+    owner_workflow_task = asyncio.create_task(
+        owner_workflow.run_owner_workflow_loop(
+            api,
+            release=STARTUP_RELEASE_SHA,
+            log=_log,
+        )
+    )
+    app.state.owner_workflow_task = owner_workflow_task
     _log_best_effort("ingress_recovery", recovery)
     _log_best_effort("case_state_recovery", state_recovery)
     try:
         yield
     finally:
-        for background_task in (ingress_task, task, watchdog_task):
+        for background_task in (
+            ingress_task, task, watchdog_task, owner_workflow_task
+        ):
             background_task.cancel()
-        await asyncio.gather(ingress_task, task, watchdog_task, return_exceptions=True)
+        await asyncio.gather(
+            ingress_task,
+            task,
+            watchdog_task,
+            owner_workflow_task,
+            return_exceptions=True,
+        )
         await api.aclose()
 
 
@@ -223,6 +248,17 @@ def health():
 @app.get("/health")
 def health_check():
     return {"status": "ok", "version": BOT_VERSION}
+
+
+@app.get("/health/workflow")
+def owner_workflow_health_check(request: Request):
+    workflow_task = getattr(request.app.state, "owner_workflow_task", None)
+    if workflow_task is None or workflow_task.done():
+        return JSONResponse(
+            {"status": "not_ready", "owner_workflow": "stopped"},
+            status_code=503,
+        )
+    return {"status": "ready", "owner_workflow": "running"}
 
 
 @app.get("/health/release")

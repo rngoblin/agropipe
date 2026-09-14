@@ -498,6 +498,37 @@ def _start_thread_b(
     )
 
 
+@pytest.mark.integration
+def test_mtls_server_accepts_systemd_owned_listener(tmp_path, mtls_material):
+    store = SQLiteBJobStore(tmp_path / "socket-activated.sqlite3")
+    service = _b_service(tmp_path, store)
+    application = BoundaryApplication(service, BoundaryLimits())
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    server = create_mtls_server(
+        host="127.0.0.1",
+        port=port,
+        application=application,
+        server_certificate=mtls_material.server_cert,
+        server_private_key=mtls_material.server_key,
+        client_ca_certificate=mtls_material.ca,
+        inherited_socket=listener,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        ready = _network_transport(mtls_material, port, attempts=1).health_status("ready")
+        assert ready["status"] == "ready"
+        assert ready["provider"] == "mock"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
 @dataclass
 class RunningB:
     process: subprocess.Popen

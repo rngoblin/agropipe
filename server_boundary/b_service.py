@@ -29,7 +29,7 @@ from safe_errors import sanitize_log_record
 
 from .durable_store import SQLiteBJobStore
 from .limits import BoundaryLimits, KIB, MIB
-from .network_server import BoundaryApplication, create_mtls_server
+from .network_server import BoundaryApplication, create_mtls_server, serve_until_idle
 from .release import PROTOCOL_VERSIONS, ReleaseIdentity, load_release_identity
 from .security import canonical_json_bytes
 from .server_b import ServerBService
@@ -672,9 +672,13 @@ def main(argv: list[str] | None = None) -> int:
         client_ca_certificate=config.tls_client_ca,
     )
     try:
-        server.serve_forever(poll_interval=0.1)
+        idle_timeout = _nonnegative_int("AGROPIPE_B_IDLE_SHUTDOWN_SECONDS", 0)
+        if idle_timeout and config.execution_profile != "owner-test-openai":
+            raise RuntimeError("idle shutdown is allowed only for the scoped owner-test profile")
+        serve_until_idle(server, idle_timeout_seconds=idle_timeout)
     finally:
         server.server_close()
+        _metadata_log({"status": "stopped", "reason": "idle_or_signal"})
     return 0
 
 

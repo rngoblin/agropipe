@@ -1443,20 +1443,15 @@ async def assemble_case(
     log("case_assembled", {"case_id": case_id, "user_id": user_id,
                             "photos": photos_n, "voice": voice_n, "comment": comment_present})
 
-    # TASK_owner_notifications.md, событие 1: рабочая записка, не отчёт –
-    # ссылок на аватарки, текста комментария в сообщении нет, только то, что
-    # нужно для работы (имя, user_id, счётчики, путь). Маркер на диске –
-    # тот же приём, что и у остальных событий этого задания, хотя сборка
-    # кейса и так происходит ровно один раз на нажатие кнопки.
-    if api is not None:
+    # Для собственного owner TEST обычный callback в bot.py уже подтверждает
+    # приём. Отдельная служебная нотификация нужна только о чужом ingress.
+    if api is not None and str(user_id) != str(OWNER_USER_ID):
         atomic_write_text(case_dir / "NOTIFIED_ASSEMBLED", datetime.now().isoformat())
         await notify_owner(
             api,
             f"Кейс собран: {case_id}\n"
-            f"Отправитель: {meta.get('name') or 'не указано'} (user_id {user_id})\n"
             f"Кадров: {photos_n}. Голосовое: {'есть' if voice_n else 'нет'}. "
-            f"Комментарий: {'есть' if comment_present else 'нет'}.\n"
-            f"Папка: {case_dir.resolve()}",
+            f"Комментарий: {'есть' if comment_present else 'нет'}.",
             log)
 
     return case_id, summary
@@ -2005,6 +2000,8 @@ async def _check_awaiting_approval(api: MaxAPI, log):
             continue
         if (case_dir / "APPROVED").is_file():
             continue
+        if (case_dir / "owner_workflow.json").is_file():
+            continue
         marker = case_dir / "NOTIFIED_AWAITING_APPROVAL"
         if marker.is_file():
             continue
@@ -2022,7 +2019,7 @@ async def _check_awaiting_approval(api: MaxAPI, log):
         await notify_owner(
             api,
             f"Кейс {case_dir.name}: документ собран, ждёт классификации и "
-            f"одобрения точной публикации в dashboard.\n{pdf.resolve()}",
+            "одобрения точной публикации в dashboard.",
             log,
         )
 

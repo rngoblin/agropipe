@@ -35,14 +35,16 @@ from server_boundary.security import canonical_json_bytes, sha256_bytes
 from server_boundary.server_a import ServerAClient
 from server_boundary.store import AJobStore
 from state_atomicity import atomic_append_text, atomic_write_json, sha256_file
+import owner_workflow_state
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent
-CASES_ROOT = REPOSITORY_ROOT / "cases"
+CASES_ROOT = Path(os.environ.get("AGROPIPE_CASES_DIR", REPOSITORY_ROOT / "cases"))
 DEFAULT_CONFIG = Path.home() / ".config" / "agropipe-owner-test" / "owner-test.env"
 AUTHORIZATION_FILENAME = "owner_test_openai_authorization.json"
+AUTO_CLASSIFICATION_FILENAME = "AUTO_CLASSIFIED_TEST_OWNER.json"
 TIMELINE_FILENAME = "owner_test_e2e_timeline.jsonl"
-AUTH_SCHEMA = "agro.owner-test-openai-authorization/v1.0"
+AUTH_SCHEMA = "agro.owner-test-openai-authorization/v1.1"
 ROUTE_BINDING_SCHEMA = "agro.owner-test-openai-route-binding/v1.0"
 PROFILE = "owner-test-openai"
 FORBIDDEN_CASE_IDS = frozenset({
@@ -284,6 +286,47 @@ def ensure_owner_test_classification(case_id: str, operator: str) -> dict[str, A
     }
 
 
+def record_automatic_owner_classification(
+    case_dir: Path,
+    *,
+    policy_version: str,
+    classification: dict[str, Any],
+) -> dict[str, Any]:
+    """Commit the policy decision separately from user-controlled intake text."""
+    path = case_dir / AUTO_CLASSIFICATION_FILENAME
+    record = {
+        "schema": "agro.auto-classified-test-owner/v1.0",
+        "event": "AUTO_CLASSIFIED_TEST_OWNER",
+        "case_id": case_dir.name,
+        "classification": "test",
+        "owner_bound": True,
+        "owner_reference_sha256": sha256_bytes(
+            f"max_user_id:{OWNER_USER_ID}".encode("utf-8")
+        ),
+        "policy_version": policy_version,
+        "classified_at": _utc_now().isoformat(),
+        "classification_action_id": classification.get("action_id"),
+    }
+    if path.is_file():
+        existing = _load_json(path)
+        stable_keys = {
+            "schema", "event", "case_id", "classification", "owner_bound",
+            "owner_reference_sha256", "policy_version",
+        }
+        if any(existing.get(key) != record.get(key) for key in stable_keys):
+            raise OwnerTestE2EError("automatic owner classification evidence conflicts")
+        return existing
+    atomic_write_json(path, record, expected_sha256=None)
+    _event(
+        case_dir,
+        "AUTO_CLASSIFIED_TEST_OWNER",
+        policy_version=policy_version,
+        classification_action_id=classification.get("action_id"),
+        owner_bound=True,
+    )
+    return record
+
+
 def _release_head() -> str:
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"],
@@ -352,6 +395,13 @@ def _event(case_dir: Path, event: str, **details: Any) -> dict[str, Any]:
         case_dir / TIMELINE_FILENAME,
         json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
     )
+    owner_workflow_state.record_event(
+        case_dir,
+        event_id=row["event_id"],
+        event=event,
+        occurred_at=row["occurred_at"],
+        details=details,
+    )
     return row
 
 
@@ -370,12 +420,16 @@ def _authorization_material(
     release: str,
     authorized_at: datetime,
     expires_at: datetime,
+    authorization_mode: str,
+    policy_version: str,
 ) -> dict[str, Any]:
     owner_reference = f"max_user_id:{OWNER_USER_ID}".encode("utf-8")
     return {
         "schema": AUTH_SCHEMA,
         "authorization_id": "otauth_" + uuid.uuid4().hex,
-        "purpose": "physical-owner-only-e2e",
+        "purpose": "owner-only-test-processing",
+        "authorization_mode": authorization_mode,
+        "policy_version": policy_version,
         "case_id": case_dir.name,
         "classification": "test",
         "owner_bound": True,
@@ -403,7 +457,8 @@ def _validate_authorization(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     required = {
-        "schema", "authorization_id", "purpose", "case_id", "classification",
+        "schema", "authorization_id", "purpose", "authorization_mode",
+        "policy_version", "case_id", "classification",
         "owner_bound", "owner_reference_sha256", "authorized_by", "authorized_at",
         "expires_at", "application_release", "execution_profile", "a_signing_key_id",
         "stage", "case_revision", "input_manifest_hash", "prompt_hash",
@@ -428,7 +483,12 @@ def _validate_authorization(
         raise OwnerTestE2EError("owner-test authorization has expired")
     if (
         record["case_id"] != case_dir.name
-        or record["purpose"] != "physical-owner-only-e2e"
+        or record["purpose"] != "owner-only-test-processing"
+        or record["authorization_mode"] not in {
+            "explicit-per-case", "trusted-owner-policy"
+        }
+        or not isinstance(record["policy_version"], str)
+        or not record["policy_version"].strip()
         or record["classification"] != "test"
         or record["owner_bound"] is not True
         or record["execution_profile"] != PROFILE
@@ -494,8 +554,17 @@ def authorize(
     expected_bundle_sha256: str,
     config_path: Path | str = DEFAULT_CONFIG,
     validity_hours: int = 24,
+    authorization_mode: str = "explicit-per-case",
+    policy_version: str = "owner-test-manual/v1.0",
 ) -> dict[str, Any]:
     case_dir = _case_dir(case_id)
+    if authorization_mode not in {"explicit-per-case", "trusted-owner-policy"}:
+        raise OwnerTestE2EError("owner-test authorization mode is invalid")
+    if (
+        authorization_mode == "trusted-owner-policy"
+        and not policy_version.startswith("owner-bound-test-auto/")
+    ):
+        raise OwnerTestE2EError("automatic owner policy version is invalid")
     _assert_trusted_case(case_dir, operator)
     config = load_route_config(config_path)
     signing = load_signing_material(config.hmac_file)
@@ -536,6 +605,8 @@ def authorize(
                 "prompt_hash": request.prompt_hash,
                 "outbound_bundle_sha256": expected_bundle_sha256,
                 "privacy_clearance_id": clearance.clearance_id,
+                "authorization_mode": authorization_mode,
+                "policy_version": policy_version,
             }.items()
         ):
             raise OwnerTestE2EError(
@@ -557,6 +628,14 @@ def authorize(
             "clearance_id": clearance.clearance_id,
             "idempotent": True,
         }
+    remote_jobs = case_dir / "remote_jobs"
+    if remote_jobs.is_dir() and any(
+        path.is_dir() and path.name.startswith("job_")
+        for path in remote_jobs.iterdir()
+    ):
+        raise OwnerTestE2EError(
+            "new owner-test authorization is forbidden after provider execution state exists"
+        )
     now = _utc_now()
     material = _authorization_material(
         case_dir=case_dir,
@@ -568,6 +647,8 @@ def authorize(
         release=release,
         authorized_at=now,
         expires_at=now + timedelta(hours=validity_hours),
+        authorization_mode=authorization_mode,
+        policy_version=policy_version,
     )
     authorization_hash = sha256_bytes(canonical_json_bytes(material))
     record = {
@@ -606,21 +687,23 @@ def authorize(
     }
 
 
-def process(
+def _process_with_policy(
     case_id: str,
     operator: str,
     config_path: Path | str = DEFAULT_CONFIG,
     *,
-    authorize_live_openai: bool = False,
+    authorization_mode: str,
+    policy_version: str,
 ) -> dict[str, Any]:
-    """Run the automatic owner-only path after the real MAX commit."""
-    if not authorize_live_openai:
-        raise OwnerTestE2EError(
-            "process requires explicit --authorize-live-openai for this exact TEST case"
-        )
     classification = ensure_owner_test_classification(case_id, operator)
-    prepared = prepare(case_id, operator, config_path)
     case_dir = _case_dir(case_id)
+    if authorization_mode == "trusted-owner-policy":
+        record_automatic_owner_classification(
+            case_dir,
+            policy_version=policy_version,
+            classification=classification,
+        )
+    prepared = prepare(case_id, operator, config_path)
     config = load_route_config(config_path)
     signing = load_signing_material(config.hmac_file)
     request = _request(StageName.EXTRACTION, case_dir)
@@ -644,6 +727,8 @@ def process(
         expected_case_revision=prepared["case_revision"],
         expected_bundle_sha256=prepared["bundle_sha256"],
         config_path=config_path,
+        authorization_mode=authorization_mode,
+        policy_version=policy_version,
     )
     completed = run(case_id, operator, config_path)
     return {
@@ -656,6 +741,46 @@ def process(
         },
         "authorization": authorization,
     }
+
+
+def process(
+    case_id: str,
+    operator: str,
+    config_path: Path | str = DEFAULT_CONFIG,
+    *,
+    authorize_live_openai: bool = False,
+) -> dict[str, Any]:
+    """Manual break-glass composition retained for explicit operator use."""
+    if not authorize_live_openai:
+        raise OwnerTestE2EError(
+            "process requires explicit --authorize-live-openai for this exact TEST case"
+        )
+    return _process_with_policy(
+        case_id,
+        operator,
+        config_path,
+        authorization_mode="explicit-per-case",
+        policy_version="owner-test-manual/v1.0",
+    )
+
+
+def process_automated(
+    case_id: str,
+    operator: str,
+    *,
+    policy_version: str,
+    config_path: Path | str = DEFAULT_CONFIG,
+) -> dict[str, Any]:
+    """Authorize one new owner-bound TEST case under the deployed product policy."""
+    if not policy_version.startswith("owner-bound-test-auto/"):
+        raise OwnerTestE2EError("automatic owner policy version is invalid")
+    return _process_with_policy(
+        case_id,
+        operator,
+        config_path,
+        authorization_mode="trusted-owner-policy",
+        policy_version=policy_version,
+    )
 
 
 def _load_authorization(case_dir: Path, signing: SigningMaterial) -> dict[str, Any]:

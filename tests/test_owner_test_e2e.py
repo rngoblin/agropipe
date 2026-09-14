@@ -14,6 +14,7 @@ import case_state
 import dashboard.config
 import media_retention
 import owner_test_e2e
+import owner_workflow_state
 from dashboard.lifecycle import derive_case_lifecycle
 from llm_execution import MockLLMProvider
 from llm_execution.openai_provider import OpenAIProviderConfig
@@ -239,6 +240,52 @@ def test_owner_test_process_classifies_and_auto_clears_real_owner_case(
 
 
 @pytest.mark.fast
+def test_automatic_owner_policy_is_explicitly_versioned_and_case_bound(
+    tmp_path, monkeypatch
+):
+    case = _case(tmp_path, classification=None)
+    config, hmac_file = _configuration(tmp_path)
+    _trust(monkeypatch, case.parent)
+    monkeypatch.setattr(
+        owner_test_e2e,
+        "run",
+        lambda case_id, operator, config_path: {
+            "case_id": case_id,
+            "release": RELEASE,
+            "publication": {"revision": "sha256:" + "1" * 64},
+        },
+    )
+
+    owner_test_e2e.process_automated(
+        case.name,
+        OPERATOR,
+        policy_version="owner-bound-test-auto/v1.0",
+        config_path=config,
+    )
+
+    signing = owner_test_e2e.load_signing_material(hmac_file)
+    record = json.loads((case / owner_test_e2e.AUTHORIZATION_FILENAME).read_text())
+    owner_test_e2e._validate_authorization(case, record, signing)
+    assert record["authorization_mode"] == "trusted-owner-policy"
+    assert record["policy_version"] == "owner-bound-test-auto/v1.0"
+    assert record["case_id"] == case.name
+    classification_event = json.loads(
+        (case / owner_test_e2e.AUTO_CLASSIFICATION_FILENAME).read_text()
+    )
+    assert classification_event["event"] == "AUTO_CLASSIFIED_TEST_OWNER"
+    assert classification_event["policy_version"] == "owner-bound-test-auto/v1.0"
+    assert "max_user_id:4242" not in json.dumps(classification_event)
+
+    with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="policy version"):
+        owner_test_e2e.process_automated(
+            case.name,
+            OPERATOR,
+            policy_version="manual",
+            config_path=config,
+        )
+
+
+@pytest.mark.fast
 def test_owner_test_process_requires_explicit_live_guard_and_never_relabels_client(
     tmp_path, monkeypatch
 ):
@@ -352,6 +399,92 @@ def test_production_shaped_mock_pipeline_reaches_exact_pdf_publication(tmp_path)
     assert all(item["outbound_derivatives"] for item in provenance["items"])
 
 
+@pytest.mark.integration
+def test_autonomous_owner_workflow_mock_replay_reaches_approval_required(
+    tmp_path, monkeypatch
+):
+    case = p1_1_acceptance._extraction_case(tmp_path / "cases")
+    intake = (case / "intake.md").read_text(encoding="utf-8")
+    (case / "intake.md").write_text(
+        f"max_user_id: {OWNER}\n" + intake,
+        encoding="utf-8",
+    )
+    assembly = json.loads((case / "assembly.json").read_text())
+    assembly["user_id"] = str(OWNER)
+    (case / "assembly.json").write_text(json.dumps(assembly), encoding="utf-8")
+    config, hmac_file = _configuration(tmp_path)
+    _trust(monkeypatch, case.parent)
+    signing = owner_test_e2e.load_signing_material(hmac_file)
+    b_key_id, b_secret = next(iter(signing.b_keys.items()))
+    provider = MockLLMProvider()
+    limits = BoundaryLimits(
+        max_provider_timeout_seconds=180,
+        execution_timeout_seconds=195,
+        max_concurrent_jobs=1,
+        max_pending_jobs=0,
+    )
+    service = ServerBService(
+        a_verification_keys={signing.key_id: signing.secret},
+        signing_key_id=b_key_id,
+        signing_secret=b_secret,
+        temporary_root=tmp_path / "server-b",
+        provider=provider,
+        limits=limits,
+    )
+    delegate = SerializedInProcessTransport(service)
+
+    class MockPhysicalTransport:
+        def send(self, serialized):
+            return delegate.send(serialized)
+
+        def reconcile(self, serialized):
+            return delegate.reconcile(serialized)
+
+        def cancel(self, serialized):
+            return delegate.cancel(serialized)
+
+        def health_status(self, endpoint):
+            assert endpoint == "ready"
+            return {
+                "status": "ready",
+                "provider": "openai",
+                "model": "gpt-5.6-sol",
+                "reasoning_effort": "medium",
+                "execution_profile": owner_test_e2e.PROFILE,
+                "release": RELEASE,
+                "store": False,
+            }
+
+    monkeypatch.setattr(owner_test_e2e, "_transport", lambda _: MockPhysicalTransport())
+    owner_workflow_state.initialize(
+        case,
+        policy_version="owner-bound-test-auto/v1.0",
+        release=RELEASE,
+    )
+
+    completed = owner_test_e2e.process_automated(
+        case.name,
+        OPERATOR,
+        policy_version="owner-bound-test-auto/v1.0",
+        config_path=config,
+    )
+    replay = owner_test_e2e.process_automated(
+        case.name,
+        OPERATOR,
+        policy_version="owner-bound-test-auto/v1.0",
+        config_path=config,
+    )
+
+    publication = case_state.load_publication(case, verify_files=True)
+    workflow = owner_workflow_state.load(case)
+    assert completed["next_state"] == "manual-dashboard-review"
+    assert replay["recovered"] is True
+    assert publication is not None
+    assert workflow["status"] == "APPROVAL_REQUIRED"
+    assert workflow["provider_calls_accepted"] == 2
+    assert provider.calls == 2
+
+
 @pytest.mark.fast
 @pytest.mark.parametrize(
     ("classification", "owner", "message"),
@@ -446,6 +579,17 @@ def test_owner_test_unit_scopes_key_process_state_and_runtime():
     assert "StateDirectory=agropipe-server-b-openai-test" in unit
     assert "RuntimeDirectory=agropipe-server-b-openai-test" in unit
     assert "Restart=no" in unit
+    assert "AGROPIPE_B_IDLE_SHUTDOWN_SECONDS=120" in unit
+    socket_unit = (
+        root / "deploy/server-b/agropipe-server-b-openai-test.socket"
+    ).read_text()
+    assert "ListenStream=10.77.0.2:8444" in socket_unit
+    assert "Accept=no" in socket_unit
+    installer = (root / "deploy/server-b/install_openai_test_profile.sh").read_text()
+    assert "enable --now agropipe-server-b-openai-test.socket" in installer
+    assert "is-active --quiet agropipe-server-b-openai-test.service" in installer
+    release_installer = (root / "deploy/server-b/install_release.sh").read_text()
+    assert 'chmod 0644 "$release/release-manifest.json"' in release_installer
     default_unit = (root / "deploy/server-b/agropipe-server-b.service").read_text()
     assert "openai-eval.env" not in default_unit
     assert ".venv-openai" not in default_unit

@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
+import socket
 import ssl
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import datetime, timezone
@@ -93,8 +96,18 @@ class BoundedThreadingHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address, handler, application: BoundaryApplication):
+    def __init__(
+        self,
+        address,
+        handler,
+        application: BoundaryApplication,
+        *,
+        bind_and_activate: bool = True,
+    ):
         self.application = application
+        self._activity_lock = threading.Lock()
+        self._last_activity = time.monotonic()
+        self._active_requests = 0
         self._connection_capacity = threading.BoundedSemaphore(
             application.limits.max_concurrent_jobs
             + application.limits.max_pending_jobs
@@ -105,7 +118,27 @@ class BoundedThreadingHTTPServer(ThreadingMixIn, HTTPServer):
             + application.limits.max_pending_jobs
             + 2
         )
-        super().__init__(address, handler)
+        super().__init__(address, handler, bind_and_activate=bind_and_activate)
+
+    @property
+    def active_requests(self) -> int:
+        with self._activity_lock:
+            return self._active_requests
+
+    @property
+    def idle_seconds(self) -> float:
+        with self._activity_lock:
+            return max(0.0, time.monotonic() - self._last_activity)
+
+    def _request_started(self) -> None:
+        with self._activity_lock:
+            self._active_requests += 1
+            self._last_activity = time.monotonic()
+
+    def _request_finished(self) -> None:
+        with self._activity_lock:
+            self._active_requests = max(0, self._active_requests - 1)
+            self._last_activity = time.monotonic()
 
     def process_request(self, request, client_address):
         if not self._connection_capacity.acquire(blocking=False):
@@ -117,12 +150,14 @@ class BoundedThreadingHTTPServer(ThreadingMixIn, HTTPServer):
             finally:
                 self.shutdown_request(request)
             return
+        self._request_started()
         super().process_request(request, client_address)
 
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
         finally:
+            self._request_finished()
             self._connection_capacity.release()
 
     def server_close(self):
@@ -243,8 +278,21 @@ def create_mtls_server(
     server_certificate: Path | str,
     server_private_key: Path | str,
     client_ca_certificate: Path | str,
+    inherited_socket: socket.socket | None = None,
 ) -> BoundedThreadingHTTPServer:
-    server = BoundedThreadingHTTPServer((host, port), BoundaryRequestHandler, application)
+    activated = inherited_socket or systemd_activation_socket(host=host, port=port)
+    server = BoundedThreadingHTTPServer(
+        (host, port),
+        BoundaryRequestHandler,
+        application,
+        bind_and_activate=activated is None,
+    )
+    if activated is not None:
+        server.socket.close()
+        server.socket = activated
+        server.server_address = activated.getsockname()
+        server.server_name = host
+        server.server_port = port
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.verify_mode = ssl.CERT_REQUIRED
@@ -252,3 +300,42 @@ def create_mtls_server(
     context.load_verify_locations(cafile=str(client_ca_certificate))
     server.socket = context.wrap_socket(server.socket, server_side=True)
     return server
+
+
+def systemd_activation_socket(*, host: str, port: int) -> socket.socket | None:
+    """Take fd 3 only when systemd explicitly passed exactly one listener."""
+    raw_fds = os.environ.get("LISTEN_FDS")
+    raw_pid = os.environ.get("LISTEN_PID")
+    if raw_fds is None and raw_pid is None:
+        return None
+    if raw_fds != "1" or raw_pid != str(os.getpid()):
+        raise RuntimeError("invalid systemd socket activation context")
+    listener = socket.socket(fileno=3)
+    if (
+        listener.family != socket.AF_INET
+        or (listener.type & socket.SOCK_STREAM) != socket.SOCK_STREAM
+    ):
+        listener.close()
+        raise RuntimeError("systemd activation socket type is invalid")
+    address = listener.getsockname()
+    if address[0] != host or address[1] != port:
+        listener.close()
+        raise RuntimeError("systemd activation socket address is invalid")
+    return listener
+
+
+def serve_until_idle(
+    server: BoundedThreadingHTTPServer,
+    *,
+    idle_timeout_seconds: float,
+    poll_seconds: float = 0.5,
+) -> None:
+    """Serve queued work and exit only after a quiet interval with no requests."""
+    if idle_timeout_seconds <= 0:
+        server.serve_forever(poll_interval=0.1)
+        return
+    server.timeout = max(0.05, min(poll_seconds, idle_timeout_seconds))
+    while True:
+        server.handle_request()
+        if server.active_requests == 0 and server.idle_seconds >= idle_timeout_seconds:
+            return

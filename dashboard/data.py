@@ -18,6 +18,7 @@ import dashboard.config as config
 import outbound
 import outcome
 import case_state
+import owner_workflow_state
 from safe_errors import safe_error_category
 from dashboard import services
 from dashboard.lifecycle import derive_case_lifecycle
@@ -466,13 +467,14 @@ ARTIFACT_FILES = ["extraction.json", "score.json", "cropcalc.json", "geo.json",
 
 # (метка на диске, подпись в истории)
 HISTORY_MARKERS = [
+    ("AUTO_CLASSIFIED_TEST_OWNER.json", "owner case автоматически классифицирован TEST", "classified_at"),
     ("NOTIFIED_ASSEMBLED", "принят", None),
     ("ANALYSIS_STARTED", "разбор начат", None),
     ("extraction.json", "extraction artifact готов", None),
     ("reasoning.json", "reasoning artifact готов", None),
     ("case.json", "case artifact собран", None),
     ("publication.json", "публикация собрана", "committed_at"),
-    ("NOTIFIED_AWAITING_APPROVAL", "запрошено одобрение", None),
+    ("NOTIFIED_AWAITING_APPROVAL", "запрошено одобрение", "sent_at"),
     ("APPROVED", "точная публикация одобрена", "approved_at"),
     ("SEND_REQUESTED", "отправка запрошена оператором", "requested_at"),
     ("SENDING", "отправка начата", "started_at"),
@@ -688,6 +690,34 @@ def case_detail(case_id: str) -> dict | None:
     observation = services.observe_case(case_dir)
     lifecycle = derive_case_lifecycle(case_dir)
     audio = case_audio(case_dir)
+    try:
+        owner_workflow = owner_workflow_state.load(case_dir)
+    except Exception:
+        owner_workflow = {
+            "status": "CORRUPT",
+            "current_stage": "STATE_INVALID",
+            "blocker": {"category": "state_invalid", "detail": "owner_workflow.json"},
+        }
+    if owner_workflow:
+        started = _parse_event_time(owner_workflow.get("started_at"))
+        updated = _parse_event_time(owner_workflow.get("updated_at"))
+        delivery_stage = (
+            "SENT" if (case_dir / "SENT").is_file()
+            else "SENDING" if (case_dir / "SENDING").is_file()
+            else "APPROVED_SEND_REQUESTED"
+            if (case_dir / "SEND_REQUESTED").is_file()
+            else None
+        )
+        owner_workflow = {
+            **owner_workflow,
+            "display_stage": delivery_stage or owner_workflow.get("current_stage"),
+            "elapsed_seconds": (
+                round((updated - started).total_seconds(), 1)
+                if started is not None and updated is not None
+                else None
+            ),
+        }
+    ready_notification = _read_json(case_dir / "NOTIFIED_AWAITING_APPROVAL")
     workflow = {
         "approval": _safe_workflow_marker(case_dir, "APPROVED", "approved"),
         "send_request": _safe_workflow_marker(
@@ -720,6 +750,8 @@ def case_detail(case_id: str) -> dict | None:
         "observation": observation,
         "lifecycle": lifecycle,
         "workflow": workflow,
+        "owner_workflow": owner_workflow,
+        "ready_notification": ready_notification,
         "approval_history": case_state.approval_history(case_dir),
         "history": case_history(case_dir),
         "notes": _read_text(case_dir / "NOTES.md"),

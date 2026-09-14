@@ -308,7 +308,7 @@ def test_case_list_detail_media_missing_and_present_stages(dashboard_env):
     detail = client.get("/cases/published")
     assert detail.status_code == 200
     assert "Синтетическая расшифровка" in detail.text
-    assert "LLM execution unavailable" in detail.text
+    assert "Server B status: NOT_CONFIGURED" not in detail.text
     assert client.get("/cases/published/photo/frame.jpg").status_code == 200
     assert client.get("/cases/published/audio/1").status_code == 200
     assert client.get("/cases/intake_only").status_code == 200
@@ -416,7 +416,7 @@ def test_dashboard_test_owner_flow_uses_one_exact_confirm_and_send_action(dashbo
 
     page = client.get(f"/cases/{case_dir.name}")
     observation = observe_case(case_dir)
-    assert "Подтвердить отправку" in page.text
+    assert "Подтвердить и отправить" in page.text
     assert f"/cases/{case_dir.name}/approve-and-send-test" in page.text
     assert observation.revision in page.text
     assert observation.artifact_sha256 in page.text

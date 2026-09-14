@@ -1,0 +1,212 @@
+"""Durable, read-only-observable state for the autonomous owner workflow."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from state_atomicity import atomic_update_json
+
+
+SCHEMA = "agro.owner-workflow/v1.0"
+FILENAME = "owner_workflow.json"
+
+EVENT_STAGES = {
+    "AUTO_CLASSIFIED_TEST_OWNER": "TEST_BOUND",
+    "owner_test_classified": "TEST_BOUND",
+    "privacy_bundle_prepared": "PRIVACY_PROCESSING",
+    "privacy_auto_cleared": "PRIVACY_CLEARED",
+    "openai_test_authorized": "AUTHORIZED",
+    "openai_test_authorization_reused": "AUTHORIZED",
+    "workflow_started": "STARTED",
+    "server_b_ready": "SERVER_B_READY",
+    "analysis_started": "ANALYSIS_STARTED",
+    "extraction_job_created": "EXTRACTION_RUNNING",
+    "extraction_reconciliation_started": "EXTRACTION_RECONCILING",
+    "extraction_succeeded": "EXTRACTION_ACCEPTED",
+    "geo_completed": "DETERMINISTIC_RUNNING",
+    "weather_completed": "DETERMINISTIC_RUNNING",
+    "weather_not_applicable": "DETERMINISTIC_RUNNING",
+    "cropcalc_completed": "DETERMINISTIC_RUNNING",
+    "score_completed": "DETERMINISTIC_COMPLETE",
+    "reasoning_job_created": "REASONING_RUNNING",
+    "reasoning_reconciliation_started": "REASONING_RECONCILING",
+    "reasoning_succeeded": "REASONING_ACCEPTED",
+    "case_built": "BUILDING",
+    "publication_rendered": "PUBLICATION_RENDERED",
+    "publication_committed": "PUBLICATION_COMMITTED",
+    "workflow_recovered_complete": "APPROVAL_REQUIRED",
+    "workflow_completed": "APPROVAL_REQUIRED",
+    "workflow_failed": "BLOCKED",
+}
+
+SUCCESS_EVENTS = frozenset(EVENT_STAGES) - {"workflow_failed"}
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def path_for(case_dir: Path) -> Path:
+    return Path(case_dir) / FILENAME
+
+
+def load(case_dir: Path) -> dict[str, Any] | None:
+    path = path_for(case_dir)
+    if not path.is_file() or path.is_symlink():
+        return None
+    import json
+
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(value, dict)
+        or value.get("schema") != SCHEMA
+        or value.get("case_id") != Path(case_dir).name
+    ):
+        raise ValueError("owner workflow state is invalid")
+    return value
+
+
+def initialize(case_dir: Path, *, policy_version: str, release: str | None = None) -> dict[str, Any]:
+    case_dir = Path(case_dir)
+    now = utc_now()
+
+    def update(current):
+        if current is not None:
+            if (
+                not isinstance(current, dict)
+                or current.get("schema") != SCHEMA
+                or current.get("case_id") != case_dir.name
+                or current.get("policy_version") != policy_version
+            ):
+                raise ValueError("owner workflow state conflicts with current policy")
+            return current
+        return {
+            "schema": SCHEMA,
+            "case_id": case_dir.name,
+            "policy_version": policy_version,
+            "release": release,
+            "status": "RUNNING",
+            "current_stage": "COMMITTED",
+            "last_successful_stage": "COMMITTED",
+            "started_at": now,
+            "updated_at": now,
+            "completed_at": None,
+            "blocked_at": None,
+            "blocker": None,
+            "ambiguity": False,
+            "retry_count": 0,
+            "provider_jobs": {},
+            "provider_calls_accepted": 0,
+            "publication": None,
+            "notification": None,
+            "last_event_id": None,
+        }
+
+    return atomic_update_json(path_for(case_dir), update, default=None)
+
+
+def record_event(
+    case_dir: Path,
+    *,
+    event_id: str,
+    event: str,
+    occurred_at: str,
+    details: dict[str, Any],
+) -> dict[str, Any] | None:
+    path = path_for(case_dir)
+    if not path.is_file():
+        return None
+
+    def update(current):
+        if not isinstance(current, dict) or current.get("schema") != SCHEMA:
+            raise ValueError("owner workflow state is invalid")
+        if current.get("last_event_id") == event_id:
+            return current
+        stage = EVENT_STAGES.get(event, current.get("current_stage", "RUNNING"))
+        updated = {
+            **current,
+            "current_stage": stage,
+            "updated_at": occurred_at,
+            "last_event_id": event_id,
+        }
+        if event in SUCCESS_EVENTS:
+            updated["last_successful_stage"] = stage
+        if event.endswith("_reconciliation_started"):
+            updated["ambiguity"] = True
+        if event.endswith("_job_created"):
+            job_id = details.get("job_id")
+            jobs = dict(updated.get("provider_jobs") or {})
+            if isinstance(job_id, str):
+                jobs[event.removesuffix("_job_created")] = job_id
+            updated["provider_jobs"] = jobs
+        if event.endswith("_succeeded"):
+            stage_name = event.removesuffix("_succeeded")
+            jobs = updated.get("provider_jobs") or {}
+            if stage_name in jobs:
+                updated["provider_calls_accepted"] = len(jobs)
+        if event == "publication_committed":
+            updated["publication"] = {
+                "revision": details.get("revision"),
+                "committed_at": details.get("committed_at"),
+                "artifacts": details.get("artifacts"),
+            }
+        if event in {"workflow_completed", "workflow_recovered_complete"}:
+            updated.update({
+                "status": "APPROVAL_REQUIRED",
+                "completed_at": occurred_at,
+                "blocker": None,
+                "blocked_at": None,
+            })
+        elif event == "workflow_failed":
+            updated.update({
+                "status": "BLOCKED",
+                "blocked_at": occurred_at,
+                "blocker": {
+                    "category": details.get("failure_type", "workflow_failure"),
+                    "detail": details.get("failure_category", "processing failed"),
+                },
+            })
+        return updated
+
+    return atomic_update_json(path, update, default=None)
+
+
+def set_blocked(
+    case_dir: Path,
+    *,
+    category: str,
+    detail: str,
+    privacy_review_required: bool = False,
+) -> dict[str, Any]:
+    now = utc_now()
+
+    def update(current):
+        if not isinstance(current, dict) or current.get("schema") != SCHEMA:
+            raise ValueError("owner workflow state is invalid")
+        return {
+            **current,
+            "status": "PRIVACY_REVIEW_REQUIRED" if privacy_review_required else "BLOCKED",
+            "current_stage": "PRIVACY_REVIEW_REQUIRED" if privacy_review_required else "BLOCKED",
+            "updated_at": now,
+            "blocked_at": now,
+            "blocker": {"category": category, "detail": detail[:500]},
+        }
+
+    return atomic_update_json(path_for(case_dir), update, default=None)
+
+
+def set_notification(case_dir: Path, notification: dict[str, Any]) -> dict[str, Any]:
+    def update(current):
+        if not isinstance(current, dict) or current.get("schema") != SCHEMA:
+            raise ValueError("owner workflow state is invalid")
+        return {
+            **current,
+            "notification": notification,
+            "ambiguity": bool(
+                current.get("ambiguity") or notification.get("state") == "AMBIGUOUS"
+            ),
+            "updated_at": utc_now(),
+        }
+
+    return atomic_update_json(path_for(case_dir), update, default=None)

@@ -50,6 +50,9 @@ OBSERVED_STATE_FILES = (
     case_state.OPERATOR_STATE_FILENAME,
     case_state.DELETION_INTENT_FILENAME,
     outbound.PRIVACY_REVIEWED_FILENAME,
+    "AUTO_CLASSIFIED_TEST_OWNER.json",
+    "owner_workflow.json",
+    "NOTIFIED_AWAITING_APPROVAL",
 )
 
 
@@ -566,6 +569,11 @@ class CaseCommandService:
             current = load_operator_metadata(case_dir)
             if current and current["classification"] == classification:
                 return "classification_unchanged", True
+            if current and (case_dir / "owner_workflow.json").is_file():
+                raise CommandError(
+                    "POLICY_BLOCKED",
+                    "Автоматически назначенный owner TEST тип неизменяем.",
+                )
             payload = {
                 "schema": OPERATOR_METADATA_SCHEMA,
                 "classification": classification,
