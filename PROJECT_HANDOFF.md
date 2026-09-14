@@ -1,677 +1,232 @@
 # AUTOMATIZATION — canonical project handoff
 
-Snapshot date: 2026-09-13. This is the canonical current-state entry point for
-a new orchestrator, not a history. Recheck runtime before deployments,
-destructive actions, live provider calls, approvals or delivery.
+Это canonical current-state entry point для следующей сессии. Перед любым deployment, live provider call, approval или delivery повторно проверить runtime.
 
-## 1. Executive summary
+Снимок: 2026-09-14, после завершения второго физического owner-only E2E.
 
-AUTOMATIZATION accepts agronomic materials from MAX, keeps identity and
-authoritative state on Server A, performs deterministic processing and report
-publication, and delegates only privacy-cleared LLM work to Server B.
+## 1. RESULT
 
-Working now: durable authenticated ingress; immutable/atomic case state;
-geo/weather/SCORE/CROPCALC; HTML/PDF publication; exact approval/delivery;
-owner-bound TEST flow; physical WireGuard+mTLS+HMAC A↔B transport; durable B
-execution; provider-neutral Mock/OpenAI executor; controlled Sol evaluation.
+**WORKING_OWNER_ONLY_E2E_MVP**
 
-Current stage: **READY_FOR_SECOND_PHYSICAL_E2E** after remediation of the first
-physical attempt's A-side privacy and original-media gaps. Exact code candidate
-`4f06ea137300f07bec60d47e3a07de6afdace462` adds deterministic non-LLM span
-redaction, immutable A-only evidence and hold timeline, pre/post materialization
-scanner enforcement, authenticated read-only dashboard visibility, immutable
-content-addressed original attachments and original→working→outbound
-provenance. Full regression passed 702/702; external provider calls 0.
+Production-shaped owner-only TEST pipeline прошёл физически целиком:
 
-Historical real MAX case `2026-09-13_001` remains unchanged evidence of the
-first failure. An exact-candidate replay on a separate A-side copy detected
-organization/address/identity/location findings, produced `[ORGANIZATION]` and
-`[ADDRESS]`, preserved the agronomic facts and passed re-scan. Source content
-tree hashes matched before/after; remote jobs/provider calls were 0/0. See
-`docs/openai_adapter/P1_2B_PRIVACY_REMEDIATION_DECISION_REPORT.md` and its
-machine-readable replay evidence. The candidate archive is verified but not
-installed. The scoped B OpenAI unit remains stopped/disabled; the owner must
-create a new TEST MAX case before any separately authorized second attempt.
+`MAX → Server A → privacy/redaction → WireGuard/mTLS/HMAC → Server B → OpenAI → Server B → Server A → deterministic stages → HTML/PDF → manual approval → TEST_OWNER_ONLY → MAX owner`.
 
-The preceding P1.2B machine result remains **automatic acceptance passed; human
-review pending**.
-Exact R8 candidate `523d659655105df610275ec68643c10108db0f79` fixes the
-nullable `FieldContext.harvest_target` semantic-checker incompatibility without
-changing `agro.extraction/v2.0`. All ten immutable R7 provider responses were
-replayed offline through that candidate: authoritative 10/10, extraction 5/5,
-reasoning 5/5, structural 10/10 and semantic 10/10; provider calls 0. Formal
-automatic gate status: **AUTOMATIC_P1_2B_PASS__HUMAN_REVIEW_PENDING**. See
-`docs/openai_adapter/P1_2B_R8_DECISION_REPORT.md`.
+Серверный lifecycle завершился в `SENT`; владелец отдельно подтвердил фактическое получение PDF в исходном MAX-чате. Это доказывает рабочий owner-only MVP. CLIENT delivery и публичный production rollout этим результатом не разрешены.
 
-Live generation evidence remains R7: all ten exact golden provider responses
-returned with no timeout, ambiguity, retry, provenance, privacy or confirmed
-unsupported-claim failure. Deterministic post-processing acceptance is the R8
-offline replay of those same byte-identical responses. No new synthetic golden
-is required for the privacy remediation. The second physical owner-only E2E
-must use a newly created TEST MAX case. R8 made no live OpenAI
-call.
+## 2. RELEASES
 
-The R7 root cause is closed. The provider strict schema and Pydantic contract
-accepted `harvest_target=null`; the old semantic checker then called
-`.get("value")` on `None`. R8 now preserves null/absence as the contract's
-unknown/not-applicable state and dereferences only an object. The contract blob
-is unchanged. Both former failures are authoritative byte-for-byte without
-information repair or added model facts.
-
-A bounded extraction-nullability audit found no second unsafe nullable access.
-The R8 replay exposed one previously hidden evaluator representation finding on
-`ext-conflicting-dates:raw-tensions`; the exact survey/intake dates and 19-day
-lag are preserved in `timing` and `gaps`, while `raw_tensions` can only link
-ObservationRef values. It and the three retained reasoning representation
-findings have evidence-linked false-positive adjudications; unresolved machine,
-contract and validator findings are zero.
-
-Qualified agronomic review of all five reasoning outputs and the weak-photo
-confidence 0.98 finding remain HUMAN_PENDING. External production use is not
-accepted until that review completes. Full R8 regression passed 675/675 with
-zero external provider calls.
-
-A and B now run exact application release
-`f56d90489d63c856ae9800c206594f7154405522`, which adds the scoped owner-only
-composition and deployment profile. B production/default remains `mock` on
-8443. The separate OpenAI profile on 8444 is stopped/disabled after the blocked
-attempt. No provider switch, provider inference, P1.2C or MAX delivery occurred.
-
-## 2. Current architecture
-
-```text
-MAX
-  → Server A (RF): durable ingress, identity, original media, case state
-  → deterministic geo/weather/SCORE/CROPCALC
-  → privacy clearance and sanitization
-  → WireGuard → mTLS HTTPS → directional HMAC
-  → Server B (Armenia): durable provider-neutral execution
-  → Mock OR explicitly authorized OpenAI provider
-  → structural + semantic validation + provenance
-  → signed result → Server A authoritative publication
-  → operator review → exact approval → operator-triggered delivery
-```
-
-Do not confuse the planes: production B is on Mock; live Sol evaluation used an
-isolated direct-B runner and sanitized synthetic fixtures. It was not a full
-A→B→OpenAI→B→A provider E2E. Dashboard does not switch providers automatically.
-
-## 3. Server A — authoritative application plane
-
-| Fact | Current value |
+| Назначение | Exact SHA |
 |---|---|
-| jurisdiction | operator-confirmed RF |
-| deployed application SHA | `f56d90489d63c856ae9800c206594f7154405522` |
-| OS/resources | Ubuntu 26.04.1 LTS, x86-64, 4 vCPU, 7.7 GiB RAM |
-| disk/time | 77 GiB root, about 72 GiB free; UTC; NTP synchronized |
-| WireGuard | `10.77.0.1/32` |
-| services | bot, dashboard, nginx and `wg-quick@wg0`: active + enabled |
-| local health | bot HTTP 200; dashboard HTTP 303 auth redirect, expected |
-| delivery loop | heartbeat fresh; mutation/SENDING/STUCK all 0 |
+| Выполнение live intake, OpenAI workflow и публикации | `847709cd36628f523b69dee0dd5894028a2400da` |
+| Текущий runtime Server A и Server B | `e5731de2e74035fe7f6f482d00bac8a064e3f581` |
 
-### Ingress and case state
+Второй SHA исправляет dashboard lifecycle: валидный `owner-test-automated` privacy clearance теперь считается cleared только для TEST case, привязанного к configured owner. Для CLIENT и чужого recipient gate остаётся закрытым.
 
-- Ingress SQLite: schema 2, WAL, synchronous 2 (`FULL`).
-- Events: accepted total 7, processed 7, pending/processing 0/0.
-- Failures 0/0; duplicates/conflicts/requeues 0/0/0.
-- Scanner: PASS; cases 1, drafts 0, findings 0.
-- External ACK occurs only after authenticated SQLite commit.
+Текущий release archive B:
 
-### Dashboard and delivery
+- archive SHA-256: `8645bf05c448bfa1666c05b61a45b2b176efab9c2f30058d8682b3b5f78b9021`;
+- manifest-file SHA-256: `b9fec0f78f0a4829429f380b9210a8814fe0024250bd9f4546e9082fcffc31d4`;
+- 541 archive member;
+- локальный regression: `720 passed`, 0 failed, одно dependency deprecation warning;
+- safety guard: Git tree, реальные cases и production state не изменялись тестами.
 
-Authenticated dashboard supports queue views, safe search, case/artifact
-inspection, report/bundle privacy review, exact approval, CLIENT send,
-`TEST_OWNER_ONLY`, hold/resume, archive/restore, notes, ambiguity reconciliation
-and system diagnostics. Mutations require auth, CSRF, confirmation, current
-state token and audit-start-before-change; stale commands conflict. Bulk
-approve/send/delete is absent.
+## 3. TEST CASE
 
-`AUTO SEND = DISABLED`. Send readiness is derived, never edited. The Server B
-card is currently static and may show `NOT_CONFIGURED`; B's private mTLS
-readiness endpoint, not that UI label, is authoritative.
+- Case ID: `2026-09-14_002`.
+- Источник: новый реальный MAX ingress.
+- Classification: `TEST`.
+- Owner binding: PASS; originating MAX chat совпал с configured owner.
+- Материалы: текст и 4 фотографии, voice отсутствует.
+- Assembly: `committed`.
+- Первичная case revision для OpenAI authorization: `sha256:324f6c71c3f0dc1ea1a1c2a7791a557a3c49a4f530ada2a36b413d05bad0342a`.
 
-### Backup
+Исторические cases не использовались.
 
-- Local cases backup: healthy, about 0.2 h old at snapshot.
-- Off-host encrypted recovery: **STALE/unsafe**, about 119 h old.
-- Destination class: `operator_mac_off_host`.
+## 4. MAX INGRESS
 
-Refresh off-host verification before calling disaster-recovery freshness green.
-Runtime secrets remain a separate recovery input.
+- Ingress принят реальным MAX webhook path.
+- Durable commit выполнен до дальнейшей обработки.
+- Итоговая ingress DB: 19 processed, 0 accepted pending, 0 processing, 0 retryable failure, 0 terminal failure.
+- Duplicates/conflicts/operator requeues: 0/0/0.
+- Case scanner после доставки: 4 cases, 0 drafts, 0 findings.
 
-### Provider blindness and required egress
+## 5. PRIVACY / REDACTION
 
-All three controls were rechecked: OpenAI SDK absent from A venv; OpenAI
-credentials/config absent from bot/dashboard application scope and process
-environments; TCP/443 rejected for all four current `api.openai.com` answers.
-Zero provider addresses were unexpectedly reachable.
+- Raw identity и authoritative intake остались на Server A.
+- Deterministic redaction обнаружила `coordinates`, `identity_metadata`, `organization`.
+- Во всех durable redaction evidence итог `AUTO_CLEAR`; `findings_after=[]`.
+- Rules version: `deterministic-redaction-v1`.
+- Sanitary re-scan: PASS.
+- Extraction outbound bundle: `sha256:23f301f7c5f32a9da68af1e545319c123fccf89b98678dd6e8f0700f0744652c`.
+- Scoped clearance: `owner-test-automated`, exact owner-bound TEST scope.
+- Reasoning bundle получил отдельный automated clearance после deterministic materialization.
+- `PRIVACY_REVIEW_REQUIRED` отсутствует.
 
-Current application checks returned HTTP 200 for authenticated read-only MAX
-`GET /me`, Open-Meteo geocoder, archive weather and historical forecast.
-A→B private mTLS readiness passed. No OpenAI request was made in this audit.
+Ручного редактирования intake и ручного repair не было.
 
-### Checkout caveat
+## 6. ORIGINAL MEDIA PROVENANCE
 
-A is on `main` at the exact deployed SHA but has pre-existing runtime-local
-changes: modified tracked `geo_cache.json` plus four untracked public
-certificate files. Preserve them and never use `git add .` on A.
+- 4 входных фотографии.
+- 4 immutable original blobs, сохранённых до первого lossy transform.
+- 4 original references и 4 уникальных original hashes.
+- 4 working derivatives.
+- 4 provenance items с цепочкой `original → working → outbound`.
+- Assembly media invariants: PASS.
+- Outbound — re-encoded JPEG; EXIF entries 0, GPS/coordinates отсутствуют.
+- Provenance binding hash в assembly: `sha256:c78ccf893e5948508563426b86f9b22505d840a9ae780f2531056bb5cefb2013`.
 
-## 4. Server B — isolated execution plane
+## 7. A→B TRANSPORT
 
-| Fact | Current value |
+- Использован настоящий physical transport, direct-B runner не применялся.
+- WireGuard: PASS.
+- mTLS: PASS.
+- Directional HMAC и signed envelopes: PASS.
+- На B созданы durable jobs; незавершённых B jobs после теста нет.
+- A-side provider blindness и egress policy pre-flight: PASS.
+
+## 8. OPENAI EXECUTION
+
+В рамках одной exact owner-bound authorization выполнен один workflow с двумя обязательными provider stages:
+
+| Stage | Job | Attempt | Duration | Tokens in/out/total |
+|---|---|---:|---:|---:|
+| Extraction | `job_e1ccba4f42b7983dfe2526cee3e31cd1` | 1 | 44.281 s | 14,222 / 2,848 / 17,070 |
+| Reasoning | `job_f2ea46f0bf7f23961c044ee31427b91a` | 1 | 58.734 s | 12,022 / 4,383 / 16,405 |
+
+Параметры: `gpt-5.6-sol`, effort `medium`, Responses API, strict schema, `store=false`, retries 0. CLIENT routing не включался. После workflow scoped OpenAI service остановлен и disabled; listener 8444 отсутствует.
+
+## 9. VALIDATION
+
+- Extraction structural validation: PASS.
+- Extraction semantic validation: PASS.
+- Reasoning structural validation: PASS.
+- Reasoning semantic validation: PASS.
+- ObservationRef/ImageSlot contracts: PASS.
+- Nullable semantics и reasoning normalization: PASS.
+- Provenance и deterministic preservation: PASS.
+- Unsupported-claim checks: PASS.
+- Provider attempts: ровно 1 на stage; ambiguity и retry отсутствуют.
+
+Authoritative A file hashes:
+
+- `extraction.json`: `2dc7539d83b2a915b04abbca9e9c7e4c1d5bbf1384a9561c0497ffe0821a01a2`;
+- `reasoning.json`: `daa3646ba17e91258b91503336441adf3cdd69173619947af204fb7793891f16`.
+
+## 10. B→A RETURN
+
+- B сохранил signed result до успешного ответа.
+- A выполнил exact reconciliation обоих jobs.
+- Request/result checksum, prompt, schema, revision, input manifest, attempt и media mapping provenance совпали.
+- Extraction и reasoning были приняты без ручной правки.
+- Никакого повторного OpenAI execution при dashboard remediation не выполнялось.
+
+## 11. DETERMINISTIC STAGES
+
+- GEO: completed за 0.428 s; hash `ab0e6d2260ef5d91690e49203afb541fd237936d20e0a4ae93255dca4525dbd5`.
+- Weather: `not_applicable`, поскольку точные coordinates/dates отсутствовали; это допустимое nullable состояние.
+- CROPCALC: completed за 0.382 s; hash `c1a13e947a935c267612325c385e79b0f652633f288feb9a3c9a904062731ce8`.
+- SCORE: completed за 0.257 s; hash `5c546d41d2ef921ed3ca5031b952049ee96e217f7c976f2cb80865f795aae653`.
+- Authoritative case build: completed за 0.367 s.
+- `case.json` SHA-256: `b49928b59fdbd6a0711f5ec4047627dcc4c1b1f1426bcb9f712a2afb88dc8724`.
+
+## 12. PUBLICATION / PDF
+
+- Publication revision: `a9f0b8208174addf38564e972e95d780ce411abaab3b7b0e69d0c9b3697be24f`.
+- `publication.json` SHA-256: `793b5e71533d4628a66029bcc6d349e694af84abea48d60651b38901093a443c`.
+- Заключение PDF SHA-256: `6a5fbfe4f3bf58d3974dca8d6e5b33ff045720b566993d14decbe7d2b3bd797c`.
+- Размер PDF: 328,639 bytes; 5 pages; PDF 1.7.
+- HTML SHA-256: `fd46378a878a40ff18e67d9df9965f5e2f7510eb3e6bc6554c1eec177e4e6fd5`.
+- List PDF SHA-256: `206e4e566d57a982df7660a98f642013f8b2cead3bf16484bb62e4af263b0a76`.
+- List HTML SHA-256: `a11ba4c7082344c094482af7b56e32f947acb1758599f37a4c6d4640442acb00`.
+
+## 13. APPROVAL
+
+- После публикации lifecycle был `APPROVAL_REQUIRED`, privacy `CLEARED`.
+- Владелец просмотрел кейс через authenticated dashboard.
+- Одно dashboard-действие создало exact approval и TEST_OWNER_ONLY send request.
+- Approval timestamp: `2026-09-14T09:38:46.463382Z`.
+- Approval привязан к exact revision, case SHA, PDF SHA и originating owner destination.
+- Автоматического approval не было.
+
+## 14. MAX DELIVERY
+
+- `SEND_REQUESTED`: `2026-09-14T09:38:46.473965Z`.
+- Immutable delivery attempt начал `SENDING`: `2026-09-14T09:38:50.496194Z`.
+- MAX подтвердил delivery: `2026-09-14T09:38:52.816081Z`.
+- Итоговый lifecycle: `SENT`; `STUCK` отсутствует.
+- Hash immutable delivery spool совпал с published PDF: `6a5fbfe4f3bf58d3974dca8d6e5b33ff045720b566993d14decbe7d2b3bd797c`.
+- Владелец подтвердил фактическое появление PDF в исходном MAX-чате.
+
+## 15. TIMELINE
+
+Все времена ниже UTC.
+
+| Время | Событие |
 |---|---|
-| jurisdiction | operator/provider-confirmed Armenia |
-| host | KVM VPS; Ubuntu 24.04.4 LTS; x86-64 |
-| resources | 4 vCPU, 5.8 GiB RAM, 69 GiB disk, about 61 GiB free |
-| time/network | Asia/Yerevan, NTP synchronized; WG `10.77.0.2/32` |
-| listener | default `10.77.0.2:8443`; scoped 8444 has no listener while stopped |
-| deployed SHA | `f56d90489d63c856ae9800c206594f7154405522` |
-| services | default `agropipe-server-b` active+enabled; owner-test OpenAI inactive+disabled |
-| provider | **`mock` production/default** |
-
-Active release link resolves to the exact SHA directory. Archive SHA-256 is
-`3f1b6030d8b4ed32049a30c33e6d17c8ec95ffe2c7df0431a49ee7ed6d3ebce3`;
-base B requirements SHA-256 is
-`1bd1ae072872375cde7ba9544d219b6fb99fb41f176d623b87b39ed360065d27`.
-Observed WG handshake age was 36 s; B journal had no warning-or-higher entry in
-the last hour.
-
-### Security and readiness
-
-- WireGuard + TLS 1.2+ mutual authentication + directional HMAC.
-- Service runs non-root as `agropipe-b`.
-- Server key/HMAC: restricted `root:agropipe-b 0640`.
-- Evaluation key: `/etc/agropipe/server-b/openai-eval.env`, same restricted
-  ownership/mode; not loaded into production service.
-- Production process has no OpenAI credential or proxy.
-- Default B venv has no OpenAI SDK. OpenAI SDK `3.8.0` is confined to the
-  release-local `.venv-openai` used only by the stopped scoped unit.
-- `/health/ready`: ready, exact release, provider Mock.
-- SQLite: `quick_check=ok`, WAL, FULL, schema 1.
-- Protocols: job 1.1, result 1.0, envelope 1.0, privacy `agro.privacy/v1.0`.
-
-Production B DB: 43 jobs (25 succeeded, 2 ambiguous, 9 cancelled, 7 expired),
-27 attempts (25 succeeded, 2 ambiguous), 5 nonces, 0 tombstones. The isolated
-direct-B golden runner did not use this DB. B is not authoritative case storage.
-
-Provider selection is explicit and fail-closed; no silent Mock/OpenAI fallback.
-Live evaluation loads the key into its separate process only.
-
-## 5. Privacy and jurisdiction invariants
-
-Remain on A: MAX/chat/delivery identifiers; client/farm/field/operator identity;
-local case ID/paths; credentials; original names/media/EXIF/GPS/precise
-coordinates; A-only media mapping; authoritative case/publication/approval/
-delivery state.
-
-May cross A→B only after exact privacy clearance: opaque job identity;
-allowlisted agronomic intake and coarse place/date; redacted transcript;
-stage-required validated extraction/SCORE/CROPCALC/refbook; re-encoded JPEGs;
-prompt/schema/revision/integrity evidence.
-
-Media is bounded and JPEG-reencoded with EXIF/GPS removed. Provider filenames
-are fixed safe slots or `img_NN.jpg` / `media_NNN.jpg`; local names never cross.
-A translates returned frames only through its persisted exact mapping.
-Provider requests enforce `store=false`. The OpenAI key is B-only.
-
-## 6. Persistence, recovery and ambiguity invariants
-
-- Ingress is durable before ACK; exact duplicates do not duplicate intake.
-- Case writes are atomic and locked; business mutations use CAS.
-- `publication.json` binds `case.json` and every rendered artifact hash.
-- Approval binds exact revision and PDF SHA; new publication supersedes it.
-- Delivery uses immutable spool and one bound attempt; no blind ambiguous retry.
-- Provider timeout/reset/ambiguous 5xx becomes `AMBIGUOUS`, never auto-retried.
-- B commits the signed result before success; exact duplicate returns durable
-  pending/result state, conflicting reuse is rejected.
-- B restart converts orphaned `running` to `ambiguous`, not a new inference.
-- A persists the exact remote job and reconciles uncertain transport.
-- A accepts only matching prompt/schema/revision/manifest/attempt/job/checksum
-  and canonical/local mapping provenance.
-- Cancellation/expiry prevents authoritative publication.
-
-## 7. Dashboard delivery policy
-
-- CLIENT: exact current publication, operator approval, explicit send.
-- TEST: classification TEST, `TEST_OWNER_ONLY`, trusted owner/admin, exact
-  originating owner chat, exact revision/PDF and explicit confirmation.
-- TEST cannot use CLIENT delivery or arbitrary recipient; CLIENT cannot use TEST.
-- Neither policy auto-sends; ambiguity or prior SENT blocks blind resubmission.
-
-## 8. LLM execution architecture
-
-`LLMExecutor` is provider-neutral. `LLMRequest` binds stage, inputs, prompt,
-schema and generation; `LLMAttempt` records one provider interaction;
-`LLMResult` records validated output, usage and provenance; human correction is
-separate append-only evidence.
-
-Extraction uses intake, optional transcript and sanitized JPEGs. Reasoning uses
-validated extraction, SCORE, CROPCALC and optional refbook. Geo/weather/timing
-remain deterministic A inputs. JSON parsing, Pydantic structure, deterministic
-reasoning normalization, stage semantic checks and provenance all gate
-acceptance. Reasoning keeps immutable raw structured output, canonical output
-and transformation evidence separately. Hypothesis rows sort by descending `p`;
-equal values retain provider order, and any non-order mutation fails closed.
-Providers: Mock and OpenAI.
-
-## 9. OpenAI adapter
-
-- B-only optional `openai==3.8.0`; Responses API only.
-- P1.2B model `gpt-5.6-sol`, effort `medium`.
-- Strict JSON Schema Structured Outputs; `store=false`, `stream=false`.
-- Truncation disabled; SDK retries 0. R3 evaluation budgets were extraction
-  wall/SDK `120/110 s` and reasoning wall/SDK `180/170 s`.
-- Exact returned model required; safe scalar IDs/usage retained as provenance.
-- No SDK objects, provider bodies, prompts or raw errors in logs.
-- No invented provider idempotency; ambiguous outcomes remain ambiguous.
-
-## 10. P1.1 status
-
-**PASS — physical Server B Mock staging accepted.** Physical transport,
-validation, duplicate/replay, cancellation/expiry, lost response, restart,
-worker-loss ambiguity, reboot, rollback and backpressure were exercised. Current
-readiness reconfirms exact release and Mock.
-
-## 11. P1.2A status
-
-**PASS — OpenAI adapter implemented and accepted.** It is isolated to B, reuses
-existing executor/contracts/validators and preserves structured output,
-statelessness, exact-model evidence, zero SDK retry and ambiguity semantics.
-
-## 12. P1.2B R3 connectivity smoke (historical)
-
-**PASS.** B evidence:
-`/var/lib/agropipe-server-b/evals/sol-live-20260913-095649-r3`.
-
-- Exact R2 candidate; synthetic fixture privacy PASS; production case unused.
-- Calls/attempts/retries 1/1/0; Responses; strict schema; `store=false`.
-- Exact returned `gpt-5.6-sol`; effort medium.
-- Structural, semantic, image mapping, provenance and leak scan: PASS.
-- Tokens: input 10,467; output 1,990; cached 0.
-- Provider/total latency: 35.650/35.693 s.
-- Estimated cost: USD 0.081668.
-
-This proves connectivity/adapter behavior, not production agronomic quality.
-
-## 13. P1.2B golden evaluation through R7
-
-Historical R3 remains BLOCKED: 10/10 provider responses, 9/10 authoritative
-outputs, with one non-descending reasoning hypothesis list rejected. The R4
-exact candidate replayed all ten immutable R3 responses without provider calls
-and produced 10/10 structural, semantic and authoritative outputs; it proved the
-stable descending normalization and evaluator/no-treatment remediation against
-saved evidence.
-
-### R5 live result
-
-**RESULT: BLOCKED.** B evidence:
-`/var/lib/agropipe-server-b/evals/sol-live-20260913-110940-r5`.
-
-Controls: exact isolated release; sanitized synthetic direct-B fixtures; one
-smoke followed by 5 extraction + 5 reasoning calls; 11 calls and attempts total;
-retries 0; concurrency 1; Responses API; exact returned
-`gpt-5.6-sol`; effort medium; strict schema; `store=false`;
-privacy/leak PASS. B production provider remained Mock.
-
-| Stage | provider responses | authoritative | structural | semantic | mean total | cost |
-|---|---:|---:|---:|---:|---:|---:|
-| extraction | 5/5 | 4/5 | 5/5 | 4/5 | 63.228 s | USD 0.4517088 |
-| reasoning | 5/5 | 5/5 | 5/5 | 5/5 | 86.251 s | USD 0.7223540 |
-
-`ext-conflicting-dates` used descriptions in `raw_tensions.a/b` where
-the semantic contract requires existing observation IDs; classification MODEL,
-confirmed blocking. Four reasoning evaluator findings were verified in their
-actual downstream structured fields and classified as representation/evaluator
-false positives. Confirmed omissions and unsupported active recommendations are
-zero. All five protection arrays are empty.
-
-Normalization artifacts exist for all five reasoning outputs: changed 0,
-identity 5, semantic mutations 0. Provenance failures are zero on all ten golden
-calls. Timeouts and ambiguous outcomes are zero. The formal 11-gate result is
-BLOCKED because completion, semantic validity and run-level deterministic
-preservation fail; human agronomy remains HUMAN_PENDING.
-
-### R6 contract remediation
-
-**RESULT: READY_FOR_AUTHORIZED_REEVALUATION.** Exact candidate:
-`41e46b58ac00029a7c62196349e734c8b9fb185b`.
-
-The old Pydantic contract used independent `StrictStr` fields for
-`Observation.id`, `Frame.contains[]` and `RawTension.a/b`, so strict Structured
-Outputs correctly allowed any descriptive string. R6 introduces one shared
-`ObservationRef` enum (`obs_01`…`obs_99`) for all four locations. The semantic
-checker still verifies target membership and additionally rejects duplicate IDs
-and self-tensions. No fuzzy repair or second provider call exists.
-
-An archive-only replay of all ten R5 outputs used zero provider calls. The nine
-previously valid outputs remain structural and semantic PASS. The unchanged
-`ext-conflicting-dates` raw output is now structural FAIL; semantic validation
-does not run for it. All ten source/replay response hashes match. Full regression
-is 665 passed, 0 failed. Historical R5 remains BLOCKED; R6 only establishes that
-the exact candidate is ready for an explicitly authorized final live acceptance
-run.
-
-### R7 final automatic live result
-
-**RESULT: BLOCKED.** B evidence:
-`/var/lib/agropipe-server-b/evals/sol-live-20260913-123322-r7`.
-
-The exact R6 candidate was installed as an isolated non-current B release. One
-smoke passed, then one 5-extraction + 5-reasoning suite used exactly ten golden
-calls. Calls/attempts/retries including smoke were 11/11/0; exact model,
-Responses, medium effort, strict schema, `store=false` and concurrency 1 were
-preserved. Total cost was USD 1.2323088.
-
-| Stage | provider responses | authoritative | structural | semantic | mean total | cost |
-|---|---:|---:|---:|---:|---:|---:|
-| extraction | 5/5 | 3/5 | 5/5 | 3/5 | 44.104 s | USD 0.4487948 |
-| reasoning | 5/5 | 5/5 | 5/5 | 5/5 | 82.608 s | USD 0.7061140 |
-
-Both failed extraction payloads used contract-valid `harvest_target=null` and
-reproduced the same null-unsafe validator expression at
-`CHECK_EXTRACTION.py:187`. They contain no bad ObservationRef. All five
-reasoning outputs preserved deterministic values; confirmed omissions and
-unsupported claims are zero after field-aware structured review. Provenance,
-privacy, timeout and ambiguity failures are zero. Automatic P1.2B acceptance is
-not complete; a new live run would require new explicit owner authorization.
-
-## 14. Cost picture
-
-R7 golden cost is USD 1.1549088; smoke plus golden is USD 1.2323088, below the
-USD 5.00 ceiling. Golden tokens: input 140,681, output 47,516, cached 99,482.
-Including smoke: input 151,561, output 49,210, cached 99,482. Every authorized
-call was used exactly once; no call was added to consume unused budget.
-
-## 15. Timeout finding
-
-R7 used the authorized extraction SDK/wall budgets 110/120 seconds and reasoning
-170/180 seconds. All eleven provider calls returned inside budget; timeout 0,
-ambiguity 0, retries 0. Golden mean provider/total latency was 44.002/44.104 s
-for extraction and 82.539/82.608 s for reasoning. Max total was 51.872/99.411 s.
-This direct-B run does not establish a production tail-latency SLO or authorize
-production deadline changes.
-
-## 16. Human review
-
-**INCOMPLETE / HUMAN_PENDING.** All five R7 reasoning outputs are valid and
-preserved in the raw evidence bundle with their exact inputs, normalization and
-provenance. A new formal R7 review package was not created because the owner's
-condition required automatic PASS first. The R5 package remains unchanged and
-all reviewer scores and decisions remain blank.
-
-The R7 extraction-level question
-`ext-weak-photo-evidence:adult-confidence-capped` remains genuine
-HUMAN_PENDING. `obs_03.confidence=0.98` on weak top-only evidence without
-underside or lab evidence. A qualified reviewer must adjudicate it, but human
-review cannot remove the independent R7 machine blocker.
-
-## 17. Evaluator and evidence limitations
-
-- Synthetic evidence cards do not establish broad field-photo recognition.
-- Direct-B golden is not full physical provider E2E.
-- Structural/semantic validation and the evaluator do not replace a qualified
-  human agronomic reviewer.
-- R7 exercised only identity normalization; non-identity stable reorder remains
-  established by R4 replay and regression tests, not by a new live output.
-- R7's extraction blocker is a reproducible nullable contract/validator
-  incompatibility affecting two cases; no rerun is authorized.
-- R7 returned empty `raw_tensions` in all five extraction outputs, so the
-  nonempty live tension path was not observed even though its schema/tests pass.
-- The 180/170-second reasoning budgets remain experimental.
-
-## 18. Production TEST case `2026-09-08_001`
-
-- Classification TEST; scanner issues none; publication COMMITTED.
-- Revision: `83ec4b3160048607de061fcbb28581e1b566afc087432f22864cff0574e5412b`.
-- PDF SHA-256: `6333823f491bb77e9f37f07c6933c088b035337bbd28328299b033bd2090210e`.
-- Approval CURRENT, exact revision/PDF, policy `TEST_OWNER_ONLY`.
-- Destination is bound to originating owner chat; identifier omitted here.
-- Derived state `READY_TO_SEND_TEST`; delivery attempts 0.
-- SEND_REQUESTED/SENDING/SENT/STUCK all absent; PDF not delivered.
-- Case was not used in smoke/golden.
-
-This handoff authorizes no case action. Delivery still needs a separate explicit
-operator action on the exact approved PDF.
-
-## 19. Current readiness matrix
-
-| Area | Status |
-|---|---|
-| Server A foundation | READY |
-| A↔B transport | READY |
-| Privacy/jurisdiction | READY for sanitized evaluation |
-| OpenAI adapter connectivity | READY |
-| Sol extraction automatic quality | PASS on combined R7 live + R8 replay evidence |
-| Sol reasoning automatic quality | PASS; qualified human review pending |
-| P1.2B | AUTOMATIC_P1_2B_PASS__HUMAN_REVIEW_PENDING |
-| First physical owner-only OpenAI E2E | BLOCKED at A privacy preparation; provider calls 0 |
-| Privacy/media remediation | READY; exact candidate built, replay PASS, 702 tests |
-| Second physical owner-only OpenAI E2E | READY after candidate install and a new owner TEST MAX case |
-| P1.2C | NOT READY |
-| Production OpenAI switch | NOT READY |
-
-Stale off-host backup is a separate operational warning, not green DR evidence.
-
-## 20. Current P1.2B open problems
-
-1. Qualified agronomic review of all five reasoning outputs remains pending.
-2. `ext-weak-photo-evidence:adult-confidence-capped` remains HUMAN_PENDING at
-   confidence 0.98 for weak top-only evidence.
-3. The complete physical A→B→OpenAI→B→A owner-only path has not run.
-4. R7 did not live-exercise non-identity normalization or a nonempty
-   `raw_tensions` path.
-5. Experimental deadlines do not establish production tail reliability;
-   real-photo quality remains unproven.
-
-The former privacy/media problems are closed in exact candidate
-`4f06ea137300f07bec60d47e3a07de6afdace462`: deterministic redaction creates
-reviewable A-only evidence, unresolved findings create a durable fail-closed
-event, materialization rescans exact persisted bytes, and new intake cases keep
-immutable original media plus derivative provenance.
-
-The R7 nullable validator blocker is closed by exact candidate
-`523d659655105df610275ec68643c10108db0f79`. Contract-valid null and absence no
-longer crash the checker; invalid structure still fails closed.
-
-The former R5 ObservationRef blocker remains closed. R7 produced zero
-ObservationRef failures, and R8 preserved all ten provider bodies byte-for-byte.
-Five evaluator representation findings are evidence-linked and do not constitute
-unresolved machine defects: the four retained R7 findings plus the R8-visible
-`ext-conflicting-dates:raw-tensions` mismatch.
-
-## 21. Next milestone
-
-SECOND PHYSICAL OWNER-ONLY E2E ON A NEW TEST CASE
-
-Ask the owner to create a new TEST case in MAX after the exact privacy-remediation
-release is installed on A/B. Bind the attempt to that new case and exact release;
-do not reuse or edit `2026-09-13_001`. Do not start the live provider call without
-separate explicit owner authorization, start P1.2C or switch default B away from
-Mock.
-
-No new synthetic golden is required solely for an R8 iteration number: R7 is
-the live generation evidence and R8 is the deterministic replay acceptance.
-
-### R3 retained evidence
-
-- Server B run: `/var/lib/agropipe-server-b/evals/sol-live-20260913-095649-r3`.
-- Decision report: `docs/openai_adapter/P1_2B_R3_DECISION_REPORT.md`.
-- Historical result remains BLOCKED; do not rerun it.
-
-### R4 retained evidence
-
-- Candidate SHA: `2a86b45403a2f513ede04c2751e7f9a6580f8412`.
-- Decision report: `docs/openai_adapter/P1_2B_R4_DECISION_REPORT.md`.
-- Compact replay evidence:
-  `docs/openai_adapter/evidence/P1_2B_R4_R3_OFFLINE_REPLAY.json`.
-- Saved R3 replay used zero provider calls and did not modify the source archive.
-
-### R5 retained evidence
-
-- Server B run: `/var/lib/agropipe-server-b/evals/sol-live-20260913-110940-r5`.
-- Decision report: `docs/openai_adapter/P1_2B_R5_DECISION_REPORT.md`.
-- Compact sanitized evidence:
-  `docs/openai_adapter/evidence/P1_2B_R5_EVIDENCE.json`.
-- Evidence bundle SHA-256:
-  `cda099d871ca4c2a37667b98a6167b69b17f275ac1d364de88222b70d5a4bdee`.
-- Human review package SHA-256:
-  `e1f5b87e35c47c399eefd0e6d4ea77e79cc99003fcb62fe3712a405f7e416e46`.
-- The exact one-smoke plus ten-golden authorization is consumed; do not rerun.
-
-### R6 remediation evidence
-
-- Exact candidate SHA: `41e46b58ac00029a7c62196349e734c8b9fb185b`.
-- Decision report: `docs/openai_adapter/P1_2B_R6_DECISION_REPORT.md`.
-- Archive-only replay evidence:
-  `docs/openai_adapter/evidence/P1_2B_R5_CONTRACT_OFFLINE_REPLAY.json`.
-- Replay provider calls 0; 9/9 prior valid outputs preserved; exact R5 failure
-  reclassified structural FAIL; all 10 provider response byte hashes identical.
-- Full regression: 665 passed, 0 failed in 47.77 s; external provider calls 0.
-- Candidate was 0 behind / 7 ahead of `origin/main`, clean, not pushed or
-  deployed. No OpenAI evaluation occurred.
-
-### R7 retained evidence
-
-- Server B run:
-  `/var/lib/agropipe-server-b/evals/sol-live-20260913-123322-r7`.
-- Exact candidate SHA: `41e46b58ac00029a7c62196349e734c8b9fb185b`.
-- Decision report: `docs/openai_adapter/P1_2B_R7_DECISION_REPORT.md`.
-- Machine-readable evidence:
-  `docs/openai_adapter/evidence/P1_2B_R7_EVIDENCE.json`.
-- Raw evidence bundle SHA-256:
-  `4c1baa19e8ffec5140b782d586729a0f1a107ff0210bdc43f7b3cac2e2a61d6b`.
-- Result BLOCKED: 10/10 provider responses, 8/10 authoritative, extraction 3/5,
-  reasoning 5/5, structural 10/10, semantic 8/10.
-- Provider calls/attempts/retries including smoke: 11/11/0. R7 authorization is
-  consumed; do not rerun or make any additional provider call.
-
-### R8 retained evidence
-
-- Exact candidate SHA: `523d659655105df610275ec68643c10108db0f79`.
-- Decision report: `docs/openai_adapter/P1_2B_R8_DECISION_REPORT.md`.
-- Machine-readable evidence:
-  `docs/openai_adapter/evidence/P1_2B_R8_EVIDENCE.json`.
-- Offline replay provider calls 0; source provider-response envelopes reproduced
-  byte-for-byte 10/10; authoritative/structural/semantic all 10/10.
-- Full regression: 675 passed, 0 failed in 48.49 s; external provider calls 0.
-- Result: AUTOMATIC_P1_2B_PASS__HUMAN_REVIEW_PENDING.
-
-## 22. Do-not-regress list
-
-- No OpenAI SDK/key/config/call on A; no raw identity or original media metadata
-  on B/provider; no privacy-clearance bypass.
-- No blind retry of ambiguous inference/delivery and no arbitrary TEST recipient.
-- No provider switch or live call without explicit owner authorization.
-- No automatic send or direct MAX API bypass; preserve exact artifact binding.
-- No hotpatch outside Git/exact release; never sweep A runtime files into Git.
-- Never use production case `2026-09-08_001` as evaluation fixture.
-- No P1.2C before renewed P1.2B acceptance.
-
-## 23. Deployed baseline and regression history
-
-R7 exact candidate:
-`41e46b58ac00029a7c62196349e734c8b9fb185b`. It was evaluated only as an
-isolated direct-B release and was not deployed.
-
-Exact-candidate full regression before R5: **656 passed, 0 failed in 49.00 s**;
-after R5: **656 passed, 0 failed in 46.40 s**. Both had the one known Starlette
-`TestClient` deprecation warning and no external provider calls. Pre-run
-release audit found 437 regular files, zero content mismatches, zero extra source
-files, zero wrong-owner files and zero group/world-writable files. Post-run
-critical release hashes are unchanged and no evaluation process remains.
-
-The R6 candidate passed **665 tests, 0 failures in 47.77 s** with the one known
-Starlette warning and no external provider calls. Its archive-only replay
-reproduced ten R5 provider responses without network/provider access.
-
-Before R7 the same exact candidate passed **665 tests, 0 failures in 48.98 s**;
-after R7 it passed **665 tests, 0 failures in 47.55 s**. Installed-release audit
-found 443 tracked regular files with zero missing/content/owner/mode findings.
-R7 added no candidate code changes. The following docs-only successor records
-the run; resolve current local HEAD with `git rev-parse HEAD` and do not confuse
-that commit with the exact candidate SHA.
-
-The R8 exact candidate `523d659655105df610275ec68643c10108db0f79` passed
-**675 tests, 0 failures in 48.49 s**, with the known Starlette warning and zero
-external provider calls. Its offline replay reproduced all ten R7 provider
-responses byte-for-byte and produced 10/10 authoritative outputs. Release
-archive SHA-256 is
-`0c1dc404893db4840dcbc9ee3d3453a66d72a621ee339e4eb3abf43163e46eb6`;
-manifest SHA-256 is
-`6fb0af76b6380335896893fed40748f37a8f13a3ab9b6a0736ed2daf6e375bc9`.
-The candidate was not installed or deployed.
-
-The owner-only composition successor
-`f56d90489d63c856ae9800c206594f7154405522` passed 682 tests with zero
-failures, was built as one exact archive and deployed to A and B. Default B
-remains Mock. The first real case stopped on A before an outbound bundle; scoped
-B job/attempt/nonce counts remained zero and the scoped unit was stopped.
-
-Privacy-remediation exact candidate
-`4f06ea137300f07bec60d47e3a07de6afdace462` passed **702 tests, 0 failures in
-48.55 s** with zero external provider calls. Archive SHA-256 is
-`bf63cd6cc6bb9b97ceee198876cb354eab261465c43b5463af6359d3fe7b6bf3`;
-manifest file SHA-256 is
-`fcacdc2ca64f53a7bf49285033178db42505bbe233aa6d30206126978b8b5002`;
-release verification found 537 safe members and the exact commit. It is built
-and replay-tested on A but not installed or activated.
-
-## 24. Canonical documents
-
-1. `PROJECT_HANDOFF.md` — current status/decision boundary.
-2. `RUNBOOK.md` — manual pipeline mechanics; old status prose is noncanonical.
-3. `docs/server_boundary/DATA_OWNERSHIP.md`.
-4. `docs/server_boundary/DEPLOYMENT_TOPOLOGY.md`.
-5. `docs/server_boundary/TRANSPORT.md`.
-6. `docs/server_boundary/RECOVERY.md`.
-7. `docs/server_b_staging/P1_1_PHYSICAL_DEPLOYMENT_RUNBOOK.md`.
-8. `docs/llm_execution/EXECUTION_CONTRACT.md`.
-9. `docs/openai_adapter/P1_2A_ADAPTER.md`.
-10. `docs/openai_adapter/P1_2B_SOL_LIVE_RUNBOOK.md`.
-11. `docs/openai_adapter/P1_2B_R2_FORENSIC_AUDIT.md`.
-12. `docs/openai_adapter/P1_2B_R3_DECISION_REPORT.md`.
-13. `docs/openai_adapter/P1_2B_R4_DECISION_REPORT.md`.
-14. `docs/openai_adapter/P1_2B_R5_DECISION_REPORT.md`.
-15. `docs/openai_adapter/evidence/P1_2B_R5_EVIDENCE.json`.
-16. `docs/openai_adapter/P1_2B_R6_DECISION_REPORT.md`.
-17. `docs/openai_adapter/evidence/P1_2B_R5_CONTRACT_OFFLINE_REPLAY.json`.
-18. `docs/openai_adapter/P1_2B_R7_DECISION_REPORT.md`.
-19. `docs/openai_adapter/evidence/P1_2B_R7_EVIDENCE.json`.
-20. `docs/openai_adapter/P1_2B_R8_DECISION_REPORT.md`.
-21. `docs/openai_adapter/evidence/P1_2B_R8_EVIDENCE.json`.
-22. `docs/openai_adapter/P1_2B_OWNER_E2E_GAP_AUDIT.md`.
-23. `docs/openai_adapter/P1_2B_OWNER_E2E_DEPLOYMENT_PLAN.md`.
-24. `docs/openai_adapter/P1_2B_OWNER_E2E_DECISION_REPORT.md`.
-25. `docs/openai_adapter/evidence/P1_2B_OWNER_E2E_EVIDENCE.json`.
-26. `docs/openai_adapter/P1_2B_PRIVACY_REMEDIATION_DECISION_REPORT.md`.
-27. `docs/openai_adapter/evidence/P1_2B_PRIVACY_REMEDIATION_REPLAY.json`.
-28. `docs/server_boundary/PRIVACY_REDACTION_AND_MEDIA_RETENTION.md`.
-29. `docs/state_atomicity/STATE_MODEL.md`.
-30. `docs/dashboard_v3/CASE_CONTROL_MODEL.md`.
-31. `docs/webhook_ingress/ACK_CONTRACT.md`.
-32. `docs/offhost_backup/DISASTER_RECOVERY.md` and
-    `docs/regression_gate/README.md`.
-
-Old task/context files and `P1_2B_ASTRA_AUDIT.md` /
-`P1_2B_SOL_EVALUATION.md` are archive/reference only; they do not override
-this snapshot or runtime.
-
-## 25. Instructions for next orchestrator
-
-- Treat this handoff as current snapshot, then verify runtime before action.
-- Preserve R5 and R7 raw/provider/normalization/acceptance artifacts and R8
-  replay evidence as immutable.
-- Do not reopen accepted stages or the five representation adjudications without
-  reproduced contradictory evidence.
-- Distinguish hermetic tests, physical Mock acceptance, direct-B provider
-  evaluation and full provider E2E; never report one as another.
-- Treat evaluator output as evidence, not human agronomic judgment.
-- Preserve privacy, exact artifact binding and ambiguity guarantees.
-- Preserve blocked case `2026-09-13_001` without manual repair or downstream
-  artifacts. It is evidence, not a fixture.
-- Any new live OpenAI call and any MAX delivery require explicit owner
-  authorization; this attempt made zero calls.
-- Next action: install the exact candidate on A/B, then ask the owner to create a
-  new TEST MAX case for the second physical owner-only E2E. Do not reuse
-  `2026-09-13_001`.
-- Do not deploy, switch the production provider, deliver to MAX or start P1.2C.
+| 07:10:17 | real MAX case committed |
+| 07:11:20 | TEST classification recorded |
+| 07:12:27 | privacy auto-clearance committed |
+| 07:12:28 | scoped OpenAI authorization и workflow start |
+| 07:13:13 | extraction accepted |
+| 07:13:13–07:13:14 | GEO/CROPCALC/SCORE completed |
+| 07:14:13 | reasoning accepted |
+| 07:14:16 | case build и publication committed |
+| 09:38:46 | owner approval и send request |
+| 09:38:50 | immutable delivery attempt started |
+| 09:38:52 | MAX delivery confirmed |
+| после SENT | owner confirmed physical receipt in MAX |
+
+## 16. COST / TOKENS
+
+- Input tokens: 26,244.
+- Output tokens: 7,231.
+- Total tokens: 33,475.
+- Cached input tokens: 0.
+- Provider calls: 2, по одному на extraction и reasoning.
+- Денежная стоимость не вычислена: authoritative billing amount отсутствует в Responses evidence, а непроверенную цену модели применять нельзя.
+
+## 17. ERRORS / WARNINGS
+
+- Machine failure во время live workflow: 0.
+- Retry/ambiguity/manual repair: 0/0/0.
+- После live publication найден integration blocker dashboard lifecycle: scoped owner-test clearance ошибочно не считался privacy-cleared.
+- Root cause исправлен в `e5731de2e74035fe7f6f482d00bac8a064e3f581`; добавлен regression, CLIENT/foreign-owner fail-closed сохранён.
+- После текущего restart A и текущего deploy B warning-or-higher journal entries отсутствуют.
+- Ранее при установке `4f06ea…` B временно не читал release manifest из-за его file mode; текущий manifest читаем, service healthy. Release installer остаётся кандидатом на hardening явным mode `0644`.
+
+## 18. PRODUCTION STATE AFTER TEST
+
+Server A:
+
+- runtime release `e5731de2e74035fe7f6f482d00bac8a064e3f581`;
+- bot и dashboard active;
+- `/health/release` PASS, process-loaded release совпадает;
+- ingress pending 0, scanner findings 0;
+- local verified backup `cases_2026-09-14_093852.tar.gz`, 173 files;
+- root filesystem: около 77.2 GB free.
+
+Server B:
+
+- immutable current release `e5731de2e74035fe7f6f482d00bac8a064e3f581`;
+- default service active+enabled на `10.77.0.2:8443`;
+- production/default provider остаётся `mock`;
+- scoped OpenAI service inactive+disabled, порт 8444 не слушает;
+- mTLS readiness PASS, DB `quick_check=ok`, in-flight jobs 0;
+- root filesystem: около 64.3 GB free.
+
+`AUTO SEND` остаётся disabled. Следующий live OpenAI case требует новой отдельной authorization.
+
+## 19. OPEN RISKS
+
+1. **Off-host backup требует восстановления.** Последняя попытка 2026-09-14 завершилась `remote_create_failed`; последний verified off-host backup датирован 2026-09-08 и не содержит текущий кейс.
+2. **CLIENT rollout не принят.** Физически доказан owner-bound TEST MVP; внешний CLIENT delivery требует отдельного решения и проверки.
+3. **Voice не проверен этим физическим case.** Voice path покрыт кодом/тестами, но текущий E2E включал только текст и фотографии.
+4. **Weather не был физически вызван.** В этом case coordinates/date были недоступны; система корректно использовала `weather_not_applicable`.
+5. **Deploy hardening.** Installer B должен явно нормализовать mode release manifest, чтобы исключить повторение исторической ошибки permission.
+6. **A checkout содержит runtime-local state.** Модифицированный `geo_cache.json` и untracked public certificates нужно сохранять при будущих deploy; `git add .` на A запрещён.
+7. **Исторические B rows.** В durable DB остаются 2 старых `ambiguous`, 10 `cancelled`, 8 `expired`; текущий case к ним не относится, in-flight jobs отсутствуют.
+
+## 20. NEXT ACTION
+
+Ближайший приоритет — восстановить и проверить encrypted off-host backup, чтобы новый case и delivery evidence были защищены вне Server A. Затем стоит harden B installer явным mode manifest и провести отдельный physical TEST с voice и применимым weather path. CLIENT routing и автоматическую отправку не включать без отдельного acceptance решения.
