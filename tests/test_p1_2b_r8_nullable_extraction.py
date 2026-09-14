@@ -8,7 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from artifact_contracts import ArtifactContractError, validate_extraction
+from artifact_contracts import (
+    ArtifactContractError,
+    validate_extraction,
+    validate_provider_extraction,
+)
 from evals.acceptance import (
     AUTOMATIC_REQUIRED_EVIDENCE,
     automatic_acceptance_gate,
@@ -120,7 +124,7 @@ def test_provider_schema_requires_nullable_harvest_target_and_field_context():
         assert identity_model["properties"]["source"]["type"] == "null"
 
 
-def test_extraction_contract_rejects_identity_capable_farm_and_noncanonical_filename():
+def test_provider_contract_rejects_identity_capable_farm_and_noncanonical_filename():
     payload = _payload()
     payload["field_context"]["farm"] = {
         "value": "хозяйство",
@@ -128,12 +132,26 @@ def test_extraction_contract_rejects_identity_capable_farm_and_noncanonical_file
         "source": "text",
     }
     with pytest.raises(ArtifactContractError, match="field_context.farm"):
-        validate_extraction(payload)
+        validate_provider_extraction(payload)
 
     payload = _payload()
     payload["frames"][0]["file"] = "source-customer-name.jpg"
     with pytest.raises(ArtifactContractError, match="frames.0.file"):
-        validate_extraction(payload)
+        validate_provider_extraction(payload)
+
+
+def test_stored_contract_accepts_immutable_pre_hardening_v2_artifact():
+    payload = _payload()
+    payload["field_context"]["farm"] = {
+        "value": "legacy accepted value",
+        "confidence": 1,
+        "source": "text",
+    }
+    payload["frames"][0]["file"] = "legacy-local-frame-name.jpg"
+
+    assert validate_extraction(payload) == payload
+    with pytest.raises(ArtifactContractError):
+        validate_provider_extraction(payload)
 
 
 @pytest.mark.parametrize(("case_id", "path", "expected_sha256"), R7_OUTPUTS)

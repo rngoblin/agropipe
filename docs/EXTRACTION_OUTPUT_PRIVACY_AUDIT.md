@@ -44,6 +44,20 @@ privacy gate. Аудит выполнен после физического owne
 | `gaps[]`, `followup_question` | B | обезличенные пробелы и один агрономический вопрос |
 | `media_meta.*` | A/B | legacy metadata; `note` сканируется как B, EXIF-флаги не содержат значения метаданных |
 
+## Provider и durable A contracts
+
+Новый provider output проверяется строгим `ExtractionV2`: `farm` и `field`
+могут быть только подавленными null-фактами, а `frames[].file` — только
+canonical B filename. Тот же класс непосредственно формирует strict Responses
+API schema.
+
+Durable A-side loader использует отдельный `StoredExtractionV2`. Он нужен для
+чтения неизменяемых v2.0 артефактов, принятых до hardening, и локальных имён
+working-media после A reconciliation. Этот совместимый loader не участвует в
+проверке нового provider output: B stage validator использует строгий
+`ExtractionV2`, а result privacy gate остаётся обязательным после structural и
+semantic validation.
+
 ## Placeholder policy
 
 Квадратные маркеры `[FARM]`, `[FIELD]`, `[PERSON]`, `[ORGANIZATION]`,

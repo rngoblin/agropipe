@@ -172,6 +172,18 @@ class FieldContext(StrictModel):
     treatments: list[TreatmentFact | StrictStr]
 
 
+class StoredFieldContext(FieldContext):
+    """Backward-compatible A-side representation of an accepted extraction.
+
+    Historical v2.0 artifacts may contain identity-capable farm/field facts.
+    New provider output never uses this model: ``ExtractionV2`` remains the
+    strict Responses API contract and result privacy still fails closed.
+    """
+
+    farm: Fact
+    field: Fact
+
+
 class LegacyMediaMeta(StrictModel):
     photo_count: NonNegativeInt
     video_count: NonNegativeInt
@@ -231,6 +243,12 @@ class Frame(StrictModel):
     scale_reference: StrictStr | None
     persons_in_frame: StrictBool
     contains: list[ObservationRef]
+
+
+class StoredFrame(Frame):
+    """A-side frame after canonical B names are reconciled to local media."""
+
+    file: StrictStr
 
 
 class ObservationSize(StrictModel):
@@ -337,6 +355,13 @@ class ExtractionV2(StrictModel):
     gaps: list[StrictStr]
     followup_question: StrictStr
     media_meta: LegacyMediaMeta | None = None
+
+
+class StoredExtractionV2(ExtractionV2):
+    """Durable A artifact contract, including immutable pre-hardening v2.0 rows."""
+
+    field_context: StoredFieldContext
+    frames: list[StoredFrame]
 
 
 class GeoV1(SurveyTimingV1):
@@ -819,6 +844,14 @@ def _validate(
 
 
 def validate_extraction(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    data = _with_version(payload, "extraction", EXTRACTION_SCHEMA, source)
+    return _validate(StoredExtractionV2, data, "extraction", EXTRACTION_SCHEMA, source)
+
+
+def validate_provider_extraction(
+    payload: Mapping[str, Any], source: str = "<memory>"
+) -> dict[str, Any]:
+    """Validate newly generated B output against the privacy-tight contract."""
     data = _with_version(payload, "extraction", EXTRACTION_SCHEMA, source)
     return _validate(ExtractionV2, data, "extraction", EXTRACTION_SCHEMA, source)
 

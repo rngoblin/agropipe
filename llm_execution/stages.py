@@ -16,6 +16,7 @@ from artifact_contracts import (
     load_extraction,
     load_score,
     validate_extraction,
+    validate_provider_extraction,
     validate_reasoning,
 )
 from crop_domain import REFBOOK_FILES, crop_family
@@ -82,7 +83,7 @@ STAGES = {
         prompt_id="extraction.v2",
         expected_output_schema=EXTRACTION_SCHEMA,
         output_filename="extraction.json",
-        structural_validator=validate_extraction,
+        structural_validator=validate_provider_extraction,
     ),
     StageName.REASONING: StageDefinition(
         name=StageName.REASONING,
