@@ -1,21 +1,31 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
+os.environ.setdefault("MAX_BOT_TOKEN", "owner-e2e-test-token")
+os.environ.setdefault("MAX_WEBHOOK_SECRET", "owner-e2e-test-secret")
+
+import bot
 import case_state
 import dashboard.config
+import intake
 import media_retention
 import owner_test_e2e
+import owner_workflow
 import owner_workflow_state
+from dashboard.audit import AuditLog
 from dashboard.lifecycle import derive_case_lifecycle
+from dashboard.services import CaseCommandService, observe_case
 from llm_execution import MockLLMProvider
 from llm_execution.openai_provider import OpenAIProviderConfig
 from server_boundary import b_service
@@ -400,13 +410,13 @@ def test_production_shaped_mock_pipeline_reaches_exact_pdf_publication(tmp_path)
 
 
 @pytest.mark.integration
-def test_autonomous_owner_workflow_mock_replay_reaches_approval_required(
+def test_autonomous_owner_workflow_mock_replay_reaches_dashboard_delivery_sent(
     tmp_path, monkeypatch
 ):
     case = p1_1_acceptance._extraction_case(tmp_path / "cases")
-    intake = (case / "intake.md").read_text(encoding="utf-8")
+    intake_text = (case / "intake.md").read_text(encoding="utf-8")
     (case / "intake.md").write_text(
-        f"max_user_id: {OWNER}\n" + intake,
+        f"max_user_id: {OWNER}\n" + intake_text,
         encoding="utf-8",
     )
     assembly = json.loads((case / "assembly.json").read_text())
@@ -483,6 +493,229 @@ def test_autonomous_owner_workflow_mock_replay_reaches_approval_required(
     assert workflow["status"] == "APPROVAL_REQUIRED"
     assert workflow["provider_calls_accepted"] == 2
     assert provider.calls == 2
+
+    monkeypatch.setattr(dashboard.config, "OWNER_USER_ID", OWNER)
+    monkeypatch.setattr(intake, "CASES_DIR", case.parent)
+    monkeypatch.setattr(intake, "OWNER_USER_ID", str(OWNER))
+    monkeypatch.setattr(intake.backup_cases, "run_once", lambda: None)
+    intake._last_attempt.clear()
+    dashboard_service = CaseCommandService(
+        case.parent,
+        AuditLog(tmp_path / "dashboard_audit.jsonl"),
+        trusted_admin_operator=OPERATOR,
+        trusted_owner_max_user_id=OWNER,
+    )
+    before = observe_case(case)
+    command = dashboard_service.approve_and_request_test_owner_send(
+        operator=OPERATOR,
+        case_id=case.name,
+        expected_state_token=before.state_token,
+        expected_revision=before.revision or "",
+        expected_artifact_sha256=before.artifact_sha256 or "",
+    )
+
+    class MockMAX:
+        def __init__(self):
+            self.payload = None
+
+        async def upload_file(self, path):
+            self.payload = Path(path).read_bytes()
+            return "upload-token"
+
+        async def send_file(self, user_id, token, text=""):
+            assert user_id == OWNER
+            assert token == "upload-token"
+            return {"message": {"body": {"mid": "mid-autonomous-owner"}}}
+
+        async def send_text(self, user_id, text, buttons=None):
+            raise AssertionError("delivery must not send an extra text message")
+
+    api = MockMAX()
+    asyncio.run(intake._deliver_once(api, lambda kind, payload: None))
+    sent = case_state.load_workflow_marker(case / "SENT", "sent")
+    approval = case_state.load_workflow_marker(case / "APPROVED", "approved")
+    assert command.code == "test_owner_approved_and_send_requested"
+    assert sent["delivery_policy"] == case_state.TEST_OWNER_ONLY_POLICY
+    assert sent["recipient_reference"] == f"max_user_id:{OWNER}"
+    assert sent["artifact_sha256"] == approval["artifact_sha256"]
+    assert api.payload is not None
+    assert "mid-autonomous-owner" in json.dumps(sent)
+
+
+@pytest.mark.integration
+def test_max_shaped_intake_runs_autonomously_to_ready_and_mocked_sent(
+    tmp_path, monkeypatch
+):
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    # Keep the real historical guard intact while forcing this fresh fixture
+    # onto an ID that has never been used by physical acceptance.
+    (cases / f"{intake.datetime.now().strftime('%Y-%m-%d')}_001").mkdir()
+    config, hmac_file = _configuration(tmp_path)
+    _trust(monkeypatch, cases)
+    monkeypatch.setattr(intake, "CASES_DIR", cases)
+    monkeypatch.setattr(intake, "OWNER_USER_ID", str(OWNER))
+    monkeypatch.setattr(bot, "LOG", tmp_path / "webhook.log")
+    monkeypatch.setattr(dashboard.config, "OWNER_USER_ID", OWNER)
+    monkeypatch.setattr(intake.backup_cases, "run_once", lambda: None)
+    monkeypatch.setattr(
+        owner_workflow,
+        "load_auth_settings",
+        lambda: SimpleNamespace(configured=True, username=OPERATOR),
+    )
+    intake._user_locks.clear()
+    intake._last_attempt.clear()
+    policy = owner_workflow.OwnerWorkflowPolicy(
+        enabled=True,
+        version="owner-bound-test-auto/v1.0",
+        route_config=config,
+        poll_seconds=0.01,
+        cases_root=cases,
+        state_dir=tmp_path / "state",
+    )
+    activation = owner_workflow.ensure_activation(policy, release=RELEASE)
+
+    signing = owner_test_e2e.load_signing_material(hmac_file)
+    b_key_id, b_secret = next(iter(signing.b_keys.items()))
+    provider = MockLLMProvider()
+    b_service_instance = ServerBService(
+        a_verification_keys={signing.key_id: signing.secret},
+        signing_key_id=b_key_id,
+        signing_secret=b_secret,
+        temporary_root=tmp_path / "server-b",
+        provider=provider,
+        limits=BoundaryLimits(
+            max_provider_timeout_seconds=180,
+            execution_timeout_seconds=195,
+            max_concurrent_jobs=1,
+            max_pending_jobs=0,
+        ),
+    )
+    delegate = SerializedInProcessTransport(b_service_instance)
+
+    class MockPhysicalTransport:
+        def send(self, serialized):
+            return delegate.send(serialized)
+
+        def reconcile(self, serialized):
+            return delegate.reconcile(serialized)
+
+        def cancel(self, serialized):
+            return delegate.cancel(serialized)
+
+        def health_status(self, endpoint):
+            assert endpoint == "ready"
+            return {
+                "status": "ready",
+                "provider": "openai",
+                "model": "gpt-5.6-sol",
+                "reasoning_effort": "medium",
+                "execution_profile": owner_test_e2e.PROFILE,
+                "release": RELEASE,
+                "store": False,
+            }
+
+    monkeypatch.setattr(owner_test_e2e, "_transport", lambda _: MockPhysicalTransport())
+
+    class MockMAX:
+        def __init__(self):
+            self.texts = []
+            self.answers = []
+            self.sent_payload = None
+
+        async def download(self, url, max_bytes=None):
+            color = tuple(hashlib.sha256(url.encode()).digest()[:3])
+            buffer = io.BytesIO()
+            Image.new("RGB", (32, 24), color=color).save(buffer, "JPEG")
+            return buffer.getvalue(), "image/jpeg"
+
+        async def send_text(self, user_id, text, buttons=None):
+            self.texts.append((user_id, text, buttons))
+            return {"message_id": f"note-{len(self.texts)}"}
+
+        async def answer_callback(self, callback_id, text):
+            self.answers.append((callback_id, text))
+
+        async def upload_file(self, path):
+            self.sent_payload = Path(path).read_bytes()
+            return "upload-token"
+
+        async def send_file(self, user_id, token, text=""):
+            assert user_id == OWNER and token == "upload-token"
+            return {"message": {"body": {"mid": "mid-max-shaped"}}}
+
+    api = MockMAX()
+    message = {
+        "message": {
+            "sender": {"user_id": OWNER, "name": "Owner"},
+            "body": {
+                "text": (
+                    "культура: кукуруза; регион: Курганская область; "
+                    "хозяйство: ООО Ромашка; дата съёмки: 14.09.2026; "
+                    "фаза: BBCH 83; обработки сезона: гербицид 20 мая, 1,2 л/га; "
+                    "описание: нижние листья желтеют"
+                ),
+                "attachments": [
+                    {"type": "image", "payload": {"url": f"https://invalid/{index}"}}
+                    for index in range(6)
+                ],
+            },
+        }
+    }
+    callback = {
+        "callback": {
+            "callback_id": "submit-owner",
+            "payload": bot.SUBMIT_PAYLOAD,
+            "user": {"user_id": OWNER},
+        }
+    }
+    asyncio.run(bot.handle_message_created(message, api))
+    asyncio.run(bot.handle_message_callback(callback, api))
+    case = next(
+        path
+        for path in cases.iterdir()
+        if (path / "assembly.json").is_file()
+    )
+
+    assert json.loads((case / "assembly.json").read_text())["status"] == "committed"
+    assert media_retention.validate_media_invariants(
+        case, expected_photos=6, expected_voice=0
+    )["original_references"] == 6
+    processed = asyncio.run(owner_workflow.run_owner_workflow_once(
+        api,
+        policy=policy,
+        activation=activation,
+        owner_user_id=OWNER,
+        release=RELEASE,
+    ))
+    assert processed is True
+    assert provider.calls == 2
+    notification = json.loads((case / owner_workflow.READY_MARKER).read_text())
+    assert notification["state"] == "SENT"
+    assert "готово к проверке" in api.texts[-1][1]
+
+    dashboard_service = CaseCommandService(
+        cases,
+        AuditLog(tmp_path / "dashboard-audit.jsonl"),
+        trusted_admin_operator=OPERATOR,
+        trusted_owner_max_user_id=OWNER,
+    )
+    before = observe_case(case)
+    dashboard_service.approve_and_request_test_owner_send(
+        operator=OPERATOR,
+        case_id=case.name,
+        expected_state_token=before.state_token,
+        expected_revision=before.revision or "",
+        expected_artifact_sha256=before.artifact_sha256 or "",
+    )
+    asyncio.run(intake._deliver_once(api, lambda kind, payload: None))
+
+    sent = case_state.load_workflow_marker(case / "SENT", "sent")
+    approval = case_state.load_workflow_marker(case / "APPROVED", "approved")
+    assert sent["recipient_reference"] == f"max_user_id:{OWNER}"
+    assert sent["artifact_sha256"] == approval["artifact_sha256"]
+    assert api.sent_payload is not None
+    assert "mid-max-shaped" in json.dumps(sent)
 
 
 @pytest.mark.fast
@@ -590,6 +823,12 @@ def test_owner_test_unit_scopes_key_process_state_and_runtime():
     assert "is-active --quiet agropipe-server-b-openai-test.service" in installer
     release_installer = (root / "deploy/server-b/install_release.sh").read_text()
     assert 'chmod 0644 "$release/release-manifest.json"' in release_installer
+    assert '"$release/.venv-openai/bin/python" -m pip check' in release_installer
+    assert "set_expected_release /etc/agropipe/server-b/server-b.env" in release_installer
+    assert "set_expected_release /etc/agropipe/server-b/openai-test.env" in release_installer
+    assert "systemctl start agropipe-server-b-openai-test.service" in release_installer
+    assert "systemctl stop agropipe-server-b-openai-test.service" in release_installer
+    assert "rollback_activation" in release_installer
     default_unit = (root / "deploy/server-b/agropipe-server-b.service").read_text()
     assert "openai-eval.env" not in default_unit
     assert ".venv-openai" not in default_unit

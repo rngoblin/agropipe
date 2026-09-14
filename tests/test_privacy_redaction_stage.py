@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,14 +10,18 @@ from PIL import Image
 
 import intake
 import media_retention
+from artifact_contracts import validate_extraction
 from llm_execution import build_request
 from llm_execution.contracts import StageName
 from server_boundary.bundle import OutboundBundleStore, build_outbound_bundle
 from server_boundary.contracts import SanitizedArtifactV1
 from server_boundary.errors import PrivacyError
 from server_boundary.privacy import (
+    ResultPrivacyError,
     TEXT_SANITIZER_VERSION,
+    assert_result_privacy,
     encode_content,
+    result_privacy_evidence,
     sanitize_intake_with_evidence,
     sanitize_transcript_with_evidence,
 )
@@ -402,3 +407,140 @@ def test_counterfactual_replay_uses_copy_and_preserves_source_tree(tmp_path):
     assert "листья желтеют" in preview
     assert "обработка 20 мая" in preview
     assert not (source / "privacy_redactions").exists()
+
+
+@pytest.mark.privacy
+def test_whitelisted_mixed_headers_redact_identity_and_preserve_measurable_agronomy():
+    raw = (
+        "съёмка: 14.09.2026\n"
+        "культура: кукуруза для ООО Ромашка\n"
+        "фаза: BBCH 83, листья желтеют\n"
+        "дата сева: 12.05.2026\n"
+        "предшественник: озимая пшеница\n"
+        "обработки сезона: гербицид 20 мая, 1,2 л/га\n"
+        "норма высева: 65 000 семян/га\n"
+        "цель уборки: зерно\n"
+        "подсчёты: 6,8 растения/м²\n\n"
+        "В поле Северное симптомы появились 10 сентября.\n"
+    )
+    first, _, evidence = _redact_intake(raw)
+    second, _, second_evidence = _redact_intake(raw)
+    text = first.decode("utf-8")
+
+    assert first == second
+    assert evidence.as_dict() == second_evidence.as_dict()
+    assert evidence.disposition == AUTO_CLEAR
+    assert not evidence.findings_after
+    assert "Ромашка" not in text and "Северное" not in text
+    assert "[ORGANIZATION]" in text and "[FIELD]" in text
+    for fact in (
+        "кукуруза",
+        "BBCH 83",
+        "листья желтеют",
+        "12.05.2026",
+        "озимая пшеница",
+        "гербицид 20 мая, 1,2 л/га",
+        "65 000 семян/га",
+        "зерно",
+        "6,8 растения/м2",
+        "симптомы появились 10 сентября",
+    ):
+        assert fact in text
+
+
+@pytest.mark.privacy
+def test_result_safe_neutral_agronomic_prose_and_false_positive_terms_pass():
+    payload = {
+        "note": (
+            "Хозяйство осмотрело поле: растение находится в фазе BBCH 83; "
+            "кипение раствора не наблюдалось, норма 1,2 л/га."
+        )
+    }
+    assert result_privacy_evidence(StageName.EXTRACTION, payload) is None
+    assert_result_privacy(StageName.EXTRACTION, payload)
+
+
+@pytest.mark.privacy
+@pytest.mark.parametrize(
+    ("text", "category"),
+    (
+        ("Материал подготовило ООО Ромашка.", "organization"),
+        ("Осмотр провёл Иван Петров.", "person"),
+        ("Участок находится в Кетовском районе.", "address"),
+        ("Ответ направить agronom@example.org.", "email"),
+        ("На бумажке OCR: КФХ Иванов.", "organization"),
+        ("Описание относится к [FIELD].", "placeholder_echo"),
+    ),
+)
+def test_result_identity_classes_fail_closed_with_content_free_location(text, category):
+    payload = {"observations": [{"note": text}]}
+    evidence = result_privacy_evidence(StageName.EXTRACTION, payload)
+
+    assert evidence is not None
+    assert evidence.finding_count >= 1
+    finding = next(row for row in evidence.findings if row.category == category)
+    assert finding.json_path == "$.observations[0].note"
+    assert finding.schema_field == "note"
+    assert finding.stage == StageName.EXTRACTION
+    assert finding.value_type == "string"
+    assert finding.value_length == len(text)
+    serialized = json.dumps(evidence.model_dump(mode="json", by_alias=True), ensure_ascii=False)
+    assert text not in serialized
+    with pytest.raises(ResultPrivacyError):
+        assert_result_privacy(StageName.EXTRACTION, payload)
+
+
+@pytest.mark.privacy
+def test_offline_valid_extraction_free_text_surface_is_located_field_by_field():
+    base = json.loads(
+        (Path(__file__).parents[1] / "fixtures/extraction_kukuruza_zerno.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    base["field_context"]["treatments"] = [{
+        "what": "гербицид",
+        "value": "1,2 л/га",
+        "note": "обработка 20 мая",
+        "confidence": 1,
+        "source": "text",
+    }]
+    base["raw_tensions"] = [{
+        "a": "obs_01",
+        "b": "obs_02",
+        "fact": "признаки относятся к разному времени",
+        "note": "нужен повторный осмотр",
+    }]
+    assert validate_extraction(base) == base
+    assert_result_privacy(StageName.EXTRACTION, base)
+
+    surfaces = (
+        (("identification", "crop", "basis"), "$.identification.crop.basis"),
+        (("identification", "stand_state", "value"), "$.identification.stand_state.value"),
+        (("field_context", "treatments", 0, "note"), "$.field_context.treatments[0].note"),
+        (("counts", 0, "how"), "$.counts[0].how"),
+        (("frames", 0, "quality_note"), "$.frames[0].quality_note"),
+        (("observations", 0, "appearance"), "$.observations[0].appearance"),
+        (("checked_absent", 0, "note"), "$.checked_absent[0].note"),
+        (("not_checked", 0, "why"), "$.not_checked[0].why"),
+        (("raw_tensions", 0, "fact"), "$.raw_tensions[0].fact"),
+        (("gaps", 0), "$.gaps[0]"),
+        (("followup_question",), "$.followup_question"),
+        (("media_meta", "note"), "$.media_meta.note"),
+    )
+    rejected = "Материал относится к ООО Ромашка."
+    for keys, expected_path in surfaces:
+        payload = copy.deepcopy(base)
+        target = payload
+        for key in keys[:-1]:
+            target = target[key]
+        target[keys[-1]] = rejected
+        assert validate_extraction(payload) == payload
+        evidence = result_privacy_evidence(StageName.EXTRACTION, payload)
+        assert evidence is not None
+        assert any(
+            row.json_path == expected_path and row.category == "organization"
+            for row in evidence.findings
+        )
+        assert rejected not in json.dumps(
+            evidence.model_dump(mode="json", by_alias=True), ensure_ascii=False
+        )

@@ -651,7 +651,7 @@ def test_a_rejects_private_identity_in_validly_signed_result(tmp_path):
     }
     payload["output_sha256"] = sha256_bytes(canonical_json_bytes(output))
 
-    with pytest.raises(PrivacyError, match="farm identity"):
+    with pytest.raises(PrivacyError, match="farm_identity"):
         client.accept_result(_sign_result(payload), case_dir)
     assert not (case_dir / "extraction.json").exists()
 

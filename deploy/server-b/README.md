@@ -7,7 +7,10 @@ This directory is intentionally limited to P1.1 physical mock staging readiness.
 * `hmac.env.example` documents the separate secret file format.
 * `release_tool.py` builds, verifies and safely installs a commit-bound archive.
 * `bootstrap_ubuntu_24_04.sh` prepares only the Server B operating system profile.
-* `install_release.sh` creates an immutable release and release-local venv.
+* `install_release.sh` creates both immutable release-local venvs, runs both
+  `pip check` gates, atomically binds both execution profiles to the exact SHA,
+  verifies the default service and the scoped profile, then leaves the scoped
+  credential-bearing service idle behind its active socket.
 * `rollback_release.sh` switches only to a schema-compatible installed release.
 * The service preflight is `python -m server_boundary.b_service check-config`.
 

@@ -845,6 +845,20 @@ def test_b_returns_safe_privacy_rule_code_without_rejected_output(tmp_path):
     assert provider.calls == 1
     assert accepted.status.value == "failed"
     assert accepted.error_category == "result_privacy_rejected_organization"
+    assert accepted.privacy_failure is not None
+    assert accepted.privacy_failure.finding_count == 1
+    finding = accepted.privacy_failure.findings[0]
+    assert finding.json_path == "$.client_note[0]"
+    assert finding.schema_field == "client_note"
+    assert finding.stage.value == "reasoning"
+    assert finding.value_type == "string"
+    assert finding.value_length > 0
+    safe_evidence = json.dumps(
+        accepted.privacy_failure.model_dump(mode="json", by_alias=True),
+        ensure_ascii=False,
+    )
+    assert "ООО" not in safe_evidence
+    assert "Ромашка" not in safe_evidence
     assert accepted.validated_structured_output is None
     assert accepted.output_sha256 is None
     assert not (case_dir / "reasoning.json").exists()

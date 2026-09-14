@@ -366,6 +366,50 @@ def test_existing_alternate_event_type_is_preserved():
     assert "тип:           оценка_состояния" in rendered
 
 
+def test_intake_renders_all_supported_agronomic_fields_without_losing_comment():
+    fields = {
+        "культура": "кукуруза",
+        "поле": "Северное",
+        "фаза": "BBCH 83",
+        "площадь": "120 га",
+        "дата сева": "12.05.2026",
+        "предшественник": "озимая пшеница",
+        "обработки сезона": "гербицид 20 мая, 1,2 л/га",
+        "норма высева": "65 000 семян/га",
+        "цель уборки": "зерно",
+        "подсчёты": "6,8 растения/м²",
+    }
+    rendered = intake._render_intake_md(
+        {"user_id": USER_ID, "fields": fields},
+        False,
+        4,
+        0,
+        "Листья желтеют с 10 сентября.",
+    )
+    for value in fields.values():
+        assert value in rendered
+    assert "Листья желтеют с 10 сентября." in rendered
+
+
+def test_daily_case_budget_is_configured_bounded_and_observable(tmp_path, monkeypatch):
+    cases = _sandbox(monkeypatch, tmp_path)
+    today = intake.datetime.now().strftime("%Y-%m-%d")
+    for index in range(5):
+        case = cases / f"{today}_{index + 1:03d}"
+        case.mkdir()
+        (case / "intake.md").write_text(
+            f"max_user_id: {USER_ID}\n", encoding="utf-8"
+        )
+
+    budget = intake.daily_case_budget(USER_ID)
+
+    assert budget["accepted"] == 5
+    assert budget["limit"] == intake.MAX_CASES_PER_USER_PER_DAY == 8
+    assert budget["remaining"] == 3
+    assert "T00:00:00" in budget["reset_at"]
+    assert budget["timezone"]
+
+
 def test_empty_dashboard_state_has_no_stale_rows(tmp_path, monkeypatch):
     cases = tmp_path / "cases"
     cases.mkdir()

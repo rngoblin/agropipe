@@ -1102,7 +1102,9 @@ scp \
 ### Verify и install B
 
 **Что делает:** повторно проверяет package на B, создаёт immutable release/venv,
-атомарно переводит `current`; затем обновляет expected SHA и рестартует default Mock.
+до переключения ставит и проверяет оба release-local venv, затем атомарно
+обновляет expected SHA обоих профилей, переводит `current`, рестартует default
+Mock, проверяет scoped profile без provider request и возвращает его в idle.
 
 **Где выполнять:** SERVER B.
 
@@ -1118,25 +1120,28 @@ python3 release_tool.py verify \
 sudo ./install_release.sh \
   --archive "/secure-transfer/agropipe-server-b-$RELEASE_SHA.tar.gz" \
   --manifest "/secure-transfer/agropipe-server-b-$RELEASE_SHA.manifest.json" \
-  --expected-commit "$RELEASE_SHA"
-sudoedit /etc/agropipe/server-b/server-b.env
-# изменить только AGROPIPE_B_EXPECTED_RELEASE_SHA на exact RELEASE_SHA;
-# AGROPIPE_B_PROVIDER должен остаться mock
-sudo systemctl restart agropipe-server-b.service
+  --expected-commit "$RELEASE_SHA" \
+  --activate
 systemctl is-active agropipe-server-b.service
+systemctl is-active agropipe-server-b-openai-test.socket
+systemctl is-active agropipe-server-b-openai-test.service || true
 readlink -f /opt/agropipe/server-b/current
 ```
 
 **Что должно произойти:** release под `/opt/agropipe/server-b/releases/$RELEASE_SHA`,
-`current` указывает на него, service active. После этого выполнить mTLS readiness
-с A и убедиться в `provider=mock`, exact release, DB ready.
+`current` указывает на него, default service active и остаётся `provider=mock`,
+scoped socket active, credential-bearing service inactive. Installer заранее
+выполнил оба `pip check`, а при ошибке после переключения вернул прежние
+`current` и expected SHA. После этого выполнить mTLS readiness с A и убедиться
+в exact release и DB ready.
 
-**Опасность:** **STATE-CHANGING**. Не использовать `--activate` как замену
-контролируемым config/restart/health шагам.
+**Опасность:** **STATE-CHANGING**. `--activate` обязателен для атомарной
+release/profile транзакции; внешний post-deploy health всё равно обязателен.
 
-### Установить scoped profile без запуска
+### Повторная проверка scoped profile
 
-**Что делает:** создаёт release-local `.venv-openai` и ставит unit, но не enable/start.
+**Что делает:** legacy/idempotent repair для уже активного exact release. Новый
+штатный deployment выполняет эти шаги внутри `install_release.sh --activate`.
 
 **Где выполнять:** SERVER B, только если этот exact release должен поддерживать
 отдельно авторизованный owner-test profile.
@@ -1145,14 +1150,12 @@ readlink -f /opt/agropipe/server-b/current
 
 ```bash
 sudo /opt/agropipe/server-b/current/deploy/server-b/install_openai_test_profile.sh "$RELEASE_SHA"
-sudoedit /etc/agropipe/server-b/openai-test.env
-# изменить только AGROPIPE_B_EXPECTED_RELEASE_SHA; не менять provider/model/profile
 systemctl is-active agropipe-server-b-openai-test.service || true
-systemctl is-enabled agropipe-server-b-openai-test.service || true
+systemctl is-active agropipe-server-b-openai-test.socket
 ```
 
-**Что должно произойти:** installer пишет, что profile installed, service not
-enabled or started; status остаётся inactive/disabled.
+**Что должно произойти:** installer пишет, что profile installed; service
+остаётся inactive, socket active.
 
 **Опасность:** **STATE-CHANGING**, но не **LIVE PROVIDER CALL**.
 

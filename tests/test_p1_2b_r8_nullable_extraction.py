@@ -112,6 +112,28 @@ def test_provider_schema_requires_nullable_harvest_target_and_field_context():
     assert "harvest_target" in field_context["required"]
     assert {branch.get("type") for branch in field_context["properties"]
             ["harvest_target"]["anyOf"]} == {None, "null"}
+    for identity_field in ("farm", "field"):
+        identity_ref = field_context["properties"][identity_field]["$ref"]
+        identity_model = schema["$defs"][identity_ref.rsplit("/", 1)[-1]]
+        assert identity_model["properties"]["value"]["type"] == "null"
+        assert identity_model["properties"]["confidence"]["const"] == 0
+        assert identity_model["properties"]["source"]["type"] == "null"
+
+
+def test_extraction_contract_rejects_identity_capable_farm_and_noncanonical_filename():
+    payload = _payload()
+    payload["field_context"]["farm"] = {
+        "value": "хозяйство",
+        "confidence": 1,
+        "source": "text",
+    }
+    with pytest.raises(ArtifactContractError, match="field_context.farm"):
+        validate_extraction(payload)
+
+    payload = _payload()
+    payload["frames"][0]["file"] = "source-customer-name.jpg"
+    with pytest.raises(ArtifactContractError, match="frames.0.file"):
+        validate_extraction(payload)
 
 
 @pytest.mark.parametrize(("case_id", "path", "expected_sha256"), R7_OUTPUTS)

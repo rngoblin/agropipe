@@ -56,6 +56,7 @@ from .replay import (
 )
 from .limits import BoundaryLimits
 from .privacy import (
+    ResultPrivacyError,
     assert_result_privacy,
     canonical_media_filename,
     privacy_error_code,
@@ -267,10 +268,13 @@ class ServerBService:
             self._verify_materialized_request(job, request)
             result = LLMExecutor(self.provider, self.retry_policy).execute(request, case_dir)
             self._verify_execution_result(request, result)
+            privacy_failure = None
             if result.validated_structured_output is not None:
                 try:
                     assert_result_privacy(job.stage, result.validated_structured_output)
                 except PrivacyError as exc:
+                    if isinstance(exc, ResultPrivacyError):
+                        privacy_failure = exc.evidence
                     result = result.model_copy(update={
                         "status": ExecutionStatus.INVALID_OUTPUT,
                         "execution_disposition": ExecutionDisposition.TERMINAL,
@@ -283,7 +287,12 @@ class ServerBService:
                         ),
                         "error_message": None,
                     })
-            response_payload = self._build_result(job, result, started_at)
+            response_payload = self._build_result(
+                job,
+                result,
+                started_at,
+                privacy_failure=privacy_failure,
+            )
         # Production execution can outlive the transport envelope lifetime.
         # Sign only after provider execution and validation have completed.
         # Explicit ``now`` remains an injectable deterministic clock for tests.
@@ -608,6 +617,8 @@ class ServerBService:
         job: RemoteLLMJobV1,
         result: LLMResult,
         started_at: datetime,
+        *,
+        privacy_failure=None,
     ) -> RemoteLLMResultV1:
         status = (
             RemoteJobStatus.SUCCEEDED
@@ -638,6 +649,11 @@ class ServerBService:
             "error_category": (
                 safe_error_category(result.error_category)
                 if result.error_category is not None
+                else None
+            ),
+            "privacy_failure": (
+                privacy_failure.model_dump(mode="json", by_alias=True)
+                if privacy_failure is not None
                 else None
             ),
             "provenance": RemoteResultProvenanceV1(

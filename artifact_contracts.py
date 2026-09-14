@@ -106,6 +106,14 @@ class Fact(StrictModel):
         return self
 
 
+class SuppressedIdentityFact(StrictModel):
+    """An identity-capable extraction slot that must stay empty on Server B."""
+
+    value: None
+    confidence: Literal[0]
+    source: None
+
+
 class DateFact(Fact):
     value: StrictStr | None
 
@@ -155,8 +163,8 @@ class Identification(StrictModel):
 
 
 class FieldContext(StrictModel):
-    farm: Fact
-    field: Fact
+    farm: SuppressedIdentityFact
+    field: SuppressedIdentityFact
     area_ha: Fact
     sowing_date: DateFact
     predecessor: Fact
@@ -207,9 +215,17 @@ ImageSlot = Literal[
 ]
 
 
+CanonicalFrameFilename = Annotated[
+    StrictStr,
+    Field(
+        pattern=r"^(?:paper|field|row|plant|close|back|split|ruler|frame|\d{3}|img_\d{2}|media_\d{3})\.jpg$"
+    ),
+]
+
+
 class Frame(StrictModel):
     slot: ImageSlot
-    file: StrictStr
+    file: CanonicalFrameFilename
     usable: StrictBool
     quality_note: StrictStr
     scale_reference: StrictStr | None

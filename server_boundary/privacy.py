@@ -28,7 +28,14 @@ from outbound import (
     region_oblast_only,
 )
 
-from .contracts import MediaSlot, RemoteLLMJobV1, SanitizedArtifactV1, SanitizedMediaV1
+from .contracts import (
+    MediaSlot,
+    PrivacyFailureEvidenceV1,
+    PrivacyFailureFindingV1,
+    RemoteLLMJobV1,
+    SanitizedArtifactV1,
+    SanitizedMediaV1,
+)
 from .errors import IntegrityError, PrivacyError
 from .privacy_evidence import (
     AUTO_CLEAR,
@@ -84,7 +91,8 @@ _COORDINATE_PAIR_RE = re.compile(
     r"\s*[,;]\s*([+-]?(?:\d{1,3}(?:\.\d+)|\d(?:\.\d+)?[eE][+-]?\d+))(?!\w|\.\d)"
 )
 _GEOGRAPHIC_DETAIL_RE = re.compile(
-    r"(?<![\w-])(?:[А-ЯЁа-яё][А-ЯЁа-яё-]{2,40}\s+){1,2}(?:район|округ)\b",
+    r"(?<![\w-])(?:[А-ЯЁа-яё][А-ЯЁа-яё-]{2,40}\s+){1,2}"
+    r"(?:район(?:е|а|у|ом)?|округ(?:е|а|у|ом)?)\b",
     re.IGNORECASE,
 )
 _OBVIOUS_PERSON_RE = re.compile(
@@ -121,7 +129,12 @@ _EXIF_VALUE_RE = re.compile(
     re.IGNORECASE,
 )
 _SAFE_BOUNDARY_FILENAME_RE = re.compile(
-    r"^(?:paper|field|row|plant|close|back|split|ruler|frame|media_\d{3})\.jpg$",
+    r"^(?:paper|field|row|plant|close|back|split|ruler|frame|\d{3}|media_\d{3})\.jpg$",
+    re.IGNORECASE,
+)
+_RESULT_PLACEHOLDER_RE = re.compile(
+    r"\[(?:CLIENT|FARM|FIELD|CONTACT|PERSON|ORGANIZATION|A_ONLY_ID|ADDRESS|"
+    r"LOCATION|LINK|LOCAL_PATH|SENSITIVE_VALUE)\]",
     re.IGNORECASE,
 )
 _FORBIDDEN_VALUE_KEYS = {
@@ -425,26 +438,138 @@ def assert_json_safe(value: Any, local_case_id: str | None = None) -> None:
         _assert_structured_text_safe(value, local_case_id)
 
 
+class ResultPrivacyError(PrivacyError):
+    """Fail-closed result rejection with content-free, signed diagnostics."""
+
+    def __init__(self, evidence: PrivacyFailureEvidenceV1):
+        self.evidence = evidence
+        self.category = evidence.findings[0].category
+        super().__init__(f"result privacy rejected: {self.category}")
+
+
+def _json_value_metadata(value: Any) -> tuple[str, int | None, str]:
+    if value is None:
+        kind, length = "null", None
+    elif isinstance(value, bool):
+        kind, length = "boolean", None
+    elif isinstance(value, (int, float)):
+        kind, length = "number", None
+    elif isinstance(value, str):
+        kind, length = "string", len(value)
+    elif isinstance(value, (list, tuple)):
+        kind, length = "array", len(value)
+    elif isinstance(value, dict):
+        kind, length = "object", len(value)
+    else:
+        kind, length = "string", len(str(value))
+        value = str(value)
+    return kind, length, sha256_bytes(canonical_json_bytes(value))
+
+
+def _path_key(key: Any) -> tuple[str, str]:
+    text = str(key)
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", text):
+        return f".{text}", text
+    return ".<key>", "<key>"
+
+
+def result_privacy_evidence(
+    stage: StageName, value: dict[str, Any]
+) -> PrivacyFailureEvidenceV1 | None:
+    """Locate every result finding without retaining a rejected string."""
+    findings: list[PrivacyFailureFindingV1] = []
+
+    def add(path: str, field: str, rule: str, category: str, item: Any) -> None:
+        value_type, value_length, value_sha256 = _json_value_metadata(item)
+        findings.append(PrivacyFailureFindingV1(
+            json_path=path,
+            schema_field=field,
+            rule=rule,
+            category=category,
+            stage=stage,
+            value_type=value_type,
+            value_length=value_length,
+            value_sha256=value_sha256,
+        ))
+
+    def scan(item: Any, path: str, field: str) -> None:
+        if isinstance(item, BaseModel):
+            item = item.model_dump(mode="json", by_alias=True)
+        if isinstance(item, dict):
+            for key, child in item.items():
+                suffix, child_field = _path_key(key)
+                child_path = path + suffix
+                try:
+                    _assert_structured_text_safe(str(key))
+                except PrivacyError as exc:
+                    add(path + ".<key>", "<key>", "object_key", privacy_error_code(exc), key)
+                key_folded = _normalized_key(key)
+                if (
+                    key_folded in _FORBIDDEN_VALUE_KEYS
+                    or key_folded.startswith("exif_")
+                ) and _forbidden_key_has_value(key_folded, child):
+                    category = (
+                        f"{key_folded}_identity"
+                        if key_folded in {"farm", "field"}
+                        else "forbidden_metadata_key"
+                    )
+                    finding_path = child_path
+                    finding_field = child_field
+                    finding_value = child
+                    if key_folded in {"farm", "field"} and isinstance(child, dict):
+                        finding_path += ".value"
+                        finding_field = "value"
+                        finding_value = child.get("value")
+                    add(finding_path, finding_field, "forbidden_value_key", category, finding_value)
+                scan(child, child_path, child_field)
+        elif isinstance(item, (list, tuple)):
+            for index, child in enumerate(item):
+                scan(child, f"{path}[{index}]", field)
+        elif isinstance(item, str):
+            if _RESULT_PLACEHOLDER_RE.search(item):
+                add(path, field, "input_placeholder_echo", "placeholder_echo", item)
+            try:
+                _assert_structured_text_safe(item)
+            except PrivacyError as exc:
+                add(path, field, "structured_text", privacy_error_code(exc), item)
+
+    scan(value, "$", "root")
+    if stage == StageName.EXTRACTION:
+        region = ((value.get("identification") or {}).get("region") or {})
+        region_value = region.get("value") if isinstance(region, dict) else None
+        if isinstance(region_value, str) and region_oblast_only(region_value) != region_value:
+            add(
+                "$.identification.region.value",
+                "value",
+                "region_oblast_only",
+                "address",
+                region_value,
+            )
+    if not findings:
+        return None
+    output_schema_id = (
+        "agro.extraction/v2.0"
+        if stage == StageName.EXTRACTION
+        else "agro.reasoning/v2.0"
+    )
+    return PrivacyFailureEvidenceV1(
+        stage=stage,
+        output_schema_id=output_schema_id,
+        finding_count=len(findings),
+        findings=tuple(findings),
+    )
+
+
 def assert_result_privacy(stage: StageName, value: dict[str, Any]) -> None:
-    assert_json_safe(value)
-    if stage != StageName.EXTRACTION:
-        return
-    field_context = value.get("field_context")
-    if isinstance(field_context, dict):
-        for key in ("farm", "field"):
-            item = field_context.get(key)
-            if isinstance(item, dict) and _has_meaningful_value(item.get("value")):
-                raise PrivacyError(f"result contains prohibited {key} identity")
-    identification = value.get("identification")
-    if isinstance(identification, dict):
-        region = identification.get("region")
-        if isinstance(region, dict) and isinstance(region.get("value"), str):
-            if region_oblast_only(region["value"]) != region["value"]:
-                raise PrivacyError("result contains region detail below the allowed level")
+    evidence = result_privacy_evidence(stage, value)
+    if evidence is not None:
+        raise ResultPrivacyError(evidence)
 
 
 def privacy_error_code(error: PrivacyError) -> str:
     """Return an audit-safe rule code without retaining the rejected value."""
+    if isinstance(error, ResultPrivacyError):
+        return error.category
     message = str(error)
     rules = (
         ("local case identity", "local_case_identifier"),
@@ -655,6 +780,8 @@ def redact_privacy_text(
     text: str,
     intake_fields: dict[str, str],
     local_case_id: str,
+    *,
+    protected_spans: tuple[tuple[int, int], ...] = (),
 ) -> tuple[str, tuple[RedactedSpan, ...], tuple[str, ...]]:
     """Apply deterministic, non-LLM redaction and return audit-safe spans."""
     normalized = unicodedata.normalize("NFKC", text)
@@ -717,6 +844,8 @@ def redact_privacy_text(
 
     selected: list[_RedactionCandidate] = []
     for row in sorted(candidates, key=lambda item: (-item.priority, item.start, -(item.end - item.start))):
+        if any(row.start < end and start < row.end for start, end in protected_spans):
+            continue
         if any(row.start < existing.end and existing.start < row.end for existing in selected):
             continue
         selected.append(row)
@@ -828,22 +957,44 @@ def sanitize_intake_with_evidence(
             created_at=created_at,
             raw=raw,
         )
-    fields, tail = parse_intake_md(text)
+    fields, _ = parse_intake_md(text)
+    header_key_spans: list[tuple[int, int]] = []
+    cursor = 0
+    for line in text.splitlines(keepends=True):
+        if not line.strip():
+            if header_key_spans:
+                break
+            cursor += len(line)
+            continue
+        match = re.match(r"^([^:\n]{1,40}?):", line)
+        if match is None or match.group(1).strip().casefold() not in {
+            key.casefold() for key in fields
+        }:
+            break
+        header_key_spans.append((cursor + match.start(1), cursor + match.end(1)))
+        cursor += len(line)
+    # Redact the complete source before selecting allowed fields. This keeps
+    # agronomic facts that share a line with an identity while ensuring that
+    # a whitelisted header value cannot bypass span-level redaction.
+    redacted_text, spans, hard_review = redact_privacy_text(
+        text,
+        fields,
+        local_case_id,
+        protected_spans=tuple(header_key_spans),
+    )
+    redacted_fields, redacted_tail = parse_intake_md(redacted_text)
     rows = []
     for key in SAFE_EXTRACTION_FIELDS:
-        value = _clean_value(fields.get(key))
+        value = _clean_value(redacted_fields.get(key))
         if value:
             rows.append(f"{key}: {value}")
     for entry in _CONFIG["intake_fields"]:
-        value = _clean_value(fields.get(entry["key"]))
+        value = _clean_value(redacted_fields.get(entry["key"]))
         if value:
             rows.append(f"{entry['key']}: {value}")
-    coarse_region = region_oblast_only(_clean_value(fields.get("регион")))
+    coarse_region = region_oblast_only(_clean_value(redacted_fields.get("регион")))
     if coarse_region:
         rows.append(f"регион: {coarse_region}")
-    redacted_tail, spans, hard_review = redact_privacy_text(
-        tail, fields, local_case_id
-    )
     if redacted_tail:
         rows.extend(("", redacted_tail))
     sanitized_text = unicodedata.normalize("NFKC", "\n".join(rows)).rstrip() + "\n"

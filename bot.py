@@ -982,11 +982,14 @@ async def handle_message_callback(body, api: intake.MaxAPI):
         # AUDIT4, дефект 13: ничем не было ограничено число кейсов от одного
         # пользователя в сутки – ни для повторных нажатий по ошибке, ни для
         # умышленного злоупотребления.
-        if intake.cases_today_for_user(user_id) >= intake.MAX_CASES_PER_USER_PER_DAY:
+        daily_budget = intake.daily_case_budget(user_id)
+        _log("daily_case_budget_checked", daily_budget)
+        if daily_budget["remaining"] == 0:
             await api.answer_callback(
                 callback_id,
-                f"Сегодня уже принято {intake.MAX_CASES_PER_USER_PER_DAY} обращений с вашего "
-                f"аккаунта – дневной лимит. Напишите нам напрямую, если это не повтор.",
+                f"Сегодня уже принято {daily_budget['limit']} обращений с вашего "
+                f"аккаунта – дневной лимит. Лимит обновится в 00:00 по времени сервера. "
+                f"Напишите нам напрямую, если это не повтор.",
             )
             return
 

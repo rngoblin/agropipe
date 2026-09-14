@@ -20,7 +20,7 @@ import shutil
 import time
 import traceback
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -212,7 +212,22 @@ DRAFT_STALE_HOURS = _BOT_CONFIG.get("draft_stale_hours", 24)
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024       # одно фото или голосовое
 MAX_DRAFT_FILES = 40                          # фото + голосовые в одном черновике
 MAX_DRAFT_TOTAL_BYTES = 150 * 1024 * 1024     # весь черновик до нажатия «Отправить»
-MAX_CASES_PER_USER_PER_DAY = 5
+def _bounded_config_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
+    raw = _BOT_CONFIG.get(name, default)
+    if isinstance(raw, bool):
+        raise SystemExit(f"{name} должен быть целым числом")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise SystemExit(f"{name} должен быть целым числом") from exc
+    if not minimum <= value <= maximum:
+        raise SystemExit(f"{name} должен быть от {minimum} до {maximum}")
+    return value
+
+
+MAX_CASES_PER_USER_PER_DAY = _bounded_config_int(
+    "max_cases_per_user_per_day", 5, minimum=1, maximum=20
+)
 
 IMAGE_EXT = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp"}
 AUDIO_EXT = {
@@ -712,6 +727,22 @@ def cases_today_for_user(user_id) -> int:
                if p.is_dir() and read_max_user_id(p / "intake.md") == user_id)
 
 
+def daily_case_budget(user_id, *, now: datetime | None = None) -> dict:
+    """Observable bounded budget; resets at the Server A local midnight."""
+    moment = now or datetime.now().astimezone()
+    accepted = cases_today_for_user(user_id)
+    next_midnight = (moment + timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return {
+        "accepted": accepted,
+        "limit": MAX_CASES_PER_USER_PER_DAY,
+        "remaining": max(0, MAX_CASES_PER_USER_PER_DAY - accepted),
+        "reset_at": next_midnight.isoformat(),
+        "timezone": str(moment.tzinfo),
+    }
+
+
 # ---------- окно дослания (TASK_bot_ux.md, п.6) ----------
 
 def _last_case_marker_path(user_id) -> Path:
@@ -928,6 +959,17 @@ def parse_fields_reply(text: str) -> tuple[dict, str]:
             "гибрид": "гибрид/сорт",
             "сорт": "гибрид/сорт",
             "гибрид/сорт": "гибрид/сорт",
+            "поле": "поле",
+            "фаза": "фаза",
+            "площадь": "площадь",
+            "дата сева": "дата сева",
+            "предшественник": "предшественник",
+            "обработки": "обработки сезона",
+            "обработки сезона": "обработки сезона",
+            "норма высева": "норма высева",
+            "цель уборки": "цель уборки",
+            "подсчеты": "подсчёты",
+            "подсчёты": "подсчёты",
             "описание": None,
             "комментарий": None,
         }
@@ -1098,7 +1140,20 @@ def _comment_label(has_text: bool, voice_n: int) -> str:
 _FIELD_KEY_BY_INTAKE_LINE = {
     f.get("intake_line", f["key"]): f["key"] for f in REQUIRED_FIELDS
 }
-_FIELD_KEY_BY_INTAKE_LINE["гибрид/сорт"] = "гибрид/сорт"
+_OPTIONAL_AGRONOMIC_FIELDS = (
+    "поле",
+    "гибрид/сорт",
+    "фаза",
+    "площадь",
+    "дата сева",
+    "предшественник",
+    "обработки сезона",
+    "норма высева",
+    "цель уборки",
+    "подсчёты",
+)
+for _field_name in _OPTIONAL_AGRONOMIC_FIELDS:
+    _FIELD_KEY_BY_INTAKE_LINE.setdefault(_field_name, _field_name)
 
 
 def _field_value(fields: dict, intake_line: str) -> str | None:
@@ -1113,20 +1168,32 @@ def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: in
     farm = _field_value(fields, "хозяйство")
     survey_date = _field_value(fields, "съёмка")
     hybrid = _field_value(fields, "гибрид/сорт")
+    field = _field_value(fields, "поле")
+    phase = _field_value(fields, "фаза")
+    area = _field_value(fields, "площадь")
+    sowing_date = _field_value(fields, "дата сева")
+    predecessor = _field_value(fields, "предшественник")
+    treatments = _field_value(fields, "обработки сезона")
+    seeding_rate = _field_value(fields, "норма высева")
+    harvest_target = _field_value(fields, "цель уборки")
+    counts = _field_value(fields, "подсчёты")
     lines = [
         f"съёмка:        {survey_date}" if survey_date else "съёмка:        не заявлена",
         f"обращение:     {datetime.now().strftime('%d.%m.%Y')}",
         f"тип:           {meta.get('event_type') or DEFAULT_EVENT_TYPE}",
         f"хозяйство:     {farm}" if farm else "хозяйство:     не заявлено",
-        "поле:          не заявлено",
+        f"поле:          {field}" if field else "поле:          не заявлено",
         f"культура:      со слов {culture}" if culture else "культура:      со слов не заявлена",
         f"гибрид/сорт:   {hybrid}" if hybrid else "гибрид/сорт:   не заявлен",
+        f"фаза:          {phase}" if phase else "фаза:          не заявлена",
         f"регион:        {region}" if region else "регион:        не заявлен",
-        "площадь:       не заявлена",
-        "дата сева:     не заявлена",
-        "предшественник: не заявлен",
-        "цель уборки:   не заявлена",
-        "подсчёты:      не проводились",
+        f"площадь:       {area}" if area else "площадь:       не заявлена",
+        f"дата сева:     {sowing_date}" if sowing_date else "дата сева:     не заявлена",
+        f"предшественник: {predecessor}" if predecessor else "предшественник: не заявлен",
+        f"обработки сезона: {treatments}" if treatments else "обработки сезона: не заявлены",
+        f"норма высева:  {seeding_rate}" if seeding_rate else "норма высева:  не заявлена",
+        f"цель уборки:   {harvest_target}" if harvest_target else "цель уборки:   не заявлена",
+        f"подсчёты:      {counts}" if counts else "подсчёты:      не проводились",
         f"exif:          {'есть' if exif_present else 'вычищен'}",
         "геометка:      нет",
         f"комментарий:   {_comment_label(bool(comment_text), voice_n)}",

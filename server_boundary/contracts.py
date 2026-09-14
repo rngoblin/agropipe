@@ -30,6 +30,9 @@ Nonce = Annotated[str, StringConstraints(pattern=r"^nonce_[0-9a-f]{32}$")]
 IdempotencyKey = Annotated[str, StringConstraints(pattern=r"^idem_[0-9a-f]{64}$")]
 Signature = Annotated[str, StringConstraints(pattern=r"^hmac-sha256:[0-9a-f]{64}$")]
 ClearanceId = Annotated[str, StringConstraints(pattern=r"^clearance_[0-9a-f]{32}$")]
+SafePrivacyCode = Annotated[
+    str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")
+]
 
 
 class FrozenModel(BaseModel):
@@ -243,6 +246,37 @@ class RemoteResultProvenanceV1(FrozenModel):
     usage: TokenUsage | None = None
 
 
+class PrivacyFailureFindingV1(FrozenModel):
+    """Content-free location of one rejected result privacy finding."""
+
+    json_path: str = Field(pattern=r"^\$(?:\.[a-zA-Z_][a-zA-Z0-9_]*|\[\d+\]|\.\<key\>)*$")
+    schema_field: str = Field(pattern=r"^(?:[a-zA-Z_][a-zA-Z0-9_]*|<key>)$")
+    rule: SafePrivacyCode
+    category: SafePrivacyCode
+    stage: StageName
+    value_type: Literal["string", "number", "boolean", "null", "array", "object"]
+    value_length: int | None = Field(default=None, ge=0)
+    value_sha256: HashValue
+
+
+class PrivacyFailureEvidenceV1(FrozenModel):
+    """Signed, durable diagnostics that can never contain the rejected text."""
+
+    schema_id: Literal["agro.result-privacy-failure/v1.0"] = Field(
+        default="agro.result-privacy-failure/v1.0", alias="schema"
+    )
+    stage: StageName
+    output_schema_id: str = Field(min_length=1, max_length=120)
+    finding_count: int = Field(ge=1)
+    findings: tuple[PrivacyFailureFindingV1, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def count_matches_findings(self):
+        if self.finding_count != len(self.findings):
+            raise ValueError("privacy finding_count must match findings")
+        return self
+
+
 class RemoteLLMResultV1(FrozenModel):
     schema_id: Literal["agro.remote_llm.result/v1.0"] = Field(
         default="agro.remote_llm.result/v1.0", alias="schema"
@@ -258,6 +292,7 @@ class RemoteLLMResultV1(FrozenModel):
     output_sha256: HashValue | None = None
     validation: ValidationResult
     error_category: str | None = None
+    privacy_failure: PrivacyFailureEvidenceV1 | None = None
     provenance: RemoteResultProvenanceV1
     started_at: datetime
     finished_at: datetime
@@ -279,6 +314,13 @@ class RemoteLLMResultV1(FrozenModel):
                 raise ValueError("ambiguous result requires an ambiguous attempt")
         elif self.attempt_status == ExecutionStatus.AMBIGUOUS:
             raise ValueError("ambiguous attempt requires an ambiguous result status")
+        if self.privacy_failure is not None:
+            if self.status != RemoteJobStatus.FAILED:
+                raise ValueError("privacy failure evidence requires a failed result")
+            if not (self.error_category or "").startswith("result_privacy_rejected_"):
+                raise ValueError("privacy failure evidence requires a privacy rejection")
+            if self.privacy_failure.stage.value not in self.output_schema_id:
+                raise ValueError("privacy failure stage does not match output schema")
         return self
 
 

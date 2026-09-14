@@ -923,6 +923,11 @@ def _remote_stage(
                 attempt_number=accepted.provenance.attempt_number,
                 failure_category=category,
                 validation=accepted.validation.model_dump(mode="json"),
+                privacy_failure=(
+                    accepted.privacy_failure.model_dump(mode="json", by_alias=True)
+                    if accepted.privacy_failure is not None
+                    else None
+                ),
             )
         raise OwnerTestE2EError(f"{stage.value} remote execution failed: {category}")
     usage = accepted.provenance.usage.model_dump(mode="json") if accepted.provenance.usage else None
