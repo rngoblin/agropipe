@@ -725,12 +725,21 @@ async def handle_message_created(
         return
 
     async with intake.get_user_lock(user_id):
-        # TASK_bot_ux.md, п.6: материал от того же пользователя в течение
+        # TASK_bot_ux.md, п.6: материал от обычного пользователя в течение
         # получаса после сборки кейса дополняет его, а не заводит кейс-
         # близнец (наблюдалось живьём: два кейса с разницей в минуту).
+        #
+        # Owner-only workflow начинает обработку сразу после commit. После
+        # этой границы media set уже является входом privacy/provider stages,
+        # поэтому следующее сообщение владельца всегда открывает новый
+        # implicit intake. Иначе terminal BLOCKED/готовый кейс продолжал
+        # поглощать новый реальный материал через окно дослания.
         recent_case = (
             None
-            if intake.explicit_intake_session_active(user_id)
+            if (
+                intake.explicit_intake_session_active(user_id)
+                or intake.is_owner(user_id)
+            )
             else intake.recent_case_dir(user_id)
         )
         if recent_case is not None:

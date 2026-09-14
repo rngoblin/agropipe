@@ -170,6 +170,37 @@ def test_completion_finalizes_session_and_builds_one_case(tmp_path, monkeypatch)
     assert len(json.loads((case_dirs[0] / "media_provenance.json").read_text())["items"]) == 3
 
 
+def test_owner_message_after_committed_case_starts_new_implicit_intake(
+    tmp_path, monkeypatch
+):
+    cases = _sandbox(monkeypatch, tmp_path)
+    api = FakeAPI()
+    monkeypatch.setattr(intake, "is_owner", lambda user_id: user_id == USER_ID)
+
+    intake.start_new_intake(USER_ID, action_id="first-owner-case")
+    asyncio.run(bot.handle_message_created(
+        _message(text="first case", photos=("one", "two", "three")), api
+    ))
+    first_case_id, _ = asyncio.run(
+        intake.assemble_case(USER_ID, intake.load_meta(USER_ID))
+    )
+    first_session = intake._load_intake_session(USER_ID)
+    first_case = cases / first_case_id
+    first_assembly = (first_case / "assembly.json").read_bytes()
+
+    asyncio.run(bot.handle_message_created(
+        _message(text="second case", photos=("one",)), api
+    ))
+
+    second_session = intake._load_intake_session(USER_ID)
+    assert second_session["status"] == "active"
+    assert second_session["boundary"] == "implicit"
+    assert second_session["session_id"] != first_session["session_id"]
+    assert (first_case / "assembly.json").read_bytes() == first_assembly
+    assert intake.load_meta(USER_ID)["photos"] == 1
+    assert (intake.draft_dir(USER_ID) / "text.txt").read_text().strip() == "second case"
+
+
 def test_duplicate_new_case_callback_is_idempotent_after_material(tmp_path, monkeypatch):
     _sandbox(monkeypatch, tmp_path)
     api = FakeAPI()
