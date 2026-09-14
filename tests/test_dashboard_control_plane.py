@@ -407,7 +407,7 @@ def test_send_requires_client_classification_and_double_submit_is_safe(dashboard
     assert sha256_file(client_case / "SEND_REQUESTED") == request_hash
 
 
-def test_dashboard_test_owner_flow_requires_two_explicit_operator_actions(dashboard_env):
+def test_dashboard_test_owner_flow_uses_one_exact_confirm_and_send_action(dashboard_env):
     case_dir = _published_case(dashboard_env["cases"], "owner_test")
     service = dashboard_env["app"].state.commands
     _classify(service, case_dir, "test")
@@ -416,46 +416,37 @@ def test_dashboard_test_owner_flow_requires_two_explicit_operator_actions(dashbo
 
     page = client.get(f"/cases/{case_dir.name}")
     observation = observe_case(case_dir)
-    assert "Approve test report" in page.text
+    assert "Подтвердить отправку" in page.text
+    assert f"/cases/{case_dir.name}/approve-and-send-test" in page.text
     assert observation.revision in page.text
     assert observation.artifact_sha256 in page.text
     assert "MAX owner chat ···4242" in page.text
     assert not (case_dir / "APPROVED").exists()
 
     csrf = _csrf(client)
-    approved = client.post(
-        f"/cases/{case_dir.name}/approve-test",
+    sent_request = client.post(
+        f"/cases/{case_dir.name}/approve-and-send-test",
         data={
             "csrf_token": csrf,
-            "confirm": "approve_test_owner",
+            "confirm": "approve_and_send_test_owner",
             "expected_state_token": observation.state_token,
             "expected_revision": observation.revision,
             "expected_artifact_sha256": observation.artifact_sha256,
         },
         follow_redirects=False,
     )
-    assert approved.status_code == 303
-    assert not (case_dir / "SEND_REQUESTED").exists()
-
-    ready = observe_case(case_dir)
-    page = client.get(f"/cases/{case_dir.name}")
-    assert "READY_TO_SEND_TEST" in page.text
-    assert "Send to owner test chat" in page.text
-    send_form = {
-        "csrf_token": csrf,
-        "confirm": "send_test_owner",
-        "expected_state_token": ready.state_token,
-        "expected_revision": ready.revision,
-        "expected_artifact_sha256": ready.artifact_sha256,
-    }
-    sent_request = client.post(
-        f"/cases/{case_dir.name}/send-test",
-        data=send_form,
-        follow_redirects=False,
-    )
     assert sent_request.status_code == 303
     request_hash = sha256_file(case_dir / "SEND_REQUESTED")
-    duplicate = client.post(f"/cases/{case_dir.name}/send-test", data=send_form)
+    duplicate = client.post(
+        f"/cases/{case_dir.name}/approve-and-send-test",
+        data={
+            "csrf_token": csrf,
+            "confirm": "approve_and_send_test_owner",
+            "expected_state_token": observation.state_token,
+            "expected_revision": observation.revision,
+            "expected_artifact_sha256": observation.artifact_sha256,
+        },
+    )
     assert duplicate.status_code == 409
     assert sha256_file(case_dir / "SEND_REQUESTED") == request_hash
     request = case_state.load_workflow_marker(
@@ -463,6 +454,8 @@ def test_dashboard_test_owner_flow_requires_two_explicit_operator_actions(dashbo
     )
     assert request["delivery_policy"] == case_state.TEST_OWNER_ONLY_POLICY
     assert request["destination_reference"] == "max_user_id:4242"
+    approval = case_state.load_workflow_marker(case_dir / "APPROVED", "approved")
+    assert request["approval_id"] == approval["approval_id"]
 
 
 def test_requested_delivery_uses_existing_mock_boundary_exactly_once(dashboard_env, monkeypatch):

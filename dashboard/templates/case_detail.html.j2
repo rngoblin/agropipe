@@ -51,20 +51,20 @@
       <p class="confirm-copy">Exact revision <span class="mono">{{ detail.publication.revision|short_hash }}</span> · PDF <span class="mono">{{ detail.zakluchenie_pdf.sha256|short_hash }}</span></p><button class="button button-primary" type="submit">Approve current report</button>
     </form>
   {% elif detail.lifecycle.technical_stage == 'APPROVAL_REQUIRED' and detail.publication and detail.summary.classification == 'test' %}
-    <h2>Approve test report</h2>
-    <div class="alert alert-warn"><strong>CONTROLLED TEST DELIVERY</strong><span>TEST не является CLIENT. Доставка будет разрешена только в exact originating owner chat.</span></div>
-    <form method="post" action="/cases/{{ case_id|urlencode }}/approve-test" class="action-form action-critical">
+    <h2>Заключение готово</h2>
+    <div class="alert alert-warn"><strong>CONTROLLED TEST DELIVERY</strong><span>Проверьте PDF. Подтверждение создаст exact approval и один запрос отправки только в исходный owner chat.</span></div>
+    <form method="post" action="/cases/{{ case_id|urlencode }}/approve-and-send-test" class="action-form action-critical">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="expected_revision" value="{{ detail.publication.revision }}"><input type="hidden" name="expected_artifact_sha256" value="{{ detail.zakluchenie_pdf.sha256 }}">
       <p class="confirm-copy"><strong>TEST</strong> · revision <span class="mono">{{ detail.publication.revision }}</span> · PDF <span class="mono">{{ detail.zakluchenie_pdf.sha256 }}</span> · destination {{ detail.summary.max_user_id|safe_recipient }}</p>
-      <label><input required type="checkbox" name="confirm" value="approve_test_owner"> Подтверждаю owner-bound TEST approval для exact publication</label><button class="button button-primary" type="submit">Approve test report</button>
+      <label><input required type="checkbox" name="confirm" value="approve_and_send_test_owner"> Подтверждаю отправку этого exact PDF в исходный owner chat</label><button class="button button-primary" type="submit">Подтвердить отправку</button>
     </form>
   {% elif detail.lifecycle.ready_to_send and detail.lifecycle.technical_stage == 'READY_TO_SEND_TEST' %}
     <h2>READY_TO_SEND_TEST</h2>
     <div class="alert alert-warn"><strong>CONTROLLED TEST DELIVERY</strong><span>Будет создана одна immutable delivery attempt только в originating owner chat. Blind retry запрещён.</span></div>
-    <form method="post" action="/cases/{{ case_id|urlencode }}/send-test" class="action-form action-critical">
+    <form method="post" action="/cases/{{ case_id|urlencode }}/approve-and-send-test" class="action-form action-critical">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="expected_revision" value="{{ detail.observation.revision }}"><input type="hidden" name="expected_artifact_sha256" value="{{ detail.observation.artifact_sha256 }}">
       <p class="confirm-copy"><strong>TEST</strong> · revision <span class="mono">{{ detail.observation.revision }}</span> · PDF <span class="mono">{{ detail.observation.artifact_sha256 }}</span> · destination {{ detail.summary.max_user_id|safe_recipient }}</p>
-      <label><input required type="checkbox" name="confirm" value="send_test_owner"> Подтверждаю controlled test delivery exact PDF</label><button class="button button-primary" type="submit">Send to owner test chat</button>
+      <label><input required type="checkbox" name="confirm" value="approve_and_send_test_owner"> Подтверждаю controlled test delivery exact PDF</label><button class="button button-primary" type="submit">Подтвердить отправку</button>
     </form>
   {% elif detail.lifecycle.ready_to_send and detail.summary.classification == 'client' %}
     <h2>READY TO SEND</h2>

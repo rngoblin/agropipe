@@ -1183,11 +1183,14 @@ git merge --ff-only "$RELEASE_SHA"
 sudo systemctl restart agropipe-bot.service
 sudo systemctl restart agropipe-dashboard.service
 git rev-parse HEAD
+curl -fsS http://127.0.0.1:8000/health/release | jq .
+systemctl show agropipe-bot.service -p MainPID -p ActiveEnterTimestamp
 ```
 
 **Что должно произойти:** prechecks green; ancestry command exit 0; для текущего
 `f56d904…` → `4f06ea1…` diff по `geo_cache.json` пуст; exact SHA установлен;
-bot/dashboard health green. Runtime-local `geo_cache.json` и untracked public
+поле `release` из `/health/release` равно этому exact SHA, `MainPID` новый, а
+`ActiveEnterTimestamp` позже deployment; bot/dashboard health green. Runtime-local `geo_cache.json` и untracked public
 certificates сохранены и не staged.
 
 **Опасность:** **STATE-CHANGING**. Если ancestry/diff/status/in-flight/backup
@@ -1202,8 +1205,10 @@ precheck не соответствует ожидаемому, останови�
 
 **Команда:** повторить «60-секундную проверку», затем полный regression на LOCAL MAC.
 
-**Что должно произойти:** A HEAD = B manifest/current = approved release SHA;
-B default остаётся Mock; scoped unit выключен; queue/scanner/backup status явно записаны.
+**Что должно произойти:** A HEAD = process-loaded A `/health/release.release` =
+B manifest/current = approved release SHA; source hashes из `/health/release`
+совпадают с exact release; B default остаётся Mock; scoped unit выключен;
+queue/scanner/backup status явно записаны.
 
 **Опасность:** **READ-ONLY**.
 

@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from PIL import Image
 
+import case_state
+import media_retention
+from resize_photos import resize_one
 from llm_execution import build_request
 from server_boundary.contracts import RemoteLLMJobV1, RemoteLLMResultV1
 from server_boundary.errors import RemoteJobPending, RemoteServiceError
@@ -25,6 +31,7 @@ from server_boundary.security import (
 )
 from server_boundary.server_a import ServerAClient
 from server_boundary.tls_preflight import inspect_certificate, validate_key_pair
+from state_atomicity import sha256_file
 
 
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -82,7 +89,12 @@ def _extraction_case(root: Path) -> Path:
         "съёмка: 10.09.2026\n"
         "обращение: 10.09.2026\n"
         "тип: оценка_состояния\n"
-        "культура: кукуруза\n",
+        "культура: кукуруза\n"
+        "хозяйство: ООО Рассвет\n"
+        "поле: Северное\n"
+        "отправитель: Иван Петров\n\n"
+        "Иван Петров осмотрел поле Северное хозяйства ООО Рассвет. "
+        "На растениях заметно подсыхание нижних листьев.\n",
         encoding="utf-8",
     )
     (case / "voice.txt").write_text("Синтетический материал для P1.1.\n", encoding="utf-8")
@@ -90,10 +102,55 @@ def _extraction_case(root: Path) -> Path:
         tuple(f"{position:03d}.jpg" for position in range(1, 7)),
         start=1,
     ):
+        buffer = io.BytesIO()
         Image.new("RGB", (32, 32), color=(index * 20, index * 15, index * 10)).save(
-            photos / filename,
-            "JPEG",
+            buffer, "JPEG"
         )
+        content = buffer.getvalue()
+        original = media_retention.preserve_original(case, content, "photo")
+        (photos / filename).write_bytes(content)
+        resize_one(photos / filename)
+        media_retention.record_working_derivative(
+            case,
+            kind="photo",
+            position=index,
+            original=original,
+            working_path=photos / filename,
+        )
+    (case / "photo_hashes.json").write_text(
+        json.dumps([
+            item["original_sha256"].removeprefix("sha256:")
+            for item in media_retention.load_media_provenance(case)["items"]
+        ]),
+        encoding="utf-8",
+    )
+    (case / "voice_hashes.json").write_text("[]", encoding="utf-8")
+    media_invariants = media_retention.validate_media_invariants(
+        case, expected_photos=6, expected_voice=0
+    )
+    (case / "assembly.json").write_text(
+        json.dumps({
+            "schema": "agro.case-assembly/v1.0",
+            "assembly_id": "assembly_" + "1" * 64,
+            "case_id": case.name,
+            "user_id": "0",
+            "status": "committed",
+            "committed_at": datetime.now(timezone.utc).isoformat(),
+            "photos": 6,
+            "voice": 0,
+            "media_invariants": media_invariants,
+        }),
+        encoding="utf-8",
+    )
+    (case / "operator_metadata.json").write_text(
+        json.dumps({
+            "schema": case_state.OPERATOR_METADATA_SCHEMA,
+            "classification": "test",
+            "classified_at": datetime.now(timezone.utc).isoformat(),
+            "classified_by": "p1.1-synthetic-acceptance",
+        }),
+        encoding="utf-8",
+    )
     return case
 
 
@@ -121,6 +178,55 @@ def _cleared_job(client: ServerAClient, stage: str, case: Path):
         )
         clearance_id = clearance.clearance_id
     return client.create_job(request, case, privacy_clearance_id=clearance_id)
+
+
+def _run_command(repository_root: Path, *arguments: str) -> None:
+    completed = subprocess.run(
+        [sys.executable, *arguments],
+        cwd=repository_root,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"pipeline command failed ({' '.join(arguments)}): "
+            f"{completed.stderr.strip()[:400]}"
+        )
+
+
+def _deterministic_publication(case: Path, repository_root: Path) -> dict:
+    _run_command(repository_root, "geo.py", str(case))
+    _run_command(
+        repository_root,
+        "CROPCALC.py",
+        str(case / "extraction.json"),
+        str(case / "cropcalc.json"),
+        str(case / "weather.json"),
+        str(case / "geo.json"),
+    )
+    _run_command(
+        repository_root,
+        "reasoning/SCORE.py",
+        str(case / "extraction.json"),
+        str(case / "score.json"),
+    )
+    return {
+        "score_sha256": "sha256:" + sha256_file(case / "score.json"),
+        "cropcalc_sha256": "sha256:" + sha256_file(case / "cropcalc.json"),
+        "geo_sha256": "sha256:" + sha256_file(case / "geo.json"),
+    }
+
+
+def _render_publication(case: Path, repository_root: Path) -> dict:
+    _run_command(repository_root, "build_case.py", str(case))
+    _run_command(repository_root, "template/render.py", str(case / "case.json"))
+    publication = case_state.load_publication(case, verify_files=True)
+    if publication is None:
+        raise RuntimeError("Mock rehearsal did not commit publication.json")
+    if not any(item.get("role") == "zakluchenie_pdf" for item in publication["artifacts"]):
+        raise RuntimeError("Mock rehearsal publication lacks the conclusion PDF")
+    return publication
 
 
 def _conflicting_replay(job, client: ServerAClient, serialized: bytes) -> bytes:
@@ -187,10 +293,12 @@ def run_initial(args, repository_root: Path) -> dict[str, object]:
 
     evidence: dict[str, object] = {"health": readiness, "provider_calls_external": 0}
     persisted: dict[str, object] = {}
-    for stage, case in (
-        ("extraction", _extraction_case(work_root)),
-        ("reasoning", _reasoning_case(work_root, repository_root)),
-    ):
+    case = _extraction_case(work_root)
+    for stage in ("extraction", "reasoning"):
+        if stage == "reasoning":
+            evidence["deterministic"] = _deterministic_publication(
+                case, repository_root
+            )
         job = _cleared_job(client, stage, case)
         serialized = client.serialize_job(job)
         response = transport.send(serialized)
@@ -228,6 +336,34 @@ def run_initial(args, repository_root: Path) -> dict[str, object]:
                 "result_checksum": result.result_checksum,
                 "response_payload_sha256": verified.payload_sha256,
             }
+
+    publication = _render_publication(case, repository_root)
+    privacy_rows = tuple(
+        row
+        for row in (case / "privacy_redactions").glob("redaction_*.json")
+        if row.is_file()
+    )
+    if not privacy_rows or any(
+        json.loads(path.read_text(encoding="utf-8")).get("disposition") != "AUTO_CLEAR"
+        for path in privacy_rows
+    ):
+        raise RuntimeError("Mock rehearsal privacy evidence is not AUTO_CLEAR")
+    media_report = media_retention.validate_media_invariants(
+        case, expected_photos=6, expected_voice=0
+    )
+    provenance = media_retention.load_media_provenance(case)
+    if any(not item.get("outbound_derivatives") for item in provenance["items"]):
+        raise RuntimeError("Mock rehearsal lacks original-to-outbound provenance")
+    evidence["full_pipeline"] = {
+        "case": case.name,
+        "media_invariants": media_report,
+        "privacy_redactions": len(privacy_rows),
+        "privacy_disposition": "AUTO_CLEAR",
+        "publication_revision": publication["revision"],
+        "publication_sha256": "sha256:" + sha256_file(case / "publication.json"),
+        "artifacts": publication["artifacts"],
+        "result": "pass",
+    }
 
     cancel_case = _extraction_case(work_root / "cancel-root")
     cancel_job = _cleared_job(client, "extraction", cancel_case)

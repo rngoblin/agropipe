@@ -108,6 +108,22 @@ def _post(client: TestClient, body: dict, secret: str = SECRET):
     )
 
 
+def test_bot_release_health_reports_process_loaded_code_identity(tmp_path):
+    client = _client(_store(tmp_path))
+
+    response = client.get("/health/release")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ok"
+    assert payload["release"] == bot.STARTUP_RELEASE_SHA
+    assert set(payload["sources"]) == {"bot.py", "intake.py", "media_retention.py"}
+    assert all(
+        value.startswith("sha256:") and len(value) == 71
+        for value in payload["sources"].values()
+    )
+
+
 class FakeAPI:
     def __init__(self, *, fail_download: bool = False, fail_download_at: int | None = None):
         self.fail_download = fail_download

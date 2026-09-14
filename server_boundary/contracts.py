@@ -122,7 +122,7 @@ class PrivacyClearanceProofV1(FrozenModel):
     bundle_sha256: HashValue
     policy_version: Literal["agro.privacy/v1.0"] = "agro.privacy/v1.0"
     result: Literal["cleared"] = "cleared"
-    review_type: Literal["automated-only", "human-reviewed"]
+    review_type: Literal["automated-only", "human-reviewed", "owner-test-automated"]
     text_artifact_hashes: tuple[HashValue, ...]
     media_hashes: tuple[HashValue, ...]
     clearance_sha256: HashValue
@@ -144,7 +144,7 @@ class PrivacyClearanceRecordV1(FrozenModel):
     actor: str = Field(min_length=1, max_length=160)
     cleared_at: datetime
     result: Literal["cleared"] = "cleared"
-    review_type: Literal["automated-only", "human-reviewed"]
+    review_type: Literal["automated-only", "human-reviewed", "owner-test-automated"]
     text_artifact_hashes: tuple[HashValue, ...]
     media_hashes: tuple[HashValue, ...]
     note: str | None = Field(default=None, max_length=1000)
@@ -212,8 +212,10 @@ class RemoteLLMJobV1(FrozenModel):
             raise ValueError("privacy clearance does not bind text artifacts")
         if self.privacy_clearance.media_hashes != self.outbound_bundle.media_hashes:
             raise ValueError("privacy clearance does not bind media")
-        if self.ordered_media and self.privacy_clearance.review_type != "human-reviewed":
-            raise ValueError("media requires human-reviewed privacy clearance")
+        if self.ordered_media and self.privacy_clearance.review_type not in {
+            "human-reviewed", "owner-test-automated"
+        }:
+            raise ValueError("media requires human or scoped owner-test privacy clearance")
         if self.stage == StageName.EXTRACTION:
             if roles not in (["intake"], ["intake", "transcript"]):
                 raise ValueError("extraction accepts intake and optional transcript only")

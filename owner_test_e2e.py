@@ -19,8 +19,12 @@ from pathlib import Path
 from typing import Any
 
 import case_state
+import media_retention
+import dashboard.config as dashboard_config
+from dashboard.audit import AuditLog
 from dashboard.auth import load_auth_settings
 from dashboard.config import OWNER_USER_ID
+from dashboard.services import CaseCommandService, observe_case
 from llm_execution.contracts import GenerationRequirements, StageName
 from llm_execution.stages import build_request
 from mark_analysis_started import mark as mark_analysis_started
@@ -41,7 +45,11 @@ TIMELINE_FILENAME = "owner_test_e2e_timeline.jsonl"
 AUTH_SCHEMA = "agro.owner-test-openai-authorization/v1.0"
 ROUTE_BINDING_SCHEMA = "agro.owner-test-openai-route-binding/v1.0"
 PROFILE = "owner-test-openai"
-FORBIDDEN_CASE_ID = "2026-09-08_001"
+FORBIDDEN_CASE_IDS = frozenset({
+    "2026-09-08_001",
+    "2026-09-13_001",
+    "2026-09-14_001",
+})
 CASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 SHA_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -146,7 +154,7 @@ def load_signing_material(path: Path | str) -> SigningMaterial:
 
 
 def _case_dir(case_id: str) -> Path:
-    if case_id == FORBIDDEN_CASE_ID:
+    if case_id in FORBIDDEN_CASE_IDS:
         raise OwnerTestE2EError("historical case is forbidden for physical owner-only E2E")
     if not CASE_ID_RE.fullmatch(case_id):
         raise OwnerTestE2EError("case ID is invalid")
@@ -186,7 +194,7 @@ def _read_originating_user(case_dir: Path) -> int | None:
     return None
 
 
-def _assert_trusted_case(case_dir: Path, operator: str) -> dict[str, Any]:
+def _assert_real_owner_case(case_dir: Path, operator: str) -> dict[str, Any]:
     settings = load_auth_settings()
     if not settings.configured or operator != settings.username:
         raise OwnerTestE2EError("operator is not the configured authenticated dashboard admin")
@@ -200,13 +208,80 @@ def _assert_trusted_case(case_dir: Path, operator: str) -> dict[str, Any]:
         or str(assembly.get("user_id")) != str(OWNER_USER_ID)
     ):
         raise OwnerTestE2EError("case is not a committed real owner ingress assembly")
-    metadata = case_state.load_operator_metadata(case_dir / case_state.OPERATOR_METADATA_FILENAME)
-    if metadata.get("classification") != "test":
-        raise OwnerTestE2EError("owner-only OpenAI execution requires TEST classification")
+    media_snapshot = assembly.get("media_invariants")
+    if (
+        not isinstance(media_snapshot, dict)
+        or media_snapshot.get("schema") != media_retention.MEDIA_INVARIANTS_SCHEMA
+    ):
+        raise OwnerTestE2EError("case lacks committed media invariant evidence")
+    try:
+        media_retention.validate_media_invariants(
+            case_dir,
+            expected_photos=int(assembly.get("photos", 0)),
+            expected_voice=int(assembly.get("voice", 0)),
+        )
+    except Exception as exc:
+        raise OwnerTestE2EError("case media invariants are not valid") from exc
     origin = _read_originating_user(case_dir)
     if origin != OWNER_USER_ID:
         raise OwnerTestE2EError("case does not originate from the configured owner MAX chat")
-    return {"assembly": assembly, "metadata": metadata, "owner_id": origin}
+    return {"assembly": assembly, "owner_id": origin}
+
+
+def _assert_trusted_case(case_dir: Path, operator: str) -> dict[str, Any]:
+    trusted = _assert_real_owner_case(case_dir, operator)
+    metadata_path = case_dir / case_state.OPERATOR_METADATA_FILENAME
+    try:
+        metadata = case_state.load_operator_metadata(metadata_path)
+    except Exception as exc:
+        raise OwnerTestE2EError(
+            "owner-only OpenAI execution requires TEST classification"
+        ) from exc
+    if metadata.get("classification") != "test":
+        raise OwnerTestE2EError("owner-only OpenAI execution requires TEST classification")
+    return {**trusted, "metadata": metadata}
+
+
+def ensure_owner_test_classification(case_id: str, operator: str) -> dict[str, Any]:
+    """Classify only a proven real owner ingress through the audited command path."""
+    case_dir = _case_dir(case_id)
+    _assert_real_owner_case(case_dir, operator)
+    metadata_path = case_dir / case_state.OPERATOR_METADATA_FILENAME
+    if metadata_path.is_file():
+        metadata = case_state.load_operator_metadata(metadata_path)
+        if metadata.get("classification") != "test":
+            raise OwnerTestE2EError("existing CLIENT classification cannot become TEST")
+        return {"case_id": case_id, "classification": "test", "idempotent": True}
+    service = CaseCommandService(
+        CASES_ROOT,
+        AuditLog(dashboard_config.AUDIT_LOG_PATH),
+        trusted_admin_operator=operator,
+        trusted_owner_max_user_id=OWNER_USER_ID,
+    )
+    before = observe_case(case_dir)
+    result = service.classify(
+        operator=operator,
+        case_id=case_id,
+        classification="test",
+        expected_state_token=before.state_token,
+    )
+    if result.audit_incomplete:
+        raise OwnerTestE2EError(
+            "TEST classification changed but audit completion requires reconciliation"
+        )
+    _assert_trusted_case(case_dir, operator)
+    _event(
+        case_dir,
+        "owner_test_classified",
+        action_id=result.action_id,
+        idempotent=result.idempotent,
+    )
+    return {
+        "case_id": case_id,
+        "classification": "test",
+        "action_id": result.action_id,
+        "idempotent": result.idempotent,
+    }
 
 
 def _release_head() -> str:
@@ -438,10 +513,50 @@ def authorize(
     bundle = bundle_store.load(expected_bundle_sha256)
     clearance = bundle_store.load_clearance(expected_bundle_sha256)
     verify_clearance(bundle, clearance)
-    if clearance.review_type != "human-reviewed":
-        raise OwnerTestE2EError("extraction bundle lacks human-reviewed privacy clearance")
+    if clearance.review_type not in {"human-reviewed", "owner-test-automated"}:
+        raise OwnerTestE2EError(
+            "extraction bundle lacks accepted owner-test privacy clearance"
+        )
     if validity_hours < 1 or validity_hours > 24:
         raise OwnerTestE2EError("authorization validity must be between one and 24 hours")
+    authorization_path = case_dir / AUTHORIZATION_FILENAME
+    if authorization_path.is_file():
+        existing = _validate_authorization(
+            case_dir,
+            _load_json(authorization_path),
+            signing,
+        )
+        if any(
+            existing.get(key) != value
+            for key, value in {
+                "authorized_by": operator,
+                "application_release": release,
+                "case_revision": request.case_revision,
+                "input_manifest_hash": request.input_manifest_hash,
+                "prompt_hash": request.prompt_hash,
+                "outbound_bundle_sha256": expected_bundle_sha256,
+                "privacy_clearance_id": clearance.clearance_id,
+            }.items()
+        ):
+            raise OwnerTestE2EError(
+                "existing owner-test authorization binds different immutable inputs"
+            )
+        _event(
+            case_dir,
+            "openai_test_authorization_reused",
+            authorization_id=existing["authorization_id"],
+            authorization_sha256=existing["authorization_sha256"],
+        )
+        return {
+            "case_id": case_id,
+            "authorization_id": existing["authorization_id"],
+            "authorization_sha256": existing["authorization_sha256"],
+            "expires_at": existing["expires_at"],
+            "case_revision": request.case_revision,
+            "bundle_sha256": expected_bundle_sha256,
+            "clearance_id": clearance.clearance_id,
+            "idempotent": True,
+        }
     now = _utc_now()
     material = _authorization_material(
         case_dir=case_dir,
@@ -487,6 +602,59 @@ def authorize(
         "case_revision": request.case_revision,
         "bundle_sha256": expected_bundle_sha256,
         "clearance_id": clearance.clearance_id,
+        "idempotent": False,
+    }
+
+
+def process(
+    case_id: str,
+    operator: str,
+    config_path: Path | str = DEFAULT_CONFIG,
+    *,
+    authorize_live_openai: bool = False,
+) -> dict[str, Any]:
+    """Run the automatic owner-only path after the real MAX commit."""
+    if not authorize_live_openai:
+        raise OwnerTestE2EError(
+            "process requires explicit --authorize-live-openai for this exact TEST case"
+        )
+    classification = ensure_owner_test_classification(case_id, operator)
+    prepared = prepare(case_id, operator, config_path)
+    case_dir = _case_dir(case_id)
+    config = load_route_config(config_path)
+    signing = load_signing_material(config.hmac_file)
+    request = _request(StageName.EXTRACTION, case_dir)
+    clearance = _client(signing).approve_owner_test_automated_clearance(
+        request,
+        case_dir,
+        actor="owner-test-automated-privacy-gate",
+    )
+    if clearance.review_type not in {"owner-test-automated", "human-reviewed"}:
+        raise OwnerTestE2EError("automatic owner-test privacy clearance was not accepted")
+    _event(
+        case_dir,
+        "privacy_auto_cleared",
+        clearance_id=clearance.clearance_id,
+        review_type=clearance.review_type,
+        bundle_sha256=clearance.bundle_sha256,
+    )
+    authorization = authorize(
+        case_id,
+        operator,
+        expected_case_revision=prepared["case_revision"],
+        expected_bundle_sha256=prepared["bundle_sha256"],
+        config_path=config_path,
+    )
+    completed = run(case_id, operator, config_path)
+    return {
+        **completed,
+        "classification": classification,
+        "privacy_clearance": {
+            "clearance_id": clearance.clearance_id,
+            "review_type": clearance.review_type,
+            "bundle_sha256": clearance.bundle_sha256,
+        },
+        "authorization": authorization,
     }
 
 
@@ -511,6 +679,36 @@ def _bind_job(case_dir: Path, authorization: dict[str, Any], job, signing: Signi
         "a_signing_key_id": signing.key_id,
         "bound_at": _utc_now().isoformat(),
     }
+    path = AJobStore(case_dir).job_dir(job.job_id) / "owner_test_route_binding.json"
+    if path.is_file():
+        existing = _load_json(path)
+        signature = existing.get("signature")
+        binding_hash = existing.get("binding_sha256")
+        existing_material = {
+            key: value
+            for key, value in existing.items()
+            if key not in {"binding_sha256", "signature"}
+        }
+        expected_stable = {
+            key: value for key, value in material.items() if key != "bound_at"
+        }
+        actual_stable = {
+            key: value for key, value in existing_material.items() if key != "bound_at"
+        }
+        if (
+            actual_stable != expected_stable
+            or binding_hash != sha256_bytes(canonical_json_bytes(existing_material))
+            or not isinstance(signature, str)
+            or not hmac.compare_digest(
+                signature,
+                _hmac_signature(
+                    signing.secret,
+                    {**existing_material, "binding_sha256": binding_hash},
+                ),
+            )
+        ):
+            raise OwnerTestE2EError("existing owner-test route binding is invalid")
+        return existing
     binding_hash = sha256_bytes(canonical_json_bytes(material))
     record = {
         **material,
@@ -520,11 +718,7 @@ def _bind_job(case_dir: Path, authorization: dict[str, Any], job, signing: Signi
             {**material, "binding_sha256": binding_hash},
         ),
     }
-    atomic_write_json(
-        AJobStore(case_dir).job_dir(job.job_id) / "owner_test_route_binding.json",
-        record,
-        expected_sha256=None,
-    )
+    atomic_write_json(path, record, expected_sha256=None)
     return record
 
 
@@ -574,7 +768,12 @@ def _remote_stage(
         route_binding_sha256=binding["binding_sha256"],
     )
     started = time.monotonic()
-    output = client.run_remote(job, case_dir, transport)
+    durable_status = AJobStore(case_dir).status(job.job_id)
+    if durable_status.value == "unknown_ambiguous":
+        _event(case_dir, f"{stage.value}_reconciliation_started", job_id=job.job_id)
+        output = client.reconcile_remote(job, case_dir, transport)
+    else:
+        output = client.run_remote(job, case_dir, transport)
     duration_ms = round((time.monotonic() - started) * 1000, 3)
     accepted = AJobStore(case_dir).accepted_result(job.job_id)
     if output is None or accepted is None or accepted.status.value != "succeeded":
@@ -625,13 +824,29 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
     verify_clearance(bundle, clearance)
     if clearance.clearance_id != authorization["privacy_clearance_id"]:
         raise OwnerTestE2EError("privacy clearance changed after authorization")
-    for forbidden in (
-        "extraction.json", "score.json", "cropcalc.json", "reasoning.json",
-        "case.json", case_state.PUBLICATION_FILENAME, "APPROVED", "SEND_REQUESTED",
-        "SENDING", "SENT",
-    ):
+    for forbidden in ("APPROVED", "SEND_REQUESTED", "SENDING", "SENT", "STUCK"):
         if (case_dir / forbidden).exists():
-            raise OwnerTestE2EError(f"one-shot owner-test workflow refuses pre-existing {forbidden}")
+            raise OwnerTestE2EError(
+                f"owner-test processing refuses pre-existing delivery state {forbidden}"
+            )
+
+    publication = case_state.load_publication(case_dir, verify_files=True)
+    if publication is not None:
+        _event(
+            case_dir,
+            "workflow_recovered_complete",
+            publication_revision=publication["revision"],
+        )
+        return {
+            "case_id": case_id,
+            "release": release,
+            "authorization_id": authorization["authorization_id"],
+            "extraction": {"state": "durable"},
+            "reasoning": {"state": "durable"},
+            "publication": publication,
+            "next_state": "manual-dashboard-review",
+            "recovered": True,
+        }
 
     transport = _transport(config)
     readiness = transport.health_status("ready")
@@ -768,12 +983,15 @@ def status(case_id: str) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run one trusted physical owner-only E2E case")
-    parser.add_argument("action", choices=("prepare", "authorize", "run", "status"))
+    parser.add_argument(
+        "action", choices=("prepare", "authorize", "run", "process", "status")
+    )
     parser.add_argument("case_id")
     parser.add_argument("--operator")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--expected-case-revision")
     parser.add_argument("--expected-bundle-sha")
+    parser.add_argument("--authorize-live-openai", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.action == "status":
@@ -792,8 +1010,15 @@ def main(argv: list[str] | None = None) -> int:
                 expected_bundle_sha256=args.expected_bundle_sha,
                 config_path=args.config,
             )
-        else:
+        elif args.action == "run":
             result = run(args.case_id, args.operator, args.config)
+        else:
+            result = process(
+                args.case_id,
+                args.operator,
+                args.config,
+                authorize_live_openai=args.authorize_live_openai,
+            )
     except Exception as exc:
         print(f"owner-test E2E blocked: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

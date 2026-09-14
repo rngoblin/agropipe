@@ -1030,6 +1030,91 @@ class CaseCommandService:
             },
         )
 
+    def approve_and_request_test_owner_send(
+        self,
+        *,
+        operator: str,
+        case_id: str,
+        expected_state_token: str,
+        expected_revision: str,
+        expected_artifact_sha256: str,
+    ) -> CommandResult:
+        """One explicit owner action bound to the current TEST publication."""
+
+        def operation(
+            case_dir: Path, before: CaseObservation, action_id: str
+        ) -> tuple[str, bool]:
+            if (
+                before.revision != expected_revision
+                or before.artifact_sha256 != expected_artifact_sha256
+            ):
+                raise CommandError(
+                    "conflict",
+                    "Кейс изменился. Обновите страницу перед продолжением.",
+                    409,
+                )
+            if before.classification != "test":
+                raise CommandError(
+                    "POLICY_BLOCKED", "TEST_OWNER_ONLY требует TEST classification."
+                )
+            if before.state in {"sent", "sending", "stuck"}:
+                raise CommandError(
+                    "illegal_state", "На этой стадии отправка запрещена."
+                )
+            if before.operator_state != "ACTIVE":
+                raise CommandError(
+                    "POLICY_BLOCKED", "Operator state блокирует отправку."
+                )
+            destination = self._test_owner_binding(case_dir, operator)
+            if case_state.load_publication(case_dir) is None:
+                raise CommandError(
+                    "publication_missing", "Нет committed publication для отправки."
+                )
+            issues = case_state.validate_case_state(case_dir)
+            if any(issue.severity in {"CRITICAL", "HIGH"} for issue in issues):
+                raise CommandError(
+                    "integrity_block", "Сначала устраните ошибки целостности."
+                )
+            if (case_dir / "NEEDS_REVIEW").is_file() or (
+                case_dir / "PRIVACY_REVIEW_REQUIRED"
+            ).is_file():
+                raise CommandError(
+                    "review_block", "Сначала завершите обязательную ручную проверку."
+                )
+            approval_existed = (case_dir / "APPROVED").is_file()
+            request_existed = (case_dir / "SEND_REQUESTED").is_file()
+            case_state.write_test_owner_approval_and_send_request(
+                case_dir,
+                expected_revision=expected_revision,
+                expected_artifact_sha256=expected_artifact_sha256,
+                approved_by=operator,
+                authenticated_admin_operator=self.trusted_admin_operator or "",
+                destination_reference=destination,
+                trusted_owner_reference=destination,
+                operation_action_id=action_id,
+            )
+            idempotent = approval_existed and request_existed
+            return (
+                "test_owner_send_already_requested"
+                if idempotent
+                else "test_owner_approved_and_send_requested",
+                idempotent,
+            )
+
+        return self._run_case_action(
+            operator=operator,
+            action="approve_and_request_exact_test_owner_delivery",
+            case_id=case_id,
+            expected_state_token=expected_state_token,
+            operation=operation,
+            audit_details={
+                "delivery_policy": case_state.TEST_OWNER_ONLY_POLICY,
+                "case_revision": expected_revision,
+                "artifact_sha256": expected_artifact_sha256,
+                "explicit_owner_confirmation": True,
+            },
+        )
+
     def permanently_delete_test_case(
         self,
         *,

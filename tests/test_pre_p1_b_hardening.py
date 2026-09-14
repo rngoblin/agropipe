@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import multiprocessing
+import shutil
 import tarfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,6 +13,7 @@ from PIL import Image
 
 import case_state
 import intake
+import media_retention
 import offhost_backup
 import webhook_ingress
 from dashboard.audit import AuditLog
@@ -228,7 +230,7 @@ def _draft(cases: Path, user_id: int = 42) -> dict:
         from io import BytesIO
 
         stream = BytesIO()
-        Image.new("RGB", (12, 12), color=(20 + index, 40, 60)).save(stream, "JPEG")
+        Image.new("RGB", (12, 12), color=(20 + index * 50, 40, 60)).save(stream, "JPEG")
         intake.save_photo(user_id, stream.getvalue(), "jpg")
     meta["photos"] = 3
     intake.save_meta(user_id, meta)
@@ -254,6 +256,95 @@ def test_case_assembly_recovers_to_one_case(tmp_path, monkeypatch, checkpoint):
     ]
     assert [path.name for path in committed] == [case_id]
     assert json.loads((committed[0] / "assembly.json").read_text())["status"] == "committed"
+    assert media_retention.validate_media_invariants(
+        committed[0], expected_photos=3, expected_voice=0
+    )["original_references"] == 3
+
+
+def test_case_commit_fails_closed_when_staged_media_provenance_is_missing(
+    tmp_path, monkeypatch
+):
+    cases = tmp_path / "cases"
+    monkeypatch.setattr(intake, "CASES_DIR", cases)
+    meta = _draft(cases)
+
+    def fail(name: str, path: Path) -> None:
+        if name == "after_staging":
+            (path / "media_provenance.json").unlink()
+            raise RuntimeError("injected interruption after provenance loss")
+
+    with pytest.raises(RuntimeError, match="injected interruption"):
+        asyncio.run(intake.assemble_case(42, meta, fault_hook=fail))
+    with pytest.raises(intake.CaseCommitBlocked, match="CASE_COMMIT_BLOCKED"):
+        asyncio.run(intake.assemble_case(42, meta))
+
+    committed = [
+        path for path in cases.iterdir()
+        if path.is_dir() and not path.name.startswith(("_", "."))
+    ]
+    assert committed == []
+    staging = next(cases.glob(".*.casebuild"))
+    assert json.loads((staging / "assembly.json").read_text())["status"] == "staged"
+    blocked = json.loads((staging / "CASE_COMMIT_BLOCKED").read_text())
+    assert blocked["status"] == "CASE_COMMIT_BLOCKED"
+    assert blocked["media_fail_closed"] is True
+
+
+def test_case_commit_requires_download_boundary_originals(tmp_path, monkeypatch):
+    cases = tmp_path / "cases"
+    monkeypatch.setattr(intake, "CASES_DIR", cases)
+    meta = _draft(cases)
+    shutil.rmtree(intake.draft_dir(42) / "original_media")
+
+    with pytest.raises(intake.CaseCommitBlocked, match="CASE_COMMIT_BLOCKED"):
+        asyncio.run(intake.assemble_case(42, meta))
+
+    assert not any(
+        path.is_dir() and not path.name.startswith(("_", "."))
+        for path in cases.iterdir()
+    )
+    staging = next(cases.glob(".*.casebuild"))
+    assert (staging / "CASE_COMMIT_BLOCKED").is_file()
+
+
+def test_committed_case_append_preserves_ordered_original_provenance(tmp_path, monkeypatch):
+    cases = tmp_path / "cases"
+    monkeypatch.setattr(intake, "CASES_DIR", cases)
+    meta = _draft(cases)
+    case_id, _ = asyncio.run(intake.assemble_case(42, meta))
+    case_dir = cases / case_id
+    stream = __import__("io").BytesIO()
+    Image.new("RGB", (12, 12), color=(240, 80, 30)).save(stream, "JPEG")
+    appended = stream.getvalue()
+
+    case_state.begin_case_mutation(case_dir, "append_material")
+    assert intake.append_photo_to_case(case_dir, appended, "jpg") is not None
+    report = intake.refresh_committed_media_invariants(case_dir)
+    case_state.finish_case_mutation(case_dir)
+
+    assembly = json.loads((case_dir / "assembly.json").read_text(encoding="utf-8"))
+    assert assembly["photos"] == 4
+    assert report["original_references"] == 4
+    assert media_retention.validate_media_invariants(
+        case_dir, expected_photos=4, expected_voice=0
+    ) == report
+    assert not (case_dir / case_state.MUTATION_FILENAME).exists()
+
+
+def test_append_mutation_stays_blocked_if_media_provenance_is_lost(tmp_path, monkeypatch):
+    cases = tmp_path / "cases"
+    monkeypatch.setattr(intake, "CASES_DIR", cases)
+    meta = _draft(cases)
+    case_id, _ = asyncio.run(intake.assemble_case(42, meta))
+    case_dir = cases / case_id
+    case_state.begin_case_mutation(case_dir, "append_material")
+    (case_dir / "media_provenance.json").unlink()
+
+    with pytest.raises(intake.CaseCommitBlocked, match="CASE_COMMIT_BLOCKED"):
+        intake.refresh_committed_media_invariants(case_dir)
+
+    assert (case_dir / case_state.MUTATION_FILENAME).is_file()
+    assert (case_dir / "CASE_COMMIT_BLOCKED").is_file()
 
 
 def _remote_job_case(tmp_path: Path, name: str) -> tuple[Path, object]:

@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 import intake
+import media_retention
 from llm_execution import build_request
 from llm_execution.contracts import StageName
 from server_boundary.bundle import OutboundBundleStore, build_outbound_bundle
@@ -199,6 +200,27 @@ def test_generic_farm_marker_false_positive_is_safely_rewritten():
 
 
 @pytest.mark.privacy
+def test_known_farm_placeholder_is_not_reflagged_by_legacy_rescan():
+    content, _, evidence = _redact_intake(
+        "культура: кукуруза\n"
+        "хозяйство: ООО Рассвет\n"
+        "поле: Северное\n"
+        "отправитель: Иван Петров\n\n"
+        "Иван Петров осмотрел поле Северное хозяйства ООО Рассвет. "
+        "Влажность 18 %, междурядья 70 см.\n"
+    )
+    text = content.decode("utf-8")
+
+    assert evidence.disposition == AUTO_CLEAR
+    assert not evidence.findings_after
+    assert "[CLIENT]" in text
+    assert "[FIELD]" in text
+    assert "[FARM]" in text
+    assert "Влажность 18 %" in text
+    assert "междурядья 70 см" in text
+
+
+@pytest.mark.privacy
 def test_unresolved_sensitive_value_persists_fail_closed_without_bundle_or_raw_log(tmp_path):
     case_dir = tmp_path / "case_hold"
     photos = case_dir / "photos"
@@ -297,6 +319,7 @@ def test_original_media_is_immutable_and_linked_to_working_and_outbound_hashes(t
     exif[315] = "Private Photographer"
     image.save(image_path, "JPEG", exif=exif)
     original_bytes = image_path.read_bytes()
+    media_retention.preserve_original(source.parent, original_bytes, "photo")
 
     case_dir = tmp_path / "case_new"
     photos = case_dir / "photos"

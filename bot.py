@@ -12,6 +12,7 @@ import hmac
 import json
 import os
 import re
+import subprocess
 import tempfile
 import traceback
 from contextlib import asynccontextmanager
@@ -59,6 +60,28 @@ INGRESS_PAYLOAD_RETENTION_DAYS = int(
 # (то тоже отвечает 200, но существует ради самой платформы MAX, не ради
 # внешнего мониторинга – смысл держать оба, менять поведение старого незачем).
 BOT_VERSION = "1.2"
+
+
+def _startup_release_sha() -> str:
+    try:
+        value = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=HERE,
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=5,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    return value if re.fullmatch(r"[0-9a-f]{40}", value) else "unknown"
+
+
+STARTUP_RELEASE_SHA = _startup_release_sha()
+STARTUP_SOURCE_SHA256 = {
+    path.name: "sha256:" + sha256_file(path)
+    for path in (Path(__file__), Path(intake.__file__), HERE / "media_retention.py")
+}
 
 SUBMIT_PAYLOAD = "intake_submit"
 NEW_CASE_PAYLOAD = "intake_new_case"
@@ -200,6 +223,16 @@ def health():
 @app.get("/health")
 def health_check():
     return {"status": "ok", "version": BOT_VERSION}
+
+
+@app.get("/health/release")
+def release_health_check():
+    """Process-loaded release identity; it cannot change under a stale PID."""
+    return {
+        "status": "ok",
+        "release": STARTUP_RELEASE_SHA,
+        "sources": STARTUP_SOURCE_SHA256,
+    }
 
 
 async def handle_bot_started(body, api: intake.MaxAPI):
@@ -685,6 +718,7 @@ async def handle_message_created(
             if sink.added_photos or sink.added_voice or added_text:
                 intake.bump_intake_counts(recent_case, sink.added_photos, sink.added_voice, added_text)
 
+            intake.refresh_committed_media_invariants(recent_case)
             intake.finish_case_mutation(recent_case)
 
             if sink.added_photos or sink.added_voice or added_text:

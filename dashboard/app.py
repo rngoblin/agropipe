@@ -877,6 +877,28 @@ def create_app(
             f"/cases/{case_id}?notice={result.code}", status_code=303
         )
 
+    @application.post("/cases/{case_id}/approve-and-send-test")
+    async def approve_and_send_test_case(request: Request, case_id: str):
+        values = await _form(request)
+        csrf_or_error(request, values.get("csrf_token", ""))
+        if values.get("confirm") != "approve_and_send_test_owner":
+            raise HTTPException(422, "Требуется явное подтверждение TEST delivery.")
+        try:
+            result = commands.approve_and_request_test_owner_send(
+                operator=request.state.session.operator,
+                case_id=case_id,
+                expected_state_token=values.get("expected_state_token", ""),
+                expected_revision=values.get("expected_revision", ""),
+                expected_artifact_sha256=values.get("expected_artifact_sha256", ""),
+            )
+        except CommandError as exc:
+            return command_error(request, case_id, exc)
+        if result.audit_incomplete:
+            return state_changed_audit_incomplete(request, target=case_id)
+        return RedirectResponse(
+            f"/cases/{case_id}?notice={result.code}", status_code=303
+        )
+
     @application.post("/cases/{case_id}/send-test")
     async def send_test_case(request: Request, case_id: str):
         values = await _form(request)

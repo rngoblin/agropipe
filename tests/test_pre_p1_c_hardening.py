@@ -208,6 +208,93 @@ def test_client_media_rejects_legacy_boolean_and_requires_named_clearance(tmp_pa
 
 
 @pytest.mark.privacy
+def test_owner_test_auto_clearance_requires_isolated_a_key_and_is_accepted_by_b(tmp_path):
+    case_dir = _case(tmp_path)
+    request = build_request("extraction", case_dir)
+    owner_client = ServerAClient(
+        signing_key_id="a-owner-test-example",
+        signing_secret=A_SECRET,
+        b_verification_keys={"b-current": B_SECRET},
+    )
+    service = ServerBService(
+        a_verification_keys={"a-owner-test-example": A_SECRET},
+        signing_key_id="b-current",
+        signing_secret=B_SECRET,
+        temporary_root=tmp_path / "server_b_owner_test_temp",
+        provider=MockLLMProvider(),
+    )
+
+    clearance = owner_client.approve_owner_test_automated_clearance(
+        request,
+        case_dir,
+        actor="owner-test-automated-privacy-gate",
+    )
+    job = owner_client.create_job(
+        request,
+        case_dir,
+        privacy_clearance_id=clearance.clearance_id,
+    )
+    response = service.handle(owner_client.serialize_job(job))
+
+    assert response
+    assert clearance.review_type == "owner-test-automated"
+    assert service.provider.calls == 1
+
+
+@pytest.mark.privacy
+def test_production_a_key_cannot_create_owner_test_auto_clearance(tmp_path):
+    case_dir = _case(tmp_path)
+    client, _ = _components(tmp_path)
+    request = build_request("extraction", case_dir)
+
+    with pytest.raises(PrivacyError, match="isolated owner-test signing"):
+        client.approve_owner_test_automated_clearance(
+            request,
+            case_dir,
+            actor="automated-privacy-gate",
+        )
+
+
+@pytest.mark.privacy
+def test_b_rejects_owner_test_auto_clearance_under_non_owner_envelope_key(tmp_path):
+    case_dir = _case(tmp_path)
+    request = build_request("extraction", case_dir)
+    owner_client = ServerAClient(
+        signing_key_id="a-owner-test-example",
+        signing_secret=A_SECRET,
+        b_verification_keys={"b-current": B_SECRET},
+    )
+    clearance = owner_client.approve_owner_test_automated_clearance(
+        request,
+        case_dir,
+        actor="owner-test-automated-privacy-gate",
+    )
+    job = owner_client.create_job(
+        request,
+        case_dir,
+        privacy_clearance_id=clearance.clearance_id,
+    )
+    service = ServerBService(
+        a_verification_keys={"a-current": A_SECRET},
+        signing_key_id="b-current",
+        signing_secret=B_SECRET,
+        temporary_root=tmp_path / "server_b_wrong_route_temp",
+        provider=MockLLMProvider(),
+    )
+    serialized = sign_payload(
+        job.model_dump(mode="json", by_alias=True),
+        direction="a_to_b",
+        payload_type="remote_job",
+        key_id="a-current",
+        secret=A_SECRET,
+    )
+
+    with pytest.raises(PrivacyError, match="isolated owner-test HMAC"):
+        service.handle(serialized)
+    assert service.provider.calls == 0
+
+
+@pytest.mark.privacy
 def test_bundle_mutation_invalidates_clearance_and_prevents_send(tmp_path):
     case_dir = _case(tmp_path)
     client, service = _components(tmp_path)

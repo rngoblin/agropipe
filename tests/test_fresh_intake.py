@@ -156,6 +156,18 @@ def test_completion_finalizes_session_and_builds_one_case(tmp_path, monkeypatch)
     assert session["status"] == "finalized"
     assert session["case_id"] == case_dirs[0].name
     assert not intake.draft_dir(USER_ID).exists()
+    assembly = json.loads((case_dirs[0] / "assembly.json").read_text(encoding="utf-8"))
+    assert assembly["media_invariants"] == {
+        **assembly["media_invariants"],
+        "schema": "agro.media-invariants/v1.0",
+        "photos": 3,
+        "voice": 0,
+        "original_references": 3,
+        "unique_original_blobs": 3,
+        "working_derivatives": 3,
+    }
+    assert len(list((case_dirs[0] / "original_media" / "photos").glob("*.blob"))) == 3
+    assert len(json.loads((case_dirs[0] / "media_provenance.json").read_text())["items"]) == 3
 
 
 def test_duplicate_new_case_callback_is_idempotent_after_material(tmp_path, monkeypatch):

@@ -279,7 +279,16 @@ def _settlement_part(region: str | None) -> str | None:
     return None
 
 
-_OWN_MARKER_RE = re.compile(r"\[(?:хозяйство|поле|населённый пункт)\]")
+_OWN_MARKER_RE = re.compile(
+    r"\[(?:хозяйство|поле|населённый пункт|CLIENT|FARM|PERSON|ORGANIZATION|"
+    r"FIELD|CONTACT|A_ONLY_ID|ADDRESS|LOCATION)\]",
+    re.IGNORECASE,
+)
+_OWN_ORG_CONTEXT_RE = re.compile(
+    r"\b(?:хозяйств[а-яё]*|агрофирм[а-яё]*)\s+"
+    r"\[(?:хозяйство|FARM|ORGANIZATION)\]",
+    re.IGNORECASE,
+)
 
 
 def find_review_reasons(text: str) -> list[str]:
@@ -289,6 +298,7 @@ def find_review_reasons(text: str) -> list[str]:
     проверкой: слово "хозяйство" внутри своего же плейсхолдера – не новая
     находка, а след уже сработавшей автозамены, флагить его второй раз
     было бы самообманом (нашла на этом кейсе – kurgan_sunflower)."""
+    text = _OWN_ORG_CONTEXT_RE.sub("", text)
     text = _OWN_MARKER_RE.sub("", text)
     reasons = []
     # "последовательность подряд" считается по цифрам, разделители (пробел,

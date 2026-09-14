@@ -350,6 +350,13 @@ class ServerBService:
             verify_job_integrity(job)
             self.limits.validate_job(job)
             self._verify_stage_and_prompt(job)
+            if (
+                job.privacy_clearance.review_type == "owner-test-automated"
+                and not envelope.key_id.startswith("a-owner-test-")
+            ):
+                raise PrivacyError(
+                    "owner-test automated clearance requires isolated owner-test HMAC"
+                )
             if content:
                 artifact_bytes, media_bytes = verify_remote_job_privacy(job)
             else:

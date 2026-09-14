@@ -102,6 +102,17 @@ def _request_test_send(service: CaseCommandService, case_dir: Path):
     )
 
 
+def _approve_and_request_test_send(service: CaseCommandService, case_dir: Path):
+    before = observe_case(case_dir)
+    return service.approve_and_request_test_owner_send(
+        operator=OPERATOR,
+        case_id=case_dir.name,
+        expected_state_token=before.state_token,
+        expected_revision=before.revision or "",
+        expected_artifact_sha256=before.artifact_sha256 or "",
+    )
+
+
 class SuccessAPI:
     def __init__(self):
         self.uploads = 0
@@ -118,6 +129,67 @@ class SuccessAPI:
 
     async def send_text(self, user_id, text, buttons=None):
         self.texts += 1
+
+
+def test_one_owner_action_approves_and_requests_exact_test_delivery(tmp_path, monkeypatch):
+    _, case_dir, service = _published_case(tmp_path, monkeypatch)
+
+    first = _approve_and_request_test_send(service, case_dir)
+    approval = case_state.load_workflow_marker(case_dir / "APPROVED", "approved")
+    request = case_state.load_workflow_marker(
+        case_dir / "SEND_REQUESTED", "send_requested"
+    )
+
+    assert first.code == "test_owner_approved_and_send_requested"
+    assert approval["delivery_policy"] == case_state.TEST_OWNER_ONLY_POLICY
+    assert approval["destination_reference"] == f"max_user_id:{OWNER_ID}"
+    assert request["approval_id"] == approval["approval_id"]
+    assert request["case_revision"] == approval["case_revision"]
+    assert request["artifact_sha256"] == approval["artifact_sha256"]
+
+    second = _approve_and_request_test_send(service, case_dir)
+    assert second.idempotent is True
+    assert second.code == "test_owner_send_already_requested"
+    assert len(list((case_dir / case_state.APPROVAL_HISTORY_DIRNAME).glob("*.json"))) == 1
+
+
+def test_one_owner_action_rejects_client_wrong_owner_and_stale_pdf(tmp_path, monkeypatch):
+    _, client_case, client_service = _published_case(
+        tmp_path, monkeypatch, classification="client", name="client_one_click"
+    )
+    with pytest.raises(CommandError, match="TEST classification"):
+        _approve_and_request_test_send(client_service, client_case)
+
+    _, foreign_case, foreign_service = _published_case(
+        tmp_path, monkeypatch, recipient=9999, name="foreign_one_click"
+    )
+    with pytest.raises(CommandError, match="configured owner"):
+        _approve_and_request_test_send(foreign_service, foreign_case)
+
+    _, stale_case, stale_service = _published_case(
+        tmp_path, monkeypatch, name="stale_one_click"
+    )
+    before = observe_case(stale_case)
+    source = stale_case / f"{stale_case.name}_zakluchenie.pdf"
+    atomic_write_bytes(source, b"%PDF-1.4\nchanged\n")
+    case_state.write_publication_manifest(
+        stale_case,
+        stale_case / "case.json",
+        [
+            ("zakluchenie_pdf", source),
+            ("list_pdf", stale_case / f"{stale_case.name}_list.pdf"),
+        ],
+    )
+    with pytest.raises(CommandError, match="изменился"):
+        stale_service.approve_and_request_test_owner_send(
+            operator=OPERATOR,
+            case_id=stale_case.name,
+            expected_state_token=observe_case(stale_case).state_token,
+            expected_revision=before.revision or "",
+            expected_artifact_sha256=before.artifact_sha256 or "",
+        )
+    assert not (stale_case / "APPROVED").exists()
+    assert not (stale_case / "SEND_REQUESTED").exists()
 
 
 def test_test_cannot_use_client_approval_or_client_send(tmp_path, monkeypatch):

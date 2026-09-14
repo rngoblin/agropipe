@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import importlib.util
+import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,26 +11,59 @@ import pytest
 from PIL import Image
 
 import owner_test_e2e
+import media_retention
+from llm_execution import MockLLMProvider
 from llm_execution.openai_provider import OpenAIProviderConfig
 from server_boundary import b_service
 from server_boundary.limits import BoundaryLimits
 from server_boundary.manage_keys import generate_pair
+from server_boundary.server_a import ServerAClient
+from server_boundary.server_b import ServerBService
+from server_boundary.transport import SerializedInProcessTransport
 
 
 RELEASE = "a" * 40
 OPERATOR = "owner-admin"
 OWNER = 4242
 
+_P1_SPEC = importlib.util.spec_from_file_location(
+    "p1_1_acceptance",
+    Path(__file__).parents[1] / "deploy" / "server-b" / "p1_1_acceptance.py",
+)
+assert _P1_SPEC is not None and _P1_SPEC.loader is not None
+p1_1_acceptance = importlib.util.module_from_spec(_P1_SPEC)
+_P1_SPEC.loader.exec_module(p1_1_acceptance)
 
-def _case(tmp_path: Path, *, classification: str = "test", owner: int = OWNER) -> Path:
+
+def _case(
+    tmp_path: Path, *, classification: str | None = "test", owner: int = OWNER
+) -> Path:
     cases = tmp_path / "cases"
-    case = cases / "2026-09-13_001"
+    case = cases / "2026-09-15_001"
     photos = case / "photos"
     photos.mkdir(parents=True)
-    Image.new("RGB", (32, 32), color=(20, 80, 40)).save(photos / "field.jpg", "JPEG")
+    buffer = io.BytesIO()
+    Image.new("RGB", (32, 32), color=(20, 80, 40)).save(buffer, "JPEG")
+    original_bytes = buffer.getvalue()
+    original = media_retention.preserve_original(case, original_bytes, "photo")
+    (photos / "field.jpg").write_bytes(original_bytes)
+    media_retention.record_working_derivative(
+        case,
+        kind="photo",
+        position=1,
+        original=original,
+        working_path=photos / "field.jpg",
+    )
+    (case / "photo_hashes.json").write_text(
+        json.dumps([hashlib.sha256(original_bytes).hexdigest()]), encoding="utf-8"
+    )
+    (case / "voice_hashes.json").write_text("[]", encoding="utf-8")
     (case / "intake.md").write_text(
         f"max_user_id: {owner}\nкультура: кукуруза\nдата съёмки: 2026-09-13\n",
         encoding="utf-8",
+    )
+    media_invariants = media_retention.validate_media_invariants(
+        case, expected_photos=1, expected_voice=0
     )
     (case / "assembly.json").write_text(
         json.dumps({
@@ -37,18 +73,22 @@ def _case(tmp_path: Path, *, classification: str = "test", owner: int = OWNER) -
             "user_id": str(owner),
             "status": "committed",
             "committed_at": "2026-09-13T12:00:00+00:00",
+            "photos": 1,
+            "voice": 0,
+            "media_invariants": media_invariants,
         }),
         encoding="utf-8",
     )
-    (case / "operator_metadata.json").write_text(
-        json.dumps({
-            "schema": "agro.operator-metadata/v1.0",
-            "classification": classification,
-            "classified_at": "2026-09-13T12:01:00+00:00",
-            "classified_by": OPERATOR,
-        }),
-        encoding="utf-8",
-    )
+    if classification is not None:
+        (case / "operator_metadata.json").write_text(
+            json.dumps({
+                "schema": "agro.operator-metadata/v1.0",
+                "classification": classification,
+                "classified_at": "2026-09-13T12:01:00+00:00",
+                "classified_by": OPERATOR,
+            }),
+            encoding="utf-8",
+        )
     return case
 
 
@@ -90,6 +130,21 @@ def _trust(monkeypatch, cases: Path) -> None:
 
 
 @pytest.mark.fast
+@pytest.mark.parametrize("case_id", sorted(owner_test_e2e.FORBIDDEN_CASE_IDS))
+def test_owner_test_forbids_historical_physical_cases(tmp_path, monkeypatch, case_id):
+    cases = tmp_path / "cases"
+    (cases / case_id).mkdir(parents=True)
+    monkeypatch.setattr(owner_test_e2e, "CASES_ROOT", cases)
+    with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="historical case"):
+        owner_test_e2e._case_dir(case_id)
+    monkeypatch.setattr(
+        owner_test_e2e.dashboard_config,
+        "AUDIT_LOG_PATH",
+        cases.parent / "state" / "dashboard_audit.jsonl",
+    )
+
+
+@pytest.mark.fast
 def test_owner_test_authorization_binds_real_ingress_revision_bundle_and_hmac(tmp_path, monkeypatch):
     case = _case(tmp_path)
     config, hmac_file = _configuration(tmp_path)
@@ -99,7 +154,7 @@ def test_owner_test_authorization_binds_real_ingress_revision_bundle_and_hmac(tm
     signing = owner_test_e2e.load_signing_material(hmac_file)
     request = owner_test_e2e._request(owner_test_e2e.StageName.EXTRACTION, case)
     client = owner_test_e2e._client(signing)
-    clearance = client.approve_privacy_clearance(
+    clearance = client.approve_owner_test_automated_clearance(
         request,
         case,
         actor=OPERATOR,
@@ -114,6 +169,7 @@ def test_owner_test_authorization_binds_real_ingress_revision_bundle_and_hmac(tm
 
     assert authorized["case_revision"] == prepared["case_revision"]
     assert authorized["bundle_sha256"] == prepared["bundle_sha256"]
+    assert clearance.review_type == "owner-test-automated"
     record = json.loads((case / owner_test_e2e.AUTHORIZATION_FILENAME).read_text())
     owner_test_e2e._validate_authorization(case, record, signing)
     assert record["classification"] == "test"
@@ -131,10 +187,111 @@ def test_owner_test_authorization_binds_real_ingress_revision_bundle_and_hmac(tm
     assert binding["request_checksum"] == job.request_checksum
     assert binding["authorization_sha256"] == record["authorization_sha256"]
     assert binding["a_signing_key_id"].startswith("a-owner-test-")
+    assert owner_test_e2e._bind_job(case, record, job, signing) == binding
 
     tampered = {**record, "case_revision": "sha256:" + "f" * 64}
     with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="hash"):
         owner_test_e2e._validate_authorization(case, tampered, signing)
+
+    reused = owner_test_e2e.authorize(
+        case.name,
+        OPERATOR,
+        expected_case_revision=prepared["case_revision"],
+        expected_bundle_sha256=prepared["bundle_sha256"],
+        config_path=config,
+    )
+    assert reused["authorization_id"] == authorized["authorization_id"]
+    assert reused["idempotent"] is True
+
+
+@pytest.mark.fast
+def test_owner_test_process_classifies_and_auto_clears_real_owner_case(
+    tmp_path, monkeypatch
+):
+    case = _case(tmp_path, classification=None)
+    config, _ = _configuration(tmp_path)
+    _trust(monkeypatch, case.parent)
+    monkeypatch.setattr(
+        owner_test_e2e,
+        "run",
+        lambda case_id, operator, config_path: {
+            "case_id": case_id,
+            "release": RELEASE,
+            "publication": {"revision": "sha256:" + "1" * 64},
+        },
+    )
+
+    completed = owner_test_e2e.process(
+        case.name,
+        OPERATOR,
+        config,
+        authorize_live_openai=True,
+    )
+
+    metadata = json.loads((case / "operator_metadata.json").read_text())
+    assert metadata["classification"] == "test"
+    assert completed["classification"]["classification"] == "test"
+    assert completed["privacy_clearance"]["review_type"] == "owner-test-automated"
+    assert completed["authorization"]["case_revision"].startswith("sha256:")
+
+
+@pytest.mark.fast
+def test_owner_test_process_requires_explicit_live_guard_and_never_relabels_client(
+    tmp_path, monkeypatch
+):
+    case = _case(tmp_path, classification="client")
+    config, _ = _configuration(tmp_path)
+    _trust(monkeypatch, case.parent)
+
+    with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="explicit"):
+        owner_test_e2e.process(case.name, OPERATOR, config)
+    with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="CLIENT"):
+        owner_test_e2e.process(
+            case.name,
+            OPERATOR,
+            config,
+            authorize_live_openai=True,
+        )
+    assert json.loads((case / "operator_metadata.json").read_text())[
+        "classification"
+    ] == "client"
+
+
+@pytest.mark.integration
+def test_production_shaped_mock_pipeline_reaches_exact_pdf_publication(tmp_path):
+    case = p1_1_acceptance._extraction_case(tmp_path)
+    client = ServerAClient(
+        signing_key_id="a-current",
+        signing_secret=b"a" * 32,
+        b_verification_keys={"b-current": b"b" * 32},
+    )
+    service = ServerBService(
+        a_verification_keys={"a-current": b"a" * 32},
+        signing_key_id="b-current",
+        signing_secret=b"b" * 32,
+        temporary_root=tmp_path / "b-temp",
+        provider=MockLLMProvider(),
+    )
+    transport = SerializedInProcessTransport(service)
+
+    extraction = p1_1_acceptance._cleared_job(client, "extraction", case)
+    assert client.run_remote(extraction, case, transport) == case / "extraction.json"
+    p1_1_acceptance._deterministic_publication(case, Path(__file__).parents[1])
+    reasoning = p1_1_acceptance._cleared_job(client, "reasoning", case)
+    assert client.run_remote(reasoning, case, transport) == case / "reasoning.json"
+    publication = p1_1_acceptance._render_publication(
+        case, Path(__file__).parents[1]
+    )
+
+    assert service.provider.calls == 2
+    assert len(publication["revision"]) == 64
+    assert all(char in "0123456789abcdef" for char in publication["revision"])
+    assert all((case / item["filename"]).is_file() for item in publication["artifacts"])
+    assert media_retention.validate_media_invariants(
+        case, expected_photos=6, expected_voice=0
+    )["original_references"] == 6
+    provenance = media_retention.load_media_provenance(case)
+    assert all(item["outbound_derivatives"] for item in provenance["items"])
 
 
 @pytest.mark.fast

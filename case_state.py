@@ -1036,6 +1036,44 @@ def write_send_request(
         )
 
 
+def write_test_owner_approval_and_send_request(
+    case_dir: Path,
+    *,
+    expected_revision: str,
+    expected_artifact_sha256: str,
+    approved_by: str,
+    authenticated_admin_operator: str,
+    destination_reference: str,
+    trusted_owner_reference: str,
+    operation_action_id: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Persist the exact TEST approval and send request under one case lock.
+
+    The two files remain individually durable. If the process stops after the
+    approval write, repeating this exact command reuses that approval and
+    completes the send request without creating another approval or delivery.
+    """
+    with case_operation_lock(case_dir):
+        approval = _write_test_owner_approval_locked(
+            case_dir,
+            expected_revision=expected_revision,
+            expected_artifact_sha256=expected_artifact_sha256,
+            approved_by=approved_by,
+            authenticated_admin_operator=authenticated_admin_operator,
+            destination_reference=destination_reference,
+            trusted_owner_reference=trusted_owner_reference,
+            operation_action_id=operation_action_id,
+        )
+        send_request = _write_send_request_locked(
+            case_dir,
+            approval,
+            requested_by=approved_by,
+            expected_revision=expected_revision,
+            operation_action_id=operation_action_id,
+        )
+        return approval, send_request
+
+
 def write_sending(case_dir: Path, approval: dict[str, Any]) -> dict[str, Any]:
     raise AtomicValidationError("recipient_reference is required for a delivery attempt")
 
@@ -1368,6 +1406,31 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
             "deletion intent exists while the case remains active",
             "preserve evidence and complete or cancel the controlled deletion explicitly",
         ))
+
+    assembly_path = case_dir / "assembly.json"
+    if assembly_path.is_file():
+        try:
+            assembly = read_json_strict(assembly_path)
+            media_snapshot = assembly.get("media_invariants") if isinstance(assembly, dict) else None
+            if isinstance(media_snapshot, dict):
+                from media_retention import MEDIA_INVARIANTS_SCHEMA, validate_media_invariants
+
+                if media_snapshot.get("schema") != MEDIA_INVARIANTS_SCHEMA:
+                    raise ArtifactContractError("assembly media invariant schema is invalid")
+                validate_media_invariants(
+                    case_dir,
+                    expected_photos=int(assembly.get("photos", 0)),
+                    expected_voice=int(assembly.get("voice", 0)),
+                )
+        except Exception as exc:
+            issues.append(_issue(
+                case_dir,
+                "CRITICAL",
+                "media_invariants_invalid",
+                assembly_path,
+                str(exc),
+                "block privacy, provider execution, publication and delivery",
+            ))
 
     for path in sorted(case_dir.rglob("*")):
         if not path.is_file():

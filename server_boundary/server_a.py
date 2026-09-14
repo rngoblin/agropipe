@@ -269,6 +269,30 @@ class ServerAClient:
             now=now,
         )
 
+    def approve_owner_test_automated_clearance(
+        self,
+        request: LLMRequest,
+        case_dir: Path | str,
+        *,
+        actor: str,
+        now: datetime | None = None,
+    ) -> PrivacyClearanceRecordV1:
+        """Scoped clearance after deterministic AUTO_CLEAR for an owner TEST."""
+        if not self.signing_key_id.startswith("a-owner-test-"):
+            raise PrivacyError(
+                "owner-test automated clearance requires isolated owner-test signing"
+            )
+        resolved, bundle = self._bundle_for_request(request, case_dir)
+        store = OutboundBundleStore(resolved)
+        persisted = self._materialize_bundle(request, resolved, bundle)
+        return store.approve(
+            persisted,
+            actor=actor,
+            review_type="owner-test-automated",
+            note="deterministic AUTO_CLEAR; scoped owner-only TEST",
+            now=now,
+        )
+
     def create_job(
         self,
         request: LLMRequest,

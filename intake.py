@@ -530,6 +530,7 @@ def _photo_is_duplicate(
     content: bytes,
     *,
     artifact_count: int | None = None,
+    allow_duplicate: bool = False,
 ) -> bool:
     """Сверка по хешу исходных байт вложения, не по итоговым файлам на
     диске: в собранном кейсе фото пересжимается сразу после записи
@@ -545,15 +546,15 @@ def _photo_is_duplicate(
         nonlocal duplicate
         if not isinstance(current, list) or not all(isinstance(item, str) for item in current):
             raise TypeError("photo_hashes.json должен содержать JSON array строк")
-        seen = set(current)
-        duplicate = digest in seen
-        if duplicate and artifact_count is not None and len(seen) > artifact_count:
+        rows = list(current)
+        if artifact_count is not None and len(rows) > artifact_count:
             # A previous process can die after reserving the content hash but
             # before publishing its file. Reclaim that incomplete reservation.
-            seen.remove(digest)
-            duplicate = False
-        seen.add(digest)
-        return sorted(seen)
+            rows = rows[:artifact_count]
+        duplicate = digest in rows
+        if not duplicate or allow_duplicate:
+            rows.append(digest)
+        return rows
 
     atomic_update_json(hashes_path, add, default=[])
     return duplicate
@@ -572,7 +573,25 @@ def forget_media_hash_for_artifact(
     def remove(current):
         if not isinstance(current, list) or not all(isinstance(item, str) for item in current):
             raise TypeError("media hashes должен содержать JSON array строк")
-        return sorted(item for item in set(current) if item != content_sha256)
+        rows = list(current)
+        position = None
+        if kind == "image":
+            match = re.fullmatch(r"(\d+)\.[^.]+", artifact_path.name)
+            position = int(match.group(1)) if match else None
+        elif artifact_path.name == "voice.mp3":
+            position = 1
+        else:
+            match = re.fullmatch(r"voice_(\d+)\.mp3", artifact_path.name)
+            position = int(match.group(1)) if match else None
+        if position is not None and 1 <= position <= len(rows):
+            if rows[position - 1] == content_sha256:
+                rows.pop(position - 1)
+                return rows
+        try:
+            rows.remove(content_sha256)
+        except ValueError:
+            pass
+        return rows
 
     atomic_update_json(hashes_path, remove, default=[])
 
@@ -586,7 +605,9 @@ def save_photo(
 ) -> Path | None:
     """None – то же самое по содержимому фото уже в черновике, счётчик
     его не считает и на диск оно не попадает второй раз."""
-    d = draft_dir(user_id) / "photos"
+    draft = draft_dir(user_id)
+    media_retention.preserve_original(draft, content, "photo")
+    d = draft / "photos"
     d.mkdir(parents=True, exist_ok=True)
     existing = list(d.glob("*"))
     if (
@@ -594,6 +615,7 @@ def save_photo(
             draft_dir(user_id) / "photo_hashes.json",
             content,
             artifact_count=len(existing),
+            allow_duplicate=allow_batch_duplicate,
         )
         and not allow_batch_duplicate
     ):
@@ -612,11 +634,15 @@ def save_voice_raw(
     allow_batch_duplicate: bool = False,
 ) -> Path | None:
     d = draft_dir(user_id)
+    media_retention.preserve_original(d, content, "voice")
     d.mkdir(parents=True, exist_ok=True)
     existing = sorted(path for path in d.glob("voice*.*") if path.name != "voice_hashes.json")
     if (
         _photo_is_duplicate(
-            d / "voice_hashes.json", content, artifact_count=len(existing)
+            d / "voice_hashes.json",
+            content,
+            artifact_count=len(existing),
+            allow_duplicate=allow_batch_duplicate,
         )
         and not allow_batch_duplicate
     ):
@@ -743,10 +769,12 @@ def append_photo_to_case(
     d = case_dir / "photos"
     d.mkdir(parents=True, exist_ok=True)
     existing = list(d.glob("*"))
+    original = media_retention.preserve_original(case_dir, content, "photo")
     duplicate = _photo_is_duplicate(
         case_dir / "photo_hashes.json",
         content,
         artifact_count=len(existing),
+        allow_duplicate=allow_batch_duplicate,
     )
     if duplicate and not allow_batch_duplicate:
         for existing_path in existing:
@@ -758,7 +786,6 @@ def append_photo_to_case(
         return None
     n = len(existing) + 1
     p = d / f"{n:03d}.{ext}"
-    original = media_retention.preserve_original(case_dir, content, "photo")
     atomic_write_bytes(p, content, expected_sha256=None)
     extracted = exif_extract.read_one(p)
     if extracted["date"] is None and extracted["lat"] is None:
@@ -786,8 +813,12 @@ def append_voice_to_case(
     сборке) – добавляемое может прийти в любом поддерживаемом формате,
     конвертируем сразу, как _ensure_mp3 делает при первичной сборке."""
     existing = sorted(case_dir.glob("voice*.mp3"))
+    original = media_retention.preserve_original(case_dir, content, "voice")
     duplicate = _photo_is_duplicate(
-        case_dir / "voice_hashes.json", content, artifact_count=len(existing)
+        case_dir / "voice_hashes.json",
+        content,
+        artifact_count=len(existing),
+        allow_duplicate=allow_batch_duplicate,
     )
     if duplicate and not allow_batch_duplicate:
         for raw in sorted(case_dir.glob("_raw_voice*.*")):
@@ -800,7 +831,6 @@ def append_voice_to_case(
         return None
     stem = "voice" if not existing else f"voice_{len(existing) + 1}"
     raw = case_dir / f"_raw_{stem}.{ext}"
-    original = media_retention.preserve_original(case_dir, content, "voice")
     atomic_write_bytes(raw, content, expected_sha256=None)
     dst = case_dir / f"{stem}.mp3"
     _canonicalize_case_raw_audio(raw, dst, case_dir)
@@ -1001,6 +1031,7 @@ def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
     new_entries: dict = {}
     for src in sorted(src_dir.glob("*")) if src_dir.is_dir() else []:
         content = src.read_bytes()
+        media_retention.require_preserved_original(src_dir.parent, content, "photo")
         hashes.append(hashlib.sha256(content).hexdigest())
         dst = dst_dir / src.name
         original = media_retention.preserve_original(dst_dir.parent, content, "photo")
@@ -1034,6 +1065,7 @@ def _collect_voice(draft: Path, case_dir: Path) -> int:
     hashes = []
     for i, src in enumerate(voice_files, start=1):
         content = src.read_bytes()
+        media_retention.require_preserved_original(draft, content, "voice")
         hashes.append(hashlib.sha256(content).hexdigest())
         original = media_retention.preserve_original(case_dir, content, "voice")
         name = "voice.mp3" if i == 1 else f"voice_{i}.mp3"
@@ -1045,7 +1077,7 @@ def _collect_voice(draft: Path, case_dir: Path) -> int:
             original=original,
             working_path=case_dir / name,
         )
-    atomic_write_json(case_dir / "voice_hashes.json", sorted(set(hashes)), expected_sha256=None)
+    atomic_write_json(case_dir / "voice_hashes.json", hashes, expected_sha256=None)
     return len(voice_files)
 
 
@@ -1111,6 +1143,76 @@ def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: in
 
 
 ASSEMBLY_SCHEMA = "agro.case-assembly/v1.0"
+CASE_COMMIT_BLOCKED_SCHEMA = "agro.case-commit-blocked/v1.0"
+
+
+class CaseCommitBlocked(RuntimeError):
+    """Case staging exists, but its media state cannot become authoritative."""
+
+
+def _case_commit_blocked(case_dir: Path, exc: Exception) -> None:
+    atomic_write_json(
+        case_dir / "CASE_COMMIT_BLOCKED",
+        {
+            "schema": CASE_COMMIT_BLOCKED_SCHEMA,
+            "status": "CASE_COMMIT_BLOCKED",
+            "detected_at": datetime.now().isoformat(),
+            "failure_type": type(exc).__name__,
+            "media_fail_closed": True,
+        },
+    )
+
+
+def _assert_media_ready_for_commit(
+    case_dir: Path,
+    photos: int,
+    voice: int,
+) -> dict:
+    try:
+        report = media_retention.validate_media_invariants(
+            case_dir,
+            expected_photos=photos,
+            expected_voice=voice,
+        )
+    except Exception as exc:
+        _case_commit_blocked(case_dir, exc)
+        raise CaseCommitBlocked(
+            "CASE_COMMIT_BLOCKED: media invariants are incomplete"
+        ) from exc
+    atomic_unlink(case_dir / "CASE_COMMIT_BLOCKED")
+    return report
+
+
+def refresh_committed_media_invariants(case_dir: Path) -> dict:
+    """Commit an append mutation only after the complete media set validates."""
+    assembly_path = Path(case_dir) / "assembly.json"
+    try:
+        assembly = json.loads(assembly_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CaseCommitBlocked("CASE_COMMIT_BLOCKED: assembly is unreadable") from exc
+    if (
+        not isinstance(assembly, dict)
+        or assembly.get("schema") != ASSEMBLY_SCHEMA
+        or assembly.get("status") != "committed"
+        or assembly.get("case_id") != Path(case_dir).name
+    ):
+        raise CaseCommitBlocked("CASE_COMMIT_BLOCKED: assembly is not committed")
+    photos = case_photo_count(Path(case_dir))
+    voice = len(list(Path(case_dir).glob("voice*.mp3")))
+    report = _assert_media_ready_for_commit(Path(case_dir), photos, voice)
+    updated = {
+        **assembly,
+        "photos": photos,
+        "voice": voice,
+        "media_invariants": report,
+        "media_updated_at": datetime.now().isoformat(),
+    }
+    atomic_write_json(
+        assembly_path,
+        updated,
+        expected_sha256=sha256_file(assembly_path),
+    )
+    return report
 
 
 def _assembly_identity(user_id, meta: dict, draft: Path) -> str:
@@ -1164,6 +1266,11 @@ def _find_assembled_case(assembly_id: str) -> tuple[Path, dict] | None:
 def _finish_assembly_recovery(user_id, case_dir: Path, payload: dict) -> tuple[str, str]:
     case_id = case_dir.name
     summary = payload.get("summary") or "Материал уже собран ранее."
+    media_invariants = _assert_media_ready_for_commit(
+        case_dir,
+        int(payload.get("photos", 0)),
+        int(payload.get("voice", 0)),
+    )
     committed = {
         **payload,
         "schema": ASSEMBLY_SCHEMA,
@@ -1171,6 +1278,7 @@ def _finish_assembly_recovery(user_id, case_dir: Path, payload: dict) -> tuple[s
         "case_id": case_id,
         "status": "committed",
         "committed_at": payload.get("committed_at") or datetime.now().isoformat(),
+        "media_invariants": media_invariants,
     }
     atomic_write_json(case_dir / "assembly.json", committed)
     atomic_write_json(_assembly_index_path(payload["assembly_id"]), committed, expected_sha256=None)
@@ -1228,6 +1336,9 @@ async def assemble_case(
         voice_n = int(staged_payload["voice"])
         comment_present = bool(staged_payload["comment"])
         summary = staged_payload["summary"]
+        media_invariants = _assert_media_ready_for_commit(
+            staging_dir, photos_n, voice_n
+        )
     else:
         staging_dir.mkdir(mode=0o700)
 
@@ -1249,6 +1360,9 @@ async def assemble_case(
                 f"Кадров: {photos_n}. Голосовое: {'есть' if voice_n else 'нет'}. "
                 f"Комментарий: {'есть' if comment_present else 'нет'}."
             )
+            media_invariants = _assert_media_ready_for_commit(
+                staging_dir, photos_n, voice_n
+            )
             atomic_write_json(
                 staging_dir / "assembly.json",
                 {
@@ -1262,14 +1376,23 @@ async def assemble_case(
                     "voice": voice_n,
                     "comment": comment_present,
                     "summary": summary,
+                    "media_invariants": media_invariants,
                 },
                 expected_sha256=None,
             )
-        except Exception:
-            raise
+        except Exception as exc:
+            if not isinstance(exc, CaseCommitBlocked):
+                _case_commit_blocked(staging_dir, exc)
+            raise CaseCommitBlocked(
+                "CASE_COMMIT_BLOCKED: case staging did not complete"
+            ) from exc
 
     if fault_hook is not None:
         fault_hook("after_staging", staging_dir)
+
+    media_invariants = _assert_media_ready_for_commit(
+        staging_dir, photos_n, voice_n
+    )
 
     async with _id_lock:
         with case_tree_lock(CASES_DIR):
@@ -1291,11 +1414,16 @@ async def assemble_case(
     if fault_hook is not None:
         fault_hook("after_final_rename", case_dir)
 
+    media_invariants = _assert_media_ready_for_commit(
+        case_dir, photos_n, voice_n
+    )
+
     committed = {
         **assembly_payload,
         "case_id": case_id,
         "status": "committed",
         "committed_at": datetime.now().isoformat(),
+        "media_invariants": media_invariants,
     }
     atomic_write_json(case_dir / "assembly.json", committed)
     atomic_write_json(_assembly_index_path(assembly_id), committed, expected_sha256=None)
