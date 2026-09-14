@@ -23,9 +23,14 @@ owner-bound TEST case. Исторические cases `2026-09-08_001`,
    действий и двух dashboard действий. Новый `process` выполняет audited TEST
    classification, scoped privacy clearance и exact authorized workflow, а
    dashboard связывает approval и TEST_OWNER_ONLY send request одним кликом.
+5. dashboard lifecycle после успешного physical run принимал только
+   `human-reviewed` remote clearance. Теперь `owner-test-automated` считается
+   cleared исключительно для TEST case, чей originating MAX chat совпадает с
+   configured owner; для CLIENT и чужого recipient он остаётся blocked.
 
-После исправлений hermetic regression: **716 passed, 0 failed**. Provider
-adapters во всех тестах заменены Mock/fake; внешних provider calls: **0**.
+После исправлений hermetic regression: **720 passed, 0 failed** (одно
+deprecation warning от зависимости). Provider adapters во всех тестах заменены
+Mock/fake; внешних provider calls: **0**.
 
 ## Production entry points
 

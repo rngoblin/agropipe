@@ -10,8 +10,11 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-import owner_test_e2e
+import case_state
+import dashboard.config
 import media_retention
+import owner_test_e2e
+from dashboard.lifecycle import derive_case_lifecycle
 from llm_execution import MockLLMProvider
 from llm_execution.openai_provider import OpenAIProviderConfig
 from server_boundary import b_service
@@ -255,6 +258,61 @@ def test_owner_test_process_requires_explicit_live_guard_and_never_relabels_clie
     assert json.loads((case / "operator_metadata.json").read_text())[
         "classification"
     ] == "client"
+
+
+@pytest.mark.fast
+def test_scoped_owner_clearance_satisfies_lifecycle_only_for_owner_bound_test(
+    tmp_path, monkeypatch
+):
+    case = _case(tmp_path)
+    monkeypatch.setattr(dashboard.config, "OWNER_USER_ID", OWNER)
+    request = owner_test_e2e._request(owner_test_e2e.StageName.EXTRACTION, case)
+    client = ServerAClient(
+        signing_key_id="a-owner-test-example",
+        signing_secret=b"a" * 32,
+        b_verification_keys={"b-owner-test-example": b"b" * 32},
+    )
+    clearance = client.approve_owner_test_automated_clearance(
+        request,
+        case,
+        actor="owner-test-automated-privacy-gate",
+    )
+    assert clearance.review_type == "owner-test-automated"
+
+    case_payload = json.loads(
+        (
+            Path(__file__).parents[1]
+            / "experiments/visual-v2/fixtures/buguruslan_corn.json"
+        ).read_text(encoding="utf-8")
+    )
+    case_payload["meta"]["case_id"] = case.name
+    case_payload["photos"] = []
+    (case / "case.json").write_text(json.dumps(case_payload), encoding="utf-8")
+    conclusion = case / "conclusion.pdf"
+    decision = case / "decision.pdf"
+    conclusion.write_bytes(b"%PDF-1.4\nconclusion\n")
+    decision.write_bytes(b"%PDF-1.4\ndecision\n")
+    case_state.write_publication_manifest(
+        case,
+        case / "case.json",
+        [("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
+    )
+
+    owner_lifecycle = derive_case_lifecycle(case)
+    assert owner_lifecycle.privacy_state == "CLEARED"
+    assert owner_lifecycle.technical_stage == "APPROVAL_REQUIRED"
+    assert next(
+        item for item in owner_lifecycle.readiness if item.code == "privacy_clear"
+    ).satisfied is True
+
+    metadata = json.loads((case / "operator_metadata.json").read_text())
+    metadata["classification"] = "client"
+    (case / "operator_metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    client_lifecycle = derive_case_lifecycle(case)
+    assert client_lifecycle.privacy_state == "REVIEW_REQUIRED"
+    assert next(
+        item for item in client_lifecycle.readiness if item.code == "privacy_clear"
+    ).satisfied is False
 
 
 @pytest.mark.integration

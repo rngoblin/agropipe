@@ -110,6 +110,15 @@ def _trusted_owner_user_id() -> int | None:
 
 def remote_privacy_state(case_dir: Path) -> tuple[str, bool]:
     """Validate current exact Server B bundle clearance when bundles exist."""
+    classification = _classification(case_dir)
+    recipient = read_max_recipient(Path(case_dir) / "intake.md")
+    trusted_owner = _trusted_owner_user_id()
+    scoped_owner_test = bool(
+        classification == "test"
+        and recipient is not None
+        and trusted_owner is not None
+        and recipient == trusted_owner
+    )
     root = Path(case_dir) / "remote_bundles"
     if not root.is_dir():
         return "NOT_REQUIRED", True
@@ -139,7 +148,10 @@ def remote_privacy_state(case_dir: Path) -> tuple[str, bool]:
                 continue
             clearance = store.load_clearance(bundle.manifest.bundle_sha256)
             verify_clearance(bundle, clearance)
-            if clearance.review_type == "human-reviewed":
+            if clearance.review_type == "human-reviewed" or (
+                clearance.review_type == "owner-test-automated"
+                and scoped_owner_test
+            ):
                 current_cleared = True
         except Exception:
             invalid = True
