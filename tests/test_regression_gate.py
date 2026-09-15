@@ -188,6 +188,11 @@ def test_executor_and_one_page_list(hermetic_env):
 
 
 @pytest.mark.render
+def test_full_report_does_not_highlight_unestablished_lead(hermetic_env):
+    run_check(["template/CHECK_lead_version.py"], hermetic_env, timeout=300)
+
+
+@pytest.mark.render
 def test_artifact_suite_on_disposable_cases(artifact_cases_root, hermetic_env):
     env = dict(hermetic_env)
     env["AGROPIPE_CASES_DIR"] = str(artifact_cases_root)

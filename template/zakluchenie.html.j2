@@ -152,6 +152,7 @@ ul.clean li:before{content:"";position:absolute;left:0;top:.48em;width:1.4mm;bor
 .version-name{font-size:9.2pt;padding-right:3mm}
 .version-pct{font-family:PlexMono;text-align:right;font-size:13pt;color:var(--green);width:16mm}
 .version-sub{font-size:7pt;font-style:italic;color:var(--muted);margin-bottom:1.7mm}
+.versions-note{font-size:7.5pt;color:var(--ink-2);margin-bottom:1.5mm}
 .evidence-row{font-size:7.35pt;line-height:1.29;margin-bottom:1.15mm}
 .evidence-row .ev-label{font-family:PlexMono;font-size:6.2pt;letter-spacing:.04em;color:var(--muted);text-transform:uppercase;margin-right:1mm}
 .method-note{font-size:6.9pt;color:var(--muted);margin-top:2mm}
@@ -258,12 +259,18 @@ ul.clean li:before{content:"";position:absolute;left:0;top:.48em;width:1.4mm;bor
 
   <table class="summary-top block"><tr>
     <td class="summary-card primary">
+      {% if view.established is sameas false %}
+      <div class="label">{{ t.diagnosis }}</div>
+      <div class="lead-name">{{ t.canonical_diagnosis_not_established }}</div>
+      {% if view.lead_note %}<div class="alternatives">{{ view.lead_note }}</div>{% endif %}
+      {% else %}
       <div class="label">{{ t.canonical_primary_version }}</div>
       <div class="lead-name">{{ view.lead.name }}</div>
       {% if view.lead.p is not none %}<div class="lead-pct">{{ view.lead.p }}%</div>{% endif %}
       {% if view.alternatives %}<div class="alternatives"><strong>{{ t.canonical_alternatives }}:</strong>
         {% for item in view.alternatives %}{{ item.name|lower }} {{ item.p }}%{% if not loop.last %} · {% endif %}{% endfor %}
       </div>{% endif %}
+      {% endif %}
     </td>
     <td class="summary-card confidence">
       <div class="label">{{ t.confidence }}</div>
@@ -356,9 +363,11 @@ ul.clean li:before{content:"";position:absolute;left:0;top:.48em;width:1.4mm;bor
     {% if objects %}
     {% for object in objects %}
     {% if objects|length > 1 %}<div class="caps" style="margin-bottom:1.5mm">{{ object.label }}</div>{% endif %}
+    {% if object.note %}<div class="versions-note">{{ object.note }}</div>{% endif %}
+    {% set object_established = view.objects_established[loop.index0] %}
     <table class="versions">
       {% for row in object.versions|batch(2) %}{% set row_number = loop.index %}<tr>
-        {% for version in row %}<td><div class="version {{ 'lead' if loop.index == 1 and row_number == 1 else '' }}">
+        {% for version in row %}<td><div class="version {{ 'lead' if object_established and loop.index == 1 and row_number == 1 else '' }}">
           <div class="version-head"><span class="version-name">{{ version.name }}</span><span class="version-pct">{{ version.p }}%</span></div>
           {% if version.sub %}<div class="version-sub">{{ version.sub }}</div>{% endif %}
           <div class="evidence-row"><span class="ev-label">{{ t.canonical_for }}</span>{{ version.pro }}</div>

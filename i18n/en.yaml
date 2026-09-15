@@ -234,6 +234,7 @@ omitted_sections_prefix: "sections omitted for length:"
 
 # Canonical report template v2 presentation labels.
 canonical_primary_version: Leading diagnostic hypothesis
+canonical_diagnosis_not_established: Diagnosis not established
 canonical_alternatives: Alternatives
 canonical_risk_value: Risk / significance
 canonical_action_now: Action now

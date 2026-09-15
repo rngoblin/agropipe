@@ -306,6 +306,9 @@ def _canonical_report_view(data: dict, t: dict) -> dict:
         "name": data.get("verdict", {}).get("diagnosis") or t["diagnosis"],
         "p": None,
     }
+    # AUDIT.md, К1. None – объектов нет, карточка ведёт себя как раньше
+    # (verdict.diagnosis без процента); False – ведущая не выделяется.
+    established = _lead_established(versions) if versions else None
 
     window = (data.get("verdict", {}).get("window") or "").strip()
     deadline_title, separator, deadline_reason = window.partition(".")
@@ -372,6 +375,9 @@ def _canonical_report_view(data: dict, t: dict) -> dict:
     ]
     return {
         "lead": lead,
+        "established": established,
+        "lead_note": (objects[0].get("note") or "").strip() if objects else "",
+        "objects_established": [_lead_established(o.get("versions", [])) for o in objects],
         "alternatives": versions[1:],
         "confidence_band_short": confidence_band.split(".", 1)[0],
         "confidence_note": confidence_note,
@@ -577,9 +583,22 @@ def _check_src_values(case_label: str, objects: list) -> None:
                       f"ожидались {sorted(KNOWN_VERSION_SRC)}")
 
 
+def _lead_established(versions: list) -> bool:
+    """Правило 4 CLAUDE.md, тот же порог, что в CHECK_REASONING.py: ведущая
+    версия выделяется, только если она не ниже 50 и разрыв V1/V2 не меньше
+    15 п.п. Единственное место расчёта для листа решения (_object_summary) и
+    полного заключения (_canonical_report_view) – AUDIT.md, находка К1:
+    логика была продублирована только в листе, заключение выделяло лидера
+    всегда."""
+    if not versions:
+        return False
+    lead = versions[0]
+    gap = lead["p"] - versions[1]["p"] if len(versions) > 1 else 100
+    return lead["p"] >= 50 and gap >= 15
+
+
 def _object_summary(objects: list) -> list:
-    """Ведущая версия на объект + пометка «не установлен» – та же логика,
-    что и в CHECK_REASONING.py (ведущая < 50, либо разрыв V1/V2 < 15 п.п.)."""
+    """Ведущая версия на объект + пометка «не установлен» (_lead_established)."""
     out = []
     for o in objects:
         vs = o.get("versions", [])
@@ -588,10 +607,8 @@ def _object_summary(objects: list) -> list:
                         "established": False, "src": None})
             continue
         lead = vs[0]
-        gap = lead["p"] - vs[1]["p"] if len(vs) > 1 else 100
-        established = lead["p"] >= 50 and gap >= 15
         out.append({"label": o.get("label", ""), "name": lead.get("name", ""),
-                    "p": lead.get("p", 0), "established": established,
+                    "p": lead.get("p", 0), "established": _lead_established(vs),
                     "src": lead.get("src")})
     return out
 

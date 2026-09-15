@@ -270,6 +270,7 @@ omitted_sections_prefix: "для объёма опущены разделы:"
 # Canonical report template v2.  These labels belong to the presentation
 # layer; case facts continue to come only from validated case.json.
 canonical_primary_version: Основная диагностическая версия
+canonical_diagnosis_not_established: Диагноз не установлен
 canonical_alternatives: Альтернативы
 canonical_risk_value: Риск / значение
 canonical_action_now: Что делать сейчас
