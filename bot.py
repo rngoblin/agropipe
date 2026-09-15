@@ -23,6 +23,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from i18n.loader import load_lang
 from safe_errors import sanitize_log_record
 
 import webhook_ingress
@@ -122,9 +123,11 @@ def _ru_plural(n: int, one: str, few: str, many: str) -> str:
 # нет нарочно – продукт даёт разбор по фотографиям, не ведение сезона,
 # ожидание нельзя завышать. Кнопки "Начать" нет – у бота нет режимов,
 # приём идёт в любой момент, кнопка без функции только сбивает.
+# AUDIT.md, В8: исполнитель – из i18n executor_name, как в документах, а не
+# строкой здесь, иначе смена юрлица в i18n не дошла бы до приветствия.
 GREETING = (
     "Здравствуйте. Это бот приёма материалов для разбора полевых проблем, "
-    "ООО «ЕвроАгроКемикалс».\n\n"
+    f"{load_lang('ru')['executor_name']}.\n\n"
     "Пришлите 3–8 фотографий участка и комментарий текстом или голосовым, "
     "затем нажмите «Материалы загружены».\n\n"
     "Разбор готовит Мичурин Н. И., ответ придёт сюда же."

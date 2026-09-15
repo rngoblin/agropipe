@@ -3,20 +3,28 @@
 
     python template/CHECK_executor.py
 
-TASK_v3_1_close_executor_deploy.md, блок B3 + добавка блока D после
-приёмки. Утечка через render_list() (лист решения, найдена на D5)
-показала, что проверка одного типа документа не защищает – теперь
-покрыты все три точки рендера template/render.py (grep по write_pdf и
-HTML( подтверждает, что других нет): render() (zakluchenie.html.j2
-прод и zakluchenie_v2.html.j2 песочница, через render_v1/render_v2 из
-experiments/visual-v2/render.py), render_list() (list.html.j2) и
-render_screening() (screening.html.j2). Для каждого PDF и HTML: FAIL,
-если встречается подстрока "Пестициды" в любом регистре, или если
-"ООО «ЕвроАгроКемикалс»" не встречается ни разу. render()/render_list()
-дополнительно проверяют метаданные PDF (pdfinfo) на ту же подстроку.
+TASK_v3_1_close_executor_deploy.md, блок B3 + добавка блока D; AUDIT.md,
+находка В6. Покрыты все три точки рендера штатного template/render.py
+(grep по write_pdf и HTML( подтверждает, что других нет):
+
+- render() – полное заключение, обе версии шаблона: v2
+  (template/zakluchenie.html.j2, прод) и v1 (zakluchenie_v1.html.j2,
+  откат через TEMPLATE_VERSION). До В6 проверка рендерила песочницу
+  experiments/visual-v2/render.py и прод-шаблон не видела вовсе;
+- render_list() – лист решения (list.html.j2);
+- render_screening() – экспресс-ответ (screening.html.j2).
+
+Входные данные намеренно несут чужое юрлицо в meta.executor: render
+обязан подставить t["executor_name"] из i18n. Для каждого PDF и HTML
+(у render()/render_list() ещё и метаданные PDF): FAIL, если встречается
+«Пестициды» или «АгроЭксперт» (в любом регистре, с пробелом или дефисом,
+латиницей), если в выводе осталось подставленное чужое юрлицо или если
+«ООО «ЕвроАгроКемикалс»» не встречается ни разу.
 """
 import importlib.util
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,24 +32,23 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
-SANDBOX = REPO_ROOT / "experiments" / "visual-v2"
+FIXTURES = REPO_ROOT / "experiments" / "visual-v2" / "fixtures"
 
 EXECUTOR = "ООО «ЕвроАгроКемикалс»"
-BAD_SUBSTRING = "пестициды"
 WRONG_EXECUTOR = "ООО «Совершенно Другое Юрлицо»"
+# Юрлица, которые не упоминаются ни в каком качестве (CLAUDE.md): прежний
+# исполнитель и второе юрлицо из образцов вёрстки.
+FORBIDDEN = re.compile(
+    r"пестициды|pestitsidy|pesticides\s*ru|агро[\s-]*эксперт|agro[\s-]*expert",
+    re.IGNORECASE,
+)
 
 
-def _load_sandbox_render():
-    """experiments/visual-v2/render.py лежит в каталоге с дефисом в имени –
-    обычный import невозможен, грузим по пути."""
-    spec = importlib.util.spec_from_file_location("_sandbox_render", SANDBOX / "render.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _load_template_render():
-    spec = importlib.util.spec_from_file_location("_template_render", HERE / "render.py")
+def _load_template_render(version: str):
+    """TEMPLATE_VERSION читается render.py один раз при импорте – под каждую
+    версию модуль грузится заново."""
+    os.environ["TEMPLATE_VERSION"] = version
+    spec = importlib.util.spec_from_file_location(f"_template_render_{version}", HERE / "render.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -49,46 +56,56 @@ def _load_template_render():
 
 def _pdf_text(path: Path) -> str:
     return subprocess.run(["pdftotext", "-layout", str(path), "-"],
-                           capture_output=True, text=True, check=True).stdout
+                          capture_output=True, text=True, check=True).stdout
 
 
 def _pdf_info(path: Path) -> str:
     return subprocess.run(["pdfinfo", str(path)],
-                           capture_output=True, text=True, check=True).stdout
+                          capture_output=True, text=True, check=True).stdout
 
 
 def _check_output(label: str, pdf_path: Path, html_path: Path, bad: list[str],
-                   check_metadata: bool = True) -> None:
+                  check_metadata: bool = True) -> None:
     pdf_text = _pdf_text(pdf_path)
     html_text = html_path.read_text(encoding="utf-8")
     sources = [("PDF-текст", pdf_text), ("HTML", html_text)]
     if check_metadata:
         sources.append(("метаданные PDF", _pdf_info(pdf_path)))
     for source_name, text in sources:
-        if BAD_SUBSTRING in text.lower():
-            bad.append(f"{label}: {source_name} содержит подстроку «Пестициды»")
+        flat = re.sub(r"\s+", " ", text)
+        match = FORBIDDEN.search(flat)
+        if match:
+            bad.append(f"{label}: {source_name} содержит запрещённое юрлицо «{match.group(0)}»")
+        if WRONG_EXECUTOR in flat:
+            bad.append(f"{label}: {source_name} печатает meta.executor из данных, а не i18n")
     if EXECUTOR not in pdf_text and EXECUTOR not in html_text:
         bad.append(f"{label}: «{EXECUTOR}» не встречается ни в PDF, ни в HTML")
 
 
-def check_zakluchenie(tmp_dir: Path) -> list[str]:
-    """render_v1/render_v2 (experiments/visual-v2/render.py) на всех
-    фикстурах песочницы – покрывает и template/zakluchenie.html.j2 (прод),
-    и zakluchenie_v2.html.j2 (та же вёрстка, что уходит в прод) разом."""
-    bad: list[str] = []
-    fixture_paths = sorted((SANDBOX / "fixtures").glob("*.json"))
-    if not fixture_paths:
-        return ["fixtures: фикстур не найдено в experiments/visual-v2/fixtures/"]
+def _case_with_wrong_executor(fixture_path: Path, case_dir: Path) -> Path:
+    data = json.loads(fixture_path.read_text(encoding="utf-8"))
+    if data["meta"].get("executor") == EXECUTOR:
+        data["meta"]["executor"] = WRONG_EXECUTOR
+    (case_dir / "photos").mkdir(parents=True)
+    case_path = case_dir / "case.json"
+    case_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return case_path
 
-    sandbox_render = _load_sandbox_render()
-    for fixture_path in fixture_paths:
-        stem = fixture_path.stem
-        data = json.loads(fixture_path.read_text(encoding="utf-8"))
-        for variant, render_fn in (("v1", sandbox_render.render_v1),
-                                    ("v2", sandbox_render.render_v2)):
-            out_pdf = tmp_dir / f"zakluchenie_{stem}_{variant}.pdf"
-            render_fn(data, out_pdf)
-            _check_output(f"render() {stem} {variant}", out_pdf, out_pdf.with_suffix(".html"), bad)
+
+def check_zakluchenie(tmp_dir: Path, versions: tuple[str, ...] = ("v2", "v1")) -> list[str]:
+    """render() штатного template/render.py на всех фикстурах песочницы."""
+    bad: list[str] = []
+    fixture_paths = sorted(FIXTURES.glob("*.json"))
+    if not fixture_paths:
+        return [f"fixtures: фикстур не найдено в {FIXTURES}"]
+    for version in versions:
+        module = _load_template_render(version)
+        for fixture_path in fixture_paths:
+            stem = fixture_path.stem
+            case_path = _case_with_wrong_executor(fixture_path, tmp_dir / "zakluchenie" / version / stem)
+            out_pdf = case_path.parent / f"zakluchenie_{stem}_{version}.pdf"
+            module.render(str(case_path), str(out_pdf))
+            _check_output(f"render() {stem} {version}", out_pdf, out_pdf.with_suffix(".html"), bad)
     return bad
 
 
@@ -96,12 +113,7 @@ def check_list(tmp_dir: Path, template_render) -> list[str]:
     """render_list() – нашла себя утечкой на D5: читает case.json так же
     напрямую, как раньше это делал render() до фикса блока B1."""
     bad: list[str] = []
-    fixture_path = SANDBOX / "fixtures" / "buguruslan_corn.json"
-    case_path = tmp_dir / "case_for_list.json"
-    data = json.loads(fixture_path.read_text(encoding="utf-8"))
-    data["meta"]["executor"] = WRONG_EXECUTOR
-    case_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-
+    case_path = _case_with_wrong_executor(FIXTURES / "buguruslan_corn.json", tmp_dir / "list" / "buguruslan_corn")
     out_pdf = tmp_dir / "list.pdf"
     pages = template_render.render_list(str(case_path), str(out_pdf), full_pages=1)
     if pages != 1:
@@ -118,7 +130,7 @@ def check_screening(tmp_dir: Path, template_render) -> list[str]:
     bad: list[str] = []
     data = {
         "meta": {"case_id": "check_executor_screening", "crop": "тест",
-                  "generated_at": "01.01.2026", "executor": WRONG_EXECUTOR},
+                 "generated_at": "01.01.2026", "executor": WRONG_EXECUTOR},
         "observed": [], "determined": [], "cannot_determine": [], "next_frames": [],
         "photos": [], "score_now": 0, "ladder": [],
     }
@@ -130,12 +142,12 @@ def check_screening(tmp_dir: Path, template_render) -> list[str]:
 
 if __name__ == "__main__":
     all_bad: list[str] = []
-    template_render_module = _load_template_render()
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         all_bad += check_zakluchenie(tmp_path)
-        all_bad += check_list(tmp_path, template_render_module)
-        all_bad += check_screening(tmp_path, template_render_module)
+        prod_render = _load_template_render("v2")
+        all_bad += check_list(tmp_path, prod_render)
+        all_bad += check_screening(tmp_path, prod_render)
 
     if all_bad:
         print("\n".join("FAIL  " + b for b in all_bad))

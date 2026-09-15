@@ -421,8 +421,12 @@ cat cases/<id>/geo.json
 «Исходящий пакет для второго сервера» ниже – что уходит и что возвращается.
 
 `CHECK_executor.py` рендерит все фикстуры `experiments/visual-v2/fixtures/*.json`
-обоими шаблонами и падает, если где-то встретится другое юрлицо вместо
-`ООО «ЕвроАгроКемикалс»` (TASK_v3_1_close_executor_deploy.md, блок B).
+штатным `template/render.py` – полное заключение `render()` в обеих версиях
+шаблона (v2 – прод, v1 – откат), плюс лист решения и экспресс-ответ – с чужим
+юрлицом в `meta.executor` и падает, если в PDF, HTML или метаданных PDF нет
+`ООО «ЕвроАгроКемикалс»`, осталось подставленное юрлицо или встретились
+«Пестициды» / «АгроЭксперт» (TASK_v3_1_close_executor_deploy.md, блок B;
+AUDIT.md, В6).
 
 `CHECK_artifacts.py` (BRIEF_v3_2_clean_service_text.md, §2.3) рендерит те
 же фикстуры плюс три верифицированных кейса (`buguruslan_corn`,
@@ -457,8 +461,10 @@ contract. Provenance и SHA-256 закреплены в `template/canonical_temp
 
 Визуальную проверку current v2 выполнять только штатным `template/render.py`
 на disposable копии fixture/case, затем открыть все страницы PDF. Проверки
-`template/CHECK_executor.py`, `template/CHECK_artifacts.py` и render-профиль
-регрессии используют тот же production renderer. PDF specimens с реальными
+`template/CHECK_executor.py` (с AUDIT.md В6; до этого рендерила песочницу
+`experiments/visual-v2/render.py`), `template/CHECK_artifacts.py`,
+`template/CHECK_lead_version.py` и render-профиль регрессии используют тот же
+production renderer `template/render.py`. PDF specimens с реальными
 фотографиями являются generated local artifacts и в Git не добавляются.
 
 **Порог усечения – 6 страниц** (`SOFT_CEIL` в `template/render.py`), не 5:

@@ -35,6 +35,7 @@ from artifact_contracts import (  # noqa: E402
 from i18n.loader import load_lang
 from survey_timing import survey_timing_from_mapping
 from gaps import ladder
+from version_rows import lead_established
 from state_atomicity import (
     AtomicWriteConflict,
     atomic_append_text,
@@ -293,7 +294,10 @@ def _canonical_survey_timing(case_dir: Path, applicability: dict):
 
 def build_footer(objects, applicability_level, t):
     clauses = [t["footer_no_visit"]]
-    established = [o for o in objects if o.get("versions") and o["versions"][0]["p"] >= 50]
+    # «вид определён» – то же правило 4, что у карточки заключения и листа
+    # решения (version_rows.py), а не свой порог «ведущая >= 50»: иначе футер
+    # и карточка одного документа расходились (TAILS.md, AUDIT.md В2)
+    established = [o for o in objects if o.get("versions") and lead_established(o["versions"])]
     if not established:
         clauses.append(t["footer_species_none"])
     elif len(established) == len(objects):

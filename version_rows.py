@@ -10,7 +10,8 @@
 
 Пользуются: reasoning/CHECK_REASONING.py (проверка JSON второго прохода),
 llm_execution/normalization.py (канонический порядок ответа модели),
-template/render.py (лист решения и полное заключение). AUDIT.md, В2.
+template/render.py (лист решения и полное заключение), build_case.py
+(фраза футера «вид определён»). AUDIT.md, В2.
 
 Проверки template/CHECK_lead_version.py и tests/test_undetermined_row.py
 держат порог у себя намеренно: ожидание не должно ломаться вместе с кодом.
