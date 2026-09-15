@@ -199,6 +199,13 @@ MAX_DRAFT_PHOTOS = 20           # защита от случайной выгр�
 LAST_CASE_WINDOW_MINUTES = 30   # материал от того же user_id дополняет кейс, не заводит новый
 DEFAULT_EVENT_TYPE = "обращение"
 INTAKE_SESSION_SCHEMA = "agro.intake-session/v1.0"
+# AUDIT.md, К3 (решение владельца): листок с датой и номером поля принимается
+# отдельным шагом диалога, лежит только на стороне А (PAPER_SHEET_DIR, не
+# photos/) и в исходящий пакет не входит. Слот пишется в assembly.json
+# (media_slots) на приёме, а не выводится из имени файла.
+PAPER_SHEET_SLOT = "paper"
+PAPER_SHEET_DIR = "paper_sheet"
+PAPER_SHEET_HASHES = "paper_sheet_hashes.json"
 # порог, после которого недособранный черновик считается устаревшим и не
 # дополняется новым материалом молча (п.9 – возврат через неделю не должен
 # склеить старые кадры с новыми в одном пакете). Было 6 часов (=
@@ -583,7 +590,10 @@ def forget_media_hash_for_artifact(
     """Release a hash reservation only for a proven corrupt partial artifact."""
     artifact_path = Path(artifact_path)
     root = artifact_path.parent.parent if kind == "image" else artifact_path.parent
-    hashes_path = root / ("photo_hashes.json" if kind == "image" else "voice_hashes.json")
+    if kind == "image" and artifact_path.parent.name == PAPER_SHEET_DIR:
+        hashes_path = root / PAPER_SHEET_HASHES
+    else:
+        hashes_path = root / ("photo_hashes.json" if kind == "image" else "voice_hashes.json")
 
     def remove(current):
         if not isinstance(current, list) or not all(isinstance(item, str) for item in current):
@@ -637,6 +647,35 @@ def save_photo(
         return None
     n = len(existing) + 1
     p = d / f"{n:03d}.{ext}"
+    atomic_write_bytes(p, content, expected_sha256=None)
+    return p
+
+
+def save_paper_sheet(
+    user_id,
+    content: bytes,
+    ext: str,
+    *,
+    allow_batch_duplicate: bool = False,
+) -> Path | None:
+    """Кадр, принятый шагом «листок» (К3). Не photos/ и не media_retention:
+    это не материал разбора, он не уходит провайдеру и не входит в счёт
+    кадров. None – тот же листок уже в черновике."""
+    draft = draft_dir(user_id)
+    d = draft / PAPER_SHEET_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    existing = list(d.glob("*"))
+    if (
+        _photo_is_duplicate(
+            draft / PAPER_SHEET_HASHES,
+            content,
+            artifact_count=len(existing),
+            allow_duplicate=allow_batch_duplicate,
+        )
+        and not allow_batch_duplicate
+    ):
+        return None
+    p = d / f"{len(existing) + 1:03d}.{ext}"
     atomic_write_bytes(p, content, expected_sha256=None)
     return p
 
@@ -1100,6 +1139,45 @@ def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
     return n, exif_present
 
 
+def _collect_paper_sheets(draft: Path, case_dir: Path) -> list[dict]:
+    """Листки из черновика в кейс (PAPER_SHEET_DIR) байт в байт, без
+    пересжатия и без media_provenance – это не рабочие кадры разбора.
+    Возвращает строки манифеста media_slots для assembly.json."""
+    src_dir = draft / PAPER_SHEET_DIR
+    rows = []
+    for src in sorted(src_dir.glob("*")) if src_dir.is_dir() else []:
+        if not src.is_file() or src.is_symlink():
+            continue
+        dst = case_dir / PAPER_SHEET_DIR / src.name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        content = src.read_bytes()
+        atomic_write_bytes(dst, content, expected_sha256=None)
+        rows.append({
+            "slot": PAPER_SHEET_SLOT,
+            "path": dst.relative_to(case_dir).as_posix(),
+            "sha256": "sha256:" + hashlib.sha256(content).hexdigest(),
+            "size_bytes": len(content),
+            "outbound": False,
+        })
+    return rows
+
+
+def _assert_media_slots_ready(case_dir: Path, rows: list[dict]) -> None:
+    """Каждая строка media_slots указывает на файл кейса с тем же хешем, и ни
+    один такой файл не лежит в photos/ – иначе он ушёл бы в исходящий пакет."""
+    try:
+        for row in rows:
+            path = (case_dir / row["path"]).resolve()
+            path.relative_to(case_dir.resolve())
+            if path.parent.name == "photos" or not path.is_file():
+                raise media_retention.MediaInvariantError(f"media slot row is not a side-A file: {row['path']}")
+            if "sha256:" + sha256_file(path) != row["sha256"]:
+                raise media_retention.MediaInvariantError(f"media slot file changed: {row['path']}")
+    except (KeyError, ValueError, OSError, media_retention.MediaInvariantError) as exc:
+        _case_commit_blocked(case_dir, exc)
+        raise CaseCommitBlocked("CASE_COMMIT_BLOCKED: media slots are inconsistent") from exc
+
+
 def _collect_voice(draft: Path, case_dir: Path) -> int:
     voice_files = sorted(
         path for path in draft.glob("voice*.*") if path.name != "voice_hashes.json"
@@ -1341,6 +1419,7 @@ def _finish_assembly_recovery(user_id, case_dir: Path, payload: dict) -> tuple[s
         int(payload.get("photos", 0)),
         int(payload.get("voice", 0)),
     )
+    _assert_media_slots_ready(case_dir, payload.get("media_slots", []))
     committed = {
         **payload,
         "schema": ASSEMBLY_SCHEMA,
@@ -1406,9 +1485,11 @@ async def assemble_case(
         voice_n = int(staged_payload["voice"])
         comment_present = bool(staged_payload["comment"])
         summary = staged_payload["summary"]
+        media_slots = staged_payload.get("media_slots", [])
         media_invariants = _assert_media_ready_for_commit(
             staging_dir, photos_n, voice_n
         )
+        _assert_media_slots_ready(staging_dir, media_slots)
     else:
         staging_dir.mkdir(mode=0o700)
 
@@ -1417,6 +1498,7 @@ async def assemble_case(
                 _collect_photos, d / "photos", staging_dir / "photos"
             )
             voice_n = await asyncio.to_thread(_collect_voice, d, staging_dir)
+            media_slots = await asyncio.to_thread(_collect_paper_sheets, d, staging_dir)
             text_path = d / "text.txt"
             comment_text = text_path.read_text(encoding="utf-8").strip() if text_path.is_file() else ""
 
@@ -1433,6 +1515,7 @@ async def assemble_case(
             media_invariants = _assert_media_ready_for_commit(
                 staging_dir, photos_n, voice_n
             )
+            _assert_media_slots_ready(staging_dir, media_slots)
             atomic_write_json(
                 staging_dir / "assembly.json",
                 {
@@ -1447,6 +1530,7 @@ async def assemble_case(
                     "comment": comment_present,
                     "summary": summary,
                     "media_invariants": media_invariants,
+                    "media_slots": media_slots,
                 },
                 expected_sha256=None,
             )
@@ -1487,6 +1571,7 @@ async def assemble_case(
     media_invariants = _assert_media_ready_for_commit(
         case_dir, photos_n, voice_n
     )
+    _assert_media_slots_ready(case_dir, assembly_payload.get("media_slots", []))
 
     committed = {
         **assembly_payload,

@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "reasoning"))
 from artifact_contracts import ArtifactContractError, load_extraction  # noqa: E402
 from SCORE import PARTIAL_ALLOWED, PARTIAL_VALUES  # noqa: E402
 
+PAPER_SHEET_REQUEST = re.compile(r"бумажк|лист\w*\s+с\s+дат", re.IGNORECASE)
 BANNED_TAXA = ["helicoverpa", "spodoptera", "mamestra", "heliothis", "mythimna",
                "leucania", "armigera", "exigua", "brassicae", "совка", "медведиц",
                "кокцинеллид", "трихограмм", "фузариоз", "альтернариоз", "пероноспороз"]
@@ -269,6 +270,18 @@ def check(path: str) -> list[str]:
     q = d.get("followup_question") or ""
     if q.count("?") > 1 or len(q) > 160:
         bad.append("followup_question длиннее одной фразы")
+
+    # AUDIT.md, К3: листок с датой и номером поля у хозяйства не запрашивается
+    # (EXTRACTION_2.0.md, слоты кадров). Его отсутствие – не пробел. Сам кадр
+    # со слотом БУМАЖКА в frames допустим, проверяются только места, откуда
+    # просьба доходит до хозяйства.
+    asks = json.dumps(
+        {"gaps": d.get("gaps", []), "not_checked": d.get("not_checked", []), "followup_question": q},
+        ensure_ascii=False,
+    )
+    if PAPER_SHEET_REQUEST.search(asks):
+        bad.append("просьба прислать листок/БУМАЖКУ: этот кадр у хозяйства не запрашивается "
+                   "(gaps, not_checked или followup_question)")
 
     if re.search(r"достоверност\w*\s*[:–-]?\s*\d|\d{2}\s*/\s*100", blob):
         bad.append("первый проход посчитал достоверность сам")

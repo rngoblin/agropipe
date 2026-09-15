@@ -133,13 +133,13 @@ GREETING = (
     "Разбор готовит Мичурин Н. И., ответ придёт сюда же."
 )
 
-# TASK_bot_ux.md, п.2: те же шесть обязательных слотов события "обращение",
-# теми же словами, что в RUNBOOK.md/EXTRACTION_2.0.md – расхождение между
+# TASK_bot_ux.md, п.2: те же обязательные слоты события "обращение" (пять,
+# БУМАЖКА не запрашивается – AUDIT.md, К3, листок принимается отдельным
+# шагом), теми же словами, что в RUNBOOK.md/EXTRACTION_2.0.md – расхождение между
 # инструкцией в боте и протоколом извлечения означает, что человек снимет
 # не то, что нужно конвейеру. Короткие строки, читается с телефона одной
 # рукой в поле.
 HOW_TO_SHOOT = (
-    "БУМАЖКА — листок с датой и номером поля в кадре\n"
     "ПОЛЕ — общий план, рельеф и состояние массива\n"
     "РЯДОК — 3–4 метра рядка, густота и выравненность\n"
     "РАСТЕНИЕ — одно растение целиком\n"
@@ -158,7 +158,24 @@ RECEIVED_TEXT = (
 
 
 def _intake_buttons() -> list[list[dict]]:
-    return [[{"type": "callback", "text": COMPLETE_BUTTON_TEXT, "payload": SUBMIT_PAYLOAD}]]
+    return [
+        [{"type": "callback", "text": COMPLETE_BUTTON_TEXT, "payload": SUBMIT_PAYLOAD}],
+        [{"type": "callback", "text": PAPER_SHEET_BUTTON_TEXT, "payload": PAPER_SHEET_PAYLOAD}],
+    ]
+
+
+# AUDIT.md, К3 (решение владельца): листок с датой и номером поля – не кадр
+# разбора. Принимается отдельным шагом: кнопка ставит в черновике
+# awaiting_slot = paper, изображения следующего сообщения с вложениями
+# сохраняются как листок (intake.save_paper_sheet), остаются на стороне А и
+# в исходящий пакет не входят.
+PAPER_SHEET_PAYLOAD = "intake_paper_sheet"
+PAPER_SHEET_BUTTON_TEXT = "Прислать листок"
+PAPER_SHEET_PROMPT_TEXT = (
+    "Пришлите фото листка с датой и номером поля следующим сообщением. "
+    "Листок останется у нас и в разбор не пойдёт."
+)
+PAPER_SHEET_RECEIVED_TEXT = "Листок принят, в разбор он не пойдёт."
 
 UNSUPPORTED_ATTACHMENT_TEXT = "Принимаются фотографии, текст и голосовые — этот файл не подходит."
 
@@ -293,10 +310,11 @@ class _DraftSink:
     поднимают счётчики в том же meta – после цикла meta.save_meta() одним
     вызовом, как было."""
 
-    def __init__(self, user_id, meta):
+    def __init__(self, user_id, meta, *, paper_sheet=False):
         self.user_id = user_id
         self.meta = meta
-        self.added_photos = self.added_voice = 0
+        self.paper_sheet = paper_sheet
+        self.added_photos = self.added_voice = self.added_paper_sheets = 0
 
     @property
     def n_photos(self):
@@ -304,13 +322,24 @@ class _DraftSink:
 
     @property
     def n_files(self):
-        return self.meta.get("photos", 0) + self.meta.get("voice", 0)
+        return self.meta.get("photos", 0) + self.meta.get("voice", 0) + self.meta.get("paper_sheets", 0)
 
     @property
     def n_bytes(self):
         return self.meta.get("bytes", 0)
 
     def save_photo(self, content, ext, *, allow_batch_duplicate=False):
+        if self.paper_sheet:
+            # шаг «листок»: изображение – не кадр разбора, в photos/ не пишется
+            saved = intake.save_paper_sheet(
+                self.user_id, content, ext, allow_batch_duplicate=allow_batch_duplicate
+            )
+            if saved is None:
+                return None
+            self.meta["paper_sheets"] = self.meta.get("paper_sheets", 0) + 1
+            self.meta["bytes"] = self.meta.get("bytes", 0) + len(content)
+            self.added_paper_sheets += 1
+            return saved
         saved = intake.save_photo(
             self.user_id, content, ext, allow_batch_duplicate=allow_batch_duplicate
         )
@@ -336,6 +365,8 @@ class _DraftSink:
         root = intake.draft_dir(self.user_id)
         photos = root / "photos"
         photo_files = list(photos.iterdir()) if photos.is_dir() else []
+        paper = root / intake.PAPER_SHEET_DIR
+        paper_files = list(paper.iterdir()) if paper.is_dir() else []
         voice_files = [
             path
             for path in root.glob("voice*.*")
@@ -343,9 +374,10 @@ class _DraftSink:
         ]
         self.meta["photos"] = len([path for path in photo_files if path.is_file()])
         self.meta["voice"] = len([path for path in voice_files if path.is_file()])
+        self.meta["paper_sheets"] = len([path for path in paper_files if path.is_file()])
         self.meta["bytes"] = sum(
             path.stat().st_size
-            for path in [*photo_files, *voice_files]
+            for path in [*photo_files, *voice_files, *paper_files]
             if path.is_file()
         )
 
@@ -737,10 +769,16 @@ async def handle_message_created(
         # поэтому следующее сообщение владельца всегда открывает новый
         # implicit intake. Иначе terminal BLOCKED/готовый кейс продолжал
         # поглощать новый реальный материал через окно дослания.
+        # Шаг «листок» (К3) идёт только в черновик: окно дослания писало бы
+        # изображение в photos/ собранного кейса, то есть в исходящий пакет.
+        awaiting_paper_sheet = (
+            intake.load_meta(user_id).get("awaiting_slot") == intake.PAPER_SHEET_SLOT
+        )
         recent_case = (
             None
             if (
-                intake.explicit_intake_session_active(user_id)
+                awaiting_paper_sheet
+                or intake.explicit_intake_session_active(user_id)
                 or intake.is_owner(user_id)
             )
             else intake.recent_case_dir(user_id)
@@ -823,7 +861,8 @@ async def handle_message_created(
             meta["name"] = sender.get("name") or " ".join(
                 p for p in (sender.get("first_name"), sender.get("last_name")) if p) or None
 
-        sink = _DraftSink(user_id, meta)
+        paper_sheet_step = meta.get("awaiting_slot") == intake.PAPER_SHEET_SLOT and bool(attachments)
+        sink = _DraftSink(user_id, meta, paper_sheet=paper_sheet_step)
         got_content, failed_network, failed_too_big, failed_limit, failed_unsupported = \
             await _ingest_attachments(
                 api,
@@ -834,6 +873,10 @@ async def handle_message_created(
                 ingress_event_key=ingress_event_key,
             )
         sink.reconcile_counts()
+        if paper_sheet_step:
+            # шаг закрывается первым сообщением с вложениями, текст без
+            # вложений его не закрывает
+            meta["awaiting_slot"] = None
 
         if text:
             intake.apply_intake_text_fields(meta, text)
@@ -842,7 +885,7 @@ async def handle_message_created(
             got_content = True
 
         failed_total = failed_network + failed_too_big + failed_limit + failed_unsupported
-        if not got_content and not failed_total:
+        if not got_content and not failed_total and not paper_sheet_step:
             return
 
         intake.save_meta(user_id, meta)
@@ -852,7 +895,9 @@ async def handle_message_created(
         if not got_content:
             return
 
-        if meta.get("awaiting_recount"):
+        if paper_sheet_step and sink.added_paper_sheets:
+            await api.send_text(user_id, PAPER_SHEET_RECEIVED_TEXT, buttons=_intake_buttons())
+        elif meta.get("awaiting_recount"):
             # Досыл после отказа по недобору фото – раньше здесь было тихо,
             # потому что "greeted" уже стоял с первого кадра и в этот блок
             # код вообще не заходил (баг из практики, см. handle_message_callback).
@@ -926,6 +971,19 @@ async def handle_message_callback(body, api: intake.MaxAPI):
         )
         return
 
+    if payload == PAPER_SHEET_PAYLOAD:
+        user_id = (cb.get("user") or {}).get("user_id")
+        if not user_id:
+            return
+        async with intake.get_user_lock(user_id):
+            intake.reset_draft_if_stale(user_id, log=_log)
+            intake.ensure_intake_session(user_id)
+            meta = intake.load_meta(user_id)
+            meta["awaiting_slot"] = intake.PAPER_SHEET_SLOT
+            intake.save_meta(user_id, meta)
+        await api.answer_callback(callback_id, PAPER_SHEET_PROMPT_TEXT)
+        return
+
     if payload and (payload.startswith(intake.APPROVE_PAYLOAD_PREFIX)
                     or payload.startswith(intake.RETRY_PAYLOAD_PREFIX)):
         await _handle_owner_case_action(payload, cb, api, callback_id)
@@ -978,8 +1036,10 @@ async def handle_message_callback(body, api: intake.MaxAPI):
                 buttons=_intake_buttons(),
             )
             return
-        if photos_n < 6:
-            incomplete_warning = (" Кадров меньше полного набора (3–5 из 6) — "
+        if photos_n < 5:
+            # полный набор события "обращение" – пять слотов (К3: БУМАЖКА
+            # не запрашивается)
+            incomplete_warning = (" Кадров меньше полного набора (3–4 из 5) – "
                                    "достоверность разбора будет ниже.")
 
         # AUDIT4, дефект 13: ничем не было ограничено число кейсов от одного
