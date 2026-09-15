@@ -3,21 +3,17 @@
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from PIL import Image
-
 import case_state
 import media_retention
-from resize_photos import resize_one
+from intake_case_builder import build_intake_case, solid_jpeg
 from llm_execution import build_request
 from server_boundary.contracts import RemoteLLMJobV1, RemoteLLMResultV1
 from server_boundary.errors import RemoteJobPending, RemoteServiceError
@@ -31,7 +27,7 @@ from server_boundary.security import (
 )
 from server_boundary.server_a import ServerAClient
 from server_boundary.tls_preflight import inspect_certificate, validate_key_pair
-from state_atomicity import sha256_file
+from state_atomicity import atomic_write_json, sha256_file
 
 
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -81,90 +77,69 @@ def _prepare_work_root(path: Path, repository_root: Path) -> Path:
     return resolved
 
 
+EXTRACTION_CASE_ID = "synthetic-extraction"
+
+
+def _cases_root(root: Path) -> Path:
+    """Кейсы приёмки лежат в <корень>/cases/, копия манифеста сборки – в
+    <корень>/.state/case-assembly/ (AUDIT.md, К3, задача Б: граница пропускает
+    только кадры, учтённые приёмом). Всё внутри рабочего корня приёмки."""
+    return root / "cases"
+
+
 def _extraction_case(root: Path) -> Path:
-    case = root / "synthetic-extraction"
-    photos = case / "photos"
-    photos.mkdir(parents=True)
-    (case / "intake.md").write_text(
-        "съёмка: 10.09.2026\n"
-        "обращение: 10.09.2026\n"
-        "тип: оценка_состояния\n"
-        "культура: кукуруза\n"
-        "хозяйство: ООО Рассвет\n"
-        "поле: Северное\n"
-        "отправитель: Иван Петров\n\n"
-        "Иван Петров осмотрел поле Северное хозяйства ООО Рассвет. "
-        "На растениях заметно подсыхание нижних листьев.\n",
-        encoding="utf-8",
+    """Синтетический кейс через настоящую сборку приёма (intake_case_builder)."""
+    case = build_intake_case(
+        _cases_root(root),
+        EXTRACTION_CASE_ID,
+        photos=[
+            (f"{index:03d}.jpg", solid_jpeg((32, 32), (index * 20, index * 15, index * 10)))
+            for index in range(1, 7)
+        ],
+        files={
+            "intake.md": (
+                "съёмка: 10.09.2026\n"
+                "обращение: 10.09.2026\n"
+                "тип: оценка_состояния\n"
+                "культура: кукуруза\n"
+                "хозяйство: ООО Рассвет\n"
+                "поле: Северное\n"
+                "отправитель: Иван Петров\n\n"
+                "Иван Петров осмотрел поле Северное хозяйства ООО Рассвет. "
+                "На растениях заметно подсыхание нижних листьев.\n"
+            ),
+            "voice.txt": "Синтетический материал для P1.1.\n",
+        },
+        user_id="0",
     )
-    (case / "voice.txt").write_text("Синтетический материал для P1.1.\n", encoding="utf-8")
-    for index, filename in enumerate(
-        tuple(f"{position:03d}.jpg" for position in range(1, 7)),
-        start=1,
-    ):
-        buffer = io.BytesIO()
-        Image.new("RGB", (32, 32), color=(index * 20, index * 15, index * 10)).save(
-            buffer, "JPEG"
-        )
-        content = buffer.getvalue()
-        original = media_retention.preserve_original(case, content, "photo")
-        (photos / filename).write_bytes(content)
-        resize_one(photos / filename)
-        media_retention.record_working_derivative(
-            case,
-            kind="photo",
-            position=index,
-            original=original,
-            working_path=photos / filename,
-        )
-    (case / "photo_hashes.json").write_text(
-        json.dumps([
-            item["original_sha256"].removeprefix("sha256:")
-            for item in media_retention.load_media_provenance(case)["items"]
-        ]),
-        encoding="utf-8",
-    )
-    (case / "voice_hashes.json").write_text("[]", encoding="utf-8")
-    media_invariants = media_retention.validate_media_invariants(
-        case, expected_photos=6, expected_voice=0
-    )
-    (case / "assembly.json").write_text(
-        json.dumps({
-            "schema": "agro.case-assembly/v1.0",
-            "assembly_id": "assembly_" + "1" * 64,
-            "case_id": case.name,
-            "user_id": "0",
-            "status": "committed",
-            "committed_at": datetime.now(timezone.utc).isoformat(),
-            "photos": 6,
-            "voice": 0,
-            "media_invariants": media_invariants,
-        }),
-        encoding="utf-8",
-    )
-    (case / "operator_metadata.json").write_text(
-        json.dumps({
+    atomic_write_json(
+        case / "operator_metadata.json",
+        {
             "schema": case_state.OPERATOR_METADATA_SCHEMA,
             "classification": "test",
             "classified_at": datetime.now(timezone.utc).isoformat(),
             "classified_by": "p1.1-synthetic-acceptance",
-        }),
-        encoding="utf-8",
+        },
+        expected_sha256=None,
     )
     return case
 
 
 def _reasoning_case(root: Path, repository_root: Path) -> Path:
-    case = root / "synthetic-reasoning"
-    case.mkdir()
     fixtures = repository_root / "fixtures"
-    for source, target in (
-        ("extraction_kukuruza_zerno.json", "extraction.json"),
-        ("score_kukuruza_zerno.json", "score.json"),
-        ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
-    ):
-        shutil.copy2(fixtures / source, case / target)
-    return case
+    return build_intake_case(
+        _cases_root(root),
+        "synthetic-reasoning",
+        files={
+            target: (fixtures / source).read_bytes()
+            for source, target in (
+                ("extraction_kukuruza_zerno.json", "extraction.json"),
+                ("score_kukuruza_zerno.json", "score.json"),
+                ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
+            )
+        },
+        user_id="0",
+    )
 
 
 def _cleared_job(client: ServerAClient, stage: str, case: Path):
@@ -417,7 +392,7 @@ def run_after_restart(args, repository_root: Path) -> dict[str, object]:
     readiness = transport.health_status("ready")
     if readiness.get("provider") != "mock" or readiness.get("release") != args.expected_release:
         raise RuntimeError("Server B identity changed across restart")
-    case_dir = work_root / "synthetic-extraction"
+    case_dir = _cases_root(work_root) / EXTRACTION_CASE_ID
     job = client.resume_job(case_dir, state["job_id"])
     if job.request_checksum != state["request_checksum"]:
         raise RuntimeError("restart request checksum differs from initial evidence")

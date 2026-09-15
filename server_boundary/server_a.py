@@ -41,6 +41,11 @@ from .contracts import (
 )
 from .errors import CorrelationError, PrivacyError, ProtocolError, ReplayAmbiguous
 from .bundle import OutboundBundleStore, build_outbound_bundle, verify_clearance
+from .intake_manifest import (
+    REASON_CODE as INTAKE_MANIFEST_REASON,
+    OutboundMediaRejected,
+    assert_outbound_media_admissible,
+)
 from .replay import ReplayDisposition, SQLiteReplayStore
 from .privacy import (
     DEFAULT_IMAGE_LIMITS,
@@ -187,6 +192,27 @@ class ServerAClient:
         if request.case_id != case_dir.name:
             raise CorrelationError("local request case identity does not match its directory")
         assert_request_fresh(request, case_dir)
+        # AUDIT.md, К3, задача Б: кадры допускаются к пакету только по учёту
+        # приёма, листок (слот paper) – ни в каком виде. Отказ – весь пакет.
+        try:
+            assert_outbound_media_admissible(case_dir)
+        except OutboundMediaRejected:
+            PrivacyEvidenceStore(case_dir).persist_many([PrivacyRedactionEvidence(
+                case_id=request.case_id,
+                source_revision=request.case_revision,
+                stage=request.stage.value,
+                role="outbound_media",
+                created_at=request.created_at,
+                raw_text_sha256=request.input_manifest_hash,
+                sanitized_text="",
+                sanitized_text_sha256=sha256_bytes(b""),
+                findings_before=(INTAKE_MANIFEST_REASON,),
+                findings_after=(INTAKE_MANIFEST_REASON,),
+                redacted_spans=(),
+                disposition=PRIVACY_REVIEW_REQUIRED,
+                reason_codes=(INTAKE_MANIFEST_REASON,),
+            )])
+            raise
         inputs = hydrate_request(request, case_dir)
         redaction_records: list[PrivacyRedactionEvidence] = []
         try:

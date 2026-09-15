@@ -3,7 +3,6 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
-import shutil
 import socket
 import sqlite3
 import ssl
@@ -16,8 +15,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
-from PIL import Image
 
+from intake_case_builder import build_intake_case, solid_jpeg
 from llm_execution import MockLLMProvider, build_request
 from llm_execution.contracts import GenerationRequirements
 from llm_execution.providers import ProviderInputs, ProviderResponse
@@ -133,39 +132,45 @@ def mtls_material(tmp_path_factory) -> TLSMaterial:
     return TLSMaterial(ca, server_cert, server_key, client_cert, client_key)
 
 
-def _extraction_case(tmp_path: Path, name: str = "network_local_case") -> Path:
-    case_dir = tmp_path / name
-    photos = case_dir / "photos"
-    photos.mkdir(parents=True)
-    (case_dir / "intake.md").write_text(
-        "съёмка: 10.09.2026\n"
-        "обращение: 10.09.2026\n"
-        "тип: оценка_состояния\n"
-        "культура: кукуруза\n",
-        encoding="utf-8",
+def _extraction_case(
+    tmp_path: Path,
+    name: str = "network_local_case",
+    filenames: tuple[str, ...] = ("paper.jpg", "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg"),
+) -> Path:
+    """Кейс через настоящую сборку приёма (intake_case_builder): граница
+    пропускает только кадры, учтённые приёмом (AUDIT.md, К3, задача Б)."""
+    return build_intake_case(
+        tmp_path / "cases",
+        name,
+        photos=[
+            (filename, solid_jpeg((32, 32), (index * 20, index * 15, index * 10)))
+            for index, filename in enumerate(filenames, start=1)
+        ],
+        files={
+            "intake.md": (
+                "съёмка: 10.09.2026\n"
+                "обращение: 10.09.2026\n"
+                "тип: оценка_состояния\n"
+                "культура: кукуруза\n"
+            ),
+            "voice.txt": "Цель уборки – зерно.\n",
+        },
     )
-    (case_dir / "voice.txt").write_text("Цель уборки – зерно.\n", encoding="utf-8")
-    for index, filename in enumerate(
-        ("paper.jpg", "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg"),
-        start=1,
-    ):
-        Image.new("RGB", (32, 32), color=(index * 20, index * 15, index * 10)).save(
-            photos / filename,
-            "JPEG",
-        )
-    return case_dir
 
 
 def _reasoning_case(tmp_path: Path, name: str = "network_reasoning_case") -> Path:
-    case_dir = tmp_path / name
-    case_dir.mkdir(parents=True)
-    for source, target in (
-        ("extraction_kukuruza_zerno.json", "extraction.json"),
-        ("score_kukuruza_zerno.json", "score.json"),
-        ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
-    ):
-        shutil.copy2(FIXTURES / source, case_dir / target)
-    return case_dir
+    return build_intake_case(
+        tmp_path / "cases",
+        name,
+        files={
+            target: (FIXTURES / source).read_bytes()
+            for source, target in (
+                ("extraction_kukuruza_zerno.json", "extraction.json"),
+                ("score_kukuruza_zerno.json", "score.json"),
+                ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
+            )
+        },
+    )
 
 
 def _a_client() -> ServerAClient:
@@ -1227,9 +1232,14 @@ class CaptureHandler(BaseHTTPRequestHandler):
 @pytest.mark.integration
 @pytest.mark.privacy
 def test_real_https_outbound_has_no_a_identity_or_unwanted_headers(tmp_path, mtls_material):
-    case_dir = _extraction_case(tmp_path, "private_local_case_987")
     private_source = "customer_alpha_plot_7.jpg"
-    (case_dir / "photos" / "paper.jpg").rename(case_dir / "photos" / private_source)
+    # приватное локальное имя кадра приходит через приём, а не переименованием
+    # учтённого кадра (такой кадр граница отвергла бы как не учтённый приёмом)
+    case_dir = _extraction_case(
+        tmp_path,
+        "private_local_case_987",
+        (private_source, "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg"),
+    )
     client, _, serialized = _job(case_dir)
     CaptureHandler.captured = []
     server = HTTPServer(("127.0.0.1", 0), CaptureHandler)

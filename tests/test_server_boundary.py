@@ -5,13 +5,13 @@ import base64
 import concurrent.futures
 import io
 import json
-import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
+from intake_case_builder import build_intake_case, solid_jpeg
 from llm_execution import MockLLMProvider, build_request
 from llm_execution.stages import hydrate_request
 from server_boundary.contracts import RemoteJobStatus
@@ -23,7 +23,7 @@ from server_boundary.errors import (
     ProtocolError,
     ReplayRejected,
 )
-from server_boundary.privacy import decode_content
+from server_boundary.privacy import decode_content, sanitize_image
 from server_boundary.privacy_evidence import AUTO_CLEAR, PRIVACY_REVIEW_REQUIRED, PrivacyEvidenceStore
 from server_boundary.security import (
     calculate_job_checksum,
@@ -49,39 +49,46 @@ A_KEY_ID = "a-current"
 B_KEY_ID = "b-current"
 
 
-def _extraction_case(tmp_path: Path, name: str = "local_customer_case") -> Path:
-    case_dir = tmp_path / name
-    photos = case_dir / "photos"
-    photos.mkdir(parents=True)
-    (case_dir / "intake.md").write_text(
-        "съёмка: 10.09.2026\n"
-        "обращение: 10.09.2026\n"
-        "тип: оценка_состояния\n"
-        "культура: кукуруза\n",
-        encoding="utf-8",
+def _extraction_case(
+    tmp_path: Path, name: str = "local_customer_case", photos: list | None = None
+) -> Path:
+    """Кейс через настоящую сборку приёма (intake_case_builder): граница
+    пропускает только кадры, учтённые приёмом (AUDIT.md, К3, задача Б)."""
+    return build_intake_case(
+        tmp_path / "cases",
+        name,
+        photos=photos if photos is not None else [
+            (filename, solid_jpeg((24, 24), (index * 20, index * 15, index * 10)))
+            for index, filename in enumerate(
+                ("paper.jpg", "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg"),
+                start=1,
+            )
+        ],
+        files={
+            "intake.md": (
+                "съёмка: 10.09.2026\n"
+                "обращение: 10.09.2026\n"
+                "тип: оценка_состояния\n"
+                "культура: кукуруза\n"
+            ),
+            "voice.txt": "Цель уборки – зерно.\n",
+        },
     )
-    (case_dir / "voice.txt").write_text("Цель уборки – зерно.\n", encoding="utf-8")
-    for index, filename in enumerate(
-        ("paper.jpg", "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg"),
-        start=1,
-    ):
-        Image.new("RGB", (24, 24), color=(index * 20, index * 15, index * 10)).save(
-            photos / filename,
-            "JPEG",
-        )
-    return case_dir
 
 
 def _reasoning_case(tmp_path: Path, name: str = "local_reasoning_case") -> Path:
-    case_dir = tmp_path / name
-    case_dir.mkdir(parents=True)
-    for source, target in (
-        ("extraction_kukuruza_zerno.json", "extraction.json"),
-        ("score_kukuruza_zerno.json", "score.json"),
-        ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
-    ):
-        shutil.copy2(FIXTURES / source, case_dir / target)
-    return case_dir
+    return build_intake_case(
+        tmp_path / "cases",
+        name,
+        files={
+            target: (FIXTURES / source).read_bytes()
+            for source, target in (
+                ("extraction_kukuruza_zerno.json", "extraction.json"),
+                ("score_kukuruza_zerno.json", "score.json"),
+                ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
+            )
+        },
+    )
 
 
 def _components(tmp_path: Path, provider=None):
@@ -213,15 +220,30 @@ def test_wire_has_opaque_identity_and_no_local_metadata(tmp_path):
     assert AJobStore(case_dir).raw_mapping_contains(job.job_id, case_dir.name)
 
 
-@pytest.mark.privacy
-def test_image_is_reencoded_and_exif_is_removed_before_job_creation(tmp_path):
-    case_dir = _extraction_case(tmp_path)
-    source = case_dir / "photos" / "paper.jpg"
+def _jpeg_with_exif() -> bytes:
     image = Image.new("RGB", (24, 24), color="red")
     exif = Image.Exif()
     exif[0x9003] = "2026:09:10 10:00:00"
     exif[0x010E] = "GPS: 55.751, 37.617"
-    image.save(source, "JPEG", exif=exif)
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", exif=exif)
+    return buffer.getvalue()
+
+
+@pytest.mark.privacy
+def test_image_is_reencoded_and_exif_is_removed_before_job_creation(tmp_path):
+    """Функциональная вычистка: санитайзер границы перекодирует JPEG и
+    снимает EXIF; кадр с EXIF, пришедший через приём, уходит в задание без
+    метаданных."""
+    exif_bytes = _jpeg_with_exif()
+    with Image.open(io.BytesIO(exif_bytes)) as source:
+        assert len(source.getexif()) > 0
+    sanitized_bytes = sanitize_image(exif_bytes)
+    with Image.open(io.BytesIO(sanitized_bytes)) as sanitized:
+        assert sanitized.format == "JPEG"
+        assert len(sanitized.getexif()) == 0
+
+    case_dir = _extraction_case(tmp_path, photos=[("paper.jpg", exif_bytes)])
     client, _, _ = _components(tmp_path)
     request = build_request("extraction", case_dir)
     job = _create_cleared_job(client, request, case_dir)
@@ -232,6 +254,21 @@ def test_image_is_reencoded_and_exif_is_removed_before_job_creation(tmp_path):
         assert len(sanitized.getexif()) == 0
     assert job.ordered_media[0].sanitizer_version == "pillow-jpeg-reencode-v2"
     assert job.ordered_media[0].sha256 == sha256_bytes(content)
+
+
+@pytest.mark.privacy
+def test_frame_substituted_after_intake_rejects_whole_bundle(tmp_path):
+    """Кадр, подменённый после сборки кейса (здесь – с EXIF), не учтён
+    приёмом: граница отвергает весь пакет, задание не создаётся."""
+    case_dir = _extraction_case(tmp_path)
+    (case_dir / "photos" / "paper.jpg").write_bytes(_jpeg_with_exif())
+    client, _, _ = _components(tmp_path)
+    request = build_request("extraction", case_dir)
+    with pytest.raises(PrivacyError):
+        _create_cleared_job(client, request, case_dir)
+    assert not (case_dir / "remote_jobs").exists()
+    reasons = {code for row in PrivacyEvidenceStore(case_dir).list() for code in row["reason_codes"]}
+    assert "outbound_media_not_admissible" in reasons
 
 
 @pytest.mark.integration

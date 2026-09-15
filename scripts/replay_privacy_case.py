@@ -3,13 +3,19 @@
 
 This command only prepares an outbound privacy preview. It has no transport or
 provider dependency and never creates a remote job.
+
+AUDIT.md, К3, задача Б: граница пропускает только кадры, учтённые приёмом.
+Копия исторического кейса поэтому собирается настоящей сборкой приёма
+(intake_case_builder) в <copy_root>/cases/<id>, копия манифеста – в
+<copy_root>/.state. Учёт медиа у копии синтетический: исходниками считаются
+рабочие кадры исторического кейса. Исторический кейс сам по себе граница
+отвергает.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,7 +24,9 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
+from intake_case_builder import build_intake_case  # noqa: E402
 from llm_execution import build_request  # noqa: E402
+from llm_execution.stages import MEDIA_TYPES  # noqa: E402
 from server_boundary.errors import PrivacyError  # noqa: E402
 from server_boundary.privacy_evidence import PrivacyEvidenceStore  # noqa: E402
 from server_boundary.server_a import ServerAClient  # noqa: E402
@@ -50,10 +58,25 @@ def replay(source_case: Path, copy_root: Path) -> dict:
     if copy_root.exists():
         raise FileExistsError(f"replay copy already exists: {copy_root}")
     before = tree_sha256(source_case)
-    shutil.copytree(source_case, copy_root, symlinks=True)
+    photos_dir = source_case / "photos"
+    case_copy = build_intake_case(
+        copy_root / "cases",
+        source_case.name,
+        photos=[
+            (path.name, path.read_bytes())
+            for path in sorted(photos_dir.iterdir())
+            if path.is_file() and not path.is_symlink() and path.suffix.lower() in MEDIA_TYPES
+        ] if photos_dir.is_dir() else [],
+        files={
+            name: (source_case / name).read_bytes()
+            for name in ("intake.md", "voice.txt")
+            if (source_case / name).is_file()
+        },
+        user_id="0",
+    )
     request = build_request(
         "extraction",
-        copy_root,
+        case_copy,
         request_id="req_" + "0" * 32,
         created_at=datetime(2026, 9, 13, 0, 0, tzinfo=timezone.utc),
     )
@@ -65,14 +88,14 @@ def replay(source_case: Path, copy_root: Path) -> dict:
     preview = None
     error_code = None
     try:
-        preview = client.prepare_privacy_preview(request, copy_root)
+        preview = client.prepare_privacy_preview(request, case_copy)
     except PrivacyError:
         error_code = "privacy_review_required"
-    evidence = PrivacyEvidenceStore(copy_root).list()
+    evidence = PrivacyEvidenceStore(case_copy).list()
     after = tree_sha256(source_case)
     if before != after:
         raise RuntimeError("historical source case changed during replay")
-    if (copy_root / "remote_jobs").exists():
+    if (case_copy / "remote_jobs").exists():
         raise RuntimeError("offline replay unexpectedly created a remote job")
 
     current = [row for row in evidence if row["source_revision"] == request.case_revision]
@@ -89,7 +112,7 @@ def replay(source_case: Path, copy_root: Path) -> dict:
         "source_tree_sha256_before": before,
         "source_tree_sha256_after": after,
         "source_unchanged": before == after,
-        "copy_path": str(copy_root),
+        "copy_path": str(case_copy),
         "source_revision": request.case_revision,
         "provider_calls": 0,
         "remote_jobs_created": 0,

@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 from pathlib import Path
 
 import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
-from PIL import Image
 
 import dashboard.config as dashboard_config
 import case_state
@@ -16,6 +14,7 @@ from dashboard.app import create_app
 from dashboard.auth import AuthSettings
 from dashboard.lifecycle import derive_case_lifecycle
 from dashboard.services import observe_case
+from intake_case_builder import build_intake_case, solid_jpeg
 from llm_execution import build_request
 from server_boundary.bundle import OutboundBundleStore
 from server_boundary.contracts import OutboundBundleV1, SanitizedArtifactV1
@@ -91,41 +90,47 @@ def _metadata(case_dir: Path, classification: str) -> None:
 
 
 def _media_case(cases: Path, name: str = "client_case") -> Path:
-    case_dir = cases / name
-    photos = case_dir / "photos"
-    photos.mkdir(parents=True)
-    atomic_write_text(
-        case_dir / "intake.md",
-        "съёмка: 08.09.2026\n"
-        "обращение: 08.09.2026\n"
-        "тип: оценка_состояния\n"
-        "культура: кукуруза\n"
-        "отправитель: Иван Петров\n"
-        "хозяйство: ООО Ромашка\n\n"
-        "Материал от Иван Петров из ООО Ромашка.\n",
+    """Кейс через настоящую сборку приёма (intake_case_builder, AUDIT.md К3 Б)."""
+    case_dir = build_intake_case(
+        cases,
+        name,
+        photos=[
+            (filename, solid_jpeg((32, 24), (index * 20, 50, 70)))
+            for index, filename in enumerate(
+                ("paper.jpg", "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg"),
+                start=1,
+            )
+        ],
+        files={
+            "intake.md": (
+                "съёмка: 08.09.2026\n"
+                "обращение: 08.09.2026\n"
+                "тип: оценка_состояния\n"
+                "культура: кукуруза\n"
+                "отправитель: Иван Петров\n"
+                "хозяйство: ООО Ромашка\n\n"
+                "Материал от Иван Петров из ООО Ромашка.\n"
+            ),
+            "voice.txt": "Междурядья сухие.\n",
+        },
     )
-    atomic_write_text(case_dir / "voice.txt", "Междурядья сухие.\n")
-    for index, filename in enumerate(
-        ("paper.jpg", "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg"),
-        start=1,
-    ):
-        Image.new("RGB", (32, 24), color=(index * 20, 50, 70)).save(
-            photos / filename,
-            "JPEG",
-        )
     _metadata(case_dir, "client")
     return case_dir
 
 
 def _reasoning_case(cases: Path, name: str = "test_reasoning") -> Path:
-    case_dir = cases / name
-    case_dir.mkdir(parents=True)
-    for source, target in (
-        ("extraction_kukuruza_zerno.json", "extraction.json"),
-        ("score_kukuruza_zerno.json", "score.json"),
-        ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
-    ):
-        shutil.copy2(FIXTURES / source, case_dir / target)
+    case_dir = build_intake_case(
+        cases,
+        name,
+        files={
+            target: (FIXTURES / source).read_bytes()
+            for source, target in (
+                ("extraction_kukuruza_zerno.json", "extraction.json"),
+                ("score_kukuruza_zerno.json", "score.json"),
+                ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
+            )
+        },
+    )
     _metadata(case_dir, "test")
     return case_dir
 

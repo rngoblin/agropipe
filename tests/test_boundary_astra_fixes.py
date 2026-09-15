@@ -3,15 +3,14 @@ from __future__ import annotations
 import base64
 import copy
 import json
-import shutil
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from PIL import Image
 
 import case_state
+from intake_case_builder import build_intake_case, solid_jpeg
 from llm_execution import MockLLMProvider, build_request
 from llm_execution.contracts import ExecutionDisposition
 from llm_execution.providers import ProviderInputs, ProviderResponse, ProviderStatus
@@ -58,39 +57,44 @@ def _client() -> ServerAClient:
 
 
 def _case(tmp_path: Path, *, numeric: bool = False) -> Path:
-    case_dir = tmp_path / "synthetic_normal_ingress"
-    photos = case_dir / "photos"
-    photos.mkdir(parents=True)
-    (case_dir / "intake.md").write_text(
-        "съёмка: 10.09.2026\n"
-        "обращение: 10.09.2026\n"
-        "тип: оценка_состояния\n"
-        "культура: кукуруза\n",
-        encoding="utf-8",
-    )
-    (case_dir / "voice.txt").write_text("Цель уборки – зерно.\n", encoding="utf-8")
+    """Кейс через настоящую сборку приёма (intake_case_builder, AUDIT.md К3 Б)."""
     names = (
         tuple(f"{index:03d}.jpg" for index in range(1, 7))
         if numeric
         else ("paper.jpg", "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg")
     )
-    for index, name in enumerate(names, start=1):
-        Image.new("RGB", (24, 24), color=(index * 20, index * 15, index * 10)).save(
-            photos / name, "JPEG"
-        )
-    return case_dir
+    return build_intake_case(
+        tmp_path / "cases",
+        "synthetic_normal_ingress",
+        photos=[
+            (name, solid_jpeg((24, 24), (index * 20, index * 15, index * 10)))
+            for index, name in enumerate(names, start=1)
+        ],
+        files={
+            "intake.md": (
+                "съёмка: 10.09.2026\n"
+                "обращение: 10.09.2026\n"
+                "тип: оценка_состояния\n"
+                "культура: кукуруза\n"
+            ),
+            "voice.txt": "Цель уборки – зерно.\n",
+        },
+    )
 
 
 def _reasoning_case(tmp_path: Path) -> Path:
-    case_dir = tmp_path / "synthetic_reasoning"
-    case_dir.mkdir()
-    for source, target in (
-        ("extraction_kukuruza_zerno.json", "extraction.json"),
-        ("score_kukuruza_zerno.json", "score.json"),
-        ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
-    ):
-        shutil.copy2(FIXTURES / source, case_dir / target)
-    return case_dir
+    return build_intake_case(
+        tmp_path / "cases",
+        "synthetic_reasoning",
+        files={
+            target: (FIXTURES / source).read_bytes()
+            for source, target in (
+                ("extraction_kukuruza_zerno.json", "extraction.json"),
+                ("score_kukuruza_zerno.json", "score.json"),
+                ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
+            )
+        },
+    )
 
 
 def _cleared_job(client: ServerAClient, case_dir: Path, stage: str = "extraction", **kwargs):

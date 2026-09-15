@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from intake_case_builder import build_intake_case, solid_jpeg
 import case_state
 import intake
 import media_retention
@@ -374,14 +375,13 @@ def test_append_mutation_stays_blocked_if_media_provenance_is_lost(tmp_path, mon
 
 
 def _remote_job_case(tmp_path: Path, name: str) -> tuple[Path, object]:
-    case_dir = tmp_path / name
-    photos = case_dir / "photos"
-    photos.mkdir(parents=True)
-    atomic_write_text(case_dir / "intake.md", "культура: кукуруза\n")
-    for index in range(6):
-        Image.new("RGB", (16, 16), color=(index * 20, 30, 40)).save(
-            photos / f"{index}.jpg", "JPEG"
-        )
+    # кейс через настоящую сборку приёма (intake_case_builder, AUDIT.md К3 Б)
+    case_dir = build_intake_case(
+        tmp_path / "cases",
+        name,
+        photos=[(f"{index}.jpg", solid_jpeg((16, 16), (index * 20, 30, 40))) for index in range(6)],
+        files={"intake.md": "культура: кукуруза\n"},
+    )
     client = ServerAClient(
         signing_key_id="a-test",
         signing_secret=b"a" * 32,

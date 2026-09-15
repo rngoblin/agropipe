@@ -1357,6 +1357,20 @@ def refresh_committed_media_invariants(case_dir: Path) -> dict:
         updated,
         expected_sha256=sha256_file(assembly_path),
     )
+    # AUDIT.md, К3, задача Б: граница сверяет assembly.json с копией в
+    # .state/case-assembly/ – законное досылание обновляет обе. Путь – от
+    # каталога кейса (как у server_boundary/intake_manifest.py), не от
+    # глобального CASES_DIR: иначе вызов вне подменённого CASES_DIR писал бы
+    # копию в чужой .state.
+    index_path = (
+        Path(case_dir).resolve().parent.parent / ".state" / "case-assembly"
+        / f"{assembly['assembly_id']}.json"
+    )
+    atomic_write_json(
+        index_path,
+        updated,
+        expected_sha256=sha256_file(index_path) if index_path.is_file() else None,
+    )
     return report
 
 

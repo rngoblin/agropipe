@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
-import intake
-import media_retention
+from intake_case_builder import build_intake_case, solid_jpeg
+from state_atomicity import atomic_write_text, sha256_file
 from artifact_contracts import validate_extraction
 from llm_execution import build_request
 from llm_execution.contracts import StageName
@@ -227,14 +229,12 @@ def test_known_farm_placeholder_is_not_reflagged_by_legacy_rescan():
 
 @pytest.mark.privacy
 def test_unresolved_sensitive_value_persists_fail_closed_without_bundle_or_raw_log(tmp_path):
-    case_dir = tmp_path / "case_hold"
-    photos = case_dir / "photos"
-    photos.mkdir(parents=True)
-    (case_dir / "intake.md").write_text(
-        "культура: кукуруза\n\napi_key=TOPSECRET123456, влажность 18 %.\n",
-        encoding="utf-8",
+    case_dir = build_intake_case(
+        tmp_path / "cases",
+        "case_hold",
+        photos=[("field.jpg", solid_jpeg((16, 16), (20, 50, 80)))],
+        files={"intake.md": "культура: кукуруза\n\napi_key=TOPSECRET123456, влажность 18 %.\n"},
     )
-    Image.new("RGB", (16, 16), color=(20, 50, 80)).save(photos / "field.jpg", "JPEG")
     request = build_request("extraction", case_dir)
     client = ServerAClient(
         signing_key_id="a-current",
@@ -264,12 +264,13 @@ def test_unresolved_sensitive_value_persists_fail_closed_without_bundle_or_raw_l
 
 @pytest.mark.privacy
 def test_invalid_utf8_has_exact_raw_hash_and_durable_hold(tmp_path):
-    case_dir = tmp_path / "case_invalid_utf8"
-    photos = case_dir / "photos"
-    photos.mkdir(parents=True)
     raw = b"\xff\xfeprivate"
-    (case_dir / "intake.md").write_bytes(raw)
-    Image.new("RGB", (16, 16), color=(20, 50, 80)).save(photos / "field.jpg", "JPEG")
+    case_dir = build_intake_case(
+        tmp_path / "cases",
+        "case_invalid_utf8",
+        photos=[("field.jpg", solid_jpeg((16, 16), (20, 50, 80)))],
+        files={"intake.md": raw},
+    )
     request = build_request("extraction", case_dir)
     client = ServerAClient(
         signing_key_id="a-current",
@@ -316,26 +317,31 @@ def test_materialize_rejects_unscanned_text_even_with_valid_bundle_hash(tmp_path
 
 @pytest.mark.privacy
 def test_original_media_is_immutable_and_linked_to_working_and_outbound_hashes(tmp_path):
-    source = tmp_path / "draft" / "photos"
-    source.mkdir(parents=True)
-    image_path = source / "customer-name-gps.jpg"
+    image_path = Path("customer-name-gps.jpg")
     image = Image.new("RGB", (32, 24), color=(20, 90, 40))
     exif = Image.Exif()
     exif[315] = "Private Photographer"
-    image.save(image_path, "JPEG", exif=exif)
-    original_bytes = image_path.read_bytes()
-    media_retention.preserve_original(source.parent, original_bytes, "photo")
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", exif=exif)
+    original_bytes = buffer.getvalue()
 
-    case_dir = tmp_path / "case_new"
+    # кейс через настоящую сборку приёма: она же вызывает intake._collect_photos
+    case_dir = build_intake_case(
+        tmp_path / "cases",
+        "case_new",
+        photos=[(image_path.name, original_bytes)],
+    )
     photos = case_dir / "photos"
-    count, exif_present = intake._collect_photos(source, photos)
-    (case_dir / "intake.md").write_text(
+    assembly = json.loads((case_dir / "assembly.json").read_text(encoding="utf-8"))
+    rendered_intake = (case_dir / "intake.md").read_text(encoding="utf-8")
+    atomic_write_text(
+        case_dir / "intake.md",
         "съёмка: 13.09.2026\nкультура: кукуруза\n\nВлажность 18 %.\n",
-        encoding="utf-8",
+        expected_sha256=sha256_file(case_dir / "intake.md"),
     )
 
-    assert count == 1
-    assert exif_present is True
+    assert assembly["photos"] == 1
+    assert re.search(r"^exif:\s+есть$", rendered_intake, re.M)
     provenance = json.loads((case_dir / "media_provenance.json").read_text())
     row = provenance["items"][0]
     original_blob = case_dir / row["original_blob"]
@@ -364,7 +370,10 @@ def test_original_media_is_immutable_and_linked_to_working_and_outbound_hashes(t
 
 
 @pytest.mark.privacy
-def test_historical_case_replay_does_not_backfill_original_media(tmp_path):
+def test_historical_case_without_intake_provenance_is_rejected_and_not_backfilled(tmp_path):
+    """AUDIT.md, К3, задача Б, решение владельца (вариант а, без исключений):
+    исторический кейс без учёта приёма граница отвергает целиком – в том
+    числе предпросмотр приватности. Учёт задним числом не дописывается."""
     case_dir = tmp_path / "historical_case"
     photos = case_dir / "photos"
     photos.mkdir(parents=True)
@@ -376,9 +385,13 @@ def test_historical_case_replay_does_not_backfill_original_media(tmp_path):
         signing_secret=A_SECRET,
         b_verification_keys={"b-current": B_SECRET},
     )
-    client.prepare_privacy_preview(request, case_dir)
+    with pytest.raises(PrivacyError):
+        client.prepare_privacy_preview(request, case_dir)
     assert not (case_dir / "original_media").exists()
     assert not (case_dir / "media_provenance.json").exists()
+    assert not (case_dir / "remote_bundles").exists()
+    reasons = {code for row in PrivacyEvidenceStore(case_dir).list() for code in row["reason_codes"]}
+    assert "outbound_media_not_admissible" in reasons
 
 
 @pytest.mark.privacy

@@ -16,6 +16,7 @@ os.environ.setdefault("MAX_BOT_TOKEN", "owner-e2e-test-token")
 os.environ.setdefault("MAX_WEBHOOK_SECRET", "owner-e2e-test-secret")
 
 import bot
+from intake_case_builder import build_intake_case, solid_jpeg
 import case_state
 import dashboard.config
 import intake
@@ -52,46 +53,16 @@ _P1_SPEC.loader.exec_module(p1_1_acceptance)
 def _case(
     tmp_path: Path, *, classification: str | None = "test", owner: int = OWNER
 ) -> Path:
-    cases = tmp_path / "cases"
-    case = cases / "2026-09-15_001"
-    photos = case / "photos"
-    photos.mkdir(parents=True)
-    buffer = io.BytesIO()
-    Image.new("RGB", (32, 32), color=(20, 80, 40)).save(buffer, "JPEG")
-    original_bytes = buffer.getvalue()
-    original = media_retention.preserve_original(case, original_bytes, "photo")
-    (photos / "field.jpg").write_bytes(original_bytes)
-    media_retention.record_working_derivative(
-        case,
-        kind="photo",
-        position=1,
-        original=original,
-        working_path=photos / "field.jpg",
-    )
-    (case / "photo_hashes.json").write_text(
-        json.dumps([hashlib.sha256(original_bytes).hexdigest()]), encoding="utf-8"
-    )
-    (case / "voice_hashes.json").write_text("[]", encoding="utf-8")
-    (case / "intake.md").write_text(
-        f"max_user_id: {owner}\nкультура: кукуруза\nдата съёмки: 2026-09-13\n",
-        encoding="utf-8",
-    )
-    media_invariants = media_retention.validate_media_invariants(
-        case, expected_photos=1, expected_voice=0
-    )
-    (case / "assembly.json").write_text(
-        json.dumps({
-            "schema": "agro.case-assembly/v1.0",
-            "assembly_id": "assembly_" + "1" * 64,
-            "case_id": case.name,
-            "user_id": str(owner),
-            "status": "committed",
-            "committed_at": "2026-09-13T12:00:00+00:00",
-            "photos": 1,
-            "voice": 0,
-            "media_invariants": media_invariants,
-        }),
-        encoding="utf-8",
+    # кейс через настоящую сборку приёма (intake_case_builder, AUDIT.md К3 Б):
+    # assembly.json, учёт медиа и копия манифеста в .state пишет сама сборка
+    case = build_intake_case(
+        tmp_path / "cases",
+        "2026-09-15_001",
+        photos=[("field.jpg", solid_jpeg((32, 32), (20, 80, 40)))],
+        files={
+            "intake.md": f"max_user_id: {owner}\nкультура: кукуруза\nдата съёмки: 2026-09-13\n",
+        },
+        user_id=str(owner),
     )
     if classification is not None:
         (case / "operator_metadata.json").write_text(

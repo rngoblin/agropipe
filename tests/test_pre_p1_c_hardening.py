@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from intake_case_builder import build_intake_case, solid_jpeg
 import audio_safety
 import case_state
 import intake
@@ -49,31 +50,31 @@ B_SECRET = b"b" * 32
 
 
 def _case(tmp_path: Path, name: str = "private_case") -> Path:
-    case_dir = tmp_path / name
-    photos = case_dir / "photos"
-    photos.mkdir(parents=True)
-    (case_dir / "intake.md").write_text(
-        "съёмка: 10.09.2026\n"
-        "обращение: 10.09.2026\n"
-        "тип: оценка_состояния\n"
-        "культура: кукуруза\n"
-        "отправитель: Иван Петров\n"
-        "хозяйство: ООО Ромашка\n"
-        "поле: Северное\n\n"
-        "Материал от Иван Петров на участке Северное организации ООО Ромашка.\n",
-        encoding="utf-8",
+    """Кейс через настоящую сборку приёма (intake_case_builder, AUDIT.md К3 Б)."""
+    return build_intake_case(
+        tmp_path / "cases",
+        name,
+        photos=[
+            (name_, solid_jpeg((32, 24), (index * 20, 40, 60)))
+            for index, name_ in enumerate(
+                ("paper.jpg", "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg"),
+                start=1,
+            )
+        ],
+        files={
+            "intake.md": (
+                "съёмка: 10.09.2026\n"
+                "обращение: 10.09.2026\n"
+                "тип: оценка_состояния\n"
+                "культура: кукуруза\n"
+                "отправитель: Иван Петров\n"
+                "хозяйство: ООО Ромашка\n"
+                "поле: Северное\n\n"
+                "Материал от Иван Петров на участке Северное организации ООО Ромашка.\n"
+            ),
+            "voice.txt": "Ивaн Пeтров сообщил о сухих междурядьях.\n",
+        },
     )
-    (case_dir / "voice.txt").write_text(
-        "Ивaн Пeтров сообщил о сухих междурядьях.\n", encoding="utf-8"
-    )
-    for index, name_ in enumerate(
-        ("paper.jpg", "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg"),
-        start=1,
-    ):
-        Image.new("RGB", (32, 24), color=(index * 20, 40, 60)).save(
-            photos / name_, "JPEG"
-        )
-    return case_dir
 
 
 def _components(tmp_path: Path):
