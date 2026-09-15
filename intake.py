@@ -2022,7 +2022,11 @@ async def _housekeeping_once(api: MaxAPI, log):
     процессом – отсюда их недоступность не видна, честно не покрыто."""
     try:
         usage = shutil.disk_usage(CASES_DIR if CASES_DIR.is_dir() else HERE)
-        marker = HERE / ".disk_low_notified"
+        # от CASES_DIR.parent, а не от HERE: в проде это тот же корень
+        # репозитория (CASES_DIR = HERE / "cases"), а в песочнице маркер
+        # уходит вслед за подменённым CASES_DIR – раньше CHECK_bot_draft.py
+        # трогал настоящий <repo>/.disk_low_notified (как drafts_dir() выше)
+        marker = CASES_DIR.parent / ".disk_low_notified"
         if usage.free < DISK_FREE_MIN_BYTES:
             if not marker.is_file():
                 atomic_write_text(marker, datetime.now().isoformat(), expected_sha256=None)

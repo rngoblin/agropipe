@@ -24,7 +24,25 @@ PROTECTED_PATHS = (
     REPO_ROOT / "geo_cache.json",
     REPO_ROOT / "webhook.log",
     REPO_ROOT / "dashboard" / ".cache",
+    # Состояние прода: журнал аудита дашборда, очередь ingress, копии манифестов
+    # сборки, блокировки. 2026-09-15 тесты дописывали сюда журнал аудита, и
+    # снимок этого не видел – .state не был в списке.
+    REPO_ROOT / ".state",
 )
+
+# Пути dashboard.config, которые код пишет. Вычисляются при импорте от
+# REPO_ROOT и переменных окружения; в процессе pytest окружение не задано, и
+# без подмены тест, дошедший до AuditLog/IngressStore/миниатюр, пишет в
+# настоящий .state и корень репозитория.
+DASHBOARD_WRITABLE_PATHS = {
+    "STATE_DIR": "state",
+    "INGRESS_DB_PATH": "state/webhook_ingress.sqlite3",
+    "AUDIT_LOG_PATH": "state/dashboard_audit.jsonl",
+    "OFFHOST_BACKUP_STATUS_PATH": "state/offhost_backup_status.json",
+    "THUMB_CACHE_DIR": "thumbs",
+    "WEBHOOK_LOG_PATH": "webhook.log",
+    "HEARTBEAT_PATH": "heartbeat.txt",
+}
 
 
 def _digest_file(path: Path) -> str:
@@ -147,6 +165,18 @@ def _safety_snapshot() -> dict:
             ".backup_state_*": _snapshot_glob(".backup_state_*"),
         },
     }
+
+
+@pytest.fixture(autouse=True)
+def sandboxed_dashboard_paths(tmp_path, monkeypatch):
+    """Каждый тест видит пишущие пути dashboard.config внутри своего tmp_path.
+    Каталоги не создаются; тест, которому нужны свои пути, подменяет их поверх
+    (как dashboard_env в test_dashboard_control_plane.py)."""
+    import dashboard.config as dashboard_config
+
+    root = tmp_path / "_sandboxed_dashboard"
+    for name, relative in DASHBOARD_WRITABLE_PATHS.items():
+        monkeypatch.setattr(dashboard_config, name, root / relative)
 
 
 @pytest.fixture(scope="session", autouse=True)
