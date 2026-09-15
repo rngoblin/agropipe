@@ -28,13 +28,15 @@ from dashboard.audit import AuditLog
 from dashboard.lifecycle import derive_case_lifecycle
 from dashboard.services import CaseCommandService, observe_case
 from llm_execution import MockLLMProvider
-from llm_execution.openai_provider import OpenAIProviderConfig
+from llm_execution.openai_provider import OpenAIProvider, OpenAIProviderConfig
+from llm_execution.stages import build_request, hydrate_request
 from server_boundary import b_service
 from server_boundary.limits import BoundaryLimits
 from server_boundary.manage_keys import generate_pair
 from server_boundary.server_a import ServerAClient
 from server_boundary.server_b import ServerBService
 from server_boundary.transport import SerializedInProcessTransport
+from test_openai_provider import _FakeClient, _extraction_case, _payload, _success
 
 
 RELEASE = "a" * 40
@@ -77,7 +79,12 @@ def _case(
     return case
 
 
-def _configuration(tmp_path: Path) -> tuple[Path, Path]:
+def _configuration(
+    tmp_path: Path,
+    *,
+    provider: str = "openai",
+    model: str = "gpt-5.6-sol",
+) -> tuple[Path, Path]:
     root = tmp_path / "config"
     root.mkdir()
     a_hmac = root / "hmac.env"
@@ -95,6 +102,8 @@ def _configuration(tmp_path: Path) -> tuple[Path, Path]:
             f"AGROPIPE_OWNER_TEST_A_KEY={root / 'a.key'}",
             f"AGROPIPE_OWNER_TEST_EXPECTED_RELEASE={RELEASE}",
             "AGROPIPE_OWNER_TEST_EXECUTION_PROFILE=owner-test-openai",
+            f"AGROPIPE_OWNER_TEST_EXPECTED_PROVIDER={provider}",
+            f"AGROPIPE_OWNER_TEST_EXPECTED_MODEL={model}",
             "",
         )),
         encoding="utf-8",
@@ -772,6 +781,81 @@ def test_owner_test_b_profile_is_exact_and_default_port_is_forbidden():
                 "a_verification_keys": {"a-production": b"a" * 32},
             })
         )
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("model", ["gpt-5.6-sol", "reserve-model-from-config"])
+def test_owner_test_b_sends_the_model_from_its_config(tmp_path, monkeypatch, model):
+    for name, value in {
+        "OPENAI_API_KEY": "test-sentinel",
+        "AGROPIPE_B_OPENAI_MODEL": model,
+        "AGROPIPE_B_OPENAI_REASONING_EFFORT": "medium",
+        "AGROPIPE_B_OPENAI_MAX_OUTPUT_TOKENS": "16000",
+        "AGROPIPE_B_OPENAI_SDK_MARGIN_SECONDS": "10",
+        "AGROPIPE_B_OPENAI_MAX_CONCURRENT_CALLS": "1",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("AGROPIPE_B_OPENAI_TEMPERATURE", raising=False)
+    base = _openai_runtime_config()
+    config = b_service.RuntimeConfig(**{
+        **base.__dict__,
+        "openai_config": b_service._openai_provider_config("openai", base.limits),
+    })
+    b_service._validate_execution_profile(config)
+
+    client = _FakeClient(_success(_payload("extraction_kukuruza_zerno.json")))
+    monkeypatch.setattr(
+        b_service,
+        "OpenAIProvider",
+        lambda provider_config: OpenAIProvider(provider_config, client=client),
+    )
+    provider = b_service._build_provider(config)
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    provider.execute(request, hydrate_request(request, case_dir))
+
+    assert provider.provider_name == "openai"
+    assert provider.model_name == model
+    assert client.responses.calls[0]["model"] == model
+
+
+def _ready(model: str, provider: str = "openai") -> dict:
+    return {
+        "status": "ready",
+        "provider": provider,
+        "model": model,
+        "reasoning_effort": "medium",
+        "execution_profile": owner_test_e2e.PROFILE,
+        "release": RELEASE,
+        "store": False,
+    }
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("model", ["gpt-5.6-sol", "reserve-model-from-config"])
+def test_owner_test_a_expects_provider_and_model_from_its_config(tmp_path, model):
+    config_path, _ = _configuration(tmp_path, model=model)
+    config = owner_test_e2e.load_route_config(config_path)
+    assert owner_test_e2e._verify_readiness(config, _ready(model), RELEASE)["model"] == model
+    for readiness in (_ready("another-model"), _ready(model, provider="another-provider")):
+        with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="readiness does not match"):
+            owner_test_e2e._verify_readiness(config, readiness, RELEASE)
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    "name",
+    ["AGROPIPE_OWNER_TEST_EXPECTED_PROVIDER", "AGROPIPE_OWNER_TEST_EXPECTED_MODEL"],
+)
+def test_owner_test_a_has_no_default_provider_or_model(tmp_path, name):
+    config_path, _ = _configuration(tmp_path)
+    rows = config_path.read_text(encoding="utf-8").splitlines()
+    config_path.write_text(
+        "\n".join(row for row in rows if not row.startswith(f"{name}=")) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(owner_test_e2e.OwnerTestE2EError, match=name):
+        owner_test_e2e.load_route_config(config_path)
 
 
 @pytest.mark.fast

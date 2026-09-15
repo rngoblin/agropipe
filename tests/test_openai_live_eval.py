@@ -5,10 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from evals import live_openai
 from evals.evaluator import _materialize, load_suite
 from evals.live_openai import (
-    DEFAULT_PRICING_PATH,
-    EXACT_MODEL_ID,
     LiveCallBudget,
     SMOKE_IMAGE_PATH,
     LiveEvaluationError,
@@ -25,6 +24,8 @@ from server_boundary.release import PROTOCOL_VERSIONS
 
 ROOT = Path(__file__).resolve().parent.parent
 SUITE_PATH = ROOT / "fixtures" / "eval"
+MODEL = "gpt-5.6-sol"
+PRICING_PATH = SUITE_PATH / f"openai-{MODEL}-pricing.json"
 
 
 def _release_manifest(tmp_path: Path, sha: str) -> Path:
@@ -60,7 +61,7 @@ def test_live_suite_uses_real_sanitized_scenario_specific_jpegs(tmp_path):
     suite = load_suite(SUITE_PATH)
     provider = OpenAIProvider(OpenAIProviderConfig(
         api_key=None,
-        model=EXACT_MODEL_ID,
+        model=MODEL,
         timeout_seconds=120,
         max_output_tokens=16_000,
         reasoning_effort="medium",
@@ -97,9 +98,9 @@ def test_live_suite_uses_real_sanitized_scenario_specific_jpegs(tmp_path):
 
 class FixtureOpenAIProvider:
     provider_name = "openai"
-    model_name = EXACT_MODEL_ID
 
-    def __init__(self, scenarios=None):
+    def __init__(self, scenarios=None, *, model=MODEL):
+        self.model_name = model
         suite = load_suite(SUITE_PATH)
         self.sources = {
             case.case_id: ROOT / case.recorded_response.source for case in suite.cases
@@ -121,7 +122,7 @@ class FixtureOpenAIProvider:
             return ProviderResponse(
                 status=ProviderStatus.TIMEOUT,
                 provider="openai",
-                model=EXACT_MODEL_ID,
+                model=self.model_name,
                 execution_disposition=ExecutionDisposition.AMBIGUOUS,
                 error_category="ambiguous_provider_timeout",
                 error_message="sanitized timeout",
@@ -131,7 +132,7 @@ class FixtureOpenAIProvider:
             return ProviderResponse(
                 status=ProviderStatus.PROVIDER_ERROR,
                 provider="openai",
-                model=EXACT_MODEL_ID,
+                model=self.model_name,
                 execution_disposition=ExecutionDisposition.TERMINAL,
                 error_category="synthetic_terminal",
                 error_message="sanitized terminal failure",
@@ -141,7 +142,7 @@ class FixtureOpenAIProvider:
             return ProviderResponse(
                 status=ProviderStatus.RATE_LIMITED,
                 provider="openai",
-                model=EXACT_MODEL_ID,
+                model=self.model_name,
                 execution_disposition=ExecutionDisposition.SAFE_RETRYABLE,
                 error_category="rate_limit_before_inference",
                 error_message="sanitized rate limit",
@@ -212,7 +213,7 @@ class FixtureOpenAIProvider:
         return ProviderResponse(
             status=ProviderStatus.SUCCESS,
             provider="openai",
-            model=EXACT_MODEL_ID,
+            model=self.model_name,
             execution_disposition=ExecutionDisposition.SUCCESS,
             output_text=json.dumps(payload, ensure_ascii=False),
             usage=TokenUsage(
@@ -233,7 +234,8 @@ def test_live_sol_runner_is_sequential_bounded_and_writes_required_evidence(tmp_
         SUITE_PATH,
         output_root=tmp_path / "evals",
         run_id="sol-live-20260909-000001-test",
-        pricing_path=DEFAULT_PRICING_PATH,
+        pricing_path=PRICING_PATH,
+        model=MODEL,
         release_manifest=_release_manifest(tmp_path, sha),
         expected_release_sha=sha,
         provider=provider,
@@ -274,7 +276,8 @@ def test_ambiguous_live_call_is_not_retried_and_remaining_cases_continue(tmp_pat
         SUITE_PATH,
         output_root=tmp_path / "evals",
         run_id="sol-live-20260909-000002-amb",
-        pricing_path=DEFAULT_PRICING_PATH,
+        pricing_path=PRICING_PATH,
+        model=MODEL,
         release_manifest=_release_manifest(tmp_path, sha),
         expected_release_sha=sha,
         provider=provider,
@@ -302,7 +305,8 @@ def test_safe_retry_budget_is_global_and_bounded(tmp_path):
         SUITE_PATH,
         output_root=tmp_path / "evals",
         run_id="sol-live-20260909-000003-retry",
-        pricing_path=DEFAULT_PRICING_PATH,
+        pricing_path=PRICING_PATH,
+        model=MODEL,
         release_manifest=_release_manifest(tmp_path, sha),
         expected_release_sha=sha,
         provider=provider,
@@ -333,7 +337,8 @@ def test_default_live_budget_forbids_even_safe_retry(tmp_path):
         SUITE_PATH,
         output_root=tmp_path / "evals",
         run_id="sol-live-20260909-000006-noretry",
-        pricing_path=DEFAULT_PRICING_PATH,
+        pricing_path=PRICING_PATH,
+        model=MODEL,
         release_manifest=_release_manifest(tmp_path, sha),
         expected_release_sha=sha,
         provider=provider,
@@ -365,7 +370,8 @@ def test_failed_smoke_stops_before_golden_cases(tmp_path, scenario, error_catego
             SUITE_PATH,
             output_root=tmp_path / "evals",
             run_id="sol-live-20260909-000004-smoke",
-            pricing_path=DEFAULT_PRICING_PATH,
+            pricing_path=PRICING_PATH,
+            model=MODEL,
             release_manifest=_release_manifest(tmp_path, sha),
             expected_release_sha=sha,
             provider=provider,
@@ -417,7 +423,8 @@ def test_failed_exit_records_leak_scan_failure_after_actual_scan(tmp_path):
             SUITE_PATH,
             output_root=tmp_path / "evals",
             run_id="sol-live-20260909-000007-leak",
-            pricing_path=DEFAULT_PRICING_PATH,
+            pricing_path=PRICING_PATH,
+            model=MODEL,
             release_manifest=_release_manifest(tmp_path, sha),
             expected_release_sha=sha,
             provider=provider,
@@ -443,7 +450,8 @@ def test_duplicate_run_id_never_scans_or_mutates_preexisting_evidence(tmp_path):
             SUITE_PATH,
             output_root=tmp_path / "evals",
             run_id=run_id,
-            pricing_path=DEFAULT_PRICING_PATH,
+            pricing_path=PRICING_PATH,
+            model=MODEL,
             release_manifest=_release_manifest(tmp_path, sha),
             expected_release_sha=sha,
             provider=provider,
@@ -460,14 +468,115 @@ def test_live_runner_rejects_model_substitution(tmp_path):
     sha = "1" * 40
     provider = FixtureOpenAIProvider()
     provider.model_name = "gpt-5.6-terra"
-    with pytest.raises(LiveEvaluationError, match="not exact GPT-5.6 Sol"):
+    with pytest.raises(LiveEvaluationError, match="does not match the requested model"):
         run_live_evaluation(
             SUITE_PATH,
             output_root=tmp_path / "evals",
             run_id="sol-live-20260909-000005-model",
-            pricing_path=DEFAULT_PRICING_PATH,
+            pricing_path=PRICING_PATH,
+            model=MODEL,
             release_manifest=_release_manifest(tmp_path, sha),
             expected_release_sha=sha,
             provider=provider,
         )
     assert provider.calls == 0
+
+
+def _cli_argv(tmp_path: Path, *extra: str) -> list[str]:
+    return [
+        "--run-id", "sol-live-20260909-000006-cli",
+        "--output-root", str(tmp_path / "evals"),
+        "--release-manifest", str(tmp_path / "release-manifest.json"),
+        "--expected-release-sha", "1" * 40,
+        "--confirm", live_openai.CONFIRMATION,
+        *extra,
+    ]
+
+
+def _capture_cli(monkeypatch) -> dict:
+    captured = {}
+
+    def fake_run(suite_path, **kwargs):
+        captured.update(kwargs)
+        raise LiveEvaluationError("stopped after capture")
+
+    monkeypatch.setattr(live_openai, "_physical_b_preflight", lambda *args: None)
+    monkeypatch.setattr(live_openai, "_safe_output_root", lambda path: path)
+    monkeypatch.setattr(live_openai, "run_live_evaluation", fake_run)
+    return captured
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("flag_model", "expected"),
+    [(None, "reserve-model-from-env"), ("reserve-model-from-flag", "reserve-model-from-flag")],
+)
+def test_live_runner_cli_takes_model_from_config(tmp_path, monkeypatch, flag_model, expected):
+    captured = _capture_cli(monkeypatch)
+    monkeypatch.setenv("AGROPIPE_B_OPENAI_MODEL", "reserve-model-from-env")
+    extra = ("--model", flag_model) if flag_model else ()
+
+    assert live_openai.main(_cli_argv(tmp_path, *extra)) == 1
+
+    assert captured["model"] == expected
+    assert captured["pricing_path"] == (
+        live_openai.FIXTURES_ROOT / "eval" / f"openai-{expected}-pricing.json"
+    )
+
+
+@pytest.mark.fast
+def test_live_runner_cli_has_no_default_model(tmp_path, monkeypatch, capsys):
+    captured = _capture_cli(monkeypatch)
+    monkeypatch.delenv("AGROPIPE_B_OPENAI_MODEL", raising=False)
+
+    assert live_openai.main(_cli_argv(tmp_path)) == 1
+
+    assert captured == {}
+    assert "AGROPIPE_B_OPENAI_MODEL" in capsys.readouterr().err
+
+
+@pytest.mark.integration
+def test_live_runner_uses_configured_model_for_guard_pricing_and_evidence(tmp_path, monkeypatch):
+    model = "reserve-model-from-config"
+    fixtures = tmp_path / "fixtures"
+    (fixtures / "eval").mkdir(parents=True)
+    pricing = json.loads(
+        (SUITE_PATH / f"openai-{MODEL}-pricing.json").read_text(encoding="utf-8")
+    )
+    pricing.update({
+        "snapshot_id": "openai-reserve-price-20260915",
+        "model": model,
+        "source_url": f"https://developers.openai.com/api/docs/models/{model}",
+    })
+    pricing_path = fixtures / "eval" / f"openai-{model}-pricing.json"
+    pricing_path.write_text(json.dumps(pricing), encoding="utf-8")
+    monkeypatch.setattr(live_openai, "FIXTURES_ROOT", fixtures)
+    sha = "2" * 40
+
+    run, run_dir, metadata = run_live_evaluation(
+        SUITE_PATH,
+        output_root=tmp_path / "evals",
+        run_id="sol-live-20260915-000007-reserve",
+        pricing_path=pricing_path,
+        model=model,
+        release_manifest=_release_manifest(tmp_path, sha),
+        expected_release_sha=sha,
+        provider=FixtureOpenAIProvider(model=model),
+    )
+
+    assert metadata["model_id"] == model
+    assert metadata["pricing_snapshot"]["model"] == model
+    assert f"`{model}`" in (run_dir / "summary.md").read_text(encoding="utf-8")
+    assert model in (run_dir / "human_review.md").read_text(encoding="utf-8")
+
+    with pytest.raises(LiveEvaluationError, match="pricing snapshot model"):
+        run_live_evaluation(
+            SUITE_PATH,
+            output_root=tmp_path / "evals",
+            run_id="sol-live-20260915-000008-mismatch",
+            pricing_path=pricing_path,
+            model="another-model",
+            release_manifest=_release_manifest(tmp_path, sha),
+            expected_release_sha=sha,
+            provider=FixtureOpenAIProvider(model="another-model"),
+        )

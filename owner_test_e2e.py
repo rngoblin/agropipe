@@ -72,6 +72,8 @@ class RouteConfig:
     client_private_key: Path
     expected_release: str
     execution_profile: str
+    expected_provider: str
+    expected_model: str
 
 
 @dataclass(frozen=True)
@@ -133,6 +135,8 @@ def load_route_config(path: Path | str = DEFAULT_CONFIG) -> RouteConfig:
         client_private_key=Path(_required(values, "AGROPIPE_OWNER_TEST_A_KEY")),
         expected_release=expected_release,
         execution_profile=profile,
+        expected_provider=_required(values, "AGROPIPE_OWNER_TEST_EXPECTED_PROVIDER"),
+        expected_model=_required(values, "AGROPIPE_OWNER_TEST_EXPECTED_MODEL"),
     )
 
 
@@ -381,6 +385,25 @@ def _transport(config: RouteConfig) -> HTTPSRemoteTransport:
         timeouts=NetworkTimeouts(connect_seconds=3.0, response_seconds=205.0),
         max_delivery_attempts=1,
     )
+
+
+def _verify_readiness(
+    config: RouteConfig,
+    readiness: dict[str, Any],
+    release: str,
+) -> dict[str, Any]:
+    expected = {
+        "status": "ready",
+        "provider": config.expected_provider,
+        "model": config.expected_model,
+        "reasoning_effort": "medium",
+        "execution_profile": PROFILE,
+        "release": release,
+        "store": False,
+    }
+    if any(readiness.get(key) != value for key, value in expected.items()):
+        raise OwnerTestE2EError("scoped Server B readiness does not match the authorized profile")
+    return expected
 
 
 def _event(case_dir: Path, event: str, **details: Any) -> dict[str, Any]:
@@ -1000,18 +1023,7 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
         }
 
     transport = _transport(config)
-    readiness = transport.health_status("ready")
-    expected = {
-        "status": "ready",
-        "provider": "openai",
-        "model": "gpt-5.6-sol",
-        "reasoning_effort": "medium",
-        "execution_profile": PROFILE,
-        "release": release,
-        "store": False,
-    }
-    if any(readiness.get(key) != value for key, value in expected.items()):
-        raise OwnerTestE2EError("scoped Server B readiness does not match the authorized profile")
+    expected = _verify_readiness(config, transport.health_status("ready"), release)
 
     _event(
         case_dir,

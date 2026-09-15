@@ -272,8 +272,7 @@ def _validate_execution_profile(config: RuntimeConfig) -> None:
         raise RuntimeError("owner-test execution profile requires its isolated B HMAC key")
     provider = config.openai_config
     if (
-        provider.model != "gpt-5.6-sol"
-        or provider.reasoning_effort != "medium"
+        provider.reasoning_effort != "medium"
         or provider.temperature is not None
         or provider.max_output_tokens != 16_000
         or provider.sdk_margin_seconds != 10.0

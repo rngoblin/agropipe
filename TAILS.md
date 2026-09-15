@@ -409,3 +409,36 @@
   `RUNNER_TEMP`, `XDG_RUNTIME_DIR` или `~/.cache` и удаляются в конце сессии.
   Если сессия оборвана, в этих каталогах может остаться
   `agropipe-server-b-tests-*` с тестовыми ключами.
+
+- Имя `openai` зашито в идентификаторах owner-test: профиль
+  `owner-test-openai` (`owner_test_e2e.PROFILE`, `b_service._execution_profile`,
+  оба `*.env.example`), `AUTH_SCHEMA`, файл разрешения
+  `owner_test_openai_authorization.json`, юнит
+  `agropipe-server-b-openai-test`. При переходе на Anthropic как основной
+  профиль будет называться по резервному провайдеру. Переименование ломает
+  чтение уже выданных разрешений – нужна миграция, отдельная задача.
+  Найдено 2026-09-15 при выносе модели в конфиг.
+
+- `b_service.py` выбирает провайдера семью развилками `if mock / if openai`
+  и полем `RuntimeConfig.openai_config`. Для второго адаптера нужна таблица
+  «имя → загрузка настроек, проверка, сборка». Решение владельца: делать
+  в задаче 2 вместе с адаптером Anthropic. Там же – тест
+  `tests/test_server_b_staging.py:384-385`, который проверяет исходный текст
+  на строки `if config.provider_name == "mock"`/`"openai"` и упадёт на такой
+  переделке.
+
+- Параметры генерации owner-test зашиты кодом: `reasoning_effort` `medium`,
+  16 000 токенов, запас SDK 10 с, один вызов (`b_service.py:274-281`,
+  `owner_test_e2e._verify_readiness`, `evals/live_openai.py`
+  `REASONING_EFFORT` и проверка `--reasoning-effort`). Модель и провайдер
+  вынесены в конфиг 2026-09-15, параметры генерации – нет, по решению
+  владельца вне объёма. У Anthropic набор параметров другой.
+
+- Эталонный прогон `evals/live_openai.py` остаётся только для OpenAI:
+  `run_id` обязан начинаться с `sol-live-`, файл цен ищется как
+  `openai-<модель>-pricing.json` со ссылкой на developers.openai.com,
+  заголовок `connectivity_smoke.md` – «Synthetic OpenAI connectivity smoke».
+
+- Mock называет модель по-разному: `MockLLMProvider.model_name` –
+  `sanitized-fixture-v1`, готовность Server B (`b_service._runtime_readiness`)
+  – `deterministic-mock-v1`.

@@ -57,7 +57,7 @@ from .evaluator import (
 from .privacy import scan_fixture_file
 
 
-EXACT_MODEL_ID = "gpt-5.6-sol"
+MODEL_ENV = "AGROPIPE_B_OPENAI_MODEL"
 REASONING_EFFORT = "medium"
 EXPECTED_GOLDEN_CALLS = 10
 EXPECTED_TOTAL_CALLS = 11
@@ -69,7 +69,6 @@ DEFAULT_MAX_OUTPUT_TOKENS = 16_000
 DEFAULT_TIMEOUT_SECONDS = 120.0
 REASONING_TIMEOUT_SECONDS = 180.0
 REASONING_DEADLINES = DeadlineBudget(REASONING_TIMEOUT_SECONDS)
-DEFAULT_PRICING_PATH = FIXTURES_ROOT / "eval" / "openai-gpt-5.6-sol-pricing.json"
 SMOKE_TEXT_PATH = FIXTURES_ROOT / "eval" / "inputs" / "connectivity_smoke.md"
 SMOKE_IMAGE_PATH = FIXTURES_ROOT / "eval" / "photos" / "smoke" / "paper.jpg"
 CONFIRMATION = "sanitized-golden-only"
@@ -220,7 +219,11 @@ def _write_json(path: Path, value: Any) -> None:
     )
 
 
-def _load_pricing(path: Path) -> PricingSnapshot:
+def pricing_path_for(model: str) -> Path:
+    return FIXTURES_ROOT / "eval" / f"openai-{model}-pricing.json"
+
+
+def _load_pricing(path: Path, model: str) -> PricingSnapshot:
     resolved = path.resolve()
     try:
         resolved.relative_to((FIXTURES_ROOT / "eval").resolve())
@@ -229,11 +232,11 @@ def _load_pricing(path: Path) -> PricingSnapshot:
     if resolved.is_symlink() or not resolved.is_file():
         raise LiveEvaluationError("pricing snapshot is missing or is a symlink")
     snapshot = PricingSnapshot.model_validate_json(resolved.read_text(encoding="utf-8"))
-    if snapshot.model != EXACT_MODEL_ID:
-        raise LiveEvaluationError("pricing snapshot model does not match the exact Sol model")
+    if snapshot.model != model:
+        raise LiveEvaluationError("pricing snapshot model does not match the requested model")
     if snapshot.currency != "USD" or snapshot.effective_date is None:
         raise LiveEvaluationError("pricing snapshot currency or effective date is incomplete")
-    if snapshot.source_url != "https://developers.openai.com/api/docs/models/gpt-5.6-sol":
+    if snapshot.source_url != f"https://developers.openai.com/api/docs/models/{model}":
         raise LiveEvaluationError("pricing snapshot must cite the canonical official model page")
     return snapshot
 
@@ -345,9 +348,9 @@ def _ledger_row(
     }
 
 
-def _ensure_model(result) -> None:
-    if result.status == ExecutionStatus.SUCCESS and result.provenance.model != EXACT_MODEL_ID:
-        raise LiveEvaluationError("provider returned a model different from the exact requested Sol ID")
+def _ensure_model(result, model: str) -> None:
+    if result.status == ExecutionStatus.SUCCESS and result.provenance.model != model:
+        raise LiveEvaluationError("provider returned a model different from the requested model")
 
 
 def _stage_stats(rows) -> dict[str, Any]:
@@ -405,9 +408,9 @@ def _projected(extraction: dict[str, Any], reasoning: dict[str, Any]) -> dict[st
     }
 
 
-def _write_human_review(run: EvalRun, run_dir: Path) -> None:
+def _write_human_review(run: EvalRun, run_dir: Path, *, model: str) -> None:
     lines = [
-        "# Human review worksheet — GPT-5.6 Sol reasoning",
+        f"# Human review worksheet – {model} reasoning",
         "",
         "Human agronomic scores are intentionally blank. Review every output against the anchored rubric in `docs/evals/HUMAN_RUBRIC.md`.",
         "",
@@ -450,7 +453,7 @@ def _write_summary(
     projected: dict[str, Any],
 ) -> None:
     lines = [
-        f"# GPT-5.6 Sol live evaluation {run.run_id}",
+        f"# {metadata['model_id']} live evaluation {run.run_id}",
         "",
         f"- Release: `{metadata['release_sha']}`",
         f"- Requested/returned model: `{metadata['model_id']}` / exact match required",
@@ -514,6 +517,7 @@ def _run_live_evaluation(
     output_root: Path,
     run_id: str,
     pricing_path: Path,
+    model: str,
     release_manifest: Path,
     expected_release_sha: str,
     provider=None,
@@ -524,7 +528,7 @@ def _run_live_evaluation(
     _validate_run_id(run_id)
     suite = load_suite(suite_path)
     _validate_suite(suite)
-    pricing = _load_pricing(pricing_path)
+    pricing = _load_pricing(pricing_path, model)
     output_root = _safe_output_root(output_root)
     release = load_release_identity(release_manifest, expected_release_sha)
     if release.commit_sha != expected_release_sha:
@@ -541,7 +545,7 @@ def _run_live_evaluation(
             raise LiveEvaluationError("OpenAI API key is missing on Server B")
         provider = OpenAIProvider(OpenAIProviderConfig(
             api_key=api_key,
-            model=EXACT_MODEL_ID,
+            model=model,
             timeout_seconds=REASONING_TIMEOUT_SECONDS,
             sdk_margin_seconds=10.0,
             max_concurrent_calls=1,
@@ -549,8 +553,8 @@ def _run_live_evaluation(
             reasoning_effort=REASONING_EFFORT,
             temperature=None,
         ))
-    if provider.provider_name != "openai" or provider.model_name != EXACT_MODEL_ID:
-        raise LiveEvaluationError("live evaluation provider/model is not exact GPT-5.6 Sol")
+    if provider.provider_name != "openai" or provider.model_name != model:
+        raise LiveEvaluationError("live evaluation provider/model does not match the requested model")
     budget = call_budget or LiveCallBudget()
 
     run_dir = output_root / run_id
@@ -600,7 +604,7 @@ def _run_live_evaluation(
         image_count=len(smoke_request.ordered_media),
     ))
     _write_json(run_dir / "call_ledger.json", ledger)
-    _ensure_model(smoke_result)
+    _ensure_model(smoke_result, model)
     if (
         smoke_result.status != ExecutionStatus.SUCCESS
         or smoke_result.validation.structural != ValidationState.PASSED
@@ -626,7 +630,7 @@ def _run_live_evaluation(
         attempts = _load_attempts(case_dir, request.request_id)
         retries = max(0, len(attempts) - 1)
         provider_ms = _provider_duration(provider, duration_index)
-        _ensure_model(result)
+        _ensure_model(result, model)
         row = score_execution(
             case,
             request,
@@ -664,7 +668,7 @@ def _run_live_evaluation(
     )
     _write_outputs(run, run_dir)
     _write_json(run_dir / "results.json", model_payload(run))
-    _write_human_review(run, run_dir)
+    _write_human_review(run, run_dir, model=model)
 
     stats = {
         stage.value: _stage_stats([row for row in results if row.stage == stage])
@@ -676,8 +680,8 @@ def _run_live_evaluation(
         "run_id": run_id,
         "release_sha": expected_release_sha,
         "sdk": f"openai=={OPENAI_SDK_VERSION}",
-        "model_display_name": "GPT-5.6 Sol",
-        "model_id": EXACT_MODEL_ID,
+        "model_display_name": model,
+        "model_id": model,
         "api": "responses",
         "store": False,
         "structured_outputs": {"type": "json_schema", "strict": True},
@@ -729,6 +733,7 @@ def run_live_evaluation(
     output_root: Path,
     run_id: str,
     pricing_path: Path,
+    model: str,
     release_manifest: Path,
     expected_release_sha: str,
     provider=None,
@@ -743,6 +748,7 @@ def run_live_evaluation(
             output_root=output_root,
             run_id=run_id,
             pricing_path=pricing_path,
+            model=model,
             release_manifest=release_manifest,
             expected_release_sha=expected_release_sha,
             provider=provider,
@@ -768,12 +774,12 @@ def run_live_evaluation(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Controlled physical Server B OpenAI golden evaluation")
     parser.add_argument("--suite", type=Path, default=FIXTURES_ROOT / "eval")
-    parser.add_argument("--pricing", type=Path, default=DEFAULT_PRICING_PATH)
+    parser.add_argument("--pricing", type=Path, default=None)
     parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--release-manifest", type=Path, required=True)
     parser.add_argument("--expected-release-sha", required=True)
-    parser.add_argument("--model", default=EXACT_MODEL_ID)
+    parser.add_argument("--model", default=None)
     parser.add_argument("--reasoning-effort", default=REASONING_EFFORT)
     parser.add_argument("--max-provider-calls", type=int, default=DEFAULT_MAX_PROVIDER_CALLS)
     parser.add_argument("--max-smoke-attempts", type=int, default=DEFAULT_MAX_SMOKE_ATTEMPTS)
@@ -785,8 +791,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.confirm != CONFIRMATION:
             raise LiveEvaluationError("explicit sanitized golden evaluation confirmation is missing")
-        if args.model != EXACT_MODEL_ID:
-            raise LiveEvaluationError("model substitution is forbidden")
+        model = args.model or os.environ.get(MODEL_ENV, "").strip()
+        if not model:
+            raise LiveEvaluationError(f"model is not configured: pass --model or set {MODEL_ENV}")
         if args.reasoning_effort != REASONING_EFFORT:
             raise LiveEvaluationError("P1.2B requires medium reasoning effort")
         output_root = _safe_output_root(args.output_root)
@@ -801,7 +808,8 @@ def main(argv: list[str] | None = None) -> int:
             args.suite,
             output_root=output_root,
             run_id=args.run_id,
-            pricing_path=args.pricing,
+            pricing_path=args.pricing or pricing_path_for(model),
+            model=model,
             release_manifest=args.release_manifest,
             expected_release_sha=args.expected_release_sha,
             api_key=os.environ.get("OPENAI_API_KEY"),
