@@ -140,17 +140,6 @@
           ]
         },
         {
-          "name": "Не определено",
-          "sub": "",
-          "p": 20,
-          "pro": "",
-          "contra": "",
-          "distinguish": "",
-          "hold_reason": "",
-          "src": "memory",
-          "refs": []
-        },
-        {
           "name": "Mamestra brassicae",
           "sub": "капустная совка",
           "p": 15,
@@ -175,6 +164,17 @@
           "refs": [
             "obs_01"
           ]
+        },
+        {
+          "name": "Не определено",
+          "sub": "",
+          "p": 20,
+          "pro": "",
+          "contra": "",
+          "distinguish": "",
+          "hold_reason": "",
+          "src": "memory",
+          "refs": []
         }
       ]
     }

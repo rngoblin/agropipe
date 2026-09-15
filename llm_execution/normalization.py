@@ -6,6 +6,8 @@ import hashlib
 from collections import Counter
 from typing import Any
 
+from version_rows import canonical_order
+
 from .contracts import (
     HypothesisOrderEvidence,
     NormalizationProvenance,
@@ -74,7 +76,10 @@ def normalize_stage_output(
 ) -> tuple[dict[str, Any], NormalizationProvenance | None]:
     """Return a detached canonical value before semantic validation.
 
-    Reasoning hypothesis rows are ordered by descending integer probability.
+    Reasoning hypothesis rows follow CLAUDE.md rule 4 (AUDIT.md, В2): real
+    versions are ordered by descending integer probability, every
+    «не определено» row goes last regardless of its weight. The order is
+    computed by version_rows.canonical_order, shared with CHECK_REASONING.py.
     Python's stable sort preserves provider order for equal probabilities, which
     is the declared deterministic tie-breaker. Structural validation must run
     first, so this function never coerces malformed probability values.
@@ -87,8 +92,8 @@ def normalize_stage_output(
     evidence: list[HypothesisOrderEvidence] = []
 
     for object_index, item in enumerate(normalized.get("objects", [])):
-        rows_with_index = list(enumerate(item["versions"]))
-        ordered = sorted(rows_with_index, key=lambda pair: -pair[1]["p"])
+        rows = item["versions"]
+        ordered = [(index, rows[index]) for index in canonical_order(rows)]
         item["versions"] = [row for _, row in ordered]
         original_rows = raw["objects"][object_index]["versions"]
         evidence.append(HypothesisOrderEvidence(

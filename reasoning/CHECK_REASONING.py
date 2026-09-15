@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from version_rows import GAP_MIN_PP, is_undetermined, lead_is_weak, real_gap, split_rows  # noqa: E402
 from artifact_contracts import (  # noqa: E402
     ArtifactContractError,
     load_cropcalc,
@@ -260,26 +261,26 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
         total = sum(v["p"] for v in vs)
         if total != 100:
             bad.append(f"{o.get('label')}: сумма вероятностей {total}, нужно 100")
-        if [v["p"] for v in vs] != sorted((v["p"] for v in vs), reverse=True):
-            bad.append(f"{o.get('label')}: ряд не отсортирован по убыванию")
-        # ``не определено`` participates in the same probability ordering as
-        # every other version. Its presence and positive weight are semantic;
-        # a fixed physical last position would contradict descending order when
-        # the residual-uncertainty weight exceeds another alternative.
-        if not any(v["name"].strip().lower().startswith("не определ") for v in vs):
+        # CLAUDE.md, правило 4 (AUDIT.md, В2): расчёт живёт в version_rows.py,
+        # общем для этой проверки, llm_execution/normalization.py и
+        # template/render.py.
+        real, und_rows = split_rows(vs)
+        if not und_rows:
             bad.append(f"{o.get('label')}: нет строки «не определено»")
         else:
-            und = next(v for v in vs if v["name"].strip().lower().startswith("не определ"))
-            if und["p"] <= 0:
+            if und_rows[0]["p"] <= 0:
                 bad.append(f"{o.get('label')}: «не определено» с нулевой вероятностью")
-        if len(vs) >= 2:
-            gap = vs[0]["p"] - vs[1]["p"]
-            if gap < 15 and "разрыв" not in (o.get("note") or "").lower():
-                bad.append(f"{o.get('label')}: разрыв {gap} п.п. < 15, note не заполнена")
-        if vs[0]["p"] < 50:
+            if not is_undetermined(vs[-1]):
+                bad.append(f"{o.get('label')}: строка «не определено» не последняя в ряду")
+        if [v["p"] for v in real] != sorted((v["p"] for v in real), reverse=True):
+            bad.append(f"{o.get('label')}: ряд не отсортирован по убыванию")
+        gap = real_gap(vs)
+        if gap is not None and gap < GAP_MIN_PP and "разрыв" not in (o.get("note") or "").lower():
+            bad.append(f"{o.get('label')}: разрыв {gap} п.п. < {GAP_MIN_PP}, note не заполнена")
+        if lead_is_weak(vs):
             leading_weak = True
         for v in vs:
-            if not v.get("distinguish") and not v["name"].lower().startswith("не определ"):
+            if not v.get("distinguish") and not is_undetermined(v):
                 bad.append(f"{o.get('label')} / {v['name']}: нет признака различения")
             # провенанс версии (REASONING_2.0.md §3, §12; CLAUDE.md правило 7) –
             # без этой проверки src мог остаться пустым или перепутанным, и
@@ -291,7 +292,8 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
 
     diag = reasoning.get("verdict", {}).get("diagnosis", "").lower()
     if leading_weak and "не установлен" not in diag:
-        bad.append("ведущая версия ниже 50 %, но диагноз не помечен как неустановленный")
+        bad.append("ведущая версия ниже 50 % или не тяжелее «не определено», "
+                   "но диагноз не помечен как неустановленный")
 
     got = " ".join(c.get("check", "").lower() for c in reasoning.get("consistency", []))
     for c in CHECKS:

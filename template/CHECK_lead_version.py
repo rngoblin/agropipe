@@ -17,8 +17,9 @@ buguruslan_corn: 60/15/15/10 – диагноз установлен. Контр
 стороны: карточка «Основная диагностическая версия» обязана остаться, иначе
 «починить» можно было бы, просто удалив карточку.
 
-Порог – тот же, что в CHECK_REASONING.py и _object_summary(): ведущая
-не ниже 50 и разрыв V1/V2 не меньше 15 п.п.
+Порог – тот же, что в CHECK_REASONING.py и _lead_established(): ведущая
+не ниже 50, разрыв V1/V2 не меньше 15 п.п. и тяжелее «не определено»; строка
+«не определено» в ведущую и разрыв не входит.
 """
 import importlib.util
 import json
@@ -69,10 +70,14 @@ def _render(template_render, tmp: Path, fixture: str) -> tuple[str, str]:
 
 
 def _established(versions: list) -> bool:
-    if not versions:
+    """CLAUDE.md, правило 4: ведущая и разрыв – без строки «не определено»,
+    её вес должен быть меньше веса ведущей."""
+    real = [v for v in versions if not v["name"].strip().lower().startswith("не определ")]
+    if not real:
         return False
-    gap = versions[0]["p"] - versions[1]["p"] if len(versions) > 1 else 100
-    return versions[0]["p"] >= 50 and gap >= 15
+    und = sum(v["p"] for v in versions if v["name"].strip().lower().startswith("не определ"))
+    gap = real[0]["p"] - real[1]["p"] if len(real) > 1 else 100
+    return real[0]["p"] >= 50 and gap >= 15 and und < real[0]["p"]
 
 
 def _primary_card(html: str) -> str:

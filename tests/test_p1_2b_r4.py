@@ -86,7 +86,8 @@ def test_incorrect_order_is_canonicalized_with_complete_provenance():
     assert [row["p"] for row in normalized["objects"][0]["versions"]] == [40, 35, 15, 10]
     assert provenance is not None and provenance.changed
     assert provenance.transformation_type == "hypothesis_probability_ordering"
-    assert provenance.transformation_version == "1.0"
+    assert provenance.transformation_version == "2.0"
+    assert provenance.undetermined_position == "last"
     assert provenance.sort_key == "p"
     assert provenance.tie_breaker == "stable_provider_order"
     assert provenance.semantic_values_changed is False
@@ -109,15 +110,19 @@ def test_equal_probabilities_keep_provider_order_as_stable_tie_breaker():
     assert [row.original_index for row in provenance.objects[0].after][1:3] == [1, 2]
 
 
-def test_unknown_row_follows_probability_order_instead_of_fixed_last_position():
+def test_unknown_row_stays_last_regardless_of_probability():
+    # CLAUDE.md, правило 4 (AUDIT.md, В2): «не определено» – последняя строка
+    # при любом весе, сортируются только настоящие версии.
     payload = _reasoning()
     rows = payload["objects"][0]["versions"]
     unknown = next(row for row in rows if row["name"].casefold().startswith("не определ"))
     other = next(row for row in rows if row["p"] == 15)
     unknown["p"], other["p"] = 15, 10
     normalized, _ = normalize_stage_output(StageName.REASONING, payload)
-    names = [row["name"] for row in normalized["objects"][0]["versions"]]
-    assert names.index(unknown["name"]) < names.index(other["name"])
+    versions = normalized["objects"][0]["versions"]
+    assert versions[-1]["name"] == unknown["name"]
+    real = [row["p"] for row in versions[:-1]]
+    assert real == sorted(real, reverse=True)
 
 
 def test_normalization_preserves_all_rows_duplicates_and_non_order_fields():

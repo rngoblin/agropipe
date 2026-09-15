@@ -198,10 +198,13 @@ class NormalizationProvenance(FrozenModel):
     transformation_type: Literal["hypothesis_probability_ordering"] = (
         "hypothesis_probability_ordering"
     )
-    transformation_version: Literal["1.0"] = "1.0"
+    # 2.0: «не определено» – последняя строка при любом весе, сортируются
+    # только настоящие версии (CLAUDE.md, правило 4; AUDIT.md, В2).
+    transformation_version: Literal["2.0"] = "2.0"
     target_field: Literal["objects[].versions"] = "objects[].versions"
     sort_key: Literal["p"] = "p"
     sort_direction: Literal["descending"] = "descending"
+    undetermined_position: Literal["last"] = "last"
     tie_breaker: Literal["stable_provider_order"] = "stable_provider_order"
     changed: bool
     semantic_values_changed: Literal[False] = False

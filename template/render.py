@@ -74,6 +74,7 @@ from state_atomicity import (  # noqa: E402
     atomic_write_text,
     case_operation_lock,
 )
+from version_rows import lead_established  # noqa: E402
 
 HERE = Path(__file__).parent
 TARGET_PAGES = 6    # к чему стремимся – поднято с 3 после блока D (TASK_v3_1_close_executor_deploy.md),
@@ -584,17 +585,10 @@ def _check_src_values(case_label: str, objects: list) -> None:
 
 
 def _lead_established(versions: list) -> bool:
-    """Правило 4 CLAUDE.md, тот же порог, что в CHECK_REASONING.py: ведущая
-    версия выделяется, только если она не ниже 50 и разрыв V1/V2 не меньше
-    15 п.п. Единственное место расчёта для листа решения (_object_summary) и
-    полного заключения (_canonical_report_view) – AUDIT.md, находка К1:
-    логика была продублирована только в листе, заключение выделяло лидера
-    всегда."""
-    if not versions:
-        return False
-    lead = versions[0]
-    gap = lead["p"] - versions[1]["p"] if len(versions) > 1 else 100
-    return lead["p"] >= 50 and gap >= 15
+    """Правило 4 CLAUDE.md для листа решения (_object_summary) и полного
+    заключения (_canonical_report_view), AUDIT.md К1 и В2. Расчёт – в
+    version_rows.py, общем с CHECK_REASONING.py и нормализатором."""
+    return lead_established(versions)
 
 
 def _object_summary(objects: list) -> list:
