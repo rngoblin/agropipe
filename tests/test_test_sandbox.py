@@ -84,3 +84,16 @@ def test_safety_guard_protects_repo_state_directory(tmp_path):
     with journal.open("a", encoding="utf-8") as stream:
         stream.write("{}\n")
     assert conftest._snapshot_path(state) != before
+
+
+@pytest.mark.fast
+def test_service_runtime_root_satisfies_server_b_path_rules(service_runtime_root):
+    """Каталог, который тесты подсовывают Server B, проходит те же правила, что
+    служба применяет к каталогу с ключами: вся цепочка предков без записи для
+    группы и остальных, сам каталог 0700. На раннере GitHub /tmp имеет 1777 –
+    корень внутри tmp_path правило не проходит (найдено 2026-09-15, 9 падений)."""
+    from server_boundary import b_service
+    import stat
+
+    b_service._validate_parent(service_runtime_root / "server-b.env", "AGROPIPE_B_ENV_FILE")
+    assert stat.S_IMODE(service_runtime_root.stat().st_mode) == 0o700

@@ -74,8 +74,10 @@ def _openssl(arguments: list[str], cwd: Path) -> None:
 
 
 @pytest.fixture(scope="session")
-def mtls_material(tmp_path_factory) -> TLSMaterial:
-    root = tmp_path_factory.mktemp("agro-mtls")
+def mtls_material(service_runtime_factory) -> TLSMaterial:
+    # ключ и сертификаты сервера служба проверяет вместе с цепочкой предков –
+    # корень от service_runtime_factory (tests/conftest.py), права выставляются явно
+    root = service_runtime_factory("agro-mtls")
     ca_key = root / "ca.key"
     ca = root / "ca.crt"
     server_key = root / "server.key"
@@ -129,6 +131,10 @@ def mtls_material(tmp_path_factory) -> TLSMaterial:
         ],
         root,
     )
+    for key in (ca_key, server_key, client_key):
+        key.chmod(0o600)
+    for certificate in (ca, server_cert, client_cert):
+        certificate.chmod(0o644)
     return TLSMaterial(ca, server_cert, server_key, client_cert, client_key)
 
 
@@ -639,8 +645,8 @@ def _start_b_process(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("stage", ["extraction", "reasoning"])
-def test_real_mtls_process_e2e(stage, tmp_path, mtls_material):
-    running = _start_b_process(tmp_path, mtls_material)
+def test_real_mtls_process_e2e(service_runtime_root, stage, tmp_path, mtls_material):
+    running = _start_b_process(service_runtime_root, mtls_material)
     try:
         assert running.transport.liveness()
         assert running.transport.readiness()
@@ -696,16 +702,16 @@ def test_real_mtls_process_e2e(stage, tmp_path, mtls_material):
 
 
 @pytest.mark.integration
-def test_real_b_process_restart_returns_same_durable_result(tmp_path, mtls_material):
+def test_real_b_process_restart_returns_same_durable_result(service_runtime_root, tmp_path, mtls_material):
     case_dir = _extraction_case(tmp_path / "a-root")
     client, job, serialized = _job(case_dir)
-    first_b = _start_b_process(tmp_path, mtls_material)
+    first_b = _start_b_process(service_runtime_root, mtls_material)
     try:
         first_response = first_b.transport.send(serialized)
     finally:
         first_b.stop()
 
-    second_b = _start_b_process(tmp_path, mtls_material)
+    second_b = _start_b_process(service_runtime_root, mtls_material)
     try:
         reconciled = second_b.transport.reconcile(serialized)
         second_response = second_b.transport.send(serialized)
@@ -724,8 +730,8 @@ def test_real_b_process_restart_returns_same_durable_result(tmp_path, mtls_mater
 
 
 @pytest.mark.integration
-def test_real_network_rejects_malformed_envelope(tmp_path, mtls_material):
-    running = _start_b_process(tmp_path, mtls_material)
+def test_real_network_rejects_malformed_envelope(service_runtime_root, tmp_path, mtls_material):
+    running = _start_b_process(service_runtime_root, mtls_material)
     try:
         with pytest.raises(RemoteServiceError) as exc:
             running.transport.send(b"{}")
@@ -735,8 +741,8 @@ def test_real_network_rejects_malformed_envelope(tmp_path, mtls_material):
 
 
 @pytest.mark.integration
-def test_real_network_rejects_invalid_hmac(tmp_path, mtls_material):
-    running = _start_b_process(tmp_path, mtls_material)
+def test_real_network_rejects_invalid_hmac(service_runtime_root, tmp_path, mtls_material):
+    running = _start_b_process(service_runtime_root, mtls_material)
     try:
         case_dir = _extraction_case(tmp_path / "a-root")
         _, job, _ = _job(case_dir)
@@ -772,8 +778,8 @@ def test_real_network_cancels_a_durable_accepted_job(tmp_path, mtls_material):
 
 
 @pytest.mark.integration
-def test_mtls_rejects_client_without_certificate(tmp_path, mtls_material):
-    running = _start_b_process(tmp_path, mtls_material)
+def test_mtls_rejects_client_without_certificate(service_runtime_root, tmp_path, mtls_material):
+    running = _start_b_process(service_runtime_root, mtls_material)
     try:
         import http.client
 

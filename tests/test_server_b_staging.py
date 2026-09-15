@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 import subprocess
 import sys
@@ -47,6 +48,8 @@ def _safe_runtime_config(tmp_path, monkeypatch):
     database_root = tmp_path / "database"
     temporary_root.mkdir(mode=0o700)
     database_root.mkdir(mode=0o700)
+    temporary_root.chmod(0o700)  # явно: umask раннера не должен решать права
+    database_root.chmod(0o700)
     monkeypatch.setattr(
         b_service.ssl,
         "SSLContext",
@@ -206,33 +209,33 @@ def test_server_b_env_example_contains_no_usable_secret():
 
 @pytest.mark.fast
 def test_check_config_accepts_private_secrets_and_public_read_only_certificates(
-    tmp_path, monkeypatch
+    service_runtime_root, monkeypatch
 ):
-    config = _safe_runtime_config(tmp_path, monkeypatch)
+    config = _safe_runtime_config(service_runtime_root, monkeypatch)
     b_service._validate_runtime_paths(config)
 
 
 @pytest.mark.fast
 @pytest.mark.parametrize("unsafe_mode", [0o660, 0o604, 0o620, 0o602])
 def test_check_config_rejects_group_or_world_access_to_environment_file(
-    tmp_path, monkeypatch, unsafe_mode
+    service_runtime_root, monkeypatch, unsafe_mode
 ):
-    config = _safe_runtime_config(tmp_path, monkeypatch)
+    config = _safe_runtime_config(service_runtime_root, monkeypatch)
     config.environment_file.chmod(unsafe_mode)
     with pytest.raises(RuntimeError, match="permissions are unsafe"):
         b_service._validate_runtime_paths(config)
 
 
 @pytest.mark.fast
-def test_check_config_accepts_group_read_for_tls_private_key(tmp_path, monkeypatch):
-    config = _safe_runtime_config(tmp_path, monkeypatch)
+def test_check_config_accepts_group_read_for_tls_private_key(service_runtime_root, monkeypatch):
+    config = _safe_runtime_config(service_runtime_root, monkeypatch)
     config.tls_private_key.chmod(0o640)
     b_service._validate_runtime_paths(config)
 
 
 @pytest.mark.fast
-def test_check_config_rejects_group_write_to_tls_private_key(tmp_path, monkeypatch):
-    config = _safe_runtime_config(tmp_path, monkeypatch)
+def test_check_config_rejects_group_write_to_tls_private_key(service_runtime_root, monkeypatch):
+    config = _safe_runtime_config(service_runtime_root, monkeypatch)
     config.tls_private_key.chmod(0o660)
     with pytest.raises(RuntimeError, match="permissions are unsafe"):
         b_service._validate_runtime_paths(config)
@@ -242,9 +245,9 @@ def test_check_config_rejects_group_write_to_tls_private_key(tmp_path, monkeypat
 @pytest.mark.parametrize("attribute", ["tls_certificate", "tls_client_ca"])
 @pytest.mark.parametrize("unsafe_mode", [0o664, 0o646])
 def test_check_config_rejects_writable_public_tls_material(
-    tmp_path, monkeypatch, attribute, unsafe_mode
+    service_runtime_root, monkeypatch, attribute, unsafe_mode
 ):
-    config = _safe_runtime_config(tmp_path, monkeypatch)
+    config = _safe_runtime_config(service_runtime_root, monkeypatch)
     getattr(config, attribute).chmod(unsafe_mode)
     with pytest.raises(RuntimeError, match="must not be group/world writable"):
         b_service._validate_runtime_paths(config)
@@ -252,10 +255,10 @@ def test_check_config_rejects_writable_public_tls_material(
 
 @pytest.mark.fast
 @pytest.mark.parametrize("attribute", ["environment_file", "tls_private_key"])
-def test_check_config_rejects_secret_symlinks(tmp_path, monkeypatch, attribute):
-    config = _safe_runtime_config(tmp_path, monkeypatch)
+def test_check_config_rejects_secret_symlinks(service_runtime_root, monkeypatch, attribute):
+    config = _safe_runtime_config(service_runtime_root, monkeypatch)
     original = getattr(config, attribute)
-    linked = tmp_path / f"linked-{original.name}"
+    linked = service_runtime_root / f"linked-{original.name}"
     linked.symlink_to(original)
     with pytest.raises(RuntimeError, match="must not be a symlink"):
         b_service._validate_runtime_paths(replace(config, **{attribute: linked}))
@@ -263,26 +266,51 @@ def test_check_config_rejects_secret_symlinks(tmp_path, monkeypatch, attribute):
 
 @pytest.mark.fast
 def test_check_config_rejects_world_writable_or_symlinked_state_paths(
-    tmp_path, monkeypatch
+    service_runtime_root, monkeypatch
 ):
-    config = _safe_runtime_config(tmp_path, monkeypatch)
+    """Пути состояния Server B: каталог temp открыт на запись – отказ именно по
+    AGROPIPE_B_TEMP; база – символическая ссылка – отказ именно по AGROPIPE_B_DB.
+    Исходная и восстановленная конфигурация проходят проверку целиком, так что
+    отказ вызван порчей пути состояния, а не более ранней проверкой (на раннере
+    с /tmp 1777 тест раньше получал отказ по предку AGROPIPE_B_ENV_FILE).
+
+    Проверка создаёт jobs.sqlite3 с правами от umask процесса; служба работает
+    с UMask=0077 (deploy/server-b/agropipe-server-b.service), тест – так же,
+    иначе повторная проверка упала бы на правах базы, а не на пути состояния."""
+    previous_umask = os.umask(0o077)
+    try:
+        _check_state_paths(service_runtime_root, monkeypatch)
+    finally:
+        os.umask(previous_umask)
+
+
+def _check_state_paths(service_runtime_root, monkeypatch):
+    config = _safe_runtime_config(service_runtime_root, monkeypatch)
+    b_service._validate_runtime_paths(config)
+
     config.temporary_root.chmod(0o777)
-    with pytest.raises(RuntimeError, match="private mode 0700"):
+    with pytest.raises(
+        RuntimeError, match=r"^runtime directory must be private mode 0700: AGROPIPE_B_TEMP$"
+    ):
         b_service._validate_runtime_paths(config)
 
     config.temporary_root.chmod(0o700)
+    b_service._validate_runtime_paths(config)
+
     real_database = config.database_path.parent / "real.sqlite3"
     real_database.write_text("state", encoding="utf-8")
     real_database.chmod(0o600)
+    # база уже создана исходной проверкой – подменяется ссылкой на месте
+    config.database_path.unlink()
     config.database_path.symlink_to(real_database)
-    with pytest.raises(RuntimeError, match="must not be a symlink"):
+    with pytest.raises(RuntimeError, match=r"^AGROPIPE_B_DB must not be a symlink$"):
         b_service._validate_runtime_paths(config)
 
 
 @pytest.mark.fast
-def test_check_config_rejects_world_writable_parent_chain(tmp_path, monkeypatch):
-    config = _safe_runtime_config(tmp_path, monkeypatch)
-    unsafe_parent = tmp_path / "unsafe-parent"
+def test_check_config_rejects_world_writable_parent_chain(service_runtime_root, monkeypatch):
+    config = _safe_runtime_config(service_runtime_root, monkeypatch)
+    unsafe_parent = service_runtime_root / "unsafe-parent"
     unsafe_parent.mkdir(mode=0o700)
     unsafe_environment = unsafe_parent / "server-b.env"
     unsafe_environment.write_text("test\n", encoding="utf-8")

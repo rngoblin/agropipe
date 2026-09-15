@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -177,6 +178,76 @@ def sandboxed_dashboard_paths(tmp_path, monkeypatch):
     root = tmp_path / "_sandboxed_dashboard"
     for name, relative in DASHBOARD_WRITABLE_PATHS.items():
         monkeypatch.setattr(dashboard_config, name, root / relative)
+
+
+def _server_b_parent_rule_passes(directory: Path) -> bool:
+    """То же правило, что b_service применяет к каталогу с ключами: вся цепочка
+    предков принадлежит root или текущему пользователю и не открыта на запись
+    группе и остальным. Правило не копируется – вызывается сама служба."""
+    from server_boundary import b_service
+
+    try:
+        b_service._validate_parent(directory / ".runtime-root-probe", "test runtime root")
+    except RuntimeError:
+        return False
+    return True
+
+
+def _private_dir(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.chmod(0o700)  # явно: umask раннера не должен решать права
+    return path
+
+
+@pytest.fixture(scope="session")
+def service_runtime_factory(tmp_path_factory):
+    """Каталоги, которые тесты подсовывают Server B (ключи, TLS, база, temp).
+
+    b_service требует безопасную цепочку предков до корня файловой системы. На
+    раннере GitHub tmp_path лежит под /tmp с правами 1777 – эту цепочку служба
+    правильно отвергает (2026-09-15, 9 падений гейта). Ослаблять проверку нельзя,
+    поэтому корень выбирается: tmp_path, если его цепочка проходит правило
+    службы, иначе RUNNER_TEMP, XDG_RUNTIME_DIR или ~/.cache. Все создаваемые
+    уровни – 0700. Каталог сессии удаляется в конце."""
+    created: list[Path] = []
+    fallback_session: list[Path] = []
+
+    def make(name: str) -> Path:
+        candidate = tmp_path_factory.mktemp(name)
+        candidate.chmod(0o700)
+        if _server_b_parent_rule_passes(candidate):
+            return candidate
+        if not fallback_session:
+            bases = [
+                os.environ.get("RUNNER_TEMP"),
+                os.environ.get("XDG_RUNTIME_DIR"),
+                str(Path.home() / ".cache"),
+            ]
+            for base in (Path(item) for item in bases if item):
+                if base.is_dir() or base == Path.home() / ".cache":
+                    base.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    if _server_b_parent_rule_passes(base):
+                        session_root = Path(tempfile.mkdtemp(prefix="agropipe-server-b-tests-", dir=base))
+                        fallback_session.append(_private_dir(session_root))
+                        break
+            else:
+                pytest.fail(
+                    "нет каталога, проходящего правило путей Server B: tmp_path, "
+                    "RUNNER_TEMP, XDG_RUNTIME_DIR и ~/.cache открыты на запись "
+                    "группе/остальным или принадлежат чужому владельцу"
+                )
+        directory = _private_dir(fallback_session[0] / f"{name}-{len(created)}")
+        created.append(directory)
+        return directory
+
+    yield make
+    for session_root in fallback_session:
+        shutil.rmtree(session_root, ignore_errors=True)
+
+
+@pytest.fixture
+def service_runtime_root(service_runtime_factory):
+    return service_runtime_factory("server-b-runtime")
 
 
 @pytest.fixture(scope="session", autouse=True)

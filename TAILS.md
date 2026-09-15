@@ -394,3 +394,18 @@
   (`AGROPIPE_INGRESS_PAYLOAD_RETENTION_DAYS`), а также `case-assembly/` с
   `user_id` MAX. Всё это уезжает в резервную копию вне хоста
   (`offhost_backup.py`). Отдельная задача, не решалась.
+
+- `server_boundary/b_service.py::_validate_runtime_paths` создаёт
+  `jobs.sqlite3` (`SQLiteBJobStore.initialize()`) с правами от umask процесса,
+  а следующий запуск требует `0600`. Под systemd это закрыто `UMask=0077` в
+  `deploy/server-b/agropipe-server-b.service` и `…-openai-test.service`, но
+  проверка конфигурации, запущенная вне юнита с umask `0022`, оставит базу
+  `0644`, и служба затем не стартует («AGROPIPE_B_DB must be private mode
+  0600»). Найдено 2026-09-15 при починке гейта CI; служба не менялась.
+
+- Тесты Server B берут каталоги у `service_runtime_factory`
+  (`tests/conftest.py`): если цепочка предков `tmp_path` не проходит правило
+  службы (на раннере GitHub `/tmp` имеет `1777`), каталоги создаются под
+  `RUNNER_TEMP`, `XDG_RUNTIME_DIR` или `~/.cache` и удаляются в конце сессии.
+  Если сессия оборвана, в этих каталогах может остаться
+  `agropipe-server-b-tests-*` с тестовыми ключами.
