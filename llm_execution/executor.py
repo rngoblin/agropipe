@@ -24,7 +24,11 @@ from .contracts import (
     ValidationState,
 )
 from .prompts import sha256_bytes
-from .normalization import NormalizationError, normalize_stage_output
+from .normalization import (
+    NormalizationError,
+    normalize_stage_output,
+    strip_code_fence,
+)
 from .providers import LLMProvider, ProviderResponse, ProviderStatus
 from .stages import (
     STAGES,
@@ -188,7 +192,7 @@ class LLMExecutor:
 
         if response.status == ProviderStatus.SUCCESS:
             try:
-                parsed = json.loads(response.output_text or "")
+                parsed = json.loads(strip_code_fence(response.output_text or ""))
                 if not isinstance(parsed, dict):
                     raise ValueError("provider output must be a JSON object")
             except (json.JSONDecodeError, ValueError) as exc:

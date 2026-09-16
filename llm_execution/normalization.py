@@ -21,6 +21,39 @@ class NormalizationError(ValueError):
     """Raised when normalization cannot prove that it changed ordering only."""
 
 
+# Языки, которыми провайдер подписывает ограждение вокруг JSON. Ничего,
+# кроме этих слов и пустой подписи, обёрткой не считается.
+_FENCE_LANGUAGES = frozenset({"", "json"})
+
+
+def strip_code_fence(text: str) -> str:
+    """Снять ограждение ```json вокруг ответа провайдера, если оно есть.
+
+    Без структурированного вывода ответ иногда приходит обёрнутым (один
+    случай из девяти на замере 2026-09-16). Содержание при этом годное,
+    и платить за повтор вызова из-за обёртки незачем.
+
+    Снимаем только уверенный случай: текст начинается с ограждения на своей
+    строке и заканчивается ограждением. Разбор по месту, без регулярных
+    выражений: обратные кавычки внутри строк JSON трогать нельзя, а сам JSON
+    ни при каких условиях не начинается с ограждения. Любая неуверенность –
+    текст возвращается как есть, и с ним разбирается json.loads: пусть лучше
+    ответ будет честно отвергнут, чем молча обрезан.
+    """
+    stripped = text.strip()
+    if not stripped.startswith("```") or not stripped.endswith("```"):
+        return text
+    opening_end = stripped.find("\n")
+    if opening_end == -1:
+        return text
+    if stripped[3:opening_end].strip().casefold() not in _FENCE_LANGUAGES:
+        return text
+    body = stripped[opening_end + 1 : -3]
+    if not body.strip():
+        return text
+    return body
+
+
 def _sha256(payload: Any) -> str:
     return "sha256:" + hashlib.sha256(canonical_json_bytes(payload)).hexdigest()
 
