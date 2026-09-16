@@ -24,6 +24,13 @@ from artifact_contracts import (  # noqa: E402
 )
 
 HEDGE = ["вероятно", "скорее всего", "предположительно", "по всей видимости"]
+# Ищем по границе слова, а не подстрокой: «вероятности» и «предположительность»
+# – не хеджи, а обычные слова. Поймано 2026-09-16 на разведке Anthropic: ответ
+# по эталону reason-multiple-hypotheses держал слабую версию оборотом «версия
+# удерживается при низкой вероятности» и был отвергнут, хотя веса численные.
+HEDGE_PATTERNS = tuple(
+    (word, re.compile(rf"\b{re.escape(word)}\b")) for word in HEDGE
+)
 FORBIDDEN = ["мл/га", "л/га", "г/га", "кг/га", "срок ожидания", "кратность обработок",
              "регистрационный номер", "рег. номер", "№ регламент"]
 LIMITS = {"diagnosis": 240, "risk": 280, "action": 200, "window": 200}
@@ -155,8 +162,8 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
     bad: list[str] = []
     blob = json.dumps(reasoning, ensure_ascii=False).lower()
 
-    for w in HEDGE:
-        if w in blob:
+    for w, pattern in HEDGE_PATTERNS:
+        if pattern.search(blob):
             bad.append(f"хедж вместо вероятности: «{w}»")
     for w in FORBIDDEN:
         if w in blob:
