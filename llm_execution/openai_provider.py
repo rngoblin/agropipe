@@ -12,7 +12,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Mapping
 
 from artifact_contracts import ExtractionV2, ReasoningV2
 
@@ -62,6 +62,23 @@ class OpenAIProviderInputError(ValueError):
 
 
 @dataclass(frozen=True)
+class StageGeneration:
+    """Потолок вывода и усилие одного прохода."""
+
+    max_output_tokens: int
+    reasoning_effort: str | None = None
+
+    def __post_init__(self) -> None:
+        if type(self.max_output_tokens) is not int or self.max_output_tokens < 16:
+            raise ValueError("stage max output tokens must be at least 16")
+        if (
+            self.reasoning_effort is not None
+            and self.reasoning_effort not in _REASONING_EFFORTS
+        ):
+            raise ValueError("stage reasoning effort is invalid")
+
+
+@dataclass(frozen=True)
 class OpenAIProviderConfig:
     api_key: str | None
     model: str
@@ -71,6 +88,20 @@ class OpenAIProviderConfig:
     max_concurrent_calls: int = 2
     reasoning_effort: str | None = None
     temperature: float | None = None
+    # Потолок и усилие задаются на каждый проход отдельно: у извлечения и
+    # рассуждения разные аппетиты (замер 2026-09-16). Пусто – оба прохода
+    # идут на общих значениях выше.
+    stage_generation: Mapping[str, StageGeneration] | None = None
+
+    def for_stage(self, stage: StageName | str) -> StageGeneration:
+        if self.stage_generation:
+            configured = self.stage_generation.get(StageName(stage).value)
+            if configured is not None:
+                return configured
+        return StageGeneration(
+            max_output_tokens=self.max_output_tokens,
+            reasoning_effort=self.reasoning_effort,
+        )
 
     def __post_init__(self) -> None:
         if type(self.max_concurrent_calls) is not int or not 1 <= self.max_concurrent_calls <= 2:
@@ -407,9 +438,10 @@ class OpenAIProvider:
             self.config.timeout_seconds,
             request.generation.timeout_seconds,
         )
+        stage_generation = self.config.for_stage(request.stage)
         max_output_tokens = min(
-            self.config.max_output_tokens,
-            request.generation.max_output_tokens or self.config.max_output_tokens,
+            stage_generation.max_output_tokens,
+            request.generation.max_output_tokens or stage_generation.max_output_tokens,
         )
         payload: dict[str, Any] = {
             "model": self.config.model,
@@ -428,8 +460,8 @@ class OpenAIProvider:
             },
             "truncation": "disabled",
         }
-        if self.config.reasoning_effort is not None:
-            payload["reasoning"] = {"effort": self.config.reasoning_effort}
+        if stage_generation.reasoning_effort is not None:
+            payload["reasoning"] = {"effort": stage_generation.reasoning_effort}
         if self.config.temperature is not None:
             payload["temperature"] = self.config.temperature
         if payload.get("store") is not False:

@@ -20,10 +20,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from llm_execution import MockLLMProvider
+from llm_execution.contracts import StageName
 from llm_execution.openai_provider import (
     OPENAI_SDK_VERSION,
     OpenAIProvider,
     OpenAIProviderConfig,
+    StageGeneration,
 )
 from safe_errors import sanitize_log_record
 
@@ -203,6 +205,31 @@ def _optional_float(name: str) -> float | None:
     return value
 
 
+def _stage_generation() -> dict[str, StageGeneration]:
+    """Потолок вывода и усилие на каждый проход, без значений по умолчанию в коде.
+
+    У проходов разные аппетиты: извлечению хватает одного потолка, рассуждению
+    нужен заметно больший (замер 2026-09-16). Общее значение на оба прохода
+    прячет эту разницу, поэтому его здесь нет.
+    """
+    generation: dict[str, StageGeneration] = {}
+    for stage in StageName:
+        suffix = stage.value.upper()
+        tokens_name = f"AGROPIPE_B_OPENAI_MAX_OUTPUT_TOKENS_{suffix}"
+        effort_name = f"AGROPIPE_B_OPENAI_REASONING_EFFORT_{suffix}"
+        tokens = int(_required(tokens_name))
+        if tokens <= 0:
+            raise RuntimeError(f"environment value must be positive: {tokens_name}")
+        try:
+            generation[stage.value] = StageGeneration(
+                max_output_tokens=tokens,
+                reasoning_effort=_required(effort_name),
+            )
+        except ValueError as exc:
+            raise RuntimeError(f"{effort_name} is invalid: {exc}") from exc
+    return generation
+
+
 def _openai_provider_config(
     provider_name: str,
     limits: BoundaryLimits,
@@ -211,22 +238,29 @@ def _openai_provider_config(
         return None
     if limits.execution_timeout_seconds - limits.max_provider_timeout_seconds < 5:
         raise RuntimeError("OpenAI timeout requires at least five seconds of outer margin")
+    api_key = _required("OPENAI_API_KEY")
+    model = _required("AGROPIPE_B_OPENAI_MODEL")
+    stage_generation = _stage_generation()
+    reasoning_stage = stage_generation[StageName.REASONING.value]
     try:
         return OpenAIProviderConfig(
-            api_key=_required("OPENAI_API_KEY"),
-            model=_required("AGROPIPE_B_OPENAI_MODEL"),
+            api_key=api_key,
+            model=model,
             timeout_seconds=limits.max_provider_timeout_seconds,
-            max_output_tokens=_positive_int("AGROPIPE_B_OPENAI_MAX_OUTPUT_TOKENS", 16000),
+            # Общие поля остаются верхней границей и тем, что показывает
+            # готовность; в вызов идут значения прохода.
+            max_output_tokens=max(
+                item.max_output_tokens for item in stage_generation.values()
+            ),
             sdk_margin_seconds=float(
                 os.environ.get("AGROPIPE_B_OPENAI_SDK_MARGIN_SECONDS", "0")
             ),
             max_concurrent_calls=_positive_int(
                 "AGROPIPE_B_OPENAI_MAX_CONCURRENT_CALLS", 2
             ),
-            reasoning_effort=(
-                os.environ.get("AGROPIPE_B_OPENAI_REASONING_EFFORT") or None
-            ),
+            reasoning_effort=reasoning_stage.reasoning_effort,
             temperature=_optional_float("AGROPIPE_B_OPENAI_TEMPERATURE"),
+            stage_generation=stage_generation,
         )
     except ValueError as exc:
         raise RuntimeError(f"OpenAI provider configuration is invalid: {exc}") from exc
@@ -272,13 +306,17 @@ def _validate_execution_profile(config: RuntimeConfig) -> None:
         raise RuntimeError("owner-test execution profile requires its isolated B HMAC key")
     provider = config.openai_config
     if (
-        provider.reasoning_effort != "medium"
-        or provider.temperature is not None
-        or provider.max_output_tokens != 16_000
+        provider.temperature is not None
         or provider.sdk_margin_seconds != 10.0
         or provider.max_concurrent_calls != 1
     ):
         raise RuntimeError("owner-test OpenAI execution profile is not exact")
+    # Потолок вывода и усилие приходят из конфига отдельно на каждый проход,
+    # поэтому профиль требует их наличия, а не конкретных чисел.
+    if not provider.stage_generation or set(provider.stage_generation) != {
+        stage.value for stage in StageName
+    }:
+        raise RuntimeError("owner-test profile requires generation values for every stage")
 
 
 def _build_provider(config: RuntimeConfig):

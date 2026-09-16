@@ -28,7 +28,11 @@ from dashboard.audit import AuditLog
 from dashboard.lifecycle import derive_case_lifecycle
 from dashboard.services import CaseCommandService, observe_case
 from llm_execution import MockLLMProvider
-from llm_execution.openai_provider import OpenAIProvider, OpenAIProviderConfig
+from llm_execution.openai_provider import (
+    OpenAIProvider,
+    OpenAIProviderConfig,
+    StageGeneration,
+)
 from llm_execution.stages import build_request, hydrate_request
 from server_boundary import b_service
 from server_boundary.limits import BoundaryLimits
@@ -761,6 +765,14 @@ def _openai_runtime_config() -> b_service.RuntimeConfig:
             max_concurrent_calls=1,
             reasoning_effort="medium",
             temperature=None,
+            stage_generation={
+                "extraction": StageGeneration(
+                    max_output_tokens=16_000, reasoning_effort="medium"
+                ),
+                "reasoning": StageGeneration(
+                    max_output_tokens=16_000, reasoning_effort="medium"
+                ),
+            },
         ),
         execution_profile="owner-test-openai",
     )
@@ -789,8 +801,10 @@ def test_owner_test_b_sends_the_model_from_its_config(tmp_path, monkeypatch, mod
     for name, value in {
         "OPENAI_API_KEY": "test-sentinel",
         "AGROPIPE_B_OPENAI_MODEL": model,
-        "AGROPIPE_B_OPENAI_REASONING_EFFORT": "medium",
-        "AGROPIPE_B_OPENAI_MAX_OUTPUT_TOKENS": "16000",
+        "AGROPIPE_B_OPENAI_REASONING_EFFORT_EXTRACTION": "medium",
+        "AGROPIPE_B_OPENAI_REASONING_EFFORT_REASONING": "medium",
+        "AGROPIPE_B_OPENAI_MAX_OUTPUT_TOKENS_EXTRACTION": "16000",
+        "AGROPIPE_B_OPENAI_MAX_OUTPUT_TOKENS_REASONING": "16000",
         "AGROPIPE_B_OPENAI_SDK_MARGIN_SECONDS": "10",
         "AGROPIPE_B_OPENAI_MAX_CONCURRENT_CALLS": "1",
     }.items():
