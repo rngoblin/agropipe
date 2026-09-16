@@ -60,7 +60,7 @@ def _limits() -> BoundaryLimits:
 
 
 def _outgoing(tmp_path, monkeypatch, stage: StageName) -> dict:
-    config = b_service._openai_provider_config("openai", _limits())
+    config = b_service.PROVIDERS["openai"].load_config(_limits())
     client = _FakeClient(_success(_payload("extraction_kukuruza_zerno.json")))
     provider = OpenAIProvider(config, client=client)
     case_dir = (
@@ -111,13 +111,13 @@ def test_stages_move_independently(tmp_path, monkeypatch):
 def test_no_code_default_for_stage_generation(monkeypatch, name):
     _environment(monkeypatch, **{name: None})
     with pytest.raises(RuntimeError, match=name):
-        b_service._openai_provider_config("openai", _limits())
+        b_service.PROVIDERS["openai"].load_config(_limits())
 
 
 @pytest.mark.fast
 def test_stage_values_are_not_shared(monkeypatch):
     _environment(monkeypatch)
-    config = b_service._openai_provider_config("openai", _limits())
+    config = b_service.PROVIDERS["openai"].load_config(_limits())
     extraction = config.for_stage(StageName.EXTRACTION)
     reasoning = config.for_stage(StageName.REASONING)
     assert (extraction.max_output_tokens, extraction.reasoning_effort) == (16_000, "low")

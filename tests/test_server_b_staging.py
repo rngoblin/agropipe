@@ -381,8 +381,13 @@ def test_server_b_base_runtime_keeps_mock_profile_sdk_free():
     )
     service_source = (ROOT / "server_boundary/b_service.py").read_text(encoding="utf-8")
     assert "MockLLMProvider(delay_seconds=config.mock_delay_seconds)" in service_source
-    assert 'if config.provider_name == "mock"' in service_source
-    assert 'if config.provider_name == "openai"' in service_source
+    # Провайдеры описаны таблицей, а не развилками: раньше здесь проверялось
+    # наличие if config.provider_name == "mock"/"openai". Смысл проверки тот же –
+    # выбор провайдера остаётся в коде службы и не уезжает в конфигурацию.
+    assert "PROVIDERS: dict[str, ProviderPlugin] = {" in service_source
+    for name in ("mock", "openai"):
+        assert f'ProviderPlugin(\n        name="{name}"' in service_source
+    assert "PROVIDERS[config.provider_name].build(config)" in service_source
 
 
 @pytest.mark.fast

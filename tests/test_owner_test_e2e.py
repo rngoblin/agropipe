@@ -756,7 +756,7 @@ def _openai_runtime_config() -> b_service.RuntimeConfig:
         require_ntp_sync=True,
         certificate_warning_days=30,
         certificate_critical_days=7,
-        openai_config=OpenAIProviderConfig(
+        provider_config=OpenAIProviderConfig(
             api_key="test-sentinel",
             model="gpt-5.6-sol",
             timeout_seconds=180,
@@ -813,7 +813,7 @@ def test_owner_test_b_sends_the_model_from_its_config(tmp_path, monkeypatch, mod
     base = _openai_runtime_config()
     config = b_service.RuntimeConfig(**{
         **base.__dict__,
-        "openai_config": b_service._openai_provider_config("openai", base.limits),
+        "provider_config": b_service.PROVIDERS["openai"].load_config(base.limits),
     })
     b_service._validate_execution_profile(config)
 

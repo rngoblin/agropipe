@@ -18,6 +18,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
 from llm_execution import MockLLMProvider
 from llm_execution.contracts import StageName
@@ -63,7 +64,7 @@ class RuntimeConfig:
     require_ntp_sync: bool
     certificate_warning_days: int
     certificate_critical_days: int
-    openai_config: OpenAIProviderConfig | None = None
+    provider_config: OpenAIProviderConfig | None = None
     execution_profile: str = "default-mock"
 
 
@@ -152,17 +153,17 @@ def _validate_bind_is_assigned(host: str) -> None:
 
 def _provider_name() -> str:
     value = os.environ.get("AGROPIPE_B_PROVIDER", "mock").strip().lower()
-    if value not in {"mock", "openai"}:
+    if value not in PROVIDERS:
         raise RuntimeError("unsupported Server B provider")
     return value
 
 
 def _execution_profile(provider_name: str) -> str:
     value = os.environ.get("AGROPIPE_B_EXECUTION_PROFILE", "default-mock").strip()
-    allowed = {"default-mock", "owner-test-openai"}
+    allowed = {plugin.execution_profile for plugin in PROVIDERS.values()}
     if value not in allowed:
         raise RuntimeError("unsupported Server B execution profile")
-    expected = "default-mock" if provider_name == "mock" else "owner-test-openai"
+    expected = PROVIDERS[provider_name].execution_profile
     if value != expected:
         raise RuntimeError("Server B provider and execution profile do not match")
     return value
@@ -230,12 +231,7 @@ def _stage_generation() -> dict[str, StageGeneration]:
     return generation
 
 
-def _openai_provider_config(
-    provider_name: str,
-    limits: BoundaryLimits,
-) -> OpenAIProviderConfig | None:
-    if provider_name == "mock":
-        return None
+def _openai_provider_config(limits: BoundaryLimits) -> OpenAIProviderConfig:
     if limits.execution_timeout_seconds - limits.max_provider_timeout_seconds < 5:
         raise RuntimeError("OpenAI timeout requires at least five seconds of outer margin")
     api_key = _required("OPENAI_API_KEY")
@@ -267,13 +263,18 @@ def _openai_provider_config(
 
 
 def _validate_provider_config(config: RuntimeConfig) -> None:
-    if config.provider_name == "mock":
-        if config.openai_config is not None:
-            raise RuntimeError("Mock provider cannot carry OpenAI configuration")
-        return
-    if config.provider_name != "openai" or config.openai_config is None:
+    PROVIDERS[config.provider_name].validate(config)
+
+
+def _validate_mock_config(config: RuntimeConfig) -> None:
+    if config.provider_config is not None:
+        raise RuntimeError("Mock provider cannot carry provider configuration")
+
+
+def _validate_openai_config(config: RuntimeConfig) -> None:
+    if config.provider_config is None:
         raise RuntimeError("OpenAI provider configuration is incomplete")
-    if not config.openai_config.api_key:
+    if not config.provider_config.api_key:
         raise RuntimeError("OpenAI provider API key is missing")
     if importlib.util.find_spec("openai") is None:
         raise RuntimeError("OpenAI provider SDK is not installed")
@@ -286,14 +287,19 @@ def _validate_provider_config(config: RuntimeConfig) -> None:
 
 
 def _validate_execution_profile(config: RuntimeConfig) -> None:
-    if config.execution_profile == "default-mock":
-        if config.provider_name != "mock":
-            raise RuntimeError("default Server B execution profile must remain Mock")
-        return
-    if config.execution_profile != "owner-test-openai":
-        raise RuntimeError("unsupported Server B execution profile")
-    if config.provider_name != "openai" or config.openai_config is None:
-        raise RuntimeError("owner-test execution profile requires OpenAI")
+    plugin = PROVIDERS[config.provider_name]
+    if config.execution_profile != plugin.execution_profile:
+        raise RuntimeError("Server B provider and execution profile do not match")
+    plugin.validate_profile(config)
+
+
+def _validate_mock_profile(config: RuntimeConfig) -> None:
+    """Профиль по умолчанию ничего сверх соответствия провайдеру не требует."""
+
+
+def _validate_owner_test_profile(config: RuntimeConfig) -> None:
+    if config.provider_config is None:
+        raise RuntimeError("owner-test execution profile requires its provider configuration")
     if config.port == 8443:
         raise RuntimeError("owner-test execution profile cannot use the default Mock port")
     if config.limits.max_concurrent_jobs != 1 or config.limits.max_pending_jobs != 0:
@@ -304,7 +310,7 @@ def _validate_execution_profile(config: RuntimeConfig) -> None:
         raise RuntimeError("owner-test execution profile requires its isolated A HMAC key")
     if not config.signing_key_id.startswith("b-owner-test-"):
         raise RuntimeError("owner-test execution profile requires its isolated B HMAC key")
-    provider = config.openai_config
+    provider = config.provider_config
     if (
         provider.temperature is not None
         or provider.sdk_margin_seconds != 10.0
@@ -320,11 +326,97 @@ def _validate_execution_profile(config: RuntimeConfig) -> None:
 
 
 def _build_provider(config: RuntimeConfig):
-    if config.provider_name == "mock":
-        return MockLLMProvider(delay_seconds=config.mock_delay_seconds)
-    if config.provider_name == "openai" and config.openai_config is not None:
-        return OpenAIProvider(config.openai_config)
-    raise RuntimeError("configured Server B provider is unavailable")
+    return PROVIDERS[config.provider_name].build(config)
+
+
+def _build_mock(config: RuntimeConfig):
+    return MockLLMProvider(delay_seconds=config.mock_delay_seconds)
+
+
+def _build_openai(config: RuntimeConfig):
+    if config.provider_config is None:
+        raise RuntimeError("configured Server B provider is unavailable")
+    return OpenAIProvider(config.provider_config)
+
+
+def _mock_readiness(config: RuntimeConfig) -> dict:
+    return {"model": "deterministic-mock-v1", "reasoning_effort": None, "store": None}
+
+
+def _openai_readiness(config: RuntimeConfig) -> dict:
+    provider = config.provider_config
+    return {
+        "model": provider.model,
+        "reasoning_effort": provider.reasoning_effort,
+        "store": False,
+    }
+
+
+def _mock_safe_status(config: RuntimeConfig) -> dict:
+    return {"mode": "mock", "sdk": "not-required"}
+
+
+def _openai_safe_status(config: RuntimeConfig) -> dict:
+    return {
+        "credentials": "present",
+        "model": config.provider_config.model,
+        "sdk": "installed",
+        "store": False,
+    }
+
+
+@dataclass(frozen=True)
+class ProviderPlugin:
+    """Одна запись таблицы провайдеров.
+
+    Всё, что служба знает о провайдере, живёт здесь: имя, соответствующий
+    профиль исполнения, загрузка настроек, две проверки, сборка и то, что
+    провайдер показывает в готовности. Развилок `if mock / if openai`
+    в коде службы нет – добавление провайдера это запись в таблице.
+    """
+
+    name: str
+    execution_profile: str
+    load_config: Callable[[BoundaryLimits], OpenAIProviderConfig | None]
+    validate: Callable[[RuntimeConfig], None]
+    validate_profile: Callable[[RuntimeConfig], None]
+    build: Callable[[RuntimeConfig], object]
+    readiness: Callable[[RuntimeConfig], dict]
+    safe_status: Callable[[RuntimeConfig], dict]
+    ready: Callable[[RuntimeConfig], bool]
+    mock_delay: Callable[[RuntimeConfig], float | None]
+    # Служба гасится по простою только там, где вызов оплачивается поштучно
+    # и запускается оператором вручную.
+    idle_shutdown: bool = False
+
+
+PROVIDERS: dict[str, ProviderPlugin] = {
+    "mock": ProviderPlugin(
+        name="mock",
+        execution_profile="default-mock",
+        load_config=lambda limits: None,
+        validate=_validate_mock_config,
+        validate_profile=_validate_mock_profile,
+        build=_build_mock,
+        readiness=_mock_readiness,
+        safe_status=_mock_safe_status,
+        ready=lambda config: True,
+        mock_delay=lambda config: config.mock_delay_seconds,
+    ),
+    "openai": ProviderPlugin(
+        name="openai",
+        execution_profile="owner-test-openai",
+        load_config=_openai_provider_config,
+        validate=_validate_openai_config,
+        validate_profile=_validate_owner_test_profile,
+        build=_build_openai,
+        readiness=_openai_readiness,
+        safe_status=_openai_safe_status,
+        ready=lambda config: config.provider_config is not None,
+        mock_delay=lambda config: None,
+        idle_shutdown=True,
+    ),
+}
 
 
 def _runtime_config() -> RuntimeConfig:
@@ -361,7 +453,7 @@ def _runtime_config() -> RuntimeConfig:
         require_ntp_sync=_boolean("AGROPIPE_B_REQUIRE_NTP_SYNC"),
         certificate_warning_days=_positive_int("AGROPIPE_B_CERT_WARNING_DAYS", 30),
         certificate_critical_days=_positive_int("AGROPIPE_B_CERT_CRITICAL_DAYS", 7),
-        openai_config=_openai_provider_config(provider_name, limits),
+        provider_config=PROVIDERS[provider_name].load_config(limits),
         execution_profile=execution_profile,
     )
 
@@ -549,16 +641,7 @@ def _validate_runtime_paths(config: RuntimeConfig) -> dict:
 def _safe_config_status(config: RuntimeConfig, validated: dict) -> dict:
     certificate: CertificateStatus = validated["certificate"]
     release: ReleaseIdentity = validated["release"]
-    provider_config = (
-        {
-            "credentials": "present",
-            "model": config.openai_config.model,
-            "sdk": "installed",
-            "store": False,
-        }
-        if config.openai_config is not None
-        else {"mode": "mock", "sdk": "not-required"}
-    )
+    provider_config = PROVIDERS[config.provider_name].safe_status(config)
     return {
         "ok": True,
         "provider": config.provider_name,
@@ -602,26 +685,13 @@ def _runtime_readiness(config: RuntimeConfig, state_store: SQLiteBJobStore) -> d
             database["ok"]
             and directories_ok
             and free_bytes >= config.minimum_free_bytes
-            and (
-                config.provider_name == "mock"
-                or (config.provider_name == "openai" and config.openai_config is not None)
-            )
+            and PROVIDERS[config.provider_name].ready(config)
         ),
         "database": database,
         "directories": "ready" if directories_ok else "unavailable",
         "free_bytes": free_bytes,
         "execution_profile": config.execution_profile,
-        "model": (
-            config.openai_config.model
-            if config.openai_config is not None
-            else "deterministic-mock-v1"
-        ),
-        "reasoning_effort": (
-            config.openai_config.reasoning_effort
-            if config.openai_config is not None
-            else None
-        ),
-        "store": False if config.openai_config is not None else None,
+        **PROVIDERS[config.provider_name].readiness(config),
     }
 
 
@@ -672,9 +742,7 @@ def main(argv: list[str] | None = None) -> int:
         "status": "starting",
         "provider": provider.provider_name,
         "model": provider.model_name,
-        "mock_delay_seconds": (
-            config.mock_delay_seconds if config.provider_name == "mock" else None
-        ),
+        "mock_delay_seconds": PROVIDERS[config.provider_name].mock_delay(config),
     })
     service = ServerBService(
         a_verification_keys=config.a_verification_keys,
@@ -710,7 +778,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         idle_timeout = _nonnegative_int("AGROPIPE_B_IDLE_SHUTDOWN_SECONDS", 0)
-        if idle_timeout and config.execution_profile != "owner-test-openai":
+        if idle_timeout and not PROVIDERS[config.provider_name].idle_shutdown:
             raise RuntimeError("idle shutdown is allowed only for the scoped owner-test profile")
         serve_until_idle(server, idle_timeout_seconds=idle_timeout)
     finally:

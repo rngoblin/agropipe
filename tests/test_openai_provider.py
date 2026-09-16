@@ -230,7 +230,7 @@ def test_provider_selection_accepts_only_mock_or_openai(monkeypatch):
 @pytest.mark.fast
 def test_mock_config_needs_no_openai_key_or_sdk(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    assert b_service._openai_provider_config("mock", BoundaryLimits()) is None
+    assert b_service.PROVIDERS["mock"].load_config(BoundaryLimits()) is None
 
 
 @pytest.mark.fast
@@ -238,7 +238,7 @@ def test_openai_config_missing_key_fails_closed(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setenv("AGROPIPE_B_OPENAI_MODEL", MODEL)
     with pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
-        b_service._openai_provider_config("openai", BoundaryLimits())
+        b_service.PROVIDERS["openai"].load_config(BoundaryLimits())
 
 
 @pytest.mark.fast
@@ -267,7 +267,7 @@ def test_openai_check_config_requires_sdk_without_network(tmp_path, monkeypatch)
         require_ntp_sync=False,
         certificate_warning_days=30,
         certificate_critical_days=7,
-        openai_config=replace(_config(), api_key="not-a-key-test-sentinel"),
+        provider_config=replace(_config(), api_key="not-a-key-test-sentinel"),
     )
     monkeypatch.setattr(b_service.importlib.util, "find_spec", lambda name: None)
     with pytest.raises(RuntimeError, match="SDK is not installed"):
@@ -283,7 +283,7 @@ def test_openai_check_config_requires_sdk_without_network(tmp_path, monkeypatch)
 def test_openai_timeout_requires_outer_margin(monkeypatch):
     limits = BoundaryLimits(max_provider_timeout_seconds=100, execution_timeout_seconds=104)
     with pytest.raises(RuntimeError, match="outer margin"):
-        b_service._openai_provider_config("openai", limits)
+        b_service.PROVIDERS["openai"].load_config(limits)
 
 
 @pytest.mark.fast
