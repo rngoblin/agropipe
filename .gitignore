@@ -3,6 +3,8 @@ __pycache__/
 cases/
 *.pyc
 .venv/
+# Окружение живых прогонов адаптера Anthropic с мака (requirements-server-b-anthropic.txt).
+.venv-anthropic/
 .DS_Store
 webhook.log
 .disk_low_notified
