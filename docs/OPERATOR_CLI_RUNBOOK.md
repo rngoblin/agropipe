@@ -1568,6 +1568,41 @@ systemctl is-active agropipe-server-b-openai-test.socket agropipe-server-b-anthr
 * **Шаг 9.** Выполняется впервые, `AGROPIPE_OWNER_TEST_EXPECTED_RELEASE` –
   новый SHA.
 
+#### Повтор выкладки при включённом Anthropic
+
+**Когда:** переход уже завершён (профиль Anthropic включён, путь владельца
+работает), и A и B переводятся на новый release без смены провайдера.
+
+**Порядок:** шаг 1 → шаг 2 → шаг 4 → шаг 5 → шаг 9 → шаг 10 → шаг 11, каждый с
+SHA, напечатанным на маке в шаге 2 этого повтора. Шаги 3, 6, 7 и 8 не
+выполняются: OpenAI уже выключен, ключ и `anthropic-test.env` на месте, профиль
+Anthropic включает обратно сама активация.
+
+Отличия от перехода:
+
+* **Шаг 4.** Сокет Anthropic включён, поэтому ожидается строка
+  `до активации: anthropic`, затем `Owner-test profile anthropic re-enabled for
+  <sha>.` и `Installed and activated Server B release <sha>`. Активация сама
+  запускает службу профиля один раз для `check-config` на новом SHA и
+  возвращает её в простой. Строка `до активации: ни одного` – стоп: сокет
+  Anthropic выключился без ведома оператора. Проверить после активации:
+
+  ```bash
+  systemctl is-active agropipe-server-b-anthropic-test.socket
+  ```
+
+  ```bash
+  systemctl is-active agropipe-server-b-anthropic-test.service || true
+  ```
+
+  Ожидается `active`, затем `inactive`.
+* **Шаг 5.** `PREVIOUS_SHA` – release, на котором стояли A и B.
+* **Шаг 9.** Меняется только `AGROPIPE_OWNER_TEST_EXPECTED_RELEASE` – новый SHA;
+  провайдер, модель, профиль, усилие, store и числа цепочки остаются.
+* **Шаг 10.** `release` – новый SHA, остальные поля как при переходе.
+
+Кейсы в `BLOCKED` выкладка не трогает и не повторяет.
+
 ## L. Rollback
 
 Rollback не выполнять вслепую при ingress `processing`, B `accepted/running`,

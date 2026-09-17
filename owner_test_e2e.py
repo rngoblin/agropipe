@@ -32,6 +32,7 @@ from mark_analysis_started import mark as mark_analysis_started
 from server_boundary.bundle import OutboundBundleStore, verify_clearance
 from server_boundary.errors import BoundaryError
 from server_boundary.network_client import HTTPSRemoteTransport, NetworkTimeouts
+from server_boundary.privacy import result_privacy_warnings
 from server_boundary.security import canonical_json_bytes, sha256_bytes
 from server_boundary.server_a import ServerAClient
 from server_boundary.store import AJobStore
@@ -1112,6 +1113,17 @@ def _remote_stage(
         "attempt_number": accepted.provenance.attempt_number,
         "validation": accepted.validation.model_dump(mode="json"),
     }
+    # Грубая эвристика имён в ответе модели не отказ, а след в timeline: где,
+    # каким правилом, sha256 и длина – без самого текста.
+    warnings = result_privacy_warnings(stage, accepted.validated_structured_output)
+    if warnings:
+        _event(
+            case_dir,
+            f"{stage.value}_privacy_warning",
+            job_id=job.job_id,
+            result_checksum=accepted.result_checksum,
+            findings=[finding.model_dump(mode="json") for finding in warnings],
+        )
     _event(case_dir, f"{stage.value}_succeeded", **details)
     return details
 

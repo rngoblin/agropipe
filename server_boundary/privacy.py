@@ -367,7 +367,19 @@ def _assert_free_text_safe(text: str, local_case_id: str | None = None) -> None:
         raise PrivacyError("free text requires privacy review: " + "; ".join(reasons))
 
 
-def _assert_structured_text_safe(text: str, local_case_id: str | None = None) -> None:
+# Грубая эвристика outbound.py «имя собственное рядом с полем». На входе A за
+# ней стоит человек, и она отказ. В ответе модели человека нет: там она только
+# предупреждение, которое A пишет в timeline (result_privacy_warnings).
+_NAME_HEURISTIC_REASON = "имя собственное"
+NAME_HEURISTIC_RULE = "name_near_field_heuristic"
+
+
+def _assert_structured_text_safe(
+    text: str,
+    local_case_id: str | None = None,
+    *,
+    name_heuristic_rejects: bool = True,
+) -> None:
     normalized = normalize_privacy_text(text)
     _assert_no_direct_private_text(normalized, local_case_id)
     if _OBVIOUS_PERSON_RE.search(_normalize_mixed_script_tokens(normalized)):
@@ -376,7 +388,7 @@ def _assert_structured_text_safe(text: str, local_case_id: str | None = None) ->
     if any(
         reason.startswith("похоже на телефон")
         or reason.startswith("похоже на адрес электронной почты")
-        or reason.startswith("имя собственное")
+        or (name_heuristic_rejects and reason.startswith(_NAME_HEURISTIC_REASON))
         for reason in reasons
     ):
         raise PrivacyError("structured free text contains identity-like data")
@@ -529,7 +541,7 @@ def result_privacy_evidence(
             if _RESULT_PLACEHOLDER_RE.search(item):
                 add(path, field, "input_placeholder_echo", "placeholder_echo", item)
             try:
-                _assert_structured_text_safe(item)
+                _assert_structured_text_safe(item, name_heuristic_rejects=False)
             except PrivacyError as exc:
                 add(path, field, "structured_text", privacy_error_code(exc), item)
 
@@ -558,6 +570,42 @@ def result_privacy_evidence(
         finding_count=len(findings),
         findings=tuple(findings),
     )
+
+
+def result_privacy_warnings(
+    stage: StageName, value: dict[str, Any]
+) -> tuple[PrivacyFailureFindingV1, ...]:
+    """Result strings the rough name heuristic flags: never a rejection, and,
+    like rejection evidence, never the text itself."""
+    warnings: list[PrivacyFailureFindingV1] = []
+
+    def scan(item: Any, path: str, field: str) -> None:
+        if isinstance(item, BaseModel):
+            item = item.model_dump(mode="json", by_alias=True)
+        if isinstance(item, dict):
+            for key, child in item.items():
+                suffix, child_field = _path_key(key)
+                scan(child, path + suffix, child_field)
+        elif isinstance(item, (list, tuple)):
+            for index, child in enumerate(item):
+                scan(child, f"{path}[{index}]", field)
+        elif isinstance(item, str):
+            reasons = find_review_reasons(normalize_privacy_text(item))
+            if any(reason.startswith(_NAME_HEURISTIC_REASON) for reason in reasons):
+                value_type, value_length, value_sha256 = _json_value_metadata(item)
+                warnings.append(PrivacyFailureFindingV1(
+                    json_path=path,
+                    schema_field=field,
+                    rule=NAME_HEURISTIC_RULE,
+                    category="identity_like",
+                    stage=stage,
+                    value_type=value_type,
+                    value_length=value_length,
+                    value_sha256=value_sha256,
+                ))
+
+    scan(value, "$", "root")
+    return tuple(warnings)
 
 
 def assert_result_privacy(stage: StageName, value: dict[str, Any]) -> None:

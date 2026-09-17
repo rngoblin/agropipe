@@ -1009,6 +1009,103 @@ def test_owner_test_a_generation_transport_and_ttl_come_from_its_config(tmp_path
     assert probe.value.args[0] == int(numbers["AGROPIPE_OWNER_TEST_JOB_TTL"])
 
 
+def _succeeded_stage(tmp_path, monkeypatch, output: dict) -> tuple[Path, list[dict]]:
+    """_remote_stage на подделках клиента и хранилища A: принятый ответ модели
+    с заданным содержимым, дальше – настоящий код записи timeline."""
+    config_path, _ = _configuration(tmp_path, provider="anthropic", model="claude-opus-5")
+    config = owner_test_e2e.load_route_config(config_path)
+    case = _case(tmp_path)
+    job = SimpleNamespace(
+        job_id="job_" + "a" * 32,
+        request_checksum="sha256:" + "1" * 64,
+        outbound_bundle=SimpleNamespace(bundle_sha256="sha256:" + "2" * 64),
+        privacy_clearance=SimpleNamespace(clearance_id="clearance_" + "3" * 32),
+    )
+    accepted = SimpleNamespace(
+        status=SimpleNamespace(value="succeeded"),
+        result_checksum="sha256:" + "4" * 64,
+        output_sha256="sha256:" + "5" * 64,
+        validated_structured_output=output,
+        provenance=SimpleNamespace(
+            provider="anthropic",
+            model="claude-opus-5",
+            provider_request_id="req_probe",
+            prompt_hash="sha256:" + "6" * 64,
+            b_input_manifest_hash="sha256:" + "7" * 64,
+            usage=None,
+            attempt_number=1,
+        ),
+        validation=SimpleNamespace(model_dump=lambda mode: {"structural": "passed"}),
+    )
+
+    class Client:
+        def create_job(self, request, case_dir, *, privacy_clearance_id, ttl_seconds):
+            return job
+
+        def run_remote(self, job_arg, case_dir, transport):
+            return case_dir / "extraction.json"
+
+    class Store:
+        def __init__(self, case_dir):
+            pass
+
+        def status(self, job_id):
+            return SimpleNamespace(value="running")
+
+        def accepted_result(self, job_id):
+            return accepted
+
+    monkeypatch.setattr(owner_test_e2e, "AJobStore", Store)
+    monkeypatch.setattr(
+        owner_test_e2e, "_bind_job", lambda *args: {"binding_sha256": "sha256:" + "8" * 64}
+    )
+    owner_test_e2e._remote_stage(
+        config=config,
+        case_dir=case,
+        stage=owner_test_e2e.StageName.EXTRACTION,
+        authorization={},
+        client=Client(),
+        signing=None,
+        transport=None,
+        privacy_clearance_id=None,
+    )
+    rows = [
+        json.loads(line)
+        for line in (case / owner_test_e2e.TIMELINE_FILENAME).read_text(encoding="utf-8").splitlines()
+    ]
+    return case, rows
+
+
+@pytest.mark.fast
+def test_owner_test_a_records_name_heuristic_in_result_as_timeline_warning(tmp_path, monkeypatch):
+    # Первый прогон 17.09: «…поля…» в quality_note отверг ответ извлечения.
+    # Теперь ответ принят, а A пишет предупреждение без самого текста.
+    text = "Середины поля не видно"
+    _, rows = _succeeded_stage(
+        tmp_path, monkeypatch, {"frames": [{"quality_note": "резкий"}, {"quality_note": text}]}
+    )
+    events = [row["event"] for row in rows]
+    assert "extraction_privacy_warning" in events
+    assert events.index("extraction_privacy_warning") < events.index("extraction_succeeded")
+    warning = next(row for row in rows if row["event"] == "extraction_privacy_warning")
+    (finding,) = warning["details"]["findings"]
+    assert finding["json_path"] == "$.frames[1].quality_note"
+    assert finding["schema_field"] == "quality_note"
+    assert finding["rule"] == "name_near_field_heuristic"
+    assert finding["value_length"] == len(text)
+    assert finding["value_sha256"].startswith("sha256:")
+    assert warning["details"]["job_id"] == "job_" + "a" * 32
+    assert text not in json.dumps(rows, ensure_ascii=False)
+
+
+@pytest.mark.fast
+def test_owner_test_a_writes_no_privacy_warning_for_a_clean_result(tmp_path, monkeypatch):
+    _, rows = _succeeded_stage(
+        tmp_path, monkeypatch, {"frames": [{"quality_note": "Общий план середины поля"}]}
+    )
+    assert "extraction_privacy_warning" not in [row["event"] for row in rows]
+
+
 @pytest.mark.fast
 def test_owner_test_authorization_is_bound_to_the_profile_of_its_config(tmp_path, monkeypatch):
     case = _case(tmp_path)
