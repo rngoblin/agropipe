@@ -1,0 +1,3 @@
+# Optional Server B Anthropic profile. Keep the Mock-only base profile independent.
+-r requirements-server-b.txt
+anthropic==1.6.0
