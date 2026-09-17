@@ -1091,11 +1091,15 @@ scp \
   deploy/server-b/release_tool.py \
   deploy/server-b/install_release.sh \
   deploy/server-b/install_openai_test_profile.sh \
-  deploy/server-b/rollback_release.sh \
   agropipe-b:/secure-transfer/
 ```
 
-**Что должно произойти:** шесть файлов на B; transfer сам по себе ничего не активирует.
+**Что должно произойти:** пять файлов на B; transfer сам по себе ничего не активирует.
+`rollback_release.sh` не передаётся и не запускается (временное правило отката,
+раздел «Rollback B»). Установщик профиля Anthropic и скрипт его ключа не
+передаются: шаги перехода берут их из `/opt/agropipe/server-b/current/deploy/server-b/`
+– это копия из архива, сверенного по манифесту, того же commit, что активирован;
+копия в `/secure-transfer` манифестом не покрыта.
 
 **Опасность:** **STATE-CHANGING**.
 
@@ -1223,6 +1227,271 @@ queue/scanner/backup status явно записаны.
 
 **Опасность:** **READ-ONLY**.
 
+### Переход A/B: профиль owner-test с OpenAI на Anthropic
+
+**Что делает:** выкладывает один release на A и B и переводит owner-test с
+OpenAI на Anthropic. Автоматический путь владельца на A выключен на всё время
+перехода, чтобы кейс, пришедший между выкладкой A и правкой её конфига, не
+встал `BLOCKED`.
+
+**Где выполнять:** по шагам – SERVER A, SERVER B, LOCAL MAC.
+
+**Опасность:** **STATE-CHANGING**. Шаг 10 активирует службу профиля без вызова
+провайдера. Provider call в этом разделе нет.
+
+#### Шаг 0. SERVER B: снять состояние и сверить с таблицей в начале документа
+
+```bash
+systemctl is-enabled agropipe-server-b.service agropipe-server-b-openai-test.socket agropipe-server-b-anthropic-test.socket || true
+```
+
+```bash
+systemctl is-active agropipe-server-b.service agropipe-server-b-openai-test.socket agropipe-server-b-anthropic-test.socket || true
+```
+
+```bash
+readlink -f /opt/agropipe/server-b/current
+```
+
+```bash
+sudo ls -la /var/lib/agropipe/server-b/rollback/ 2>/dev/null || echo "no rollback copies"
+```
+
+Сверить с таблицей «Текущее важное состояние» (строки Server B `current`,
+default, scoped OpenAI). Расхождение записать до продолжения. Непустой
+`/var/lib/agropipe/server-b/rollback/` – стоп: ремонт по
+`deploy/server-b/README.md`, код `70`. Архив и манифест текущего release
+должны лежать в `/secure-transfer` (временное правило отката).
+
+#### Шаг 1. SERVER A: выключить автоматический путь владельца – до выкладки A
+
+`owner_workflow.load_policy()` читает `AGROPIPE_OWNER_WORKFLOW_ENABLED` один раз
+при старте цикла (`owner_workflow.py:388-392`, переменная – `:51-54`; значения
+`1/true/yes/on` включают, остальные выключают). Цикл стартует вместе с
+`agropipe-bot.service` (`bot.py:233-238`), поэтому переменная задаётся в
+drop-in юнита и применяется перезапуском бота. Выключенный цикл сразу
+завершается, и `/health/workflow` отвечает `503` (`bot.py:273-281`).
+
+```bash
+sudo install -d -m 0755 /etc/systemd/system/agropipe-bot.service.d
+```
+
+```bash
+printf '[Service]\nEnvironment=AGROPIPE_OWNER_WORKFLOW_ENABLED=0\n' | sudo tee /etc/systemd/system/agropipe-bot.service.d/owner-workflow-off.conf >/dev/null
+```
+
+```bash
+sudo systemctl daemon-reload
+```
+
+```bash
+sudo systemctl restart agropipe-bot.service
+```
+
+Проверить:
+
+```bash
+systemctl show agropipe-bot.service -p Environment
+```
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/health/workflow
+```
+
+```bash
+curl -sS http://127.0.0.1:8000/health/workflow
+```
+
+Ожидается `AGROPIPE_OWNER_WORKFLOW_ENABLED=0` в Environment, код `503` и
+`{"status":"not_ready","owner_workflow":"stopped"}`. Приём кейсов ботом при
+этом работает. Кейс владельца, пришедший, пока путь выключен, будет обработан
+после шага 11 – уже через Anthropic.
+
+#### Шаг 2. LOCAL MAC: собрать и передать release
+
+Разделы «Подготовить archive/manifest на LOCAL MAC» и «Transfer на B» целиком.
+Гейт CI по этому SHA должен быть зелёным.
+
+#### Шаг 3. SERVER B: выключить профиль OpenAI – до активации
+
+```bash
+sudo systemctl disable --now agropipe-server-b-openai-test.socket
+```
+
+```bash
+sudo systemctl disable --now agropipe-server-b-openai-test.service
+```
+
+```bash
+systemctl is-enabled agropipe-server-b-openai-test.socket agropipe-server-b-anthropic-test.socket || true
+```
+
+Оба `disabled` или `not-found` (сокета Anthropic до шага 8 может не быть).
+
+#### Шаг 4. SERVER B: активировать release
+
+```bash
+RELEASE_SHA=REPLACE_WITH_FULL_40_CHARACTER_COMMIT_SHA
+```
+
+```bash
+cd /secure-transfer
+```
+
+```bash
+sudo ./install_release.sh --archive "/secure-transfer/agropipe-server-b-$RELEASE_SHA.tar.gz" --manifest "/secure-transfer/agropipe-server-b-$RELEASE_SHA.manifest.json" --expected-commit "$RELEASE_SHA" --activate
+```
+
+Ожидается строка `до активации: ни одного` и `Installed and activated Server B
+release <sha>`. Другая строка «до активации» – стоп, вернуться к шагу 3. Код
+`1` – хост на прежнем release; код `70` – ремонт по `deploy/server-b/README.md`.
+
+```bash
+readlink -f /opt/agropipe/server-b/current
+```
+
+```bash
+systemctl is-active agropipe-server-b.service
+```
+
+#### Шаг 5. SERVER A: выкладка на тот же SHA
+
+Раздел «Deploy A exact fast-forward candidate» целиком. После него проверить,
+что автоматический путь всё ещё выключен (drop-in из шага 1 переживает
+перезапуск):
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/health/workflow
+```
+
+Ожидается `503`.
+
+#### Шаг 6. SERVER B: ключ Anthropic, интерактивно
+
+```bash
+sudo /opt/agropipe/server-b/current/deploy/server-b/provision_anthropic_eval_key.sh
+```
+
+#### Шаг 7. SERVER B: env профиля Anthropic
+
+Владелец и права выведены из проверок, а не выбраны:
+
+* служба профиля работает как `User=agropipe-b`, `Group=agropipe-b`
+  (`deploy/server-b/agropipe-server-b-anthropic-test.service:9-10`);
+* `check-config` проверяет файл как секрет (`server_boundary/b_service.py:696`
+  -> `_validate_secret_file`, `:602-613`): обычный файл, не ссылка
+  (`:590-599`); владелец – root или сама служба (`:585-587`); нет прав на
+  запись группе и никаких прав остальным (`mode & 0o027`, `:608`); если группе
+  разрешено чтение, группа должна быть группой службы (`:610`); служба должна
+  его прочитать (`:612`). Служба не root и не владелец, значит читает через
+  группу: `root:agropipe-b 0640`;
+* установщик профиля требует обычный файл, не ссылку
+  (`deploy/server-b/install_anthropic_test_profile.sh:50-56`) и при записи SHA
+  сохраняет владельца и права файла (`:82-114`).
+
+```bash
+sudo install -o root -g agropipe-b -m 0640 "/opt/agropipe/server-b/releases/$RELEASE_SHA/deploy/server-b/anthropic-test.env.example" /etc/agropipe/server-b/anthropic-test.env
+```
+
+Руками ничего не заполняется: `AGROPIPE_B_EXPECTED_RELEASE_SHA` остаётся
+заглушкой из примера – её пишет установщик на шаге 8; модель, потолки, усилие,
+таймауты `600/615`, адрес `10.77.0.2:8444`, файл HMAC и пути TLS берутся из
+примера. Сверить общие с профилем OpenAI значения – они должны совпасть
+построчно:
+
+```bash
+sudo grep -hE '^AGROPIPE_B_(HOST|PORT|HMAC_FILE|TLS_[A-Z_]+|RELEASE_MANIFEST)=' /etc/agropipe/server-b/openai-test.env /etc/agropipe/server-b/anthropic-test.env
+```
+
+Расхождение – стоп: пример и работающий профиль OpenAI разошлись.
+
+#### Шаг 8. SERVER B: установщик профиля Anthropic
+
+**Сознательное исключение до решения части 2б `TASK_owner_test_path.md`:**
+установщик собирает `.venv-anthropic` внутри текущего release
+(`install_anthropic_test_profile.sh:67-73`), хотя `install_release.sh`
+распакованный release на месте не пересобирает. На шаге 4 env Anthropic ещё не
+было, поэтому окружение Anthropic может собрать только установщик.
+
+```bash
+sudo /opt/agropipe/server-b/current/deploy/server-b/install_anthropic_test_profile.sh "$RELEASE_SHA"
+```
+
+```bash
+systemctl is-active agropipe-server-b-anthropic-test.socket
+```
+
+```bash
+systemctl is-active agropipe-server-b-anthropic-test.service || true
+```
+
+Ожидается: сокет `active`, служба `inactive`.
+
+#### Шаг 9. SERVER A: конфиг owner-test
+
+Добавить строки, которых ещё нет, из `deploy/server-a/owner-test.env.example`
+того же release и выставить значения Anthropic:
+`AGROPIPE_OWNER_TEST_EXPECTED_RELEASE=<RELEASE_SHA>`,
+`AGROPIPE_OWNER_TEST_EXPECTED_PROVIDER=anthropic`,
+`AGROPIPE_OWNER_TEST_EXPECTED_MODEL=claude-opus-5`,
+`AGROPIPE_OWNER_TEST_EXECUTION_PROFILE=owner-test-anthropic`,
+`AGROPIPE_OWNER_TEST_EXPECTED_REASONING_EFFORT=high`,
+`AGROPIPE_OWNER_TEST_EXPECTED_STORE=none`.
+
+```bash
+nano /home/nikita/.config/agropipe-owner-test/owner-test.env
+```
+
+```bash
+stat -c '%a %U' /home/nikita/.config/agropipe-owner-test/owner-test.env
+```
+
+Права `600`, владелец `nikita`: иначе A откажет на загрузке конфига.
+
+#### Шаг 10. SERVER A: готовность B по маршруту owner-test
+
+Запрос активирует службу профиля Anthropic через сокет (provider call нет);
+служба сама остановится после простоя (`AGROPIPE_B_IDLE_SHUTDOWN_SECONDS=120`).
+
+```bash
+curl --fail --silent --show-error --resolve server-b.staging.internal:8444:10.77.0.2 --cacert /home/nikita/.config/agropipe-p1-1/tls/server-ca.crt --cert /home/nikita/.config/agropipe-p1-1/tls/a-client.crt --key /home/nikita/.config/agropipe-p1-1/tls/a-client.key https://server-b.staging.internal:8444/health/ready
+```
+
+Ожидается: `provider` `anthropic`, `model` `claude-opus-5`, `execution_profile`
+`owner-test-anthropic`, `reasoning_effort` `high`, `store` `null`,
+`provider_timeout_seconds` `600`, `execution_timeout_seconds` `615`, `release`
+– `RELEASE_SHA`.
+
+#### Шаг 11. SERVER A: включить автоматический путь владельца и проверить
+
+```bash
+sudo rm /etc/systemd/system/agropipe-bot.service.d/owner-workflow-off.conf
+```
+
+```bash
+sudo systemctl daemon-reload
+```
+
+```bash
+sudo systemctl restart agropipe-bot.service
+```
+
+```bash
+systemctl show agropipe-bot.service -p Environment
+```
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/health/workflow
+```
+
+```bash
+curl -sS http://127.0.0.1:8000/health/workflow
+```
+
+Ожидается: `AGROPIPE_OWNER_WORKFLOW_ENABLED` в Environment нет, код `200` и
+`{"status":"ready","owner_workflow":"running"}`. `enabled: true` в
+`bot_config.yaml` при этом должен остаться как есть.
+
 ## L. Rollback
 
 Rollback не выполнять вслепую при ingress `processing`, B `accepted/running`,
@@ -1250,36 +1519,69 @@ sqlite3 -readonly /var/lib/agropipe-server-b/jobs.sqlite3 \
 
 ### Rollback B
 
-**Что делает:** выключает scoped unit, проверяет schema compatibility, атомарно
-возвращает `current`, restart default service и восстанавливает прежнюю ссылку при start failure.
+**Временное правило до реализации части 2в `TASK_owner_test_path.md`:**
+`rollback_release.sh` не запускать – он переключает `current`, не возвращая
+`AGROPIPE_B_EXPECTED_RELEASE_SHA`, и основная служба не стартует. Откат –
+`install_release.sh --activate` на прежний SHA с архивом и манифестом прежнего
+release. Архивы и манифесты последних двух release в `/secure-transfer` не
+удалять. Тот же порядок – `deploy/server-b/README.md`, «Rollback: temporary
+rule», и шаг 24 `docs/server_b_staging/P1_1_PHYSICAL_DEPLOYMENT_RUNBOOK.md`.
+
+**Что делает:** активирует прежний release той же транзакцией, что и обновление:
+expected SHA, units, `current`, основная служба и прежний owner-test профиль;
+при сбое – полный откат обратно (код `1`) или код `70`.
 
 **Где выполнять:** SERVER B.
-
-`rollback_release.sh` переключает symlink и service, но не редактирует
-`AGROPIPE_B_EXPECTED_RELEASE_SHA`. Поэтому на текущем profile нельзя запускать
-его отдельно от config backup/update.
 
 **Команда:**
 
 ```bash
 PREVIOUS_SHA=REPLACE_WITH_PREVIOUS_FULL_40_CHARACTER_COMMIT_SHA
-sudo systemctl disable --now agropipe-server-b-openai-test.service
-CONFIG_BACKUP="/etc/agropipe/server-b/server-b.env.pre-rollback-$(date -u +%Y%m%dT%H%M%SZ)"
-sudo cp -a /etc/agropipe/server-b/server-b.env "$CONFIG_BACKUP"
-sudoedit /etc/agropipe/server-b/server-b.env
-# изменить только AGROPIPE_B_EXPECTED_RELEASE_SHA на PREVIOUS_SHA
-sudo /opt/agropipe/server-b/current/deploy/server-b/rollback_release.sh "$PREVIOUS_SHA"
 ```
 
-**Что должно произойти:** `Rolled back Server B to ...`; затем обновить
-`current`/manifest/config должны указывать один SHA; повторить mTLS
-readiness/reconciliation. Если script вернул ошибку, он возвращает прежний
-symlink; сразу восстановить config и service:
+Включённые owner-test сокеты и сокеты, которые есть в прежнем release:
 
 ```bash
-sudo cp -a "$CONFIG_BACKUP" /etc/agropipe/server-b/server-b.env
-sudo systemctl start agropipe-server-b.service
+systemctl list-unit-files 'agropipe-server-b-*-test.socket' --state=enabled
 ```
+
+```bash
+ls "/opt/agropipe/server-b/releases/$PREVIOUS_SHA/deploy/server-b/"
+```
+
+Если включённого сокета нет в прежнем release – выключить его до отката (имя
+профиля из вывода выше); активация сама ничего не выключает:
+
+```bash
+sudo systemctl disable --now agropipe-server-b-REPLACE_WITH_PROFILE-test.socket
+```
+
+```bash
+cd /secure-transfer
+```
+
+```bash
+sudo ./install_release.sh --archive "/secure-transfer/agropipe-server-b-$PREVIOUS_SHA.tar.gz" --manifest "/secure-transfer/agropipe-server-b-$PREVIOUS_SHA.manifest.json" --expected-commit "$PREVIOUS_SHA" --activate
+```
+
+```bash
+readlink -f /opt/agropipe/server-b/current
+```
+
+```bash
+sudo grep '^AGROPIPE_B_EXPECTED_RELEASE_SHA=' /etc/agropipe/server-b/server-b.env
+```
+
+```bash
+systemctl is-active agropipe-server-b.service
+```
+
+**Что должно произойти:** `current` и SHA в env – прежний release, служба
+активна; повторить mTLS readiness/reconciliation. Код `1` – откат не
+состоялся, хост на текущем release; код `70` – ремонт по
+`deploy/server-b/README.md`. Схему БД активация до изменений пока не сверяет:
+если прежний release не читает текущую схему, служба не стартует и активация
+откатится с кодом `1`.
 
 **Опасность:** **STATE-CHANGING**. DB не откатывается и не очищается.
 

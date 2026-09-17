@@ -241,7 +241,7 @@
 - `install_anthropic_test_profile.sh` требует, чтобы `current` уже указывал на
   `releases/<sha>` (`:28-32`), и чтобы `anthropic-test.env` уже существовал
   (`:50-56`). Затем **сам собирает `.venv-anthropic` внутри каталога текущего
-  релиза** (`:66-72`, `pip install` на месте), выставляет SHA в
+  релиза** (`:67-73`, `pip install` на месте), выставляет SHA в
   `anthropic-test.env`, ставит юниты и включает сокет.
   `install_openai_test_profile.sh` так же собирает `.venv-openai` в текущем
   релизе, но существование `openai-test.env` не проверяет и SHA не выставляет.
@@ -383,6 +383,104 @@
   прежнего релиза; архивы последних двух релизов на сервере не удалять;
 - если включён профиль owner-test, которого нет в прежнем релизе, – сначала
   выключить его сокет, потом откатываться.
+
+## Перед первым прогоном owner-test: живой прогон рассуждения через адаптер (С1)
+
+Подготовлено 17.09, **не запускалось** – запуск по решению владельца. По образцу
+`626c4ca` (извлечение): эталон `reason-simple-grain` из `fixtures/eval/suite.json`
+напрямую через `AnthropicProvider`, без A и службы B, `claude-opus-5`,
+`high` / 48 000, таймаут 600 с, запас SDK 10 с, один вызов.
+
+Окружение: в `.venv` репозитория пакета `anthropic` нет. Нужен Python с
+`requirements-server-b-anthropic.txt` (пин `anthropic==1.6.0`). Прогон `626c4ca`
+шёл из временного окружения сессии в scratchpad – на него не рассчитывать.
+Ключ – `~/.config/anthropic/probe.key` (0600), в аргументы и вывод не попадает.
+Скрипт пользуется служебными `_materialize` и `_load_attempts` из
+`evals/evaluator.py`.
+
+```bash
+cd /Users/Ouroboros/AUTOMATIZATION
+```
+
+```bash
+PY=REPLACE_WITH_PYTHON_OF_A_VENV_WITH_requirements-server-b-anthropic.txt
+```
+
+```bash
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/agropipe-live-reasoning.XXXXXX")"
+```
+
+```bash
+"$PY" - "$WORK" <<'PY'
+import json, sys, time
+from pathlib import Path
+from evals.evaluator import load_suite, _materialize, score_execution, _load_attempts
+from llm_execution import LLMExecutor, RetryPolicy, build_request
+from llm_execution.anthropic_provider import AnthropicProvider, AnthropicProviderConfig, AnthropicStageGeneration
+from llm_execution.contracts import GenerationRequirements, StageName
+
+work = Path(sys.argv[1])
+case = next(c for c in load_suite("fixtures/eval/suite.json").cases if c.case_id == "reason-simple-grain")
+case_dir = work / case.case_id
+_materialize(case, case_dir)
+raw = (Path.home() / ".config/anthropic/probe.key").read_text(encoding="utf-8").strip()
+config = AnthropicProviderConfig(
+    api_key=raw.split("=", 1)[1] if raw.startswith("ANTHROPIC_API_KEY=") else raw,
+    model="claude-opus-5",
+    timeout_seconds=600.0,
+    max_output_tokens=48000,
+    sdk_margin_seconds=10.0,
+    max_concurrent_calls=1,
+    stage_generation={
+        "extraction": AnthropicStageGeneration(max_output_tokens=16000, effort="low"),
+        "reasoning": AnthropicStageGeneration(max_output_tokens=48000, effort="high"),
+    },
+)
+del raw
+request = build_request(
+    StageName.REASONING,
+    case_dir,
+    generation=GenerationRequirements(temperature=None, max_output_tokens=48000, timeout_seconds=600.0),
+)
+started = time.perf_counter()
+result = LLMExecutor(AnthropicProvider(config), RetryPolicy(max_attempts=1)).execute(request, case_dir)
+elapsed = time.perf_counter() - started
+scored = score_execution(
+    case, request, result, _load_attempts(case_dir, request.request_id),
+    total_ms=elapsed * 1000, provider_ms=elapsed * 1000,
+)
+if result.validated_structured_output is not None:
+    (case_dir / "reasoning.json").write_text(
+        json.dumps(result.validated_structured_output, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+print(json.dumps({
+    "status": result.status.value,
+    "error_category": result.error_category,
+    "structural": result.validation.structural.value,
+    "semantic": result.validation.semantic.value,
+    "model": result.provenance.model,
+    "usage": result.provenance.usage.model_dump() if result.provenance.usage else None,
+    "seconds": round(elapsed, 1),
+    "hard_pass": scored.hard_pass,
+    "findings": [item.model_dump(mode="json") for item in scored.findings],
+}, ensure_ascii=False, indent=2))
+PY
+```
+
+Что проверяется после:
+
+- в выводе `status` `success`, `structural` и `semantic` `passed` (семантическая
+  проверка внутри исполнителя – это `reasoning/CHECK_REASONING.py`,
+  `llm_execution/stages.py:24`), `model` `claude-opus-5`, `hard_pass` `true`,
+  `findings` пустой или только без `hard_fail`; `seconds` записать как второй
+  замер рассуждения (разведка 16.09 – 407 с; предел цепочки – 600 с);
+- отдельно тот же ответ командной строкой:
+
+```bash
+.venv/bin/python reasoning/CHECK_REASONING.py "$WORK/reason-simple-grain/reasoning.json" "$WORK/reason-simple-grain/score.json" "$WORK/reason-simple-grain/extraction.json" "$WORK/reason-simple-grain/cropcalc.json"
+```
+
+  Ожидается `OK`. Результат, замер и токены – в этот раздел, как в `626c4ca`.
 
 ## Часть 3. Права файла ключа и `UMask` проверяет сама служба
 
