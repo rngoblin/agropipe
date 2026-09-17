@@ -21,7 +21,7 @@ from test_owner_test_e2e import _openai_runtime_config
 @pytest.mark.fast
 def test_registry_describes_every_supported_provider():
     registry = b_service.PROVIDERS
-    assert set(registry) == {"mock", "openai"}
+    assert set(registry) == {"mock", "openai", "anthropic"}
     for name, plugin in registry.items():
         assert plugin.name == name
         assert plugin.execution_profile
@@ -38,7 +38,8 @@ def test_provider_name_and_profile_come_from_the_registry(monkeypatch):
         monkeypatch.setenv("AGROPIPE_B_EXECUTION_PROFILE", plugin.execution_profile)
         assert b_service._execution_profile(name) == plugin.execution_profile
 
-    monkeypatch.setenv("AGROPIPE_B_PROVIDER", "anthropic")
+    # Имя вне таблицы; автоматического фолбэка на «похожего» провайдера нет.
+    monkeypatch.setenv("AGROPIPE_B_PROVIDER", "fallback")
     with pytest.raises(RuntimeError, match="unsupported Server B provider"):
         b_service._provider_name()
 

@@ -18,9 +18,15 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from llm_execution import MockLLMProvider
+from llm_execution.anthropic_provider import (
+    ANTHROPIC_SDK_VERSION,
+    AnthropicProvider,
+    AnthropicProviderConfig,
+    AnthropicStageGeneration,
+)
 from llm_execution.contracts import StageName
 from llm_execution.openai_provider import (
     OPENAI_SDK_VERSION,
@@ -64,7 +70,7 @@ class RuntimeConfig:
     require_ntp_sync: bool
     certificate_warning_days: int
     certificate_critical_days: int
-    provider_config: OpenAIProviderConfig | None = None
+    provider_config: OpenAIProviderConfig | AnthropicProviderConfig | None = None
     execution_profile: str = "default-mock"
 
 
@@ -206,26 +212,30 @@ def _optional_float(name: str) -> float | None:
     return value
 
 
-def _stage_generation() -> dict[str, StageGeneration]:
+def _stage_generation(
+    tokens_template: str,
+    effort_template: str,
+    build: Callable[[int, str], Any],
+) -> dict[str, Any]:
     """Потолок вывода и усилие на каждый проход, без значений по умолчанию в коде.
 
     У проходов разные аппетиты: извлечению хватает одного потолка, рассуждению
     нужен заметно больший (замер 2026-09-16). Общее значение на оба прохода
     прячет эту разницу, поэтому его здесь нет.
+
+    Имена переменных и допустимые значения усилия у каждого провайдера свои,
+    поэтому шаблоны имён и сборка значения приходят из записи таблицы.
     """
-    generation: dict[str, StageGeneration] = {}
+    generation: dict[str, Any] = {}
     for stage in StageName:
         suffix = stage.value.upper()
-        tokens_name = f"AGROPIPE_B_OPENAI_MAX_OUTPUT_TOKENS_{suffix}"
-        effort_name = f"AGROPIPE_B_OPENAI_REASONING_EFFORT_{suffix}"
+        tokens_name = tokens_template.format(stage=suffix)
+        effort_name = effort_template.format(stage=suffix)
         tokens = int(_required(tokens_name))
         if tokens <= 0:
             raise RuntimeError(f"environment value must be positive: {tokens_name}")
         try:
-            generation[stage.value] = StageGeneration(
-                max_output_tokens=tokens,
-                reasoning_effort=_required(effort_name),
-            )
+            generation[stage.value] = build(tokens, _required(effort_name))
         except ValueError as exc:
             raise RuntimeError(f"{effort_name} is invalid: {exc}") from exc
     return generation
@@ -236,7 +246,13 @@ def _openai_provider_config(limits: BoundaryLimits) -> OpenAIProviderConfig:
         raise RuntimeError("OpenAI timeout requires at least five seconds of outer margin")
     api_key = _required("OPENAI_API_KEY")
     model = _required("AGROPIPE_B_OPENAI_MODEL")
-    stage_generation = _stage_generation()
+    stage_generation = _stage_generation(
+        "AGROPIPE_B_OPENAI_MAX_OUTPUT_TOKENS_{stage}",
+        "AGROPIPE_B_OPENAI_REASONING_EFFORT_{stage}",
+        lambda tokens, effort: StageGeneration(
+            max_output_tokens=tokens, reasoning_effort=effort
+        ),
+    )
     reasoning_stage = stage_generation[StageName.REASONING.value]
     try:
         return OpenAIProviderConfig(
@@ -260,6 +276,42 @@ def _openai_provider_config(limits: BoundaryLimits) -> OpenAIProviderConfig:
         )
     except ValueError as exc:
         raise RuntimeError(f"OpenAI provider configuration is invalid: {exc}") from exc
+
+
+def _anthropic_provider_config(limits: BoundaryLimits) -> AnthropicProviderConfig:
+    if limits.execution_timeout_seconds - limits.max_provider_timeout_seconds < 5:
+        raise RuntimeError("Anthropic timeout requires at least five seconds of outer margin")
+    api_key = _required("ANTHROPIC_API_KEY")
+    model = _required("AGROPIPE_B_ANTHROPIC_MODEL")
+    stage_generation = _stage_generation(
+        "AGROPIPE_B_ANTHROPIC_MAX_OUTPUT_TOKENS_{stage}",
+        "AGROPIPE_B_ANTHROPIC_EFFORT_{stage}",
+        lambda tokens, effort: AnthropicStageGeneration(
+            max_output_tokens=tokens, effort=effort
+        ),
+    )
+    reasoning_stage = stage_generation[StageName.REASONING.value]
+    try:
+        return AnthropicProviderConfig(
+            api_key=api_key,
+            model=model,
+            timeout_seconds=limits.max_provider_timeout_seconds,
+            # Общие поля остаются верхней границей и тем, что показывает
+            # готовность; в вызов идут значения прохода.
+            max_output_tokens=max(
+                item.max_output_tokens for item in stage_generation.values()
+            ),
+            sdk_margin_seconds=float(
+                os.environ.get("AGROPIPE_B_ANTHROPIC_SDK_MARGIN_SECONDS", "0")
+            ),
+            max_concurrent_calls=_positive_int(
+                "AGROPIPE_B_ANTHROPIC_MAX_CONCURRENT_CALLS", 2
+            ),
+            effort=reasoning_stage.effort,
+            stage_generation=stage_generation,
+        )
+    except ValueError as exc:
+        raise RuntimeError(f"Anthropic provider configuration is invalid: {exc}") from exc
 
 
 def _validate_provider_config(config: RuntimeConfig) -> None:
@@ -286,6 +338,21 @@ def _validate_openai_config(config: RuntimeConfig) -> None:
         raise RuntimeError("OpenAI provider SDK version does not match the pinned profile")
 
 
+def _validate_anthropic_config(config: RuntimeConfig) -> None:
+    if config.provider_config is None:
+        raise RuntimeError("Anthropic provider configuration is incomplete")
+    if not config.provider_config.api_key:
+        raise RuntimeError("Anthropic provider API key is missing")
+    if importlib.util.find_spec("anthropic") is None:
+        raise RuntimeError("Anthropic provider SDK is not installed")
+    try:
+        installed = importlib.metadata.version("anthropic")
+    except importlib.metadata.PackageNotFoundError as exc:
+        raise RuntimeError("Anthropic provider SDK is not installed") from exc
+    if installed != ANTHROPIC_SDK_VERSION:
+        raise RuntimeError("Anthropic provider SDK version does not match the pinned profile")
+
+
 def _validate_execution_profile(config: RuntimeConfig) -> None:
     plugin = PROVIDERS[config.provider_name]
     if config.execution_profile != plugin.execution_profile:
@@ -297,7 +364,8 @@ def _validate_mock_profile(config: RuntimeConfig) -> None:
     """Профиль по умолчанию ничего сверх соответствия провайдеру не требует."""
 
 
-def _validate_owner_test_profile(config: RuntimeConfig) -> None:
+def _validate_owner_test_isolation(config: RuntimeConfig) -> None:
+    """Изоляция owner-test от рабочего профиля – общая для всех провайдеров."""
     if config.provider_config is None:
         raise RuntimeError("owner-test execution profile requires its provider configuration")
     if config.port == 8443:
@@ -310,6 +378,19 @@ def _validate_owner_test_profile(config: RuntimeConfig) -> None:
         raise RuntimeError("owner-test execution profile requires its isolated A HMAC key")
     if not config.signing_key_id.startswith("b-owner-test-"):
         raise RuntimeError("owner-test execution profile requires its isolated B HMAC key")
+
+
+def _require_every_stage(provider) -> None:
+    # Потолок вывода и усилие приходят из конфига отдельно на каждый проход,
+    # поэтому профиль требует их наличия, а не конкретных чисел.
+    if not provider.stage_generation or set(provider.stage_generation) != {
+        stage.value for stage in StageName
+    }:
+        raise RuntimeError("owner-test profile requires generation values for every stage")
+
+
+def _validate_owner_test_profile(config: RuntimeConfig) -> None:
+    _validate_owner_test_isolation(config)
     provider = config.provider_config
     if (
         provider.temperature is not None
@@ -317,12 +398,15 @@ def _validate_owner_test_profile(config: RuntimeConfig) -> None:
         or provider.max_concurrent_calls != 1
     ):
         raise RuntimeError("owner-test OpenAI execution profile is not exact")
-    # Потолок вывода и усилие приходят из конфига отдельно на каждый проход,
-    # поэтому профиль требует их наличия, а не конкретных чисел.
-    if not provider.stage_generation or set(provider.stage_generation) != {
-        stage.value for stage in StageName
-    }:
-        raise RuntimeError("owner-test profile requires generation values for every stage")
+    _require_every_stage(provider)
+
+
+def _validate_owner_test_anthropic_profile(config: RuntimeConfig) -> None:
+    _validate_owner_test_isolation(config)
+    provider = config.provider_config
+    if provider.sdk_margin_seconds != 10.0 or provider.max_concurrent_calls != 1:
+        raise RuntimeError("owner-test Anthropic execution profile is not exact")
+    _require_every_stage(provider)
 
 
 def _build_provider(config: RuntimeConfig):
@@ -339,6 +423,12 @@ def _build_openai(config: RuntimeConfig):
     return OpenAIProvider(config.provider_config)
 
 
+def _build_anthropic(config: RuntimeConfig):
+    if config.provider_config is None:
+        raise RuntimeError("configured Server B provider is unavailable")
+    return AnthropicProvider(config.provider_config)
+
+
 def _mock_readiness(config: RuntimeConfig) -> dict:
     return {"model": "deterministic-mock-v1", "reasoning_effort": None, "store": None}
 
@@ -349,6 +439,17 @@ def _openai_readiness(config: RuntimeConfig) -> dict:
         "model": provider.model,
         "reasoning_effort": provider.reasoning_effort,
         "store": False,
+    }
+
+
+def _anthropic_readiness(config: RuntimeConfig) -> dict:
+    provider = config.provider_config
+    return {
+        "model": provider.model,
+        # Усилие прохода рассуждения – то же значение, что показывает OpenAI.
+        "reasoning_effort": provider.effort,
+        # Параметра store у Anthropic нет; «False» было бы выдуманным свойством.
+        "store": None,
     }
 
 
@@ -365,6 +466,14 @@ def _openai_safe_status(config: RuntimeConfig) -> dict:
     }
 
 
+def _anthropic_safe_status(config: RuntimeConfig) -> dict:
+    return {
+        "credentials": "present",
+        "model": config.provider_config.model,
+        "sdk": "installed",
+    }
+
+
 @dataclass(frozen=True)
 class ProviderPlugin:
     """Одна запись таблицы провайдеров.
@@ -377,7 +486,9 @@ class ProviderPlugin:
 
     name: str
     execution_profile: str
-    load_config: Callable[[BoundaryLimits], OpenAIProviderConfig | None]
+    load_config: Callable[
+        [BoundaryLimits], OpenAIProviderConfig | AnthropicProviderConfig | None
+    ]
     validate: Callable[[RuntimeConfig], None]
     validate_profile: Callable[[RuntimeConfig], None]
     build: Callable[[RuntimeConfig], object]
@@ -412,6 +523,19 @@ PROVIDERS: dict[str, ProviderPlugin] = {
         build=_build_openai,
         readiness=_openai_readiness,
         safe_status=_openai_safe_status,
+        ready=lambda config: config.provider_config is not None,
+        mock_delay=lambda config: None,
+        idle_shutdown=True,
+    ),
+    "anthropic": ProviderPlugin(
+        name="anthropic",
+        execution_profile="owner-test-anthropic",
+        load_config=_anthropic_provider_config,
+        validate=_validate_anthropic_config,
+        validate_profile=_validate_owner_test_anthropic_profile,
+        build=_build_anthropic,
+        readiness=_anthropic_readiness,
+        safe_status=_anthropic_safe_status,
         ready=lambda config: config.provider_config is not None,
         mock_delay=lambda config: None,
         idle_shutdown=True,
