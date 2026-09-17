@@ -27,11 +27,16 @@ Repository code and current runbooks require these outbound paths from A:
 | off-host recovery | Mac initiates SSH pull from A | inbound session; A sends replies |
 
 Because the mechanism is a narrow provider blocklist, none of these paths
-needs to be encoded as a brittle allowlist. `api.openai.com` is the only
-provider API hostname used by the current adapter. `developers.openai.com`
-and `platform.openai.com` occur only as human documentation references and
-are not model API endpoints. Any future provider/API hostname must be added
-to `openai-provider-hosts.conf` before its adapter is accepted.
+needs to be encoded as a brittle allowlist. The blocked set is exactly the
+contents of `provider-hosts.conf`, and the rule behind that file does not
+change as adapters come and go: every hostname Server B can reach as a model
+API endpoint is listed, primary and standby alike, and a new adapter is not
+accepted until its hostname is there. Enforcement therefore never depends on
+which provider the operator has configured — A is blind to all of them at
+once, including the one currently switched off. Only model API endpoints
+belong in the file; provider documentation and console hostnames are human
+references, not endpoints, and are deliberately absent.
+`tests/test_server_a_egress.py` holds the shipped list to this rule.
 
 ## Safety properties
 
@@ -63,6 +68,18 @@ sudo ./deploy/server-a/install_egress_policy.sh --dry-run
 sudo ./deploy/server-a/install_egress_policy.sh --install
 ```
 
+Releases before this one installed the same list under the provider-named
+`/etc/agropipe/server-a/openai-provider-hosts.conf`. Nothing reads that path
+any longer, and the installer does not remove it: deleting an unmanaged file
+from `/etc` is not part of its rollback transaction. Remove the stale copy by
+hand, but only once this install is accepted and you no longer intend to roll
+it back — `--rollback` restores the previous unit, which still reads the old
+path.
+
+```bash
+sudo rm -f /etc/agropipe/server-a/openai-provider-hosts.conf
+```
+
 The install transaction runs the version-controlled verifier before it
 commits. The verifier:
 
@@ -71,7 +88,7 @@ commits. The verifier:
 3. performs TLS-only checks for MAX and each Open-Meteo host;
 4. checks local bot/dashboard reachability, synchronized NTP and B mTLS readiness.
 
-It sends no MAX message, no client data and no OpenAI request. After install,
+It sends no MAX message, no client data and no provider request. After install,
 the operator must separately exercise an authenticated synthetic MAX intake and
 a synthetic geo/weather pipeline check; a TLS handshake cannot prove those
 application semantics. Inspect configured apt/pip origins before future package

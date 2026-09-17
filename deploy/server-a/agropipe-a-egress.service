@@ -7,7 +7,7 @@ Before=agropipe-bot.service agropipe-dashboard.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/libexec/agropipe-a-egress/egress_policy.py refresh --config /etc/agropipe/server-a/openai-provider-hosts.conf --state-dir /var/lib/agropipe-a-egress
+ExecStart=/usr/local/libexec/agropipe-a-egress/egress_policy.py refresh --config /etc/agropipe/server-a/provider-hosts.conf --state-dir /var/lib/agropipe-a-egress
 User=root
 Group=root
 UMask=0077

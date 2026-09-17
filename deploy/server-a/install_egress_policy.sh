@@ -7,7 +7,7 @@ backup_root="${state_dir}/install-backups"
 nft_bin="/usr/sbin/nft"
 policy_bin="/usr/local/libexec/agropipe-a-egress/egress_policy.py"
 verify_bin="/usr/local/libexec/agropipe-a-egress/verify_egress_policy.py"
-config_target="/etc/agropipe/server-a/openai-provider-hosts.conf"
+config_target="/etc/agropipe/server-a/provider-hosts.conf"
 
 targets=(
   "$policy_bin"
@@ -22,7 +22,7 @@ targets=(
 sources=(
   "${source_dir}/egress_policy.py"
   "${source_dir}/verify_egress_policy.py"
-  "${source_dir}/openai-provider-hosts.conf"
+  "${source_dir}/provider-hosts.conf"
   "${source_dir}/README.md"
   "${source_dir}/agropipe-a-egress.service"
   "${source_dir}/agropipe-a-egress.timer"
@@ -59,7 +59,7 @@ preflight() {
 dry_run() {
   preflight
   "${source_dir}/egress_policy.py" refresh \
-    --config "${source_dir}/openai-provider-hosts.conf" \
+    --config "${source_dir}/provider-hosts.conf" \
     --state-dir "$state_dir" --nft "$nft_bin" --dry-run
   echo "DRY RUN: no files, nft tables or systemd state changed."
 }

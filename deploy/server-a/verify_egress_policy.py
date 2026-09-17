@@ -167,7 +167,7 @@ def verify(args: argparse.Namespace) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=Path, default=Path("/etc/agropipe/server-a/openai-provider-hosts.conf"))
+    parser.add_argument("--config", type=Path, default=Path("/etc/agropipe/server-a/provider-hosts.conf"))
     parser.add_argument("--nft", default="/usr/sbin/nft")
     parser.add_argument("--b-address", default="10.77.0.2")
     parser.add_argument("--b-port", type=int, default=8443)

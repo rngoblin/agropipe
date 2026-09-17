@@ -10,6 +10,8 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
+DEPLOY = ROOT / "deploy/server-a"
+INSTALLED_CONFIG = "/etc/agropipe/server-a/provider-hosts.conf"
 
 
 def _load():
@@ -233,6 +235,33 @@ def test_unowned_table_is_never_replaced(tmp_path, monkeypatch):
             config=config, state_dir=tmp_path / "state", nft="nft",
             dry_run=False, resolver=_global_answers,
         )
+
+
+@pytest.mark.fast
+def test_shipped_host_list_names_every_provider_the_project_can_call():
+    # Server A provider-blind: хост каждого провайдера, к которому ходит B,
+    # обязан быть в запрещающем списке A ещё до того, как адаптер принят.
+    hosts = policy.load_hosts(DEPLOY / "provider-hosts.conf")
+    assert set(hosts) >= {"api.openai.com", "api.anthropic.com"}
+
+
+@pytest.mark.fast
+def test_provider_host_list_is_shipped_under_a_provider_neutral_name():
+    for name in (
+        "install_egress_policy.sh",
+        "agropipe-a-egress.service",
+        "verify_egress_policy.py",
+    ):
+        assert INSTALLED_CONFIG in (DEPLOY / name).read_text(encoding="utf-8"), name
+    for path in sorted(DEPLOY.glob("*")):
+        if path.is_file() and path.name != "README.md":
+            text = path.read_text(encoding="utf-8")
+            assert "openai-provider-hosts" not in text, path.name
+    # README называет старое имя ровно в одном качестве – файл, который
+    # оператор удаляет руками после раскатки, а не действующая настройка.
+    readme = (DEPLOY / "README.md").read_text(encoding="utf-8")
+    assert readme.count("openai-provider-hosts.conf") == 2  # абзац и команда rm
+    assert "`provider-hosts.conf`" in readme
 
 
 @pytest.mark.fast
