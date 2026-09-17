@@ -2,7 +2,9 @@
 
 Решения владельца от 17.09: порт тот же, что у OpenAI (8444), сокеты
 взаимоисключающие и переключаются оператором вручную; файл HMAC общий;
-профиль ставится отдельным установщиком, не в транзакции релиза.
+профиль ставится отдельным установщиком. С части 2
+TASK_owner_test_path.md транзакция релиза обслуживает его вместе с остальными
+(tests/test_install_release.py).
 """
 from __future__ import annotations
 
@@ -183,9 +185,3 @@ def test_installer_refuses_while_openai_owns_the_port_and_keeps_service_idle():
 def test_shell_scripts_parse(script):
     completed = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
     assert completed.returncode == 0, completed.stderr
-
-
-@pytest.mark.fast
-def test_release_transaction_is_not_extended_to_anthropic():
-    release = _code(_text(DEPLOY / "install_release.sh"))
-    assert not re.search("anthropic", release, re.IGNORECASE)

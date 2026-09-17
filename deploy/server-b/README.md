@@ -7,10 +7,12 @@ This directory is intentionally limited to P1.1 physical mock staging readiness.
 * `hmac.env.example` documents the separate secret file format.
 * `release_tool.py` builds, verifies and safely installs a commit-bound archive.
 * `bootstrap_ubuntu_24_04.sh` prepares only the Server B operating system profile.
-* `install_release.sh` creates both immutable release-local venvs, runs both
-  `pip check` gates, atomically binds both execution profiles to the exact SHA,
-  verifies the default service and the scoped profile, then leaves the scoped
-  credential-bearing service idle behind its active socket.
+* `install_release.sh` creates the release-local venv of the default service
+  and of every installed owner-test profile, runs their `pip check` gates,
+  atomically binds them to the exact SHA, verifies the default service and the
+  previously enabled owner-test profile (if any), then leaves its
+  credential-bearing service idle behind its socket (see «Owner-test provider
+  profiles»).
 * `rollback_release.sh` switches only to a schema-compatible installed release.
 * The service preflight is `python -m server_boundary.b_service check-config`.
 
@@ -51,8 +53,9 @@ added:
   the firewall and the Server A route (host, port, certificates) never change
   when the provider does; only the values Server A expects in B readiness do
   (`AGROPIPE_OWNER_TEST_EXPECTED_*` and `AGROPIPE_OWNER_TEST_EXECUTION_PROFILE`
-  in `owner-test.env`, taken from the B profile being switched to). The sockets are therefore mutually exclusive, and **switching is an
-  operator action**: disable one socket, then install/enable the other. No unit
+  in `owner-test.env`, taken from the B profile being switched to). The
+  sockets are therefore mutually exclusive, and **switching is an operator
+  action**: disable one socket, then install/enable the other. No unit
   carries `Conflicts=`, and no installer disables another provider's socket for
   you – the Anthropic installer refuses to run while the OpenAI socket is
   active or enabled;
@@ -82,17 +85,47 @@ stops at loading the config without them); on Server B raise
 `/etc/agropipe/server-b/openai-test.env` and `anthropic-test.env` as in the
 examples.
 
-Anthropic is installed outside the release transaction:
+A profile is *installed* when its environment file
+`/etc/agropipe/server-b/<name>-test.env` exists. The first installation of a
+profile and switching to it are done by its own installer:
 
 ```bash
 sudo ./deploy/server-b/provision_anthropic_eval_key.sh
 sudo ./deploy/server-b/install_anthropic_test_profile.sh FULL_RELEASE_SHA
 ```
 
-`install_release.sh` knows only the OpenAI profile. After **every** release
-install, re-run `install_anthropic_test_profile.sh` with the new SHA; until
-then the Anthropic service stops at `check-config` (release mismatch) – closed,
-not silent. While Anthropic owns the port, `install_release.sh --activate`
-cannot enable the OpenAI socket and rolls the activation back; with the
-Anthropic socket disabled, activation silently re-enables OpenAI. Switch back to
-OpenAI before activating a release, then switch forward again.
+After that, `install_release.sh` carries every installed profile through the
+release transaction; nothing has to be re-run after a release. The rule:
+
+* the profile list is derived from the release units
+  `agropipe-server-b-<name>-test.socket`, not from a list in the script; every
+  installed profile gets `.venv-<name>`, its units and the new expected SHA;
+* a profile is enabled when its socket is enabled or active; `--activate`
+  prints `до активации: <profile | ни одного>` and re-enables exactly that
+  profile, or none if none was; a disabled profile is never enabled;
+* activation refuses before any change when a socket is in a mixed state
+  (enabled without active or active without enabled), when more than one
+  owner-test socket is enabled or active, when an enabled socket belongs to a
+  profile without `<name>-test.env`, or when the enabled profile has no
+  `<name>-eval.env`; a disabled profile needs no credential;
+* activation never disables or stops an owner-test socket; a failed activation
+  restores the previous release, every expected SHA and the previous unit files
+  byte for byte (a unit that did not exist is removed), then `daemon-reload`.
+  The rollback tries every step even after one fails, always runs
+  `daemon-reload` and names each failed step on stderr
+  (`rollback step failed: <step>`).
+
+Exit codes of `install_release.sh`:
+
+* `0` – installed (and activated, with `--activate`);
+* `1` – refused before any change, or a failed step whose rollback completed
+  (the code of the failed command is kept, usually `1`);
+* `2` – invalid invocation;
+* `70` – **rollback incomplete**: at least one rollback step failed, listed in
+  the last stderr line `ROLLBACK INCOMPLETE: <steps>`. The host is in a mixed
+  state and needs manual repair; if a unit file could not be restored, the
+  previous copies are kept in `/var/lib/agropipe/server-b/rollback/<sha>/`
+  (mode `0700`, path also printed on stderr). They are removed after a complete
+  rollback or a successful run; while that directory exists, a new install of
+  the same SHA is refused with `1` until the host is repaired and the directory
+  removed.

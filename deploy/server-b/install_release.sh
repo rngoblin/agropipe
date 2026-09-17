@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# errtrace: ловушка ERR транзакции срабатывает и при сбое внутри функции
+# (set_expected_release). Она же наследуется в $(...) и ( ) – там обработчик
+# только выходит с ошибкой, откат делает основной процесс (блок ERR-HANDLER).
+set -o errtrace
+
+# Код выхода «откат не дошёл до конца»: отличается от отказа до изменений (1),
+# ошибки вызова (2) и кодов systemctl. Записан в deploy/server-b/README.md.
+ROLLBACK_INCOMPLETE_STATUS=70
 
 usage() {
   echo "Usage: $0 --archive FILE --manifest FILE --expected-commit SHA [--activate]" >&2
@@ -19,10 +27,38 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if [ "$(id -u)" -ne 0 ] || [ ! -f "$archive" ] || [ ! -f "$manifest" ]; then
+# AGROPIPE_B_INSTALL_ROOT – только для тестов: весь /opt и /etc скрипта
+# уходит внутрь этого каталога. Под root переменная запрещена ($EUID из
+# окружения не подменяется), без неё скрипт, как прежде, требует root.
+# Отказ под root проверяется отдельным тестом (tests/test_install_release.py).
+# ==== ROOT-GUARD BEGIN – НЕ ТРОГАТЬ МЕТКУ: тест вырезает и исполняет блок ====
+install_root="${AGROPIPE_B_INSTALL_ROOT:-}"
+if [ -n "$install_root" ]; then
+  if [ "$EUID" -eq 0 ]; then
+    echo "AGROPIPE_B_INSTALL_ROOT is test-only and is refused for root." >&2
+    exit 2
+  fi
+  case "$install_root" in
+    /*) ;;
+    *) echo "AGROPIPE_B_INSTALL_ROOT must be an absolute path." >&2; exit 2 ;;
+  esac
+  if [ "$install_root" = "/" ] || [ ! -d "$install_root" ] || [ -L "$install_root" ]; then
+    echo "AGROPIPE_B_INSTALL_ROOT must be an existing directory other than /." >&2
+    exit 2
+  fi
+elif [ "$EUID" -ne 0 ]; then
   usage
   exit 2
 fi
+# ==== ROOT-GUARD END – НЕ ТРОГАТЬ МЕТКУ ====
+if [ ! -f "$archive" ] || [ ! -f "$manifest" ]; then
+  usage
+  exit 2
+fi
+server_b_root="$install_root/opt/agropipe/server-b"
+config_root="$install_root/etc/agropipe/server-b"
+unit_root="$install_root/etc/systemd/system"
+rollback_root="$install_root/var/lib/agropipe/server-b/rollback"
 case "$expected_commit" in
   *[!0-9a-f]*|'') echo "Expected commit must be a full lowercase SHA." >&2; exit 2 ;;
 esac
@@ -32,7 +68,7 @@ if [ "${#expected_commit}" -ne 40 ]; then
 fi
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-release_root=/opt/agropipe/server-b/releases
+release_root="$server_b_root/releases"
 python3 "$script_dir/release_tool.py" install \
   --archive "$archive" \
   --manifest "$manifest" \
@@ -40,24 +76,92 @@ python3 "$script_dir/release_tool.py" install \
   --release-root "$release_root"
 
 release="$release_root/$expected_commit"
-if [ ! -x "$release/.venv/bin/python" ]; then
-  python3 -m venv "$release/.venv"
-fi
-"$release/.venv/bin/python" -m pip install --disable-pip-version-check \
-  --requirement "$release/requirements-server-b.txt"
-"$release/.venv/bin/python" -m pip check
-"$release/.venv/bin/python" -m pip freeze > "$release/installed-freeze.txt"
 
-# The scoped provider profile is part of the release transaction. A release
-# is never made current while its credential-bearing runtime is absent or has
-# inconsistent dependencies.
-if [ ! -x "$release/.venv-openai/bin/python" ]; then
-  python3 -m venv "$release/.venv-openai"
+# Профили owner-test выводятся правилом из юнитов релиза, а не перечнем:
+# agropipe-server-b-<имя>-test.socket -> <имя>-test.env, <имя>-eval.env,
+# .venv-<имя>, requirements-server-b-<имя>.txt. Установлен профиль, у которого
+# есть <имя>-test.env; неустановленные транзакция не строит и не ставит, но
+# их сокеты проверяет. Порт у профилей общий, поэтому включён может быть только
+# один, и после активации включается тот же, что был до неё, или ни одного.
+all_profiles=""
+profiles=""
+for socket_path in "$release"/deploy/server-b/agropipe-server-b-*-test.socket; do
+  [ -f "$socket_path" ] || continue
+  name="${socket_path##*/agropipe-server-b-}"
+  name="${name%-test.socket}"
+  case "$name" in
+    ''|*[!a-z0-9]*) echo "Unexpected owner-test unit name: $socket_path" >&2; exit 1 ;;
+  esac
+  all_profiles="$all_profiles $name"
+  if [ -f "$config_root/$name-test.env" ]; then
+    profiles="$profiles $name"
+  fi
+done
+
+enabled_profile=""
+if [ "$activate" -eq 1 ]; then
+  # Профиль включён, если его сокет enabled или active. Смешанное состояние –
+  # поломка; включённый сокет без <имя>-test.env транзакция вернуть не может.
+  # Все отказы – до первого изменяющего вызова.
+  on_sockets=""
+  on_count=0
+  for name in $all_profiles; do
+    socket="agropipe-server-b-$name-test.socket"
+    socket_enabled=no
+    socket_active=no
+    if systemctl is-enabled --quiet "$socket"; then socket_enabled=yes; fi
+    if systemctl is-active --quiet "$socket"; then socket_active=yes; fi
+    if [ "$socket_enabled" = no ] && [ "$socket_active" = no ]; then
+      continue
+    fi
+    if [ "$socket_enabled" != "$socket_active" ]; then
+      echo "Owner-test socket $socket is in a mixed state (enabled=$socket_enabled, active=$socket_active); make it both enabled and active or neither before activation." >&2
+      exit 1
+    fi
+    if [ ! -f "$config_root/$name-test.env" ]; then
+      echo "Owner-test socket $socket is enabled or active (enabled=$socket_enabled, active=$socket_active) but profile $name is not installed: $config_root/$name-test.env is missing; the release transaction cannot restore it." >&2
+      exit 1
+    fi
+    on_sockets="$on_sockets $socket (enabled=$socket_enabled, active=$socket_active);"
+    on_count=$((on_count + 1))
+    enabled_profile="$name"
+  done
+  if [ "$on_count" -gt 1 ]; then
+    echo "Owner-test sockets share one port, but more than one is enabled or active:$on_sockets leave exactly one before activation." >&2
+    exit 1
+  fi
+  echo "до активации: ${enabled_profile:-ни одного}"
+  # Ключ нужен только профилю, который будет включён обратно.
+  if [ -n "$enabled_profile" ]; then
+    credential="$config_root/$enabled_profile-eval.env"
+    if [ ! -f "$credential" ] || [ -L "$credential" ]; then
+      echo "Enabled owner-test profile $enabled_profile has no credential file: $credential" >&2
+      exit 1
+    fi
+  fi
 fi
-"$release/.venv-openai/bin/python" -m pip install --disable-pip-version-check \
-  --requirement "$release/requirements-server-b-openai.txt"
-"$release/.venv-openai/bin/python" -m pip check
-"$release/.venv-openai/bin/python" -m pip freeze > "$release/installed-freeze-openai.txt"
+
+build_runtime() {
+  local venv="$1"
+  local requirements="$2"
+  local freeze="$3"
+  if [ ! -x "$venv/bin/python" ]; then
+    python3 -m venv "$venv"
+  fi
+  "$venv/bin/python" -m pip install --disable-pip-version-check \
+    --requirement "$requirements"
+  "$venv/bin/python" -m pip check
+  "$venv/bin/python" -m pip freeze > "$freeze"
+}
+
+build_runtime "$release/.venv" \
+  "$release/requirements-server-b.txt" "$release/installed-freeze.txt"
+# Окружение каждого установленного профиля – часть транзакции: релиз не
+# становится текущим, пока окружение с ключом отсутствует или несогласованно.
+for name in $profiles; do
+  build_runtime "$release/.venv-$name" \
+    "$release/requirements-server-b-$name.txt" "$release/installed-freeze-$name.txt"
+done
 
 chown -R root:root "$release"
 find "$release" -type d -exec chmod go-w {} +
@@ -65,15 +169,6 @@ find "$release" -type f -exec chmod go-w {} +
 # The unprivileged service validates this root-owned public provenance file.
 # secure-transfer may have supplied it as 0600, so normalize explicitly.
 chmod 0644 "$release/release-manifest.json"
-install -o root -g root -m 0644 \
-  "$release/deploy/server-b/agropipe-server-b.service" \
-  /etc/systemd/system/agropipe-server-b.service
-install -o root -g root -m 0644 \
-  "$release/deploy/server-b/agropipe-server-b-openai-test.service" \
-  /etc/systemd/system/agropipe-server-b-openai-test.service
-install -o root -g root -m 0644 \
-  "$release/deploy/server-b/agropipe-server-b-openai-test.socket" \
-  /etc/systemd/system/agropipe-server-b-openai-test.socket
 
 set_expected_release() {
   local path="$1"
@@ -113,58 +208,167 @@ finally:
 PY
 }
 
-previous_release="$(readlink -f /opt/agropipe/server-b/current 2>/dev/null || true)"
-previous_default_sha="$(sed -n 's/^AGROPIPE_B_EXPECTED_RELEASE_SHA=//p' /etc/agropipe/server-b/server-b.env 2>/dev/null || true)"
-previous_openai_sha="$(sed -n 's/^AGROPIPE_B_EXPECTED_RELEASE_SHA=//p' /etc/agropipe/server-b/openai-test.env 2>/dev/null || true)"
+env_files="server-b.env"
+units="agropipe-server-b.service"
+for name in $profiles; do
+  env_files="$env_files $name-test.env"
+  units="$units agropipe-server-b-$name-test.service agropipe-server-b-$name-test.socket"
+done
+previous_release="$(readlink -f "$server_b_root/current" 2>/dev/null || true)"
+previous_shas=""
+for env_file in $env_files; do
+  sha="$(sed -n 's/^AGROPIPE_B_EXPECTED_RELEASE_SHA=//p' "$config_root/$env_file" 2>/dev/null || true)"
+  previous_shas="$previous_shas $env_file=$sha"
+done
+# Прежние файлы юнитов сохраняются до установки новых: откат возвращает их
+# побайтно, а юнит, которого раньше не было, удаляет. Копии лежат в постоянном
+# месте, не во временном каталоге: при неполном откате (код 70) они нужны для
+# ручного ремонта и должны пережить перезагрузку. Каталог этого SHA, оставшийся
+# от прошлого запуска, – след неполного отката; поверх него не пишем.
+units_backup="$rollback_root/$expected_commit"
+if [ -e "$units_backup" ] || [ -L "$units_backup" ]; then
+  echo "Rollback copies from a previous run exist at $units_backup; repair the host and remove them before installing $expected_commit again." >&2
+  exit 1
+fi
+mkdir -p "$rollback_root"
+chmod 0700 "$rollback_root"
+mkdir -m 0700 "$units_backup"
 switched=0
 
+# Откат пробует каждый шаг (set +e), даже если предыдущий упал: недошедший
+# до конца откат хуже, чем откат с названными упавшими шагами. daemon-reload
+# выполняется всегда. Если хоть один шаг упал – строка ROLLBACK INCOMPLETE и
+# код ROLLBACK_INCOMPLETE_STATUS; иначе – код исходного сбоя.
+rollback_failed_steps=""
+rollback_step() {
+  local step_status="$1"
+  local step="$2"
+  if [ "$step_status" -ne 0 ]; then
+    echo "rollback step failed: $step (exit $step_status)" >&2
+    rollback_failed_steps="$rollback_failed_steps $step"
+  fi
+}
+
 rollback_activation() {
-  local status="$?"
-  trap - ERR
+  local status="$1"
+  local step_status
+  local unit_failed=0
+  set +e
   if [ "$switched" -eq 1 ] && [ -n "$previous_release" ]; then
     ln -sfn "$previous_release" "$next_link"
-    mv -Tf "$next_link" /opt/agropipe/server-b/current
+    step_status=$?
+    if [ "$step_status" -eq 0 ]; then
+      mv -Tf "$next_link" "$server_b_root/current"
+      step_status=$?
+    fi
+    rollback_step "$step_status" restore-current
   elif [ "$switched" -eq 1 ]; then
-    rm -f /opt/agropipe/server-b/current
+    rm -f "$server_b_root/current"
+    rollback_step $? remove-current
   fi
-  [ -z "$previous_default_sha" ] || set_expected_release /etc/agropipe/server-b/server-b.env "$previous_default_sha"
-  [ -z "$previous_openai_sha" ] || set_expected_release /etc/agropipe/server-b/openai-test.env "$previous_openai_sha"
-  systemctl daemon-reload || true
-  systemctl restart agropipe-server-b.service || true
-  systemctl stop agropipe-server-b-openai-test.service || true
-  systemctl start agropipe-server-b-openai-test.socket || true
+  for entry in $previous_shas; do
+    if [ -n "${entry#*=}" ]; then
+      set_expected_release "$config_root/${entry%%=*}" "${entry#*=}"
+      rollback_step $? "restore-sha:${entry%%=*}"
+    fi
+  done
+  for unit in $units; do
+    if [ -f "$units_backup/$unit" ]; then
+      cp -p "$units_backup/$unit" "$unit_root/$unit"
+      step_status=$?
+      rollback_step "$step_status" "restore-unit:$unit"
+    else
+      rm -f "$unit_root/$unit"
+      step_status=$?
+      rollback_step "$step_status" "remove-unit:$unit"
+    fi
+    [ "$step_status" -eq 0 ] || unit_failed=1
+  done
+  if [ "$unit_failed" -eq 0 ]; then
+    rm -rf "$units_backup"
+  else
+    echo "Previous unit files are kept in $units_backup" >&2
+  fi
+  systemctl daemon-reload
+  rollback_step $? daemon-reload
+  systemctl restart agropipe-server-b.service
+  rollback_step $? restart-default-service
+  # Активация никогда не выключает сокет owner-test (это заперто тестом),
+  # поэтому включать обратно нечего: достаточно вернуть службу в простой.
+  if [ -n "$enabled_profile" ]; then
+    systemctl stop "agropipe-server-b-$enabled_profile-test.service"
+    rollback_step $? stop-owner-test-service
+  fi
+  if [ -n "$rollback_failed_steps" ]; then
+    echo "ROLLBACK INCOMPLETE:$rollback_failed_steps" >&2
+    exit "$ROLLBACK_INCOMPLETE_STATUS"
+  fi
   exit "$status"
 }
 
-next_link=/opt/agropipe/server-b/current.next
+# ==== ERR-HANDLER BEGIN – НЕ ТРОГАТЬ МЕТКУ: тест вырезает и исполняет блок ====
+on_transaction_error() {
+  local status="$?"
+  # errtrace наследует ловушку в $(...) и ( ): там только выход с ошибкой,
+  # откат выполнит основной процесс, получив сбой подстановки. Проверка через
+  # BASH_SUBSHELL, а не BASHPID: второго нет в bash 3.2.
+  if [ "$BASH_SUBSHELL" -ne 0 ]; then
+    exit "$status"
+  fi
+  trap - ERR
+  rollback_activation "$status"
+}
+# ==== ERR-HANDLER END – НЕ ТРОГАТЬ МЕТКУ ====
+
+next_link="$server_b_root/current.next"
 if [ "$activate" -eq 1 ]; then
-  trap rollback_activation ERR
-  set_expected_release /etc/agropipe/server-b/server-b.env "$expected_commit"
-  set_expected_release /etc/agropipe/server-b/openai-test.env "$expected_commit"
+  trap on_transaction_error ERR
+fi
+for unit in $units; do
+  if [ -f "$unit_root/$unit" ]; then
+    cp -p "$unit_root/$unit" "$units_backup/$unit"
+  fi
+done
+for unit in $units; do
+  install -o root -g root -m 0644 \
+    "$release/deploy/server-b/$unit" "$unit_root/$unit"
+done
+if [ "$activate" -eq 1 ]; then
+  for env_file in $env_files; do
+    set_expected_release "$config_root/$env_file" "$expected_commit"
+  done
 fi
 ln -sfn "releases/$expected_commit" "$next_link"
-mv -Tf "$next_link" /opt/agropipe/server-b/current
+mv -Tf "$next_link" "$server_b_root/current"
 switched=1
 systemctl daemon-reload
 
 if [ "$activate" -eq 1 ]; then
   systemctl enable agropipe-server-b.service
   systemctl restart agropipe-server-b.service
-  systemctl disable --now agropipe-server-b-openai-test.service >/dev/null 2>&1 || true
-  systemctl enable --now agropipe-server-b-openai-test.socket
   systemctl is-active --quiet agropipe-server-b.service
-  systemctl is-active --quiet agropipe-server-b-openai-test.socket
-  # Start once without a provider request. ExecStartPre validates the exact
-  # release/profile; then return the credential-bearing service to idle.
-  systemctl start agropipe-server-b-openai-test.service
-  systemctl is-active --quiet agropipe-server-b-openai-test.service
-  systemctl stop agropipe-server-b-openai-test.service
-  systemctl is-active --quiet agropipe-server-b-openai-test.socket
-  if systemctl is-active --quiet agropipe-server-b-openai-test.service; then
-    echo "Scoped credential-bearing service must be idle after activation." >&2
-    false
+  if [ -n "$enabled_profile" ]; then
+    socket="agropipe-server-b-$enabled_profile-test.socket"
+    service="agropipe-server-b-$enabled_profile-test.service"
+    systemctl disable --now "$service" >/dev/null 2>&1 || true
+    systemctl enable --now "$socket"
+    systemctl is-active --quiet "$socket"
+    # Start once without a provider request. ExecStartPre validates the exact
+    # release/profile; then return the credential-bearing service to idle.
+    systemctl start "$service"
+    systemctl is-active --quiet "$service"
+    systemctl stop "$service"
+    systemctl is-active --quiet "$socket"
+    if systemctl is-active --quiet "$service"; then
+      echo "Scoped credential-bearing service must be idle after activation." >&2
+      false
+    fi
+    echo "Owner-test profile $enabled_profile re-enabled for $expected_commit."
+  else
+    echo "No owner-test profile was enabled before activation; none is enabled now."
   fi
   trap - ERR
 fi
+rm -rf "$units_backup"
 
 echo "Installed Server B release $expected_commit"

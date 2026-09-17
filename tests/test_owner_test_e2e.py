@@ -1170,14 +1170,10 @@ def test_owner_test_unit_scopes_key_process_state_and_runtime():
     installer = (root / "deploy/server-b/install_openai_test_profile.sh").read_text()
     assert "enable --now agropipe-server-b-openai-test.socket" in installer
     assert "is-active --quiet agropipe-server-b-openai-test.service" in installer
+    # Транзакция релиза (окружение профиля, SHA, пробный запуск, откат)
+    # проверяется исполнением скрипта в tests/test_install_release.py.
     release_installer = (root / "deploy/server-b/install_release.sh").read_text()
     assert 'chmod 0644 "$release/release-manifest.json"' in release_installer
-    assert '"$release/.venv-openai/bin/python" -m pip check' in release_installer
-    assert "set_expected_release /etc/agropipe/server-b/server-b.env" in release_installer
-    assert "set_expected_release /etc/agropipe/server-b/openai-test.env" in release_installer
-    assert "systemctl start agropipe-server-b-openai-test.service" in release_installer
-    assert "systemctl stop agropipe-server-b-openai-test.service" in release_installer
-    assert "rollback_activation" in release_installer
     default_unit = (root / "deploy/server-b/agropipe-server-b.service").read_text()
     assert "openai-eval.env" not in default_unit
     assert ".venv-openai" not in default_unit
