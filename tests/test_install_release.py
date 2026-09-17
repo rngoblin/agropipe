@@ -981,7 +981,9 @@ def test_rollback_continues_past_a_failed_unit_restore(tmp_path):
     assert kept, _explain(completed)
     backup = Path(kept.group(1))
     assert backup == server.root / "var/lib/agropipe/server-b/rollback" / NEW
-    assert not str(backup).startswith("/tmp/")
+    # Под корнем хоста, а не в системном временном каталоге. Не по префиксу
+    # строки: на Linux сам корень теста лежит в /tmp/pytest-of-<user>/.
+    assert backup.is_relative_to(server.root)
     assert oct(backup.stat().st_mode & 0o777) == oct(0o700)
     assert oct(backup.parent.stat().st_mode & 0o777) == oct(0o700)
     assert (backup / failed_unit).read_bytes() == before_bytes[failed_unit]
