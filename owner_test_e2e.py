@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import stat
@@ -46,7 +47,12 @@ AUTO_CLASSIFICATION_FILENAME = "AUTO_CLASSIFIED_TEST_OWNER.json"
 TIMELINE_FILENAME = "owner_test_e2e_timeline.jsonl"
 AUTH_SCHEMA = "agro.owner-test-openai-authorization/v1.1"
 ROUTE_BINDING_SCHEMA = "agro.owner-test-openai-route-binding/v1.0"
-PROFILE = "owner-test-openai"
+PROFILE_PREFIX = "owner-test-"
+# Звенья цепочки таймаутов A -> B: запрос прохода укладывается в предел B
+# (равенство допустимо, как в BoundaryLimits.validate_job), каждое следующее
+# звено больше предыдущего не меньше чем на этот запас.
+TIMEOUT_CHAIN_MARGIN_SECONDS = 5.0
+STORE_VALUES = {"false": False, "none": None}
 FORBIDDEN_CASE_IDS = frozenset({
     "2026-09-08_001",
     "2026-09-13_001",
@@ -74,6 +80,24 @@ class RouteConfig:
     execution_profile: str
     expected_provider: str
     expected_model: str
+    expected_reasoning_effort: str
+    expected_store: bool | None
+    extraction_timeout_seconds: float
+    reasoning_timeout_seconds: float
+    response_timeout_seconds: float
+    job_ttl_seconds: int
+    extraction_max_output_tokens: int
+    reasoning_max_output_tokens: int
+
+    def stage_timeout_seconds(self, stage: StageName) -> float:
+        if stage == StageName.EXTRACTION:
+            return self.extraction_timeout_seconds
+        return self.reasoning_timeout_seconds
+
+    def stage_max_output_tokens(self, stage: StageName) -> int:
+        if stage == StageName.EXTRACTION:
+            return self.extraction_max_output_tokens
+        return self.reasoning_max_output_tokens
 
 
 @dataclass(frozen=True)
@@ -111,6 +135,65 @@ def _required(values: dict[str, str], name: str) -> str:
     return value
 
 
+def _invalid(name: str) -> OwnerTestE2EError:
+    return OwnerTestE2EError(f"owner-test configuration value is invalid: {name}")
+
+
+def _positive_seconds(values: dict[str, str], name: str) -> float:
+    try:
+        value = float(_required(values, name))
+    except ValueError as exc:
+        raise _invalid(name) from exc
+    if not math.isfinite(value) or value <= 0:
+        raise _invalid(name)
+    return value
+
+
+def _positive_int(values: dict[str, str], name: str) -> int:
+    raw = _required(values, name)
+    if not raw.isdigit() or int(raw) <= 0:
+        raise _invalid(name)
+    return int(raw)
+
+
+def _expected_store(values: dict[str, str]) -> bool | None:
+    name = "AGROPIPE_OWNER_TEST_EXPECTED_STORE"
+    raw = _required(values, name)
+    if raw not in STORE_VALUES:
+        raise _invalid(name)
+    return STORE_VALUES[raw]
+
+
+def timeout_chain_violations(
+    *,
+    extraction_timeout: float,
+    reasoning_timeout: float,
+    provider_timeout: float,
+    execution_timeout: float,
+    response_timeout: float,
+    job_ttl: float,
+) -> list[str]:
+    """Нарушения порядка шести чисел пути A -> B; пустой список – порядок цел."""
+    margin = TIMEOUT_CHAIN_MARGIN_SECONDS
+    violations = []
+    for name, value in (
+        ("extraction_timeout", extraction_timeout),
+        ("reasoning_timeout", reasoning_timeout),
+    ):
+        if value > provider_timeout:
+            violations.append(f"{name} {value:g} > provider_timeout {provider_timeout:g}")
+    for lower_name, lower, upper_name, upper in (
+        ("provider_timeout", provider_timeout, "execution_timeout", execution_timeout),
+        ("execution_timeout", execution_timeout, "response_timeout", response_timeout),
+        ("response_timeout", response_timeout, "job_ttl", job_ttl),
+    ):
+        if upper < lower + margin:
+            violations.append(
+                f"{upper_name} {upper:g} < {lower_name} {lower:g} + {margin:g}"
+            )
+    return violations
+
+
 def load_route_config(path: Path | str = DEFAULT_CONFIG) -> RouteConfig:
     values = _read_env(Path(path))
     try:
@@ -123,8 +206,8 @@ def load_route_config(path: Path | str = DEFAULT_CONFIG) -> RouteConfig:
         raise OwnerTestE2EError("owner-test B port must be isolated from default Mock")
     if not COMMIT_RE.fullmatch(expected_release):
         raise OwnerTestE2EError("owner-test expected release must be an exact Git SHA")
-    if profile != PROFILE:
-        raise OwnerTestE2EError("owner-test execution profile is not exact")
+    if not profile.startswith(PROFILE_PREFIX) or profile == PROFILE_PREFIX:
+        raise OwnerTestE2EError("owner-test execution profile is not an owner-test profile")
     return RouteConfig(
         hmac_file=Path(_required(values, "AGROPIPE_OWNER_TEST_HMAC_FILE")),
         host=_required(values, "AGROPIPE_OWNER_TEST_B_HOST"),
@@ -137,6 +220,26 @@ def load_route_config(path: Path | str = DEFAULT_CONFIG) -> RouteConfig:
         execution_profile=profile,
         expected_provider=_required(values, "AGROPIPE_OWNER_TEST_EXPECTED_PROVIDER"),
         expected_model=_required(values, "AGROPIPE_OWNER_TEST_EXPECTED_MODEL"),
+        expected_reasoning_effort=_required(
+            values, "AGROPIPE_OWNER_TEST_EXPECTED_REASONING_EFFORT"
+        ),
+        expected_store=_expected_store(values),
+        extraction_timeout_seconds=_positive_seconds(
+            values, "AGROPIPE_OWNER_TEST_TIMEOUT_EXTRACTION"
+        ),
+        reasoning_timeout_seconds=_positive_seconds(
+            values, "AGROPIPE_OWNER_TEST_TIMEOUT_REASONING"
+        ),
+        response_timeout_seconds=_positive_seconds(
+            values, "AGROPIPE_OWNER_TEST_RESPONSE_TIMEOUT"
+        ),
+        job_ttl_seconds=_positive_int(values, "AGROPIPE_OWNER_TEST_JOB_TTL"),
+        extraction_max_output_tokens=_positive_int(
+            values, "AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_EXTRACTION"
+        ),
+        reasoning_max_output_tokens=_positive_int(
+            values, "AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_REASONING"
+        ),
     )
 
 
@@ -354,16 +457,16 @@ def _release_head() -> str:
     return head
 
 
-def _generation(stage: StageName) -> GenerationRequirements:
+def _generation(config: RouteConfig, stage: StageName) -> GenerationRequirements:
     return GenerationRequirements(
         temperature=None,
-        max_output_tokens=16_000,
-        timeout_seconds=120.0 if stage == StageName.EXTRACTION else 180.0,
+        max_output_tokens=config.stage_max_output_tokens(stage),
+        timeout_seconds=config.stage_timeout_seconds(stage),
     )
 
 
-def _request(stage: StageName, case_dir: Path):
-    return build_request(stage, case_dir, generation=_generation(stage))
+def _request(config: RouteConfig, stage: StageName, case_dir: Path):
+    return build_request(stage, case_dir, generation=_generation(config, stage))
 
 
 def _client(signing: SigningMaterial) -> ServerAClient:
@@ -382,7 +485,10 @@ def _transport(config: RouteConfig) -> HTTPSRemoteTransport:
         ca_certificate=config.ca_certificate,
         client_certificate=config.client_certificate,
         client_private_key=config.client_private_key,
-        timeouts=NetworkTimeouts(connect_seconds=3.0, response_seconds=205.0),
+        timeouts=NetworkTimeouts(
+            connect_seconds=3.0,
+            response_seconds=config.response_timeout_seconds,
+        ),
         max_delivery_attempts=1,
     )
 
@@ -396,14 +502,40 @@ def _verify_readiness(
         "status": "ready",
         "provider": config.expected_provider,
         "model": config.expected_model,
-        "reasoning_effort": "medium",
-        "execution_profile": PROFILE,
+        "reasoning_effort": config.expected_reasoning_effort,
+        "execution_profile": config.execution_profile,
         "release": release,
-        "store": False,
+        "store": config.expected_store,
     }
-    if any(readiness.get(key) != value for key, value in expected.items()):
+    if any(
+        key not in readiness or readiness[key] != value
+        for key, value in expected.items()
+    ):
         raise OwnerTestE2EError("scoped Server B readiness does not match the authorized profile")
-    return expected
+    limits = {}
+    for key in ("provider_timeout_seconds", "execution_timeout_seconds"):
+        value = readiness.get(key)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            raise OwnerTestE2EError("scoped Server B readiness does not report timeout limits")
+        limits[key] = float(value)
+    violations = timeout_chain_violations(
+        extraction_timeout=config.extraction_timeout_seconds,
+        reasoning_timeout=config.reasoning_timeout_seconds,
+        provider_timeout=limits["provider_timeout_seconds"],
+        execution_timeout=limits["execution_timeout_seconds"],
+        response_timeout=config.response_timeout_seconds,
+        job_ttl=config.job_ttl_seconds,
+    )
+    if violations:
+        raise OwnerTestE2EError(
+            "owner-test timeout chain is out of order: " + "; ".join(violations)
+        )
+    return {**expected, **limits}
 
 
 def _event(case_dir: Path, event: str, **details: Any) -> dict[str, Any]:
@@ -445,6 +577,7 @@ def _authorization_material(
     expires_at: datetime,
     authorization_mode: str,
     policy_version: str,
+    execution_profile: str,
 ) -> dict[str, Any]:
     owner_reference = f"max_user_id:{OWNER_USER_ID}".encode("utf-8")
     return {
@@ -461,7 +594,7 @@ def _authorization_material(
         "authorized_at": authorized_at.isoformat(),
         "expires_at": expires_at.isoformat(),
         "application_release": release,
-        "execution_profile": PROFILE,
+        "execution_profile": execution_profile,
         "a_signing_key_id": signing.key_id,
         "stage": StageName.EXTRACTION.value,
         "case_revision": request.case_revision,
@@ -477,6 +610,7 @@ def _validate_authorization(
     record: dict[str, Any],
     signing: SigningMaterial,
     *,
+    execution_profile: str,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     required = {
@@ -514,7 +648,7 @@ def _validate_authorization(
         or not record["policy_version"].strip()
         or record["classification"] != "test"
         or record["owner_bound"] is not True
-        or record["execution_profile"] != PROFILE
+        or record["execution_profile"] != execution_profile
         or record["a_signing_key_id"] != signing.key_id
         or record["stage"] != StageName.EXTRACTION.value
         or record["owner_reference_sha256"]
@@ -543,7 +677,7 @@ def prepare(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFI
     release = _release_head()
     if release != config.expected_release:
         raise OwnerTestE2EError("Server A release does not match owner-test configuration")
-    request = _request(StageName.EXTRACTION, case_dir)
+    request = _request(config, StageName.EXTRACTION, case_dir)
     preview = _client(signing).prepare_privacy_preview(request, case_dir)
     store = OutboundBundleStore(case_dir)
     clearance = None
@@ -563,7 +697,7 @@ def prepare(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFI
             clearance.review_type if clearance is not None else "human-review-required"
         ),
         "release": release,
-        "execution_profile": PROFILE,
+        "execution_profile": config.execution_profile,
     }
     _event(case_dir, "privacy_bundle_prepared", **result)
     return result
@@ -594,7 +728,7 @@ def authorize(
     release = _release_head()
     if release != config.expected_release:
         raise OwnerTestE2EError("Server A release does not match owner-test configuration")
-    request = _request(StageName.EXTRACTION, case_dir)
+    request = _request(config, StageName.EXTRACTION, case_dir)
     if request.case_revision != expected_case_revision or not SHA_RE.fullmatch(expected_case_revision):
         raise OwnerTestE2EError("explicit authorization case revision is stale or malformed")
     client = _client(signing)
@@ -617,6 +751,7 @@ def authorize(
             case_dir,
             _load_json(authorization_path),
             signing,
+            execution_profile=config.execution_profile,
         )
         if any(
             existing.get(key) != value
@@ -672,6 +807,7 @@ def authorize(
         expires_at=now + timedelta(hours=validity_hours),
         authorization_mode=authorization_mode,
         policy_version=policy_version,
+        execution_profile=config.execution_profile,
     )
     authorization_hash = sha256_bytes(canonical_json_bytes(material))
     record = {
@@ -687,7 +823,9 @@ def authorize(
         record,
         expected_sha256=None,
     )
-    _validate_authorization(case_dir, record, signing)
+    _validate_authorization(
+        case_dir, record, signing, execution_profile=config.execution_profile
+    )
     _event(
         case_dir,
         "openai_test_authorized",
@@ -729,7 +867,7 @@ def _process_with_policy(
     prepared = prepare(case_id, operator, config_path)
     config = load_route_config(config_path)
     signing = load_signing_material(config.hmac_file)
-    request = _request(StageName.EXTRACTION, case_dir)
+    request = _request(config, StageName.EXTRACTION, case_dir)
     clearance = _client(signing).approve_owner_test_automated_clearance(
         request,
         case_dir,
@@ -806,11 +944,14 @@ def process_automated(
     )
 
 
-def _load_authorization(case_dir: Path, signing: SigningMaterial) -> dict[str, Any]:
+def _load_authorization(
+    case_dir: Path, signing: SigningMaterial, execution_profile: str
+) -> dict[str, Any]:
     return _validate_authorization(
         case_dir,
         _load_json(case_dir / AUTHORIZATION_FILENAME),
         signing,
+        execution_profile=execution_profile,
     )
 
 
@@ -889,6 +1030,7 @@ def _run_command(case_dir: Path, event: str, arguments: list[str]) -> None:
 
 def _remote_stage(
     *,
+    config: RouteConfig,
     case_dir: Path,
     stage: StageName,
     authorization: dict[str, Any],
@@ -897,12 +1039,12 @@ def _remote_stage(
     transport: HTTPSRemoteTransport,
     privacy_clearance_id: str | None,
 ) -> dict[str, Any]:
-    request = _request(stage, case_dir)
+    request = _request(config, stage, case_dir)
     job = client.create_job(
         request,
         case_dir,
         privacy_clearance_id=privacy_clearance_id,
-        ttl_seconds=900,
+        ttl_seconds=config.job_ttl_seconds,
     )
     binding = _bind_job(case_dir, authorization, job, signing)
     _event(
@@ -982,10 +1124,10 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
     release = _release_head()
     if release != config.expected_release:
         raise OwnerTestE2EError("Server A release does not match owner-test configuration")
-    authorization = _load_authorization(case_dir, signing)
+    authorization = _load_authorization(case_dir, signing, config.execution_profile)
     if authorization["authorized_by"] != operator or authorization["application_release"] != release:
         raise OwnerTestE2EError("authorization operator or application release changed")
-    extraction_request = _request(StageName.EXTRACTION, case_dir)
+    extraction_request = _request(config, StageName.EXTRACTION, case_dir)
     if (
         extraction_request.case_revision != authorization["case_revision"]
         or extraction_request.input_manifest_hash != authorization["input_manifest_hash"]
@@ -1040,6 +1182,7 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
     client = _client(signing)
     try:
         extraction = _remote_stage(
+            config=config,
             case_dir=case_dir,
             stage=StageName.EXTRACTION,
             authorization=authorization,
@@ -1077,6 +1220,7 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
             ],
         )
         reasoning = _remote_stage(
+            config=config,
             case_dir=case_dir,
             stage=StageName.REASONING,
             authorization=authorization,

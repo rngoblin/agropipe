@@ -411,8 +411,8 @@
   `agropipe-server-b-tests-*` с тестовыми ключами.
 
 - Имя `openai` зашито в идентификаторах owner-test: профиль
-  `owner-test-openai` (`owner_test_e2e.PROFILE`, `b_service._execution_profile`,
-  оба `*.env.example`), `AUTH_SCHEMA`, файл разрешения
+  `owner-test-openai` (`b_service._execution_profile`, `openai-test.env.example`;
+  на A профиль берётся из конфига с 17.09), `AUTH_SCHEMA`, файл разрешения
   `owner_test_openai_authorization.json`, юнит
   `agropipe-server-b-openai-test`. При переходе на Anthropic как основной
   профиль будет называться по резервному провайдеру. Переименование ломает
@@ -427,12 +427,11 @@
   на строки `if config.provider_name == "mock"`/`"openai"` и упадёт на такой
   переделке.
 
-- Параметры генерации owner-test зашиты кодом: `reasoning_effort` `medium`,
-  16 000 токенов, запас SDK 10 с, один вызов (`b_service.py:274-281`,
-  `owner_test_e2e._verify_readiness`, `evals/live_openai.py`
-  `REASONING_EFFORT` и проверка `--reasoning-effort`). Модель и провайдер
-  вынесены в конфиг 2026-09-15, параметры генерации – нет, по решению
-  владельца вне объёма. У Anthropic набор параметров другой.
+- Параметры генерации эталонного прогона зашиты кодом: `reasoning_effort`
+  `medium`, 16 000 токенов, один вызов (`evals/live_openai.py`
+  `REASONING_EFFORT` и проверка `--reasoning-effort`). На Server B они в
+  конфиге по проходам с `9e7b671`, на A для owner-test – с 17.09
+  (`TASK_owner_test_path.md`, часть 1). У Anthropic набор параметров другой.
 
 - Эталонный прогон `evals/live_openai.py` остаётся только для OpenAI:
   `run_id` обязан начинаться с `sol-live-`, файл цен ищется как
@@ -498,30 +497,6 @@
   нет: у Anthropic `error.type`, у OpenAI `error.code`, наборы значений не
   пересекаются).
 
-- **Рассуждение на Anthropic не уложится в цепочку таймаутов A → B, а потолок
-  48 000 молча срезается до 16 000.** Уточнено 17.09.2026: строка, записанная
-  здесь накануне («таймаут 120 с, решение – поднять его оператором»), была
-  неверна. Рассуждение в разведке заняло 407 с, а синхронный путь A → B → провайдер
-  ограничен пятью числами, из которых два зашиты в код стороны A:
-
-  :- | где | что | сейчас | задаётся
-  :- | :- | :- | :- | :-
-  1 | A, `owner_test_e2e._generation` | `timeout_seconds` в запросе рассуждения | 180 | код A
-  2 | B, `BoundaryLimits.validate_job` | предел для запроса, больший отвергается | 180 в `openai-test.env.example`, 120 по умолчанию | env B `AGROPIPE_B_PROVIDER_TIMEOUT`
-  3 | B, адаптер | `min(конфиг, запрос)`, SDK получает на запас меньше | 180 → 170 | env B и запрос
-  4 | B, `network_server.execute` | ожидание выполнения внутри HTTP-запроса | 195 | env B `AGROPIPE_B_EXECUTION_TIMEOUT`
-  5 | A, `NetworkTimeouts.response_seconds` | ожидание ответа на сокете | 205 | код A
-  – | A, TTL задачи | | 900 | код A, запас есть
-
-  Действующий предел рассуждения – 180 с. При 407 с отказ на шаге 3:
-  `ambiguous_provider_timeout`, кейс встаёт, повтора нет. Одного env оператора
-  недостаточно – шаги 1 и 5 в коде. Отдельно: тот же `_generation` просит
-  `max_output_tokens=16_000` на оба прохода, адаптеры берут меньшее из значения
-  прохода в конфиге B и запроса, поэтому потолок рассуждения из конфига B не
-  доходит до вызова. Потоковая передача ничего из этого не лечит: предел наш, а
-  не HTTP-таймаут SDK. Решение – отдельной задачей в `TASK_owner_test_path.md`,
-  после пункта 6, до первого живого рассуждения.
-
 - **17.09.2026, однократный SIGSEGV в тесте рендера, воспроизвести не удалось.**
   В полном прогоне набора (`.venv/bin/python -m pytest -q`, мак владельца)
   `tests/test_regression_gate.py::test_full_report_does_not_highlight_unestablished_lead`
@@ -555,3 +530,23 @@
   находка выглядит как две. Замечено 2026-09-16 рядом с починкой границ слов
   в `HEDGE`; чинить отдельно, вместе с решением, нужен ли там поиск по границе
   слова (величины пишут и слитно с числом, «5л/га»).
+
+- **Усилие извлечения не входит в сверку готовности на A.** Готовность Server B
+  отдаёт одно поле `reasoning_effort` – усилие прохода рассуждения
+  (`b_service._openai_readiness`/`_anthropic_readiness`), и A сверяет только его
+  (`AGROPIPE_OWNER_TEST_EXPECTED_REASONING_EFFORT`). Если на B поменять усилие
+  извлечения (у Anthropic сейчас `low`), A этого не увидит. Решение владельца
+  17.09 – одна переменная, по проходам не расширять
+  (`TASK_owner_test_path.md`, часть 1).
+
+- **Ручной шаг после раскатки цепочки таймаутов owner-test, на обоих серверах.**
+  Настоящие конфиги релизом не меняются. На Server A в
+  `~/.config/agropipe-owner-test/owner-test.env` дописать новые строки
+  `AGROPIPE_OWNER_TEST_*` из `deploy/server-a/owner-test.env.example` (профиль,
+  ожидаемые усилие и store, четыре числа цепочки, два потолка токенов):
+  значений по умолчанию в коде нет, без них A встаёт на загрузке конфига. На
+  Server B в `/etc/agropipe/server-b/openai-test.env` и `anthropic-test.env`
+  поднять `AGROPIPE_B_PROVIDER_TIMEOUT`/`AGROPIPE_B_EXECUTION_TIMEOUT` до 600/615,
+  как в примерах: иначе A откажет на сверке порядка. Правило и шаг –
+  `deploy/server-b/README.md`, «Owner-test provider profiles». Строка держится,
+  пока шаг не выполнен на серверах.

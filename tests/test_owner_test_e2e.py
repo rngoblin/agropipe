@@ -37,6 +37,7 @@ from llm_execution.stages import build_request, hydrate_request
 from server_boundary import b_service
 from server_boundary.limits import BoundaryLimits
 from server_boundary.manage_keys import generate_pair
+from server_boundary.network_server import BoundaryApplication
 from server_boundary.server_a import ServerAClient
 from server_boundary.server_b import ServerBService
 from server_boundary.transport import SerializedInProcessTransport
@@ -83,14 +84,40 @@ def _case(
     return case
 
 
+# Профиль, усилие рассуждения и store, которые B отдаёт в готовности у каждого
+# провайдера. Входные данные тестов, а не ожидания кода.
+_PROVIDER_PROFILES = {
+    "openai": {"profile": "owner-test-openai", "effort": "medium", "store": "false"},
+    "anthropic": {"profile": "owner-test-anthropic", "effort": "high", "store": "none"},
+}
+_STORE_VALUES = {"false": False, "none": None}
+_ROUTE_NUMBERS = {
+    "AGROPIPE_OWNER_TEST_TIMEOUT_EXTRACTION": "120",
+    "AGROPIPE_OWNER_TEST_TIMEOUT_REASONING": "600",
+    "AGROPIPE_OWNER_TEST_RESPONSE_TIMEOUT": "630",
+    "AGROPIPE_OWNER_TEST_JOB_TTL": "900",
+    "AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_EXTRACTION": "16000",
+    "AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_REASONING": "48000",
+}
+
+
 def _configuration(
     tmp_path: Path,
     *,
     provider: str = "openai",
     model: str = "gpt-5.6-sol",
+    overrides: dict[str, str] | None = None,
 ) -> tuple[Path, Path]:
     root = tmp_path / "config"
     root.mkdir()
+    profile = _PROVIDER_PROFILES[provider]
+    route = {
+        **_ROUTE_NUMBERS,
+        "AGROPIPE_OWNER_TEST_EXECUTION_PROFILE": profile["profile"],
+        "AGROPIPE_OWNER_TEST_EXPECTED_REASONING_EFFORT": profile["effort"],
+        "AGROPIPE_OWNER_TEST_EXPECTED_STORE": profile["store"],
+        **(overrides or {}),
+    }
     a_hmac = root / "hmac.env"
     b_hmac = root / "b-hmac.env"
     generate_pair(a_hmac, b_hmac, namespace="owner-test")
@@ -105,9 +132,9 @@ def _configuration(
             f"AGROPIPE_OWNER_TEST_A_CERT={root / 'a.crt'}",
             f"AGROPIPE_OWNER_TEST_A_KEY={root / 'a.key'}",
             f"AGROPIPE_OWNER_TEST_EXPECTED_RELEASE={RELEASE}",
-            "AGROPIPE_OWNER_TEST_EXECUTION_PROFILE=owner-test-openai",
             f"AGROPIPE_OWNER_TEST_EXPECTED_PROVIDER={provider}",
             f"AGROPIPE_OWNER_TEST_EXPECTED_MODEL={model}",
+            *(f"{name}={value}" for name, value in route.items()),
             "",
         )),
         encoding="utf-8",
@@ -150,7 +177,8 @@ def test_owner_test_authorization_binds_real_ingress_revision_bundle_and_hmac(tm
 
     prepared = owner_test_e2e.prepare(case.name, OPERATOR, config)
     signing = owner_test_e2e.load_signing_material(hmac_file)
-    request = owner_test_e2e._request(owner_test_e2e.StageName.EXTRACTION, case)
+    route = owner_test_e2e.load_route_config(config)
+    request = owner_test_e2e._request(route, owner_test_e2e.StageName.EXTRACTION, case)
     client = owner_test_e2e._client(signing)
     clearance = client.approve_owner_test_automated_clearance(
         request,
@@ -169,7 +197,9 @@ def test_owner_test_authorization_binds_real_ingress_revision_bundle_and_hmac(tm
     assert authorized["bundle_sha256"] == prepared["bundle_sha256"]
     assert clearance.review_type == "owner-test-automated"
     record = json.loads((case / owner_test_e2e.AUTHORIZATION_FILENAME).read_text())
-    owner_test_e2e._validate_authorization(case, record, signing)
+    owner_test_e2e._validate_authorization(
+        case, record, signing, execution_profile=route.execution_profile
+    )
     assert record["classification"] == "test"
     assert record["owner_bound"] is True
     assert record["a_signing_key_id"].startswith("a-owner-test-")
@@ -189,7 +219,9 @@ def test_owner_test_authorization_binds_real_ingress_revision_bundle_and_hmac(tm
 
     tampered = {**record, "case_revision": "sha256:" + "f" * 64}
     with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="hash"):
-        owner_test_e2e._validate_authorization(case, tampered, signing)
+        owner_test_e2e._validate_authorization(
+            case, tampered, signing, execution_profile=route.execution_profile
+        )
 
     reused = owner_test_e2e.authorize(
         case.name,
@@ -259,7 +291,12 @@ def test_automatic_owner_policy_is_explicitly_versioned_and_case_bound(
 
     signing = owner_test_e2e.load_signing_material(hmac_file)
     record = json.loads((case / owner_test_e2e.AUTHORIZATION_FILENAME).read_text())
-    owner_test_e2e._validate_authorization(case, record, signing)
+    owner_test_e2e._validate_authorization(
+        case,
+        record,
+        signing,
+        execution_profile=owner_test_e2e.load_route_config(config).execution_profile,
+    )
     assert record["authorization_mode"] == "trusted-owner-policy"
     assert record["policy_version"] == "owner-bound-test-auto/v1.0"
     assert record["case_id"] == case.name
@@ -307,7 +344,12 @@ def test_scoped_owner_clearance_satisfies_lifecycle_only_for_owner_bound_test(
 ):
     case = _case(tmp_path)
     monkeypatch.setattr(dashboard.config, "OWNER_USER_ID", OWNER)
-    request = owner_test_e2e._request(owner_test_e2e.StageName.EXTRACTION, case)
+    config_path, _ = _configuration(tmp_path)
+    request = owner_test_e2e._request(
+        owner_test_e2e.load_route_config(config_path),
+        owner_test_e2e.StageName.EXTRACTION,
+        case,
+    )
     client = ServerAClient(
         signing_key_id="a-owner-test-example",
         signing_secret=b"a" * 32,
@@ -412,8 +454,8 @@ def test_autonomous_owner_workflow_mock_replay_reaches_dashboard_delivery_sent(
     b_key_id, b_secret = next(iter(signing.b_keys.items()))
     provider = MockLLMProvider()
     limits = BoundaryLimits(
-        max_provider_timeout_seconds=180,
-        execution_timeout_seconds=195,
+        max_provider_timeout_seconds=600,
+        execution_timeout_seconds=615,
         max_concurrent_jobs=1,
         max_pending_jobs=0,
     )
@@ -439,15 +481,12 @@ def test_autonomous_owner_workflow_mock_replay_reaches_dashboard_delivery_sent(
 
         def health_status(self, endpoint):
             assert endpoint == "ready"
-            return {
-                "status": "ready",
-                "provider": "openai",
-                "model": "gpt-5.6-sol",
-                "reasoning_effort": "medium",
-                "execution_profile": owner_test_e2e.PROFILE,
-                "release": RELEASE,
-                "store": False,
-            }
+            # Пределы – те же, что у B в процессе: готовность не выдумывает их.
+            return _ready(
+                "gpt-5.6-sol",
+                provider_timeout_seconds=delegate.service.limits.max_provider_timeout_seconds,
+                execution_timeout_seconds=delegate.service.limits.execution_timeout_seconds,
+            )
 
     monkeypatch.setattr(owner_test_e2e, "_transport", lambda _: MockPhysicalTransport())
     owner_workflow_state.initialize(
@@ -569,8 +608,8 @@ def test_max_shaped_intake_runs_autonomously_to_ready_and_mocked_sent(
         temporary_root=tmp_path / "server-b",
         provider=provider,
         limits=BoundaryLimits(
-            max_provider_timeout_seconds=180,
-            execution_timeout_seconds=195,
+            max_provider_timeout_seconds=600,
+            execution_timeout_seconds=615,
             max_concurrent_jobs=1,
             max_pending_jobs=0,
         ),
@@ -589,15 +628,12 @@ def test_max_shaped_intake_runs_autonomously_to_ready_and_mocked_sent(
 
         def health_status(self, endpoint):
             assert endpoint == "ready"
-            return {
-                "status": "ready",
-                "provider": "openai",
-                "model": "gpt-5.6-sol",
-                "reasoning_effort": "medium",
-                "execution_profile": owner_test_e2e.PROFILE,
-                "release": RELEASE,
-                "store": False,
-            }
+            # Пределы – те же, что у B в процессе: готовность не выдумывает их.
+            return _ready(
+                "gpt-5.6-sol",
+                provider_timeout_seconds=delegate.service.limits.max_provider_timeout_seconds,
+                execution_timeout_seconds=delegate.service.limits.execution_timeout_seconds,
+            )
 
     monkeypatch.setattr(owner_test_e2e, "_transport", lambda _: MockPhysicalTransport())
 
@@ -833,15 +869,19 @@ def test_owner_test_b_sends_the_model_from_its_config(tmp_path, monkeypatch, mod
     assert client.responses.calls[0]["model"] == model
 
 
-def _ready(model: str, provider: str = "openai") -> dict:
+def _ready(model: str, provider: str = "openai", **changes) -> dict:
+    profile = _PROVIDER_PROFILES.get(provider, _PROVIDER_PROFILES["openai"])
     return {
         "status": "ready",
         "provider": provider,
         "model": model,
-        "reasoning_effort": "medium",
-        "execution_profile": owner_test_e2e.PROFILE,
+        "reasoning_effort": profile["effort"],
+        "execution_profile": profile["profile"],
         "release": RELEASE,
-        "store": False,
+        "store": _STORE_VALUES[profile["store"]],
+        "provider_timeout_seconds": 600.0,
+        "execution_timeout_seconds": 615.0,
+        **changes,
     }
 
 
@@ -856,12 +896,19 @@ def test_owner_test_a_expects_provider_and_model_from_its_config(tmp_path, model
             owner_test_e2e._verify_readiness(config, readiness, RELEASE)
 
 
-@pytest.mark.fast
-@pytest.mark.parametrize(
-    "name",
-    ["AGROPIPE_OWNER_TEST_EXPECTED_PROVIDER", "AGROPIPE_OWNER_TEST_EXPECTED_MODEL"],
+_ROUTE_KEYS = (
+    "AGROPIPE_OWNER_TEST_EXPECTED_PROVIDER",
+    "AGROPIPE_OWNER_TEST_EXPECTED_MODEL",
+    "AGROPIPE_OWNER_TEST_EXECUTION_PROFILE",
+    "AGROPIPE_OWNER_TEST_EXPECTED_REASONING_EFFORT",
+    "AGROPIPE_OWNER_TEST_EXPECTED_STORE",
+    *_ROUTE_NUMBERS,
 )
-def test_owner_test_a_has_no_default_provider_or_model(tmp_path, name):
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("name", _ROUTE_KEYS)
+def test_owner_test_a_has_no_code_default_for_route_values(tmp_path, name):
     config_path, _ = _configuration(tmp_path)
     rows = config_path.read_text(encoding="utf-8").splitlines()
     config_path.write_text(
@@ -870,6 +917,239 @@ def test_owner_test_a_has_no_default_provider_or_model(tmp_path, name):
     )
     with pytest.raises(owner_test_e2e.OwnerTestE2EError, match=name):
         owner_test_e2e.load_route_config(config_path)
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("AGROPIPE_OWNER_TEST_EXPECTED_STORE", "true"),
+        ("AGROPIPE_OWNER_TEST_EXPECTED_STORE", "False"),
+        ("AGROPIPE_OWNER_TEST_TIMEOUT_REASONING", "0"),
+        ("AGROPIPE_OWNER_TEST_JOB_TTL", "inf"),
+        ("AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_REASONING", "48000.5"),
+        ("AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_EXTRACTION", "-1"),
+    ],
+)
+def test_owner_test_a_refuses_invalid_route_values(tmp_path, name, value):
+    config_path, _ = _configuration(tmp_path, overrides={name: value})
+    with pytest.raises(owner_test_e2e.OwnerTestE2EError, match=name):
+        owner_test_e2e.load_route_config(config_path)
+
+
+@pytest.mark.fast
+def test_owner_test_a_accepts_anthropic_profile_effort_and_store_from_its_config(tmp_path):
+    config_path, _ = _configuration(tmp_path, provider="anthropic", model="claude-opus-5")
+    config = owner_test_e2e.load_route_config(config_path)
+    ready = _ready("claude-opus-5", "anthropic")
+    expected = owner_test_e2e._verify_readiness(config, ready, RELEASE)
+    assert expected["execution_profile"] == ready["execution_profile"]
+    assert expected["reasoning_effort"] == ready["reasoning_effort"]
+    assert expected["store"] is None
+    openai = _PROVIDER_PROFILES["openai"]
+    for change in (
+        {"execution_profile": openai["profile"]},
+        {"reasoning_effort": openai["effort"]},
+        {"store": False},
+    ):
+        with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="readiness does not match"):
+            owner_test_e2e._verify_readiness(config, {**ready, **change}, RELEASE)
+
+
+@pytest.mark.fast
+def test_owner_test_a_openai_config_refuses_readiness_without_store_false(tmp_path):
+    config_path, _ = _configuration(tmp_path)
+    config = owner_test_e2e.load_route_config(config_path)
+    with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="readiness does not match"):
+        owner_test_e2e._verify_readiness(config, _ready("gpt-5.6-sol", store=None), RELEASE)
+
+
+@pytest.mark.fast
+def test_owner_test_a_generation_transport_and_ttl_come_from_its_config(tmp_path, monkeypatch):
+    numbers = {
+        "AGROPIPE_OWNER_TEST_TIMEOUT_EXTRACTION": "111",
+        "AGROPIPE_OWNER_TEST_TIMEOUT_REASONING": "555",
+        "AGROPIPE_OWNER_TEST_RESPONSE_TIMEOUT": "777",
+        "AGROPIPE_OWNER_TEST_JOB_TTL": "888",
+        "AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_EXTRACTION": "12345",
+        "AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_REASONING": "54321",
+    }
+    config_path, _ = _configuration(tmp_path, overrides=numbers)
+    config = owner_test_e2e.load_route_config(config_path)
+    stage = owner_test_e2e.StageName
+    extraction = owner_test_e2e._generation(config, stage.EXTRACTION)
+    reasoning = owner_test_e2e._generation(config, stage.REASONING)
+    assert extraction.timeout_seconds == float(numbers["AGROPIPE_OWNER_TEST_TIMEOUT_EXTRACTION"])
+    assert reasoning.timeout_seconds == float(numbers["AGROPIPE_OWNER_TEST_TIMEOUT_REASONING"])
+    assert extraction.max_output_tokens == int(numbers["AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_EXTRACTION"])
+    assert reasoning.max_output_tokens == int(numbers["AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_REASONING"])
+    monkeypatch.setattr(owner_test_e2e, "HTTPSRemoteTransport", SimpleNamespace)
+    transport = owner_test_e2e._transport(config)
+    assert transport.timeouts.response_seconds == float(numbers["AGROPIPE_OWNER_TEST_RESPONSE_TIMEOUT"])
+
+    class TTLProbe(Exception):
+        pass
+
+    class ProbeClient:
+        def create_job(self, request, case_dir, *, privacy_clearance_id, ttl_seconds):
+            assert request.generation == extraction
+            raise TTLProbe(ttl_seconds)
+
+    with pytest.raises(TTLProbe) as probe:
+        owner_test_e2e._remote_stage(
+            config=config,
+            case_dir=_case(tmp_path),
+            stage=stage.EXTRACTION,
+            authorization={},
+            client=ProbeClient(),
+            signing=None,
+            transport=None,
+            privacy_clearance_id=None,
+        )
+    assert probe.value.args[0] == int(numbers["AGROPIPE_OWNER_TEST_JOB_TTL"])
+
+
+@pytest.mark.fast
+def test_owner_test_authorization_is_bound_to_the_profile_of_its_config(tmp_path, monkeypatch):
+    case = _case(tmp_path)
+    config_path, hmac_file = _configuration(tmp_path, provider="anthropic", model="claude-opus-5")
+    config = owner_test_e2e.load_route_config(config_path)
+    _trust(monkeypatch, case.parent)
+
+    prepared = owner_test_e2e.prepare(case.name, OPERATOR, config_path)
+    assert prepared["execution_profile"] == config.execution_profile
+    signing = owner_test_e2e.load_signing_material(hmac_file)
+    request = owner_test_e2e._request(config, owner_test_e2e.StageName.EXTRACTION, case)
+    owner_test_e2e._client(signing).approve_owner_test_automated_clearance(
+        request, case, actor=OPERATOR
+    )
+    owner_test_e2e.authorize(
+        case.name,
+        OPERATOR,
+        expected_case_revision=prepared["case_revision"],
+        expected_bundle_sha256=prepared["bundle_sha256"],
+        config_path=config_path,
+    )
+    record = json.loads((case / owner_test_e2e.AUTHORIZATION_FILENAME).read_text())
+    assert record["execution_profile"] == config.execution_profile
+    owner_test_e2e._validate_authorization(
+        case, record, signing, execution_profile=config.execution_profile
+    )
+    with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="context does not match"):
+        owner_test_e2e._validate_authorization(
+            case,
+            record,
+            signing,
+            execution_profile=_PROVIDER_PROFILES["openai"]["profile"],
+        )
+
+
+_DEPLOY = Path(__file__).parents[1] / "deploy"
+_A_EXAMPLE = _DEPLOY / "server-a" / "owner-test.env.example"
+_B_EXAMPLES = (
+    _DEPLOY / "server-b" / "openai-test.env.example",
+    _DEPLOY / "server-b" / "anthropic-test.env.example",
+)
+# Звенья цепочки по порядку: каждое число должно укладываться в следующее.
+_CHAIN = (
+    "extraction_timeout",
+    "reasoning_timeout",
+    "provider_timeout",
+    "execution_timeout",
+    "response_timeout",
+    "job_ttl",
+)
+
+
+def _example_values(path: Path) -> dict[str, str]:
+    values = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line and not line.lstrip().startswith("#") and "=" in line:
+            name, _, value = line.partition("=")
+            values[name] = value
+    return values
+
+
+def _example_chain(b_example: Path) -> dict[str, float]:
+    a = _example_values(_A_EXAMPLE)
+    b = _example_values(b_example)
+    return {
+        "extraction_timeout": float(a["AGROPIPE_OWNER_TEST_TIMEOUT_EXTRACTION"]),
+        "reasoning_timeout": float(a["AGROPIPE_OWNER_TEST_TIMEOUT_REASONING"]),
+        "provider_timeout": float(b["AGROPIPE_B_PROVIDER_TIMEOUT"]),
+        "execution_timeout": float(b["AGROPIPE_B_EXECUTION_TIMEOUT"]),
+        "response_timeout": float(a["AGROPIPE_OWNER_TEST_RESPONSE_TIMEOUT"]),
+        "job_ttl": float(a["AGROPIPE_OWNER_TEST_JOB_TTL"]),
+    }
+
+
+def _overtaken(chain: dict[str, float], link: str) -> dict[str, float]:
+    # Поднять одно число так, чтобы оно обогнало ближайшее следующее звено.
+    # Таймаут извлечения следующим звеном считает предел B, а не таймаут
+    # рассуждения: проходы между собой не упорядочены.
+    position = _CHAIN.index(link)
+    following = "provider_timeout" if link == "extraction_timeout" else _CHAIN[position + 1]
+    return {**chain, link: chain[following] + 1}
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("b_example", _B_EXAMPLES, ids=lambda path: path.name)
+def test_owner_test_timeout_examples_of_both_sides_keep_order(b_example):
+    assert owner_test_e2e.timeout_chain_violations(**_example_chain(b_example)) == []
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("link", _CHAIN[:-1])
+def test_owner_test_timeout_chain_catches_a_link_overtaking_the_next(link):
+    chain = _example_chain(_B_EXAMPLES[1])
+    assert owner_test_e2e.timeout_chain_violations(**chain) == []
+    assert owner_test_e2e.timeout_chain_violations(**_overtaken(chain, link))
+
+
+def _configuration_with_chain(tmp_path: Path, chain: dict[str, float]) -> Path:
+    config_path, _ = _configuration(tmp_path, overrides={
+        "AGROPIPE_OWNER_TEST_TIMEOUT_EXTRACTION": f"{chain['extraction_timeout']:g}",
+        "AGROPIPE_OWNER_TEST_TIMEOUT_REASONING": f"{chain['reasoning_timeout']:g}",
+        "AGROPIPE_OWNER_TEST_RESPONSE_TIMEOUT": f"{chain['response_timeout']:g}",
+        "AGROPIPE_OWNER_TEST_JOB_TTL": f"{chain['job_ttl']:g}",
+    })
+    return config_path
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("link", _CHAIN[:-1])
+def test_owner_test_a_refuses_readiness_when_timeout_chain_is_out_of_order(tmp_path, link):
+    chain = _example_chain(_B_EXAMPLES[1])
+    broken = _overtaken(chain, link)
+    config = owner_test_e2e.load_route_config(_configuration_with_chain(tmp_path, broken))
+    readiness = {
+        **_ready("gpt-5.6-sol"),
+        "provider_timeout_seconds": broken["provider_timeout"],
+        "execution_timeout_seconds": broken["execution_timeout"],
+    }
+    with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="timeout chain"):
+        owner_test_e2e._verify_readiness(config, readiness, RELEASE)
+
+
+@pytest.mark.fast
+def test_owner_test_b_readiness_reports_its_timeout_limits():
+    limits = BoundaryLimits(
+        max_provider_timeout_seconds=600,
+        execution_timeout_seconds=615,
+        max_concurrent_jobs=1,
+        max_pending_jobs=0,
+    )
+    service = SimpleNamespace(
+        state_store=SimpleNamespace(ready=lambda: True),
+        provider=SimpleNamespace(provider_name="anthropic"),
+    )
+    application = BoundaryApplication(service, limits)
+    try:
+        readiness = application.readiness()
+    finally:
+        application.close()
+    assert readiness["provider_timeout_seconds"] == limits.max_provider_timeout_seconds
+    assert readiness["execution_timeout_seconds"] == limits.execution_timeout_seconds
 
 
 @pytest.mark.fast

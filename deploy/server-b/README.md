@@ -48,8 +48,10 @@ Server B carries one owner-test profile per provider: `openai` and
 added:
 
 * every profile listens on the same owner-test address (`10.77.0.2:8444`), so
-  the firewall and Server A route configuration never change when the provider
-  does. The sockets are therefore mutually exclusive, and **switching is an
+  the firewall and the Server A route (host, port, certificates) never change
+  when the provider does; only the values Server A expects in B readiness do
+  (`AGROPIPE_OWNER_TEST_EXPECTED_*` and `AGROPIPE_OWNER_TEST_EXECUTION_PROFILE`
+  in `owner-test.env`, taken from the B profile being switched to). The sockets are therefore mutually exclusive, and **switching is an
   operator action**: disable one socket, then install/enable the other. No unit
   carries `Conflicts=`, and no installer disables another provider's socket for
   you – the Anthropic installer refuses to run while the OpenAI socket is
@@ -62,7 +64,23 @@ added:
   reaches the process only through `EnvironmentFile=`, never through a command
   line argument;
 * each unit keeps `UMask=0077`: `check-config` creates `jobs.sqlite3` with the
-  process umask and the service then requires `0600`.
+  process umask and the service then requires `0600`;
+* the synchronous A → B path is one chain of timeouts shared by every profile:
+  A stage timeout ≤ `AGROPIPE_B_PROVIDER_TIMEOUT` < `AGROPIPE_B_EXECUTION_TIMEOUT`
+  < A response timeout < A job TTL, each step at least 5 s. B reports its two
+  numbers in readiness and Server A refuses the job before any provider call
+  when the order is broken, so a number is changed together with the next one,
+  on both sides.
+
+**Manual step after rolling out the timeout chain (commit introducing
+`AGROPIPE_OWNER_TEST_TIMEOUT_*`).** Real configs are not touched by the release:
+on Server A add the new `AGROPIPE_OWNER_TEST_*` rows from
+`deploy/server-a/owner-test.env.example` to
+`~/.config/agropipe-owner-test/owner-test.env` (there are no code defaults: A
+stops at loading the config without them); on Server B raise
+`AGROPIPE_B_PROVIDER_TIMEOUT`/`AGROPIPE_B_EXECUTION_TIMEOUT` in
+`/etc/agropipe/server-b/openai-test.env` and `anthropic-test.env` as in the
+examples.
 
 Anthropic is installed outside the release transaction:
 

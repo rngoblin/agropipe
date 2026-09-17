@@ -81,6 +81,10 @@ class BoundaryApplication:
         details: dict[str, Any] = {
             "ok": self.service.state_store.ready() and self.limits.max_concurrent_jobs > 0,
             "provider": self.service.provider.provider_name,
+            # Пределы B отдаются, чтобы A сверил порядок цепочки таймаутов
+            # до отправки задачи (owner_test_e2e.timeout_chain_violations).
+            "provider_timeout_seconds": self.limits.max_provider_timeout_seconds,
+            "execution_timeout_seconds": self.limits.execution_timeout_seconds,
         }
         if self.readiness_check is not None:
             runtime = self.readiness_check()
