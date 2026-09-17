@@ -206,7 +206,6 @@ cd /Users/Ouroboros/AUTOMATIZATION
 | LOCAL MAC | Git repository | `/Users/Ouroboros/AUTOMATIZATION` |
 | LOCAL MAC | regression results | `/Users/Ouroboros/AUTOMATIZATION/build/test-results/` |
 | LOCAL MAC | обычный release builder output | `/Users/Ouroboros/AUTOMATIZATION/build/server-b-release/` |
-| LOCAL MAC | текущие подготовленные `4f06ea1…` archive/manifest | `/Users/Ouroboros/Documents/Codex/2026-09-13/files-mentioned-by-the-user-project/outputs/` |
 | LOCAL MAC | local cases backup | `/Users/Ouroboros/agropipe_backup/agropipe_cases/` |
 | LOCAL MAC | encrypted Server A off-host backup | `/Users/Ouroboros/agropipe_backup/server_a_offhost/` |
 | LOCAL MAC | off-host status | `/Users/Ouroboros/.local/state/agropipe/offhost_backup_status.json` |
@@ -283,15 +282,14 @@ git rev-list --left-right --count HEAD...origin/main
 **Команда:**
 
 ```bash
-EXPECTED_RELEASE=4f06ea137300f07bec60d47e3a07de6afdace462
+EXPECTED_RELEASE=REPLACE_WITH_FULL_40_CHARACTER_COMMIT_SHA
 git cat-file -e "$EXPECTED_RELEASE^{commit}"
 git show -s --format='%H %cI %s' "$EXPECTED_RELEASE"
 test "$(git rev-parse HEAD)" = "$EXPECTED_RELEASE" && echo EXACT || echo DIFFERENT
 ```
 
 **Что должно произойти:** первые две команды успешны; `EXACT` только на checkout
-указанного release. Сейчас LOCAL MAC docs HEAD и deployed A отличаются от candidate,
-это ожидаемо до deploy.
+указанного release.
 
 **Опасность:** **READ-ONLY**.
 
@@ -309,7 +307,7 @@ jq '{commit_sha,release_id,archive_sha256,requirements_profile}' \
   /opt/agropipe/server-b/current/release-manifest.json
 ```
 
-**Что должно произойти:** path и `commit_sha` совпадают; текущий deployed SHA — `f56d904…`.
+**Что должно произойти:** path и `commit_sha` совпадают и равны ожидаемому release SHA.
 
 **Опасность:** **READ-ONLY**.
 
@@ -787,8 +785,8 @@ files вручную и не вызывать MAX API напрямую.
 ## I. Privacy
 
 Новые `privacy_redactions/`, `privacy_timeline.jsonl`, immutable original media и
-новая dashboard privacy view входят в candidate `4f06ea1…`. На текущих deployed
-A/B `f56d904…` они ещё не являются runtime-возможностью. Не выдавать historical
+новая dashboard privacy view есть в release `4f06ea1…` и позже; на A/B с более
+ранним release их нет. Не выдавать historical
 case `2026-09-13_001` за мигрированный: он остаётся неизменяемым evidence.
 
 ### Privacy status / hold / sanitized bundle
@@ -799,7 +797,7 @@ case `2026-09-13_001` за мигрированный: он остаётся н�
 
 **Команда:** открыть `http://127.0.0.1:18080/privacy`.
 
-**Что должно произойти:** после deploy `4f06ea1…` видны redaction records,
+**Что должно произойти:** на release `4f06ea1…` или позже видны redaction records,
 `AUTO_CLEAR`/`PRIVACY_REVIEW_REQUIRED`, findings до/после, safe span metadata,
 bundle и clearance status.
 
@@ -811,7 +809,7 @@ bundle и clearance status.
 **Что делает:** выводит hashes, categories, offsets, rules и disposition, удаляя
 поле `sanitized_text` из CLI output.
 
-**Где выполнять:** SERVER A, только после deploy `4f06ea1…` и для нового case.
+**Где выполнять:** SERVER A, только на release `4f06ea1…` или позже и для нового case.
 
 **Команда:**
 
@@ -833,7 +831,7 @@ done
 
 **Что делает:** выводит fail-closed hold metadata без case text.
 
-**Где выполнять:** SERVER A после deploy `4f06ea1…`.
+**Где выполнять:** SERVER A на release `4f06ea1…` или позже.
 
 **Команда:**
 
@@ -887,7 +885,7 @@ cd /home/nikita/agropipe
 
 **Что делает:** показывает только paths, sizes, hashes и sanitizer versions.
 
-**Где выполнять:** SERVER A после deploy `4f06ea1…` и для case, принятого после deploy.
+**Где выполнять:** SERVER A на release `4f06ea1…` или позже и для case, принятого после deploy.
 
 **Команда:**
 
@@ -1046,6 +1044,7 @@ readiness → установка scoped profile без его запуска. П
 ```bash
 cd /Users/Ouroboros/AUTOMATIZATION
 RELEASE_SHA=$(git rev-parse HEAD)
+echo "$RELEASE_SHA"
 git status --short
 python3 deploy/server-b/release_tool.py build \
   --repository . \
@@ -1057,20 +1056,12 @@ python3 deploy/server-b/release_tool.py verify \
   --expected-commit "$RELEASE_SHA"
 ```
 
-**Что должно произойти:** JSON `ok=true`, exact commit и safe member count.
-Builder откажется при modified tracked tree.
+**Что должно произойти:** напечатан полный SHA – его вставлять везде, где на B
+и A стоит `REPLACE_WITH_FULL_40_CHARACTER_COMMIT_SHA` для этого release; JSON
+`ok=true`, exact commit и safe member count. Builder откажется при modified
+tracked tree. Гейт CI по этому SHA должен быть зелёным.
 
 **Опасность:** **STATE-CHANGING** — создаёт release files; provider calls нет.
-
-Для уже подготовленного privacy candidate использовать exact существующие файлы:
-
-```text
-/Users/Ouroboros/Documents/Codex/2026-09-13/files-mentioned-by-the-user-project/outputs/agropipe-server-b-4f06ea137300f07bec60d47e3a07de6afdace462.tar.gz
-/Users/Ouroboros/Documents/Codex/2026-09-13/files-mentioned-by-the-user-project/outputs/agropipe-server-b-4f06ea137300f07bec60d47e3a07de6afdace462.manifest.json
-```
-
-Archive SHA-256: `bf63cd6cc6bb9b97ceee198876cb354eab261465c43b5463af6359d3fe7b6bf3`.
-Manifest-file SHA-256: `fcacdc2ca64f53a7bf49285033178db42505bbe233aa6d30206126978b8b5002`.
 
 ### Transfer на B
 
@@ -1082,9 +1073,9 @@ Manifest-file SHA-256: `fcacdc2ca64f53a7bf49285033178db42505bbe233aa6d3020612697
 **Команда:**
 
 ```bash
-RELEASE_SHA=4f06ea137300f07bec60d47e3a07de6afdace462
-OUTPUT=/Users/Ouroboros/Documents/Codex/2026-09-13/files-mentioned-by-the-user-project/outputs
 cd /Users/Ouroboros/AUTOMATIZATION
+RELEASE_SHA=$(git rev-parse HEAD)
+OUTPUT=build/server-b-release
 scp \
   "$OUTPUT/agropipe-server-b-$RELEASE_SHA.tar.gz" \
   "$OUTPUT/agropipe-server-b-$RELEASE_SHA.manifest.json" \
@@ -1101,7 +1092,26 @@ scp \
 – это копия из архива, сверенного по манифесту, того же commit, что активирован;
 копия в `/secure-transfer` манифестом не покрыта.
 
-**Опасность:** **STATE-CHANGING**.
+Сразу после `scp` – сверка `install_release.sh` и `release_tool.py`: они
+запускаются из `/secure-transfer`, манифестом не покрыты, а старая копия на B
+отличается от новой только содержимым.
+
+LOCAL MAC, в том же checkout на `RELEASE_SHA` (tree clean):
+
+```bash
+shasum -a 256 deploy/server-b/install_release.sh deploy/server-b/release_tool.py
+```
+
+SERVER B:
+
+```bash
+sha256sum /secure-transfer/install_release.sh /secure-transfer/release_tool.py
+```
+
+Хеши обоих файлов совпадают построчно. **Не совпало – стоп:** на B лежит не тот
+скрипт; повторить `scp` и сверку, до совпадения дальше не идти.
+
+**Опасность:** **STATE-CHANGING** (`scp`); сверка – **READ-ONLY**.
 
 ### Verify и install B
 
@@ -1118,10 +1128,11 @@ scp \
 
 **Где выполнять:** SERVER B.
 
-**Команда:**
+**Команда:** в первой строке вставить SHA, напечатанный на маке в разделе
+«Подготовить archive/manifest на LOCAL MAC».
 
 ```bash
-RELEASE_SHA=4f06ea137300f07bec60d47e3a07de6afdace462
+RELEASE_SHA=REPLACE_WITH_FULL_40_CHARACTER_COMMIT_SHA
 cd /secure-transfer
 python3 release_tool.py verify \
   --archive "agropipe-server-b-$RELEASE_SHA.tar.gz" \
@@ -1178,11 +1189,12 @@ systemctl is-active agropipe-server-b-openai-test.socket
 
 **Где выполнять:** SERVER A.
 
-**Команда:**
+**Команда:** во второй строке вставить SHA, напечатанный на маке в разделе
+«Подготовить archive/manifest на LOCAL MAC».
 
 ```bash
 cd /home/nikita/agropipe
-RELEASE_SHA=4f06ea137300f07bec60d47e3a07de6afdace462
+RELEASE_SHA=REPLACE_WITH_FULL_40_CHARACTER_COMMIT_SHA
 PREVIOUS_SHA=$(git rev-parse HEAD)
 .venv/bin/python webhook_status.py
 .venv/bin/python scan_case_state.py cases summary
@@ -1202,8 +1214,8 @@ curl -fsS http://127.0.0.1:8000/health/release | jq .
 systemctl show agropipe-bot.service -p MainPID -p ActiveEnterTimestamp
 ```
 
-**Что должно произойти:** prechecks green; ancestry command exit 0; для текущего
-`f56d904…` → `4f06ea1…` diff по `geo_cache.json` пуст; exact SHA установлен;
+**Что должно произойти:** prechecks green; ancestry command exit 0; diff по
+`geo_cache.json` между `PREVIOUS_SHA` и `RELEASE_SHA` пуст; exact SHA установлен;
 поле `release` из `/health/release` равно этому exact SHA, `MainPID` новый, а
 `ActiveEnterTimestamp` позже deployment; bot/dashboard health green. Runtime-local `geo_cache.json` и untracked public
 certificates сохранены и не staged.
@@ -1309,10 +1321,22 @@ curl -sS http://127.0.0.1:8000/health/workflow
 
 #### Шаг 2. LOCAL MAC: собрать и передать release
 
-Разделы «Подготовить archive/manifest на LOCAL MAC» и «Transfer на B» целиком.
-Гейт CI по этому SHA должен быть зелёным.
+Раздел «Подготовить archive/manifest на LOCAL MAC», затем «Transfer на B» со
+сверкой sha256. Напечатанный на маке SHA – `RELEASE_SHA` шагов 4 и 5. Гейт CI
+по этому SHA должен быть зелёным.
 
 #### Шаг 3. SERVER B: выключить профиль OpenAI – до активации
+
+Сначала – есть ли на B файл юнита службы OpenAI:
+
+```bash
+systemctl is-enabled agropipe-server-b-openai-test.service || true
+```
+
+`static` – ожидаемо: у юнита службы нет секции `[Install]`, его запускает сокет;
+обе команды ниже выйдут с кодом `0`. `not-found` – не стоп: файла службы нет,
+останавливать нечего, вторая команда ниже выйдет с кодом `1` («Unit file …
+does not exist»), это ожидаемо.
 
 ```bash
 sudo systemctl disable --now agropipe-server-b-openai-test.socket
@@ -1329,6 +1353,9 @@ systemctl is-enabled agropipe-server-b-openai-test.socket agropipe-server-b-anth
 Оба `disabled` или `not-found` (сокета Anthropic до шага 8 может не быть).
 
 #### Шаг 4. SERVER B: активировать release
+
+Вставить SHA, напечатанный на маке в разделе «Подготовить archive/manifest на
+LOCAL MAC».
 
 ```bash
 RELEASE_SHA=REPLACE_WITH_FULL_40_CHARACTER_COMMIT_SHA
