@@ -443,6 +443,45 @@
   `sanitized-fixture-v1`, готовность Server B (`b_service._runtime_readiness`)
   – `deterministic-mock-v1`.
 
+- **Служба Server B не проверяет права файла ключа провайдера.** Найдено 17.09
+  при пункте 8 `TASK_anthropic_adapter.md`. `_validate_runtime_paths` проверяет
+  как секреты env-профиль, HMAC и TLS-ключ, а файлы `openai-eval.env` и
+  `anthropic-eval.env` – нет: путь к ним служба даже не знает, ключ приходит
+  только переменной окружения. Права `root:agropipe-b 0640` проверяют один раз
+  скрипты `provision_*_eval_key.sh` при создании и `install_anthropic_test_profile.sh`
+  при установке профиля. Если файл потом станет `0644`, служба стартует молча.
+  Решение владельца – отдельной задачей (в `TASK_anthropic_adapter.md`).
+
+- **`UMask=0077` в юните owner-test OpenAI не охраняется ни одной проверкой.**
+  `tests/test_server_b_staging.py` проверяет его только в основном юните,
+  `tests/test_owner_test_e2e.py::test_owner_test_unit_scopes_key_process_state_and_runtime`
+  в юните `agropipe-server-b-openai-test.service` смотрит ключ, пути и
+  `Restart=no`, но не UMask. Строку можно удалить при зелёных тестах, и
+  `check-config` создаст `jobs.sqlite3` с `0644` (хвост про права базы выше).
+  Юнит Anthropic охранён: проверка сравнивает его с юнитом OpenAI построчно и
+  отдельно требует `UMask=0077` – но если строку уберут из обоих юнитов сразу,
+  сравнение пройдёт, а упадёт только отдельная проверка Anthropic.
+
+- **Транзакция релиза знает только профиль OpenAI и включает его сокет
+  безусловно.** `install_release.sh --activate` делает `enable --now
+  agropipe-server-b-openai-test.socket`. Порт owner-test у OpenAI и Anthropic
+  один (8444, решение владельца 17.09). Пока порт держит сокет Anthropic,
+  активация релиза падает и откатывается; если сокет Anthropic выключен,
+  активация молча возвращает провайдера на OpenAI. Сейчас это обходится
+  порядком действий оператора (`deploy/server-b/README.md`, «Owner-test
+  provider profiles»): переключиться на OpenAI, активировать релиз, переключиться
+  обратно. До переноса основного пути на Anthropic должно стать свойством
+  установщика релиза: включать тот профиль, который был активен, а не OpenAI.
+
+- **Ручной шаг после каждой установки релиза, пока профиль Anthropic вне
+  транзакции.** `install_anthropic_test_profile.sh ПОЛНЫЙ_SHA` нужно запускать
+  заново после каждого `install_release.sh`: он строит `.venv-anthropic` в
+  новом релизе и выставляет ожидаемый SHA в `anthropic-test.env`. Без этого
+  служба Anthropic останавливается на `check-config` – закрыто, не молча, но
+  кейс встаёт. Команда – в `deploy/server-b/README.md`. Строка держится, пока
+  профиль не войдёт в транзакцию релиза или установщик релиза не начнёт
+  вызывать его сам.
+
 - **Два адаптера провайдера несут параллельные копии одних и тех же помощников.**
   `llm_execution/anthropic_provider.py` написан по образцу
   `llm_execution/openai_provider.py` и повторяет в своём теле `_value`,

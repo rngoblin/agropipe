@@ -40,3 +40,41 @@ P1.2B adds a separate controlled live-evaluation runner without changing that
 service default. See `docs/openai_adapter/P1_2B_SOL_LIVE_RUNBOOK.md`. The API key
 is installed interactively by `provision_openai_eval_key.sh` into a B-only
 evaluation environment file; it is never added to `server-b.env` or Server A.
+
+## Owner-test provider profiles
+
+Server B carries one owner-test profile per provider: `openai` and
+`anthropic`. The rule that governs them does not change as providers are
+added:
+
+* every profile listens on the same owner-test address (`10.77.0.2:8444`), so
+  the firewall and Server A route configuration never change when the provider
+  does. The sockets are therefore mutually exclusive, and **switching is an
+  operator action**: disable one socket, then install/enable the other. No unit
+  carries `Conflicts=`, and no installer disables another provider's socket for
+  you – the Anthropic installer refuses to run while the OpenAI socket is
+  active or enabled;
+* the HMAC file is shared (`openai-test-hmac.env`), so Server A keys do not
+  change on a switch; the provider name in that file name is historical;
+* each profile has its own environment file, state and runtime directories,
+  virtual environment and credential file. A credential is written only by its
+  interactive `provision_<provider>_eval_key.sh` as `root:agropipe-b 0640` and
+  reaches the process only through `EnvironmentFile=`, never through a command
+  line argument;
+* each unit keeps `UMask=0077`: `check-config` creates `jobs.sqlite3` with the
+  process umask and the service then requires `0600`.
+
+Anthropic is installed outside the release transaction:
+
+```bash
+sudo ./deploy/server-b/provision_anthropic_eval_key.sh
+sudo ./deploy/server-b/install_anthropic_test_profile.sh FULL_RELEASE_SHA
+```
+
+`install_release.sh` knows only the OpenAI profile. After **every** release
+install, re-run `install_anthropic_test_profile.sh` with the new SHA; until
+then the Anthropic service stops at `check-config` (release mismatch) – closed,
+not silent. While Anthropic owns the port, `install_release.sh --activate`
+cannot enable the OpenAI socket and rolls the activation back; with the
+Anthropic socket disabled, activation silently re-enables OpenAI. Switch back to
+OpenAI before activating a release, then switch forward again.
