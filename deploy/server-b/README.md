@@ -10,7 +10,7 @@ This directory is intentionally limited to P1.1 physical mock staging readiness.
 * `install_release.sh` has two modes. Without `--activate` it only **unpacks**
   a release into `/opt/agropipe/server-b/releases/<sha>` and makes it fully
   ready: the default venv and the venv of every installed owner-test profile
-  are built and pass `pip check`, so `rollback_release.sh` can use it; it never
+  are built and pass `pip check`, so it can be activated later; it never
   touches `current`, expected SHAs, units or services. With `--activate` it
   unpacks first if needed (an unpacked release is only verified: runtimes
   present and `pip check`, never rebuilt), then atomically switches `current`,
@@ -19,7 +19,7 @@ This directory is intentionally limited to P1.1 physical mock staging readiness.
   `releases/<sha>` is never overwritten: repeating the same SHA with the same
   manifest is a no-op, a different manifest is refused. The first activation
   on a clean host (no `current`, no units) is the same `--activate`.
-* `rollback_release.sh` switches only to a schema-compatible installed release.
+* `rollback_release.sh` – **do not run** (see «Rollback: temporary rule»).
 * The service preflight is `python -m server_boundary.b_service check-config`.
 
 The canonical operator sequence is
@@ -48,6 +48,23 @@ P1.2B adds a separate controlled live-evaluation runner without changing that
 service default. See `docs/openai_adapter/P1_2B_SOL_LIVE_RUNBOOK.md`. The API key
 is installed interactively by `provision_openai_eval_key.sh` into a B-only
 evaluation environment file; it is never added to `server-b.env` or Server A.
+
+## Rollback: temporary rule
+
+Until part 2в of `TASK_owner_test_path.md` is implemented:
+
+* **do not run `rollback_release.sh`**: it switches `current` without restoring
+  `AGROPIPE_B_EXPECTED_RELEASE_SHA`, so the default service does not start;
+* a rollback is `install_release.sh --activate` for the previous SHA with the
+  **archive and manifest of the previous release**; keep the archives and
+  manifests of the last two releases on the server, do not delete them;
+* if an owner-test profile is enabled that the previous release does not have
+  (no `agropipe-server-b-<name>-test.socket` in its `deploy/server-b/`), first
+  disable that socket, then roll back. The activation does not disable anything
+  itself.
+
+The commands are in `docs/server_b_staging/P1_1_PHYSICAL_DEPLOYMENT_RUNBOOK.md`,
+step 24.
 
 ## Owner-test provider profiles
 

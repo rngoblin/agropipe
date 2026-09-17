@@ -575,6 +575,13 @@ sudo find /run/agropipe-server-b/jobs -mindepth 1 -maxdepth 1 -print
 
 ## 24. Проверить rollback
 
+**Временное правило до реализации части 2в `TASK_owner_test_path.md`:**
+`rollback_release.sh` не запускать – он переключает `current`, не возвращая
+`AGROPIPE_B_EXPECTED_RELEASE_SHA`, и основная служба не стартует. Откат –
+`install_release.sh --activate` на прежний SHA с архивом и манифестом прежнего
+release. Архивы и манифесты последних двух release в `/secure-transfer` не
+удалять.
+
 Оба release распакованы и активированы по очереди, каждый явно `--activate`:
 
 ```bash
@@ -605,48 +612,49 @@ readlink -f /opt/agropipe/server-b/current
 активацию: окружения только проверяются, служба перезапускается. `current`
 должен указывать на второй release.
 
-`rollback_release.sh` переключает `current` и перезапускает службу, но не
-возвращает `AGROPIPE_B_EXPECTED_RELEASE_SHA` (`TAILS.md`): без ручной правки env
-`ExecStartPre` сверит манифест первого release с SHA второго, служба не
-стартует, и скрипт вернёт `current` обратно. Поэтому до rollback – копия env и
-SHA первого release, тот же порядок, что в `docs/OPERATOR_CLI_RUNBOOK.md`,
-«Rollback B»:
+Перед откатом проверить профиль owner-test. Включённые сокеты:
 
 ```bash
-CONFIG_BACKUP="/etc/agropipe/server-b/server-b.env.pre-rollback-$(date -u +%Y%m%dT%H%M%SZ)"
+systemctl list-unit-files 'agropipe-server-b-*-test.socket' --state=enabled
+```
+
+Сокеты профилей, которые есть в первом release:
+
+```bash
+ls "/opt/agropipe/server-b/releases/$first_commit/deploy/server-b/"
+```
+
+Если включённого сокета нет в первом release, выключить его до отката (имя
+профиля – из вывода выше):
+
+```bash
+sudo systemctl disable --now agropipe-server-b-REPLACE_WITH_PROFILE-test.socket
+```
+
+Откат на первый release:
+
+```bash
+sudo ./install_release.sh --archive "/secure-transfer/agropipe-server-b-$first_commit.tar.gz" --manifest "/secure-transfer/agropipe-server-b-$first_commit.manifest.json" --expected-commit "$first_commit" --activate
 ```
 
 ```bash
-sudo cp -a /etc/agropipe/server-b/server-b.env "$CONFIG_BACKUP"
+readlink -f /opt/agropipe/server-b/current
 ```
 
 ```bash
-sudoedit /etc/agropipe/server-b/server-b.env
-```
-
-В файле изменить только `AGROPIPE_B_EXPECTED_RELEASE_SHA` на значение
-`$first_commit`. Затем:
-
-```bash
-sudo /opt/agropipe/server-b/current/deploy/server-b/rollback_release.sh "$first_commit"
-```
-
-Если скрипт вернул ошибку, он уже вернул прежний `current`; восстановить env и
-службу:
-
-```bash
-sudo cp -a "$CONFIG_BACKUP" /etc/agropipe/server-b/server-b.env
+sudo grep '^AGROPIPE_B_EXPECTED_RELEASE_SHA=' /etc/agropipe/server-b/server-b.env
 ```
 
 ```bash
-sudo systemctl start agropipe-server-b.service
+systemctl is-active agropipe-server-b.service
 ```
 
-Script откажется при несовпадении SQLite schema. Он не откатывает DB, сохраняет
-state/secrets, переключает atomic `current`, перезапускает service и возвращает
-предыдущий symlink при неудачном start. После rollback `current`, манифест и env
-должны указывать один SHA; повторить health и reconciliation. Protocol versions
-обоих manifests сравнить до операции.
+`current` и SHA в env указывают на первый release, служба активна. Коды выхода
+те же, что на шаге 14: `1` – откат не состоялся, хост на втором release; `70` –
+ремонт по `deploy/server-b/README.md`. Схему БД активация до изменений пока не
+сверяет: если первый release не читает текущую схему, служба не стартует и
+активация откатится с кодом `1`. DB не откатывается. После отката повторить
+health и reconciliation. Protocol versions обоих manifests сравнить до операции.
 
 ## 25. Reinstall, backup decision и recovery
 
@@ -738,7 +746,7 @@ P1.1 PASS не включает OpenAI. После evidence review отдель�
 * private route: two `wireguard/*.example` files;
 * health/status: `/health/live`, `/health/ready`, `check-config`;
 * acceptance: `p1_1_acceptance.py`;
-* rollback: `rollback_release.sh`;
+* rollback: `install_release.sh --activate` на прежний SHA (временное правило, шаг 24; `rollback_release.sh` не запускать);
 * provenance: generated archive and manifest;
 * recovery/reinstall: sections 24 and 25 этого runbook.
 
