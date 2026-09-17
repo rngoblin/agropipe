@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,7 @@ DEPLOY = ROOT / "deploy/server-b"
 SCRIPT = DEPLOY / "install_release.sh"
 OLD = "a" * 40
 NEW = "b" * 40
+PLACEHOLDER = "REPLACE_WITH_FULL_40_CHARACTER_COMMIT_SHA"
 MAIN = "agropipe-server-b.service"
 # Третий профиль появляется только в архиве теста: транзакция должна
 # подхватить его сама, по правилу имён юнитов, без правки скрипта.
@@ -46,6 +48,24 @@ _spec = importlib.util.spec_from_file_location("release_tool_for_tests", DEPLOY 
 assert _spec is not None and _spec.loader is not None
 release_tool = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(release_tool)
+
+def _system_readlink_is_gnu_like() -> bool:
+    """readlink -f на несуществующей последней компоненте: GNU coreutils печатает
+    путь и выходит с 0, BSD (мак) – ошибка. Проверяется поведение, не uname."""
+    with tempfile.TemporaryDirectory() as directory:
+        missing = os.path.join(directory, "missing")
+        completed = subprocess.run(
+            ["readlink", "-f", missing],
+            env={"PATH": "/usr/bin:/bin"},
+            capture_output=True,
+            text=True,
+        )
+    return completed.returncode == 0 and completed.stdout.strip().endswith("/missing")
+
+
+# На Linux (CI и сервер) скрипт идёт с настоящим coreutils; модель GNU
+# подставляется только там, где системный readlink ведёт себя иначе.
+MODEL_GNU_READLINK = not _system_readlink_is_gnu_like()
 
 not_root = pytest.mark.skipif(
     os.geteuid() == 0,
@@ -154,11 +174,31 @@ if [ "$1" = "-" ]; then
 fi
 if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
   mkdir -p "$3/bin"
-  printf '#!/bin/sh\\nexit 0\\n' > "$3/bin/python"
+  cp "$(dirname "$0")/venv-python" "$3/bin/python"
   chmod +x "$3/bin/python"
   exit 0
 fi
 exec "{python}" "$@"
+'''
+
+# python окружения релиза: пишет каждый вызов pip в pip.log («<окружение> -m pip
+# <команда> …») и падает по «pip <команда> <окружение>».
+_VENV_PYTHON = '''#!/bin/bash
+venv="$(basename "$(dirname "$(dirname "$0")")")"
+echo "$venv $*" >> "$STUB_STATE/pip.log"
+case ";${{STUB_FAIL:-}};" in
+  *";pip $3 $venv;"*) exit 1 ;;
+esac
+exit 0
+'''
+
+# readlink -f как в GNU coreutils на сервере: путь печатается и для
+# несуществующей последней компоненты (BSD readlink на маке выходит с ошибкой).
+_READLINK = '''#!/bin/bash
+if [ "$1" = "-f" ]; then
+  exec "{python}" -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$2"
+fi
+exec /usr/bin/readlink "$@"
 '''
 
 _MV = '''#!/bin/bash
@@ -199,7 +239,9 @@ exec /bin/ln "$@"
 class Server:
     """Временный Server B: /opt и /etc внутри tmp, systemd – файл состояния."""
 
-    def __init__(self, tmp_path: Path, *, installed, keys, enabled, active=None):
+    def __init__(self, tmp_path: Path, *, installed=(), keys=(), enabled=(), active=None, clean=False):
+        # clean: чистый хост – нет current и прежнего релиза, нет юнитов, основная
+        # служба не включена, в env вместо SHA заглушка из примера.
         self.root = tmp_path / "root"
         self.server_b = self.root / "opt/agropipe/server-b"
         self.config = self.root / "etc/agropipe/server-b"
@@ -207,7 +249,7 @@ class Server:
         self.state = tmp_path / "systemd"
         self.bin = tmp_path / "bin"
         for directory in (
-            self.server_b / "releases" / OLD,
+            self.server_b / "releases",
             self.config,
             self.units,
             self.state / "enabled",
@@ -216,19 +258,24 @@ class Server:
         ):
             directory.mkdir(parents=True)
         (self.state / "log").touch()
-        (self.server_b / "current").symlink_to(f"releases/{OLD}")
+        (self.state / "pip.log").touch()
+        previous_sha = PLACEHOLDER if clean else OLD
+        if not clean:
+            (self.server_b / "releases" / OLD).mkdir()
+            (self.server_b / "current").symlink_to(f"releases/{OLD}")
         for name in ("server-b", *(f"{profile}-test" for profile in installed)):
             (self.config / f"{name}.env").write_text(
-                f"AGROPIPE_B_EXPECTED_RELEASE_SHA={OLD}\n", encoding="utf-8"
+                f"AGROPIPE_B_EXPECTED_RELEASE_SHA={previous_sha}\n", encoding="utf-8"
             )
         for profile in keys:
             (self.config / f"{profile}-eval.env").write_text("KEY=sentinel\n", encoding="utf-8")
         # «Включён» по умолчанию – enabled и active сразу; active задаётся
         # отдельно для смешанных состояний.
         active = enabled if active is None else active
-        for unit in (MAIN, *(_socket(profile) for profile in enabled)):
+        main = () if clean else (MAIN,)
+        for unit in (*main, *(_socket(profile) for profile in enabled)):
             (self.state / "enabled" / unit).touch()
-        for unit in (MAIN, *(_socket(profile) for profile in active)):
+        for unit in (*main, *(_socket(profile) for profile in active)):
             (self.state / "active" / unit).touch()
         self._stubs()
         self.archive, self.manifest = self._release(tmp_path)
@@ -242,6 +289,8 @@ class Server:
             ("mv", _MV),
             ("cp", _CP),
             ("ln", _LN),
+            ("venv-python", _VENV_PYTHON),
+            *((("readlink", _READLINK),) if MODEL_GNU_READLINK else ()),
         ):
             path = self.bin / name
             path.write_text(template.format(python=python), encoding="utf-8")
@@ -310,7 +359,12 @@ class Server:
 
     def snapshot(self) -> dict:
         return {
-            "current": str((self.server_b / "current").resolve()),
+            # Куда ведёт ссылка, а не её текст: откат пишет абсолютный путь.
+            "current": (
+                os.path.realpath(self.server_b / "current")
+                if (self.server_b / "current").is_symlink()
+                else None
+            ),
             "sha": {
                 path.name: path.read_text(encoding="utf-8")
                 for path in sorted(self.config.glob("*.env"))
@@ -325,6 +379,20 @@ class Server:
             path.name for path in (self.state / kind).iterdir()
             if path.name.endswith("-test.socket")
         }
+
+    def pip_calls(self) -> list[str]:
+        return (self.state / "pip.log").read_text(encoding="utf-8").splitlines()
+
+    def release_tree(self) -> dict[str, bytes]:
+        release = self.server_b / "releases" / NEW
+        return {
+            str(path.relative_to(release)): path.read_bytes()
+            for path in sorted(release.rglob("*"))
+            if path.is_file()
+        }
+
+    def rollback_root(self) -> Path:
+        return self.root / "var/lib/agropipe/server-b/rollback"
 
     def calls(self) -> list[str]:
         return (self.state / "log").read_text(encoding="utf-8").splitlines()
@@ -508,12 +576,139 @@ def test_failed_activation_without_enabled_profile_enables_none(tmp_path):
 
 @not_root
 @pytest.mark.integration
-def test_install_without_activation_touches_no_unit_state(tmp_path):
+def test_unpack_prepares_the_release_and_changes_nothing_else(tmp_path):
     server = Server(tmp_path, installed=("openai", "anthropic"), keys=(), enabled=("anthropic",))
+    before = server.snapshot()
     completed = server.run(activate=False)
     assert completed.returncode == 0, _explain(completed)
+    release = server.server_b / "releases" / NEW
+    for venv in (".venv", ".venv-openai", ".venv-anthropic"):
+        assert (release / venv / "bin/python").exists(), venv
+        assert f"{venv} -m pip install" in " ".join(server.pip_calls()), venv
+        assert f"{venv} -m pip check" in " ".join(server.pip_calls()), venv
+    assert server.snapshot() == before
+    assert list(server.units.iterdir()) == []
+    assert server.calls() == []
+    assert not server.rollback_root().exists()
+
+
+@not_root
+@pytest.mark.integration
+def test_repeat_unpack_of_the_same_release_is_a_no_op(tmp_path):
+    server = Server(tmp_path, installed=("openai",))
+    assert server.run(activate=False).returncode == 0
+    tree = server.release_tree()
+    (server.state / "pip.log").write_text("", encoding="utf-8")
+    completed = server.run(activate=False)
+    assert completed.returncode == 0, _explain(completed)
+    assert "already unpacked" in completed.stdout
+    assert server.release_tree() == tree
+    assert not [call for call in server.pip_calls() if "pip install" in call]
+
+
+@not_root
+@pytest.mark.integration
+@pytest.mark.parametrize("current_points_to_it", (False, True), ids=("not-current", "current"))
+@pytest.mark.parametrize("activate", (False, True), ids=("unpack", "activate"))
+def test_a_different_release_under_an_unpacked_sha_is_refused(tmp_path, current_points_to_it, activate):
+    server = Server(tmp_path, installed=("openai",), keys=("openai",), enabled=("openai",))
+    assert server.run(activate=False).returncode == 0
+    installed_manifest = server.server_b / "releases" / NEW / "release-manifest.json"
+    value = json.loads(installed_manifest.read_text(encoding="utf-8"))
+    value["release_id"] = "git-another-build"
+    installed_manifest.write_text(json.dumps(value), encoding="utf-8")
+    if current_points_to_it:
+        (server.server_b / "current").unlink()
+        (server.server_b / "current").symlink_to(f"releases/{NEW}")
+    tree = server.release_tree()
+    before = server.snapshot()
+    completed = server.run(activate=activate)
+    assert completed.returncode == 1, _explain(completed)
+    assert "never overwritten" in completed.stderr
+    assert server.release_tree() == tree
+    assert server.snapshot() == before
     assert server.mutating_calls() == []
-    assert server.sockets("enabled") == {_socket("anthropic")}
+
+
+@not_root
+@pytest.mark.integration
+def test_activate_on_an_unpacked_release_verifies_runtimes_without_rebuilding(tmp_path):
+    server = Server(tmp_path, installed=("openai", "anthropic"), keys=("openai",), enabled=("openai",))
+    assert server.run(activate=False).returncode == 0
+    (server.state / "pip.log").write_text("", encoding="utf-8")
+    completed = server.run()
+    assert completed.returncode == 0, _explain(completed)
+    calls = server.pip_calls()
+    assert not [call for call in calls if "pip install" in call], calls
+    for venv in (".venv", ".venv-openai", ".venv-anthropic"):
+        assert f"{venv} -m pip check" in calls, venv
+    assert os.readlink(server.server_b / "current") == f"releases/{NEW}"
+
+
+@not_root
+@pytest.mark.integration
+def test_activate_refuses_an_unpacked_release_missing_a_profile_runtime(tmp_path):
+    # Профиль установлен после распаковки: готовый релиз его окружения не несёт,
+    # а распакованный релиз на месте не пересобирается.
+    server = Server(tmp_path, installed=("openai",), keys=("openai",), enabled=("openai",))
+    assert server.run(activate=False).returncode == 0
+    (server.config / "anthropic-test.env").write_text(
+        f"AGROPIPE_B_EXPECTED_RELEASE_SHA={OLD}\n", encoding="utf-8"
+    )
+    before = server.snapshot()
+    completed = server.run()
+    assert completed.returncode == 1, _explain(completed)
+    assert ".venv-anthropic is missing" in completed.stderr
+    assert server.snapshot() == before
+    assert server.mutating_calls() == []
+
+
+@not_root
+@pytest.mark.integration
+def test_activate_refuses_an_unpacked_release_whose_pip_check_fails(tmp_path):
+    server = Server(tmp_path, installed=("openai",), keys=("openai",), enabled=("openai",))
+    assert server.run(activate=False).returncode == 0
+    before = server.snapshot()
+    completed = server.run(fail="pip check .venv-openai")
+    assert completed.returncode == 1, _explain(completed)
+    assert "pip check failed for" in completed.stderr
+    assert server.snapshot() == before
+    assert server.mutating_calls() == []
+
+
+@not_root
+@pytest.mark.integration
+def test_first_activation_on_a_clean_host(tmp_path):
+    server = Server(tmp_path, clean=True)
+    completed = server.run()
+    assert completed.returncode == 0, _explain(completed)
+    assert "до активации: ни одного\n" in completed.stdout
+    assert os.readlink(server.server_b / "current") == f"releases/{NEW}"
+    assert (server.config / "server-b.env").read_text(encoding="utf-8") == (
+        f"AGROPIPE_B_EXPECTED_RELEASE_SHA={NEW}\n"
+    )
+    assert sorted(path.name for path in server.units.iterdir()) == [MAIN]
+    assert (server.state / "enabled" / MAIN).exists()
+    assert (server.state / "active" / MAIN).exists()
+    assert server.sockets("enabled") == set()
+    assert not (server.rollback_root() / NEW).exists()
+
+
+@not_root
+@pytest.mark.integration
+def test_failed_first_activation_leaves_the_host_clean(tmp_path):
+    server = Server(tmp_path, clean=True)
+    before = server.snapshot()
+    completed = server.run(fail=f"restart {MAIN}")
+    assert completed.returncode == 1, _explain(completed)
+    assert "ROLLBACK INCOMPLETE" not in completed.stderr
+    assert server.snapshot() == before
+    assert before["current"] is None
+    assert not (server.server_b / "current").is_symlink()
+    assert list(server.units.iterdir()) == []
+    assert not (server.state / "enabled" / MAIN).exists()
+    assert not (server.state / "active" / MAIN).exists()
+    assert not (server.rollback_root() / NEW).exists()
 
 
 @pytest.mark.fast
@@ -713,6 +908,13 @@ def test_rollback_continues_past_a_failed_unit_restore(tmp_path):
     assert completed.returncode == ROLLBACK_INCOMPLETE, _explain(completed)
     assert f"rollback step failed: restore-unit:{failed_unit}" in completed.stderr
     assert f"ROLLBACK INCOMPLETE: restore-unit:{failed_unit}" in completed.stderr
+    # Прежнее состояние печатается для ручного ремонта по README.
+    assert f"previous current: {os.path.realpath(server.server_b / 'releases' / OLD)}" in completed.stderr
+    assert (
+        f"previous expected SHAs: server-b.env={OLD} anthropic-test.env={OLD} openai-test.env={OLD}\n"
+        in completed.stderr
+    ), _explain(completed)
+    assert "default service before activation: enabled=yes active=yes" in completed.stderr
     for unit in (MAIN, _socket("openai")):
         assert (server.units / unit).read_bytes() == before_bytes[unit], unit
     assert not (server.units / _service("anthropic")).exists()
@@ -748,17 +950,40 @@ def test_rollback_restores_shas_even_when_the_current_link_cannot_be_restored(tm
 
 @not_root
 @pytest.mark.integration
-def test_leftover_rollback_copies_refuse_a_new_install_without_changes(tmp_path):
-    # Каталог копий этого SHA остаётся только после неполного отката: поверх
-    # него не пишем, иначе потеряются копии для ручного ремонта.
+@pytest.mark.parametrize("activate", (False, True), ids=("unpack", "activate"))
+def test_rollback_copies_of_any_release_block_every_install(tmp_path, activate):
+    # Копии SHA-1 остались от неполного отката; установка SHA-2 – отказ до
+    # изменений: хост в смешанном состоянии, пока человек его не починит.
     server = Server(tmp_path, installed=("openai",), keys=("openai",), enabled=("openai",))
-    leftover = server.root / "var/lib/agropipe/server-b/rollback" / NEW
+    leftover = server.rollback_root() / OLD
     leftover.mkdir(parents=True)
     (leftover / MAIN).write_bytes(b"# copy kept by an incomplete rollback\n")
     before = server.snapshot()
-    completed = server.run()
+    completed = server.run(activate=activate)
     assert completed.returncode == 1, _explain(completed)
-    assert str(leftover) in completed.stderr
+    assert str(server.rollback_root()) in completed.stderr
+    assert OLD in completed.stderr
+    assert "Repair the host by hand" in completed.stderr
+    assert "then remove" in completed.stderr
     assert (leftover / MAIN).read_bytes() == b"# copy kept by an incomplete rollback\n"
     assert server.snapshot() == before
-    assert server.mutating_calls() == []
+    assert server.calls() == []
+    assert not (server.server_b / "releases" / NEW).exists()
+
+
+@not_root
+@pytest.mark.fast
+def test_harness_readlink_behaves_like_gnu_coreutils(tmp_path):
+    # Откат первой активации проверяется против readlink -f из GNU coreutils,
+    # как на сервере: настоящим на Linux, моделью на маке.
+    server = Server(tmp_path)
+    missing = server.server_b / "missing"
+    completed = subprocess.run(
+        ["readlink", "-f", str(missing)],
+        env={"PATH": f"{server.bin}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, _explain(completed)
+    assert completed.stdout.strip() == os.path.realpath(missing)
+    assert (server.bin / "readlink").exists() is MODEL_GNU_READLINK

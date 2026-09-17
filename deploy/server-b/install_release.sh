@@ -67,15 +67,31 @@ if [ "${#expected_commit}" -ne 40 ]; then
   exit 2
 fi
 
+# Копии от неполного отката (код 70) любого SHA блокируют любую установку и
+# активацию: хост в смешанном состоянии, пока человек его не починит.
+if [ -d "$rollback_root" ] && [ -n "$(ls -A "$rollback_root")" ]; then
+  echo "Rollback copies left by an incomplete rollback are kept in $rollback_root: $(ls -A "$rollback_root" | tr '\n' ' ')" >&2
+  echo "Repair the host by hand using these copies (deploy/server-b/README.md, exit code 70), then remove $rollback_root before installing or activating any release." >&2
+  exit 1
+fi
+
+# Установка без --activate только распаковывает релиз и готовит его окружения;
+# current, SHA, юниты и службы меняет только --activate. releases/<sha> никогда
+# не перезаписывается: повторная распаковка того же SHA сверяет манифест
+# (release_tool.py install) и при совпадении ничего не делает, при расхождении
+# – отказ.
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 release_root="$server_b_root/releases"
+release="$release_root/$expected_commit"
+release_existed=0
+if [ -e "$release" ] || [ -L "$release" ]; then
+  release_existed=1
+fi
 python3 "$script_dir/release_tool.py" install \
   --archive "$archive" \
   --manifest "$manifest" \
   --expected-commit "$expected_commit" \
   --release-root "$release_root"
-
-release="$release_root/$expected_commit"
 
 # Профили owner-test выводятся правилом из юнитов релиза, а не перечнем:
 # agropipe-server-b-<имя>-test.socket -> <имя>-test.env, <имя>-eval.env,
@@ -154,21 +170,49 @@ build_runtime() {
   "$venv/bin/python" -m pip freeze > "$freeze"
 }
 
-build_runtime "$release/.venv" \
-  "$release/requirements-server-b.txt" "$release/installed-freeze.txt"
-# Окружение каждого установленного профиля – часть транзакции: релиз не
-# становится текущим, пока окружение с ключом отсутствует или несогласованно.
-for name in $profiles; do
-  build_runtime "$release/.venv-$name" \
-    "$release/requirements-server-b-$name.txt" "$release/installed-freeze-$name.txt"
-done
+# Уже распакованный релиз не пересобирается: окружения только проверяются.
+verify_runtime() {
+  local venv="$1"
+  if [ ! -x "$venv/bin/python" ]; then
+    echo "Release $expected_commit is already unpacked, but $venv is missing; an unpacked release is never rebuilt in place." >&2
+    exit 1
+  fi
+  if ! "$venv/bin/python" -m pip check; then
+    echo "pip check failed for $venv in the already unpacked release $expected_commit." >&2
+    exit 1
+  fi
+}
 
-chown -R root:root "$release"
-find "$release" -type d -exec chmod go-w {} +
-find "$release" -type f -exec chmod go-w {} +
-# The unprivileged service validates this root-owned public provenance file.
-# secure-transfer may have supplied it as 0600, so normalize explicitly.
-chmod 0644 "$release/release-manifest.json"
+if [ "$release_existed" -eq 0 ]; then
+  build_runtime "$release/.venv" \
+    "$release/requirements-server-b.txt" "$release/installed-freeze.txt"
+  # Окружение каждого установленного профиля – часть готового релиза: релиз не
+  # становится текущим, пока окружение с ключом отсутствует или несогласованно.
+  for name in $profiles; do
+    build_runtime "$release/.venv-$name" \
+      "$release/requirements-server-b-$name.txt" "$release/installed-freeze-$name.txt"
+  done
+  chown -R root:root "$release"
+  find "$release" -type d -exec chmod go-w {} +
+  find "$release" -type f -exec chmod go-w {} +
+  # The unprivileged service validates this root-owned public provenance file.
+  # secure-transfer may have supplied it as 0600, so normalize explicitly.
+  chmod 0644 "$release/release-manifest.json"
+else
+  verify_runtime "$release/.venv"
+  for name in $profiles; do
+    verify_runtime "$release/.venv-$name"
+  done
+fi
+
+if [ "$activate" -eq 0 ]; then
+  if [ "$release_existed" -eq 1 ]; then
+    echo "Server B release $expected_commit is already unpacked and matches its manifest; nothing changed."
+  else
+    echo "Unpacked Server B release $expected_commit into $release; not activated: current, expected SHAs, units and services are unchanged."
+  fi
+  exit 0
+fi
 
 set_expected_release() {
   local path="$1"
@@ -214,7 +258,19 @@ for name in $profiles; do
   env_files="$env_files $name-test.env"
   units="$units agropipe-server-b-$name-test.service agropipe-server-b-$name-test.socket"
 done
-previous_release="$(readlink -f "$server_b_root/current" 2>/dev/null || true)"
+# readlink -f из GNU coreutils печатает путь и для несуществующей ссылки
+# (достаточно, чтобы существовал каталог), поэтому сначала проверяется сама
+# ссылка: на чистом хосте прежнего релиза нет.
+previous_release=""
+if [ -L "$server_b_root/current" ] || [ -e "$server_b_root/current" ]; then
+  previous_release="$(readlink -f "$server_b_root/current")"
+fi
+# Прежнее состояние основной службы: откат первой активации не запускает и не
+# оставляет включённой службу, которой до неё не было.
+main_was_enabled=no
+main_was_active=no
+if systemctl is-enabled --quiet agropipe-server-b.service; then main_was_enabled=yes; fi
+if systemctl is-active --quiet agropipe-server-b.service; then main_was_active=yes; fi
 previous_shas=""
 for env_file in $env_files; do
   sha="$(sed -n 's/^AGROPIPE_B_EXPECTED_RELEASE_SHA=//p' "$config_root/$env_file" 2>/dev/null || true)"
@@ -223,13 +279,9 @@ done
 # Прежние файлы юнитов сохраняются до установки новых: откат возвращает их
 # побайтно, а юнит, которого раньше не было, удаляет. Копии лежат в постоянном
 # месте, не во временном каталоге: при неполном откате (код 70) они нужны для
-# ручного ремонта и должны пережить перезагрузку. Каталог этого SHA, оставшийся
-# от прошлого запуска, – след неполного отката; поверх него не пишем.
+# ручного ремонта и должны пережить перезагрузку. Оставшиеся копии любого SHA
+# останавливают скрипт в самом начале.
 units_backup="$rollback_root/$expected_commit"
-if [ -e "$units_backup" ] || [ -L "$units_backup" ]; then
-  echo "Rollback copies from a previous run exist at $units_backup; repair the host and remove them before installing $expected_commit again." >&2
-  exit 1
-fi
 mkdir -p "$rollback_root"
 chmod 0700 "$rollback_root"
 mkdir -m 0700 "$units_backup"
@@ -272,6 +324,16 @@ rollback_activation() {
       rollback_step $? "restore-sha:${entry%%=*}"
     fi
   done
+  # Служба, которой до активации не было запущено или включено, останавливается
+  # и выключается до того, как её юнит будет возвращён или удалён.
+  if [ "$main_was_active" = no ]; then
+    systemctl stop agropipe-server-b.service
+    rollback_step $? stop-default-service
+  fi
+  if [ "$main_was_enabled" = no ]; then
+    systemctl disable agropipe-server-b.service
+    rollback_step $? disable-default-service
+  fi
   for unit in $units; do
     if [ -f "$units_backup/$unit" ]; then
       cp -p "$units_backup/$unit" "$unit_root/$unit"
@@ -291,8 +353,10 @@ rollback_activation() {
   fi
   systemctl daemon-reload
   rollback_step $? daemon-reload
-  systemctl restart agropipe-server-b.service
-  rollback_step $? restart-default-service
+  if [ "$main_was_active" = yes ]; then
+    systemctl restart agropipe-server-b.service
+    rollback_step $? restart-default-service
+  fi
   # Активация никогда не выключает сокет owner-test (это заперто тестом),
   # поэтому включать обратно нечего: достаточно вернуть службу в простой.
   if [ -n "$enabled_profile" ]; then
@@ -301,6 +365,10 @@ rollback_activation() {
   fi
   if [ -n "$rollback_failed_steps" ]; then
     echo "ROLLBACK INCOMPLETE:$rollback_failed_steps" >&2
+    # Прежнее состояние – для ручного ремонта по deploy/server-b/README.md.
+    echo "previous current: ${previous_release:-none}" >&2
+    echo "previous expected SHAs:$previous_shas" >&2
+    echo "default service before activation: enabled=$main_was_enabled active=$main_was_active" >&2
     exit "$ROLLBACK_INCOMPLETE_STATUS"
   fi
   exit "$status"
@@ -321,9 +389,7 @@ on_transaction_error() {
 # ==== ERR-HANDLER END – НЕ ТРОГАТЬ МЕТКУ ====
 
 next_link="$server_b_root/current.next"
-if [ "$activate" -eq 1 ]; then
-  trap on_transaction_error ERR
-fi
+trap on_transaction_error ERR
 for unit in $units; do
   if [ -f "$unit_root/$unit" ]; then
     cp -p "$unit_root/$unit" "$units_backup/$unit"
@@ -333,42 +399,38 @@ for unit in $units; do
   install -o root -g root -m 0644 \
     "$release/deploy/server-b/$unit" "$unit_root/$unit"
 done
-if [ "$activate" -eq 1 ]; then
-  for env_file in $env_files; do
-    set_expected_release "$config_root/$env_file" "$expected_commit"
-  done
-fi
+for env_file in $env_files; do
+  set_expected_release "$config_root/$env_file" "$expected_commit"
+done
 ln -sfn "releases/$expected_commit" "$next_link"
 mv -Tf "$next_link" "$server_b_root/current"
 switched=1
 systemctl daemon-reload
 
-if [ "$activate" -eq 1 ]; then
-  systemctl enable agropipe-server-b.service
-  systemctl restart agropipe-server-b.service
-  systemctl is-active --quiet agropipe-server-b.service
-  if [ -n "$enabled_profile" ]; then
-    socket="agropipe-server-b-$enabled_profile-test.socket"
-    service="agropipe-server-b-$enabled_profile-test.service"
-    systemctl disable --now "$service" >/dev/null 2>&1 || true
-    systemctl enable --now "$socket"
-    systemctl is-active --quiet "$socket"
-    # Start once without a provider request. ExecStartPre validates the exact
-    # release/profile; then return the credential-bearing service to idle.
-    systemctl start "$service"
-    systemctl is-active --quiet "$service"
-    systemctl stop "$service"
-    systemctl is-active --quiet "$socket"
-    if systemctl is-active --quiet "$service"; then
-      echo "Scoped credential-bearing service must be idle after activation." >&2
-      false
-    fi
-    echo "Owner-test profile $enabled_profile re-enabled for $expected_commit."
-  else
-    echo "No owner-test profile was enabled before activation; none is enabled now."
+systemctl enable agropipe-server-b.service
+systemctl restart agropipe-server-b.service
+systemctl is-active --quiet agropipe-server-b.service
+if [ -n "$enabled_profile" ]; then
+  socket="agropipe-server-b-$enabled_profile-test.socket"
+  service="agropipe-server-b-$enabled_profile-test.service"
+  systemctl disable --now "$service" >/dev/null 2>&1 || true
+  systemctl enable --now "$socket"
+  systemctl is-active --quiet "$socket"
+  # Start once without a provider request. ExecStartPre validates the exact
+  # release/profile; then return the credential-bearing service to idle.
+  systemctl start "$service"
+  systemctl is-active --quiet "$service"
+  systemctl stop "$service"
+  systemctl is-active --quiet "$socket"
+  if systemctl is-active --quiet "$service"; then
+    echo "Scoped credential-bearing service must be idle after activation." >&2
+    false
   fi
-  trap - ERR
+  echo "Owner-test profile $enabled_profile re-enabled for $expected_commit."
+else
+  echo "No owner-test profile was enabled before activation; none is enabled now."
 fi
+trap - ERR
 rm -rf "$units_backup"
 
-echo "Installed Server B release $expected_commit"
+echo "Installed and activated Server B release $expected_commit"

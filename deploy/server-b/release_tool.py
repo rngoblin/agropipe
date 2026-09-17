@@ -161,9 +161,16 @@ def install(
     release_root.mkdir(parents=True, exist_ok=True)
     target = release_root / expected_commit
     if target.exists():
+        # releases/<sha> никогда не перезаписывается: повтор допустим только для
+        # того же содержимого, сверенного по манифесту релиза целиком.
         installed = _manifest(target / "release-manifest.json")
         if installed["commit_sha"] != expected_commit:
             raise RuntimeError("existing release directory has conflicting identity")
+        if installed != _manifest(manifest_path):
+            raise RuntimeError(
+                "existing release directory does not match the supplied manifest; "
+                "an unpacked release is never overwritten"
+            )
         return target
     temporary = Path(tempfile.mkdtemp(prefix=".install-", dir=release_root))
     try:

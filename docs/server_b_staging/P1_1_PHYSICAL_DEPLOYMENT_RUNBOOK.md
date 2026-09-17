@@ -74,12 +74,13 @@ python3 deploy/server-b/release_tool.py verify \
 
 ## 3. Передать release без origin/main
 
-Передать на B только три файла:
+Передать на B в `/secure-transfer` только:
 
 * archive;
 * manifest;
-* `deploy/server-b/release_tool.py` или всю папку `deploy/server-b` из того же
-  archive.
+* `deploy/server-b/release_tool.py` и `deploy/server-b/install_release.sh` из
+  того же commit (установщик вызывает `release_tool.py` из своего каталога) –
+  или всю папку `deploy/server-b` из того же archive.
 
 Transport может быть `scp` или provider console upload. На B повторить
 `release_tool.py verify` с тем же полным SHA. Git remote, branch и `origin/main`
@@ -108,13 +109,22 @@ python3 --version
 timedatectl status
 ```
 
-## 5. Установить точный release
+## 5. Распаковать точный release
+
+Установка без `--activate` только распаковывает release и готовит его окружения.
+`current`, expected SHA, systemd units и службы она не трогает: всё, что меняет
+действующую систему, делает `--activate` на шаге 14.
 
 ```bash
-sudo ./install_release.sh \
-  --archive "/secure-transfer/agropipe-server-b-$expected_commit.tar.gz" \
-  --manifest "/secure-transfer/agropipe-server-b-$expected_commit.manifest.json" \
-  --expected-commit "$expected_commit"
+expected_commit=REPLACE_WITH_FULL_40_CHARACTER_COMMIT_SHA
+```
+
+```bash
+cd /secure-transfer
+```
+
+```bash
+sudo ./install_release.sh --archive "/secure-transfer/agropipe-server-b-$expected_commit.tar.gz" --manifest "/secure-transfer/agropipe-server-b-$expected_commit.manifest.json" --expected-commit "$expected_commit"
 ```
 
 Результат:
@@ -124,12 +134,23 @@ sudo ./install_release.sh \
   .venv/
   installed-freeze.txt
   release-manifest.json
-/opt/agropipe/server-b/current -> releases/<full-sha>
+```
+
+`current` на этом шаге не появляется, unit не устанавливается. Проверить:
+
+```bash
+sudo ls -la "/opt/agropipe/server-b/releases/$expected_commit"
+```
+
+```bash
+test ! -e /opt/agropipe/server-b/current && echo "current is not set yet"
 ```
 
 `pip check` обязан пройти. `requirements-server-b.txt` содержит только pinned
 Server B dependencies. Не ставить root requirements, ffmpeg, WeasyPrint,
-whisper, provider SDK или Server A packages.
+whisper, provider SDK или Server A packages. Повтор команды с тем же archive и
+manifest ничего не меняет; другой manifest под тем же SHA установщик отвергает
+кодом `1`, release на диске не перезаписывается.
 
 ## 6. Сгенерировать staging TLS вне A и B
 
@@ -310,20 +331,29 @@ Renderer ничего не применяет. Просмотреть весь �
 
 Проверить с постороннего source, что 8443 закрыт, и с A private peer, что доступен.
 
-## 14. Установить runtime config
+## 14. Установить runtime config и активировать release
+
+Пример env берётся из распакованного release, не через `current` – его ещё нет.
 
 ```bash
-sudo install -o root -g agropipe-b -m 0640 \
-  /opt/agropipe/server-b/current/deploy/server-b/server-b.env.example \
-  /etc/agropipe/server-b/server-b.env
+expected_commit=REPLACE_WITH_FULL_40_CHARACTER_COMMIT_SHA
+```
+
+```bash
+sudo install -o root -g agropipe-b -m 0640 "/opt/agropipe/server-b/releases/$expected_commit/deploy/server-b/server-b.env.example" /etc/agropipe/server-b/server-b.env
+```
+
+```bash
 sudoedit /etc/agropipe/server-b/server-b.env
 ```
 
 Заменить только:
 
 * `AGROPIPE_B_HOST=10.77.0.2`;
-* `AGROPIPE_B_TLS_SERVER_NAME`;
-* `AGROPIPE_B_EXPECTED_RELEASE_SHA=<full-sha>`.
+* `AGROPIPE_B_TLS_SERVER_NAME`.
+
+`AGROPIPE_B_EXPECTED_RELEASE_SHA` оставить как в примере: активация запишет в
+него точный SHA сама.
 
 Оставить:
 
@@ -333,25 +363,76 @@ sudoedit /etc/agropipe/server-b/server-b.env
 
 Не добавлять provider credential или endpoint.
 
-## 15. Выполнить check-config и установить systemd
-
-`install_release.sh` уже установил unit. Запустить preflight в тех же environment
-files и под тем же пользователем проще всего через service:
+Активировать release – первая активация на чистом хосте та же, что обновление:
 
 ```bash
-sudo systemctl start agropipe-server-b.service
-sudo systemctl enable agropipe-server-b.service
-sudo systemctl status agropipe-server-b.service --no-pager
+cd /secure-transfer
+```
+
+```bash
+sudo ./install_release.sh --archive "/secure-transfer/agropipe-server-b-$expected_commit.tar.gz" --manifest "/secure-transfer/agropipe-server-b-$expected_commit.manifest.json" --expected-commit "$expected_commit" --activate
+```
+
+Активация проверяет окружения распакованного release (не пересобирает их),
+пишет expected SHA, ставит unit, переводит `current`, включает и запускает
+`agropipe-server-b.service`. В выводе строка `до активации: ни одного` и
+`Installed and activated Server B release <sha>`.
+
+Код выхода:
+
+* `0` – служба запущена, переходить к шагу 15;
+* `1` – отказ или сбой с полным откатом: хост снова чистый (нет `current`, нет
+  unit, служба не включена). Причину смотреть в выводе и журнале, исправить
+  конфиг и повторить команду:
+
+```bash
 sudo journalctl -u agropipe-server-b.service -n 50 --no-pager
 ```
 
-`ExecStartPre` fail closed проверяет exact release, TLS, HMAC shape, bind/interface,
-permissions и parents, NTP, disk, SQLite WAL/FULL/quick_check/schema и provider.
+* `70` – откат не дошёл до конца: ремонт по `deploy/server-b/README.md`,
+  раздел про код `70`. Пока `/var/lib/agropipe/server-b/rollback/` не пуст,
+  любая установка отказывает.
+
+## 15. Проверить запущенную службу и hardening
+
+Служба уже запущена активацией; её `ExecStartPre` fail closed проверил exact
+release, TLS, HMAC shape, bind/interface, permissions и parents, NTP, disk,
+SQLite WAL/FULL/quick_check/schema и provider.
+
+```bash
+systemctl is-enabled agropipe-server-b.service
+```
+
+```bash
+systemctl is-active agropipe-server-b.service
+```
+
+```bash
+readlink -f /opt/agropipe/server-b/current
+```
+
+```bash
+sudo grep '^AGROPIPE_B_EXPECTED_RELEASE_SHA=' /etc/agropipe/server-b/server-b.env
+```
+
+```bash
+sudo systemctl status agropipe-server-b.service --no-pager
+```
+
+```bash
+sudo journalctl -u agropipe-server-b.service -n 50 --no-pager
+```
+
+`current` указывает на `/opt/agropipe/server-b/releases/<full-sha>`, SHA в env
+тот же.
 
 Проверить hardening:
 
 ```bash
 sudo systemd-analyze verify /etc/systemd/system/agropipe-server-b.service
+```
+
+```bash
 sudo systemd-analyze security agropipe-server-b.service
 ```
 
@@ -494,28 +575,115 @@ sudo find /run/agropipe-server-b/jobs -mindepth 1 -maxdepth 1 -print
 
 ## 24. Проверить rollback
 
-Установить два совместимых test release. Затем:
+Оба release распакованы и активированы по очереди, каждый явно `--activate`:
 
 ```bash
-sudo /opt/agropipe/server-b/current/deploy/server-b/rollback_release.sh \
-  REPLACE_WITH_PREVIOUS_FULL_COMMIT_SHA
+first_commit=REPLACE_WITH_FIRST_FULL_40_CHARACTER_COMMIT_SHA
+```
+
+```bash
+second_commit=REPLACE_WITH_SECOND_FULL_40_CHARACTER_COMMIT_SHA
+```
+
+```bash
+cd /secure-transfer
+```
+
+```bash
+sudo ./install_release.sh --archive "/secure-transfer/agropipe-server-b-$first_commit.tar.gz" --manifest "/secure-transfer/agropipe-server-b-$first_commit.manifest.json" --expected-commit "$first_commit" --activate
+```
+
+```bash
+sudo ./install_release.sh --archive "/secure-transfer/agropipe-server-b-$second_commit.tar.gz" --manifest "/secure-transfer/agropipe-server-b-$second_commit.manifest.json" --expected-commit "$second_commit" --activate
+```
+
+```bash
+readlink -f /opt/agropipe/server-b/current
+```
+
+Если первый release уже активен после шага 14, первая команда повторяет его
+активацию: окружения только проверяются, служба перезапускается. `current`
+должен указывать на второй release.
+
+`rollback_release.sh` переключает `current` и перезапускает службу, но не
+возвращает `AGROPIPE_B_EXPECTED_RELEASE_SHA` (`TAILS.md`): без ручной правки env
+`ExecStartPre` сверит манифест первого release с SHA второго, служба не
+стартует, и скрипт вернёт `current` обратно. Поэтому до rollback – копия env и
+SHA первого release, тот же порядок, что в `docs/OPERATOR_CLI_RUNBOOK.md`,
+«Rollback B»:
+
+```bash
+CONFIG_BACKUP="/etc/agropipe/server-b/server-b.env.pre-rollback-$(date -u +%Y%m%dT%H%M%SZ)"
+```
+
+```bash
+sudo cp -a /etc/agropipe/server-b/server-b.env "$CONFIG_BACKUP"
+```
+
+```bash
+sudoedit /etc/agropipe/server-b/server-b.env
+```
+
+В файле изменить только `AGROPIPE_B_EXPECTED_RELEASE_SHA` на значение
+`$first_commit`. Затем:
+
+```bash
+sudo /opt/agropipe/server-b/current/deploy/server-b/rollback_release.sh "$first_commit"
+```
+
+Если скрипт вернул ошибку, он уже вернул прежний `current`; восстановить env и
+службу:
+
+```bash
+sudo cp -a "$CONFIG_BACKUP" /etc/agropipe/server-b/server-b.env
+```
+
+```bash
+sudo systemctl start agropipe-server-b.service
 ```
 
 Script откажется при несовпадении SQLite schema. Он не откатывает DB, сохраняет
 state/secrets, переключает atomic `current`, перезапускает service и возвращает
-предыдущий symlink при неудачном start. После rollback повторить health и
-reconciliation. Protocol versions обоих manifests сравнить до операции.
+предыдущий symlink при неудачном start. После rollback `current`, манифест и env
+должны указывать один SHA; повторить health и reconciliation. Protocol versions
+обоих manifests сравнить до операции.
 
 ## 25. Reinstall, backup decision и recovery
 
-Reinstall того же release:
+Reinstall того же release. Распакованный release не перезаписывается, поэтому
+его каталог удаляется явно, а установка идёт с `--activate`:
 
-1. Остановить service.
-2. Сохранить `/var/lib/agropipe-server-b` и `/etc/agropipe/server-b`.
-3. Удалить только проверенный path
-   `/opt/agropipe/server-b/releases/<exact-full-sha>`.
-4. Повторить `install_release.sh` с теми же archive, manifest и SHA.
-5. Запустить service и reconcile старый job.
+```bash
+expected_commit=REPLACE_WITH_FULL_40_CHARACTER_COMMIT_SHA
+```
+
+1. Остановить service:
+
+```bash
+sudo systemctl stop agropipe-server-b.service
+```
+
+2. Сохранить `/var/lib/agropipe-server-b` и `/etc/agropipe/server-b` (SQLite –
+   через backup API, см. ниже).
+3. Удалить только проверенный path release:
+
+```bash
+sudo test -f "/opt/agropipe/server-b/releases/$expected_commit/release-manifest.json" && sudo rm -rf "/opt/agropipe/server-b/releases/$expected_commit"
+```
+
+4. Распаковать и активировать тот же release явно:
+
+```bash
+cd /secure-transfer
+```
+
+```bash
+sudo ./install_release.sh --archive "/secure-transfer/agropipe-server-b-$expected_commit.tar.gz" --manifest "/secure-transfer/agropipe-server-b-$expected_commit.manifest.json" --expected-commit "$expected_commit" --activate
+```
+
+   Служба была остановлена до активации: активация запускает её сама, а при
+   сбое откат оставляет её остановленной.
+5. Проверить service (шаг 15) и reconcile старый job.
 
 Автоматического destructive uninstall нет. Full reset staging state выполняется
 только отдельным owner-approved действием с точным path. По умолчанию secrets и
@@ -526,7 +694,8 @@ encrypted SQLite snapshot, созданный SQLite backup API. Он содер
 opaque reconciliation/idempotency evidence. При полной потере B:
 
 1. Provision новый Ubuntu host.
-2. Установить exact approved release.
+2. Распаковать exact approved release (шаг 5), установить runtime config и
+   активировать (шаг 14).
 3. Выпустить новые TLS/HMAC либо восстановить по утверждённой key policy.
 4. Восстановить только совместимый encrypted B SQLite snapshot, если он есть.
 5. Запустить A reconciliation.

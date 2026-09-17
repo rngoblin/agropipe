@@ -1101,10 +1101,16 @@ scp \
 
 ### Verify и install B
 
-**Что делает:** повторно проверяет package на B, создаёт immutable release/venv,
-до переключения ставит и проверяет оба release-local venv, затем атомарно
-обновляет expected SHA обоих профилей, переводит `current`, рестартует default
-Mock, проверяет scoped profile без provider request и возвращает его в idle.
+**Что делает:** повторно проверяет package на B и выполняет `install_release.sh
+--activate`: распаковывает release (если он уже распакован – только проверяет
+окружения, не пересобирает), до переключения собирает и проверяет venv
+основной службы и каждого установленного owner-test профиля, затем атомарно
+обновляет expected SHA, units и `current`, рестартует default Mock и возвращает
+включённым тот owner-test профиль, что был включён до активации (или ни одного),
+проверив его без provider request. Установка без `--activate` только
+распаковывает release и действующую систему не меняет – для обновления она не
+используется. Порядок первой установки на чистом хосте –
+`docs/server_b_staging/P1_1_PHYSICAL_DEPLOYMENT_RUNBOOK.md`, шаги 5 и 14.
 
 **Где выполнять:** SERVER B.
 
@@ -1129,11 +1135,13 @@ readlink -f /opt/agropipe/server-b/current
 ```
 
 **Что должно произойти:** release под `/opt/agropipe/server-b/releases/$RELEASE_SHA`,
-`current` указывает на него, default service active и остаётся `provider=mock`,
-scoped socket active, credential-bearing service inactive. Installer заранее
-выполнил оба `pip check`, а при ошибке после переключения вернул прежние
-`current` и expected SHA. После этого выполнить mTLS readiness с A и убедиться
-в exact release и DB ready.
+`current` указывает на него, default service active и остаётся `provider=mock`;
+если до активации был включён owner-test профиль, его socket active, а
+credential-bearing service inactive. Installer заранее выполнил `pip check`
+всех окружений, а при ошибке вернул прежние `current`, expected SHA и units
+(код `1`). Код `70` – откат не дошёл до конца, ремонт по
+`deploy/server-b/README.md`. После этого выполнить mTLS readiness с A и
+убедиться в exact release и DB ready.
 
 **Опасность:** **STATE-CHANGING**. `--activate` обязателен для атомарной
 release/profile транзакции; внешний post-deploy health всё равно обязателен.

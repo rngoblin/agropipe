@@ -7,12 +7,18 @@ This directory is intentionally limited to P1.1 physical mock staging readiness.
 * `hmac.env.example` documents the separate secret file format.
 * `release_tool.py` builds, verifies and safely installs a commit-bound archive.
 * `bootstrap_ubuntu_24_04.sh` prepares only the Server B operating system profile.
-* `install_release.sh` creates the release-local venv of the default service
-  and of every installed owner-test profile, runs their `pip check` gates,
-  atomically binds them to the exact SHA, verifies the default service and the
-  previously enabled owner-test profile (if any), then leaves its
-  credential-bearing service idle behind its socket (see «Owner-test provider
-  profiles»).
+* `install_release.sh` has two modes. Without `--activate` it only **unpacks**
+  a release into `/opt/agropipe/server-b/releases/<sha>` and makes it fully
+  ready: the default venv and the venv of every installed owner-test profile
+  are built and pass `pip check`, so `rollback_release.sh` can use it; it never
+  touches `current`, expected SHAs, units or services. With `--activate` it
+  unpacks first if needed (an unpacked release is only verified: runtimes
+  present and `pip check`, never rebuilt), then atomically switches `current`,
+  expected SHAs and units, starts the default service and returns the
+  previously enabled owner-test profile (see «Owner-test provider profiles»).
+  `releases/<sha>` is never overwritten: repeating the same SHA with the same
+  manifest is a no-op, a different manifest is refused. The first activation
+  on a clean host (no `current`, no units) is the same `--activate`.
 * `rollback_release.sh` switches only to a schema-compatible installed release.
 * The service preflight is `python -m server_boundary.b_service check-config`.
 
@@ -122,10 +128,78 @@ Exit codes of `install_release.sh`:
   (the code of the failed command is kept, usually `1`);
 * `2` – invalid invocation;
 * `70` – **rollback incomplete**: at least one rollback step failed, listed in
-  the last stderr line `ROLLBACK INCOMPLETE: <steps>`. The host is in a mixed
-  state and needs manual repair; if a unit file could not be restored, the
-  previous copies are kept in `/var/lib/agropipe/server-b/rollback/<sha>/`
-  (mode `0700`, path also printed on stderr). They are removed after a complete
-  rollback or a successful run; while that directory exists, a new install of
-  the same SHA is refused with `1` until the host is repaired and the directory
-  removed.
+  the stderr line `ROLLBACK INCOMPLETE: <steps>`, followed by the previous state
+  (`previous current`, `previous expected SHAs`, `default service before
+  activation`). The host is in a mixed state and needs manual repair.
+
+Previous unit files are copied to `/var/lib/agropipe/server-b/rollback/<sha>/`
+(mode `0700`) before new ones are installed. The copies are removed after a
+successful activation or a complete rollback and kept after `70`. **While
+`/var/lib/agropipe/server-b/rollback/` is not empty, every install and every
+activation of any release is refused with `1`.**
+
+Manual repair after `70`, one failed step at a time, with the values printed on
+stderr (replace the `REPLACE_WITH_…` placeholders before running):
+
+```bash
+sudo ls -la /var/lib/agropipe/server-b/rollback/
+```
+
+`restore-unit:<unit>` – put the kept copy back:
+
+```bash
+sudo install -o root -g root -m 0644 /var/lib/agropipe/server-b/rollback/REPLACE_WITH_SHA/REPLACE_WITH_UNIT /etc/systemd/system/REPLACE_WITH_UNIT
+```
+
+`remove-unit:<unit>` – the unit did not exist before:
+
+```bash
+sudo rm -f /etc/systemd/system/REPLACE_WITH_UNIT
+```
+
+`restore-current` – point `current` back to the printed `previous current`:
+
+```bash
+sudo ln -sfn REPLACE_WITH_PREVIOUS_CURRENT /opt/agropipe/server-b/current.next
+```
+
+```bash
+sudo mv -Tf /opt/agropipe/server-b/current.next /opt/agropipe/server-b/current
+```
+
+`remove-current` – there was no `current` before:
+
+```bash
+sudo rm -f /opt/agropipe/server-b/current
+```
+
+`restore-sha:<file>` – set `AGROPIPE_B_EXPECTED_RELEASE_SHA` back to the printed
+value in that file:
+
+```bash
+sudoedit /etc/agropipe/server-b/REPLACE_WITH_ENV_FILE
+```
+
+`disable-default-service` / `stop-default-service` – the default service was
+not enabled / not active before:
+
+```bash
+sudo systemctl disable --now agropipe-server-b.service
+```
+
+Then, whatever failed:
+
+```bash
+sudo systemctl daemon-reload
+```
+
+```bash
+sudo systemctl restart agropipe-server-b.service
+```
+
+(only if `default service before activation` shows `active=yes`), check the
+host, and only then remove the copies so that installs are allowed again:
+
+```bash
+sudo rm -rf /var/lib/agropipe/server-b/rollback
+```
