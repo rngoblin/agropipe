@@ -836,10 +836,65 @@
   заглавной подряд.** «Поля Иванова не видно» в ответе модели – отказ `person`,
   а не предупреждение эвристики: фраза, начатая с заглавной, плюс любое имя
   собственное (гибрид, топоним) дают тот же отказ. Правило жёсткое и 17.09 не
-  менялось по решению владельца. После прогона.
+  менялось по решению владельца.
 
-- **На Server B свободно около 590 МБ** (`free_bytes` 620 236 800 в готовности
-  17.09 после активации `2ae7df5`). Каждый release теперь несёт три окружения
-  Python (`.venv`, `.venv-openai`, `.venv-anthropic`), прежние release в
-  `/opt/agropipe/server-b/releases/` и архивы в `/secure-transfer` не удаляются.
-  Правила чистки нет. После прогона.
+  Проверено 17.09 по сохранённым ответам модели (эталоны `fixtures/`, регрессии
+  eval, С1): срабатываний `person` нет. Единственное – данные рендера
+  `experiments/visual-v2/fixtures/bairamgulovo.json` `$.crop[3].value`, строка
+  «Регион», `src: extraction`: «Республика Башкортостан, …». Опытом на маке:
+  `identification.region.value` «Республика Башкортостан» и «Республика
+  Татарстан» в ответе извлечения – **жёсткий отказ `person`** на B и A;
+  «Оренбургская область», «Курганская область» проходят. Значит, кейс из
+  республики встанет на извлечении, как `2026-09-17_001` встал на эвристике.
+  Первый кейс владельца этим не задет: у него одна находка, `quality_note`.
+  После прогона, но до первого кейса из республики.
+
+- **`free_bytes` в готовности Server B – не свободное место на диске.**
+  17.09 цифра 620 236 800 (около 590 МБ) была прочитана как свободный диск B –
+  ошибочно. Замер владельца 17.09: `/` 69 ГБ, занято 6,6 ГБ, свободно 59 ГБ.
+  `free_bytes` – меньшее из свободного места под `AGROPIPE_B_TEMP` и под
+  каталогом `AGROPIPE_B_DB` (`server_boundary/b_service.py:723-726`); у профиля
+  owner-test `AGROPIPE_B_TEMP=/run/agropipe-server-b-<имя>-test/jobs`
+  (`anthropic-test.env.example:16`), а `/run` – tmpfs в памяти, отсюда ~590 МБ.
+  Порог отказа – `AGROPIPE_B_MIN_FREE_MIB=256` от того же минимума: служба
+  встанет по памяти `/run`, а не по диску. Если читать место на диске, то
+  `df -h /`, не готовность. Записано, чтобы цифру не прочитали так же второй раз.
+
+- **Уборка `releases/` на Server B.** Замер владельца 17.09: 27 каталогов в
+  `/opt/agropipe/server-b/releases/`, от 55 до 205 МБ, всего около 2,6 ГБ;
+  release с тремя окружениями (`.venv`, `.venv-openai`, `.venv-anthropic`) –
+  около 205 МБ; журнал systemd – 44,5 МБ. Места хватает (свободно 59 ГБ), но
+  правила нет. Предлагаемое правило: остаются текущий release и предыдущий (цель
+  отката по временному правилу), остальные удаляются; архивы и манифесты тех же
+  двух – в `/secure-transfer`. Удаление – действие владельца на сервере. Команды
+  на потом, SERVER B, `PREVIOUS_SHA` – release, с которого активирован текущий:
+
+  ```bash
+  PREVIOUS_SHA=REPLACE_WITH_PREVIOUS_FULL_40_CHARACTER_COMMIT_SHA
+  ```
+
+  ```bash
+  CURRENT="$(readlink -f /opt/agropipe/server-b/current)"
+  ```
+
+  ```bash
+  sudo ls -A /var/lib/agropipe/server-b/rollback/ 2>/dev/null
+  ```
+
+  Вывод пустой – можно дальше; непустой – стоп, ремонт по коду `70`.
+  Сначала только список к удалению:
+
+  ```bash
+  for d in /opt/agropipe/server-b/releases/*/; do d="${d%/}"; [ "$d" = "$CURRENT" ] || [ "$(basename "$d")" = "$PREVIOUS_SHA" ] || echo "$d"; done
+  ```
+
+  В списке нет ни `$CURRENT`, ни `PREVIOUS_SHA` – удалить, каждый раз заново
+  сверяя, что каталог не текущий:
+
+  ```bash
+  for d in /opt/agropipe/server-b/releases/*/; do d="${d%/}"; [ "$d" = "$(readlink -f /opt/agropipe/server-b/current)" ] && continue; [ "$(basename "$d")" = "$PREVIOUS_SHA" ] && continue; sudo rm -rf -- "$d"; done
+  ```
+
+  После – `readlink -f /opt/agropipe/server-b/current` тот же, что до,
+  `systemctl is-active agropipe-server-b.service` и сокет профиля `active`.
+  После прогона.
