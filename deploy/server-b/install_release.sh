@@ -171,10 +171,21 @@ build_runtime() {
 }
 
 # Уже распакованный релиз не пересобирается: окружения только проверяются.
+# Для окружения профиля owner-test, установленного после распаковки, отказ
+# даёт готовые команды: удалить релиз (только если он не текущий) и распаковать
+# его заново – тогда окружение профиля соберётся.
 verify_runtime() {
   local venv="$1"
+  local profile="${2:-}"
   if [ ! -x "$venv/bin/python" ]; then
-    echo "Release $expected_commit is already unpacked, but $venv is missing; an unpacked release is never rebuilt in place." >&2
+    if [ -n "$profile" ]; then
+      echo "Owner-test profile $profile is installed ($config_root/$profile-test.env), but release $expected_commit was unpacked before it: $venv is missing. --activate never builds runtimes of an unpacked release." >&2
+      echo "Remove the release (refused while it is current) and unpack it again, then repeat the activation:" >&2
+      echo "  sudo sh -c 'test \"\$(readlink -f $server_b_root/current)\" != \"$release\" && rm -rf \"$release\"'" >&2
+      echo "  sudo \"$script_dir/install_release.sh\" --archive \"$archive\" --manifest \"$manifest\" --expected-commit $expected_commit" >&2
+    else
+      echo "Release $expected_commit is already unpacked, but $venv is missing; an unpacked release is never rebuilt in place." >&2
+    fi
     exit 1
   fi
   if ! "$venv/bin/python" -m pip check; then
@@ -201,7 +212,7 @@ if [ "$release_existed" -eq 0 ]; then
 else
   verify_runtime "$release/.venv"
   for name in $profiles; do
-    verify_runtime "$release/.venv-$name"
+    verify_runtime "$release/.venv-$name" "$name"
   done
 fi
 

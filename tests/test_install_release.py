@@ -648,8 +648,9 @@ def test_activate_on_an_unpacked_release_verifies_runtimes_without_rebuilding(tm
 @not_root
 @pytest.mark.integration
 def test_activate_refuses_an_unpacked_release_missing_a_profile_runtime(tmp_path):
-    # Профиль установлен после распаковки: готовый релиз его окружения не несёт,
-    # а распакованный релиз на месте не пересобирается.
+    # Профиль установлен после распаковки: --activate окружения распакованного
+    # релиза не строит – это правило. Отказ называет профиль и даёт готовые
+    # команды, и эти команды действительно чинят релиз.
     server = Server(tmp_path, installed=("openai",), keys=("openai",), enabled=("openai",))
     assert server.run(activate=False).returncode == 0
     (server.config / "anthropic-test.env").write_text(
@@ -658,9 +659,62 @@ def test_activate_refuses_an_unpacked_release_missing_a_profile_runtime(tmp_path
     before = server.snapshot()
     completed = server.run()
     assert completed.returncode == 1, _explain(completed)
-    assert ".venv-anthropic is missing" in completed.stderr
     assert server.snapshot() == before
     assert server.mutating_calls() == []
+
+    release = server.server_b / "releases" / NEW
+    assert f"Owner-test profile anthropic is installed ({server.config / 'anthropic-test.env'})" in completed.stderr
+    assert f"{release / '.venv-anthropic'} is missing" in completed.stderr
+    commands = [
+        line.strip()[len("sudo "):]
+        for line in completed.stderr.splitlines()
+        if line.startswith("  sudo ")
+    ]
+    assert len(commands) == 2, _explain(completed)
+    remove, unpack = commands
+    assert f'rm -rf "{release}"' in remove
+    assert f'test "$(readlink -f {server.server_b / "current"})" != "{release}"' in remove
+    assert f'--archive "{server.archive}"' in unpack and f'--manifest "{server.manifest}"' in unpack
+    assert f"--expected-commit {NEW}" in unpack and "--activate" not in unpack
+
+    environment = {
+        "PATH": f"{server.bin}:/usr/bin:/bin",
+        "HOME": str(server.root),
+        "AGROPIPE_B_INSTALL_ROOT": str(server.root),
+        "STUB_STATE": str(server.state),
+    }
+    for command in commands:
+        ran = subprocess.run(["bash", "-c", command], env=environment, capture_output=True, text=True)
+        assert ran.returncode == 0, _explain(ran)
+    assert (release / ".venv-anthropic/bin/python").exists()
+    assert server.run().returncode == 0
+
+
+@not_root
+@pytest.mark.integration
+def test_printed_release_removal_is_refused_for_the_current_release(tmp_path):
+    server = Server(tmp_path, installed=("openai",), keys=("openai",), enabled=("openai",))
+    assert server.run(activate=False).returncode == 0
+    (server.config / "anthropic-test.env").write_text(
+        f"AGROPIPE_B_EXPECTED_RELEASE_SHA={OLD}\n", encoding="utf-8"
+    )
+    (server.server_b / "current").unlink()
+    (server.server_b / "current").symlink_to(f"releases/{NEW}")
+    completed = server.run()
+    assert completed.returncode == 1, _explain(completed)
+    remove = next(
+        line.strip()[len("sudo "):]
+        for line in completed.stderr.splitlines()
+        if line.startswith("  sudo ") and "rm -rf" in line
+    )
+    ran = subprocess.run(
+        ["bash", "-c", remove],
+        env={"PATH": f"{server.bin}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+    assert ran.returncode != 0
+    assert (server.server_b / "releases" / NEW / "release-manifest.json").exists()
 
 
 @not_root
