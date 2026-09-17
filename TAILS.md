@@ -641,7 +641,7 @@
     `rollback_release.sh:33,41`. `-T` есть только в GNU; на BSD команда падает.
     В тестах `mv -Tf` всегда заменён `os.replace`, в том числе на Linux, –
     настоящий `mv -T` тестами не проверяется.
-  - `stat -c '%a'`/`'%U:%G'` – `install_anthropic_test_profile.sh:61-62`,
+  - `stat -c '%a'`/`'%U:%G'` – `install_anthropic_test_profile.sh:69-70`,
     `provision_anthropic_eval_key.sh:45-46`, `provision_openai_eval_key.sh:38-39`.
     Только GNU; у BSD формат задаётся `stat -f`. Эти скрипты тестами не
     исполняются.
@@ -785,3 +785,23 @@
   `journalctl -u agropipe-server-b-openai-test.service`), проверка порта 8444
   ждёт `inactive`/`disabled` у OpenAI. После перехода включён профиль Anthropic.
   Править вместе с таблицей состояния после прогона.
+
+- **Заглушка `systemctl` в `tests/test_install_release.py` не умеет `static`.**
+  `is-enabled` у неё выходит с `0` только для юнита из набора `enabled`
+  (`:122-124`); настоящий systemd выходит с `0` и для `static`, `indirect`,
+  `alias`, `generated`. Сегодня `install_release.sh` спрашивает `is-enabled`
+  только у юнитов с `[Install]` – сокетов профилей (`:128`) и основной службы
+  (`:283`), – так что расхождение ничего не прячет. Если транзакция начнёт
+  спрашивать `is-enabled` у службы профиля, тест этого не поймает. Заглушка с
+  `static` есть в `tests/test_anthropic_server_b_profile.py`. Найдено 17.09 при
+  починке установщика Anthropic. После прогона.
+
+- **Ловушка `static` у `is-enabled` вне пути перехода – не найдена, проверено
+  чтением 17.09.** Все вызовы в `deploy/server-b/*.sh`: `install_release.sh:128`
+  (сокет профиля), `:283` (основная служба, `[Install]` есть),
+  `install_openai_test_profile.sh:54` и `install_anthropic_test_profile.sh:134`
+  (свой сокет после `enable --now`). `provision_*` и `rollback_release.sh`
+  `is-enabled` не вызывают. Юнитов без `[Install]` два – службы owner-test
+  OpenAI и Anthropic; `is-enabled` у них больше никто не спрашивает. Правило на
+  будущее: у службы, которую запускает сокет, включённость не проверяется, только
+  `is-active`.

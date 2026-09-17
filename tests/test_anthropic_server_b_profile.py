@@ -180,6 +180,130 @@ def test_installer_refuses_while_openai_owns_the_port_and_keeps_service_idle():
     assert "install_release" not in script
 
 
+# ---- проверка порта OpenAI исполнением -------------------------------------
+#
+# Настоящий systemd: `is-enabled` у юнита без [Install] печатает `static` и
+# выходит с кодом 0, как у включённого. Служба owner-test OpenAI – ровно такой
+# юнит (её запускает сокет), поэтому проверка «is-active || is-enabled» у службы
+# отказывала всегда, пока файл юнита лежит на B (переход A/B, шаг 8, 17.09).
+
+PORT_CHECK_BEGIN = "==== OPENAI-PORT-CHECK BEGIN"
+PORT_CHECK_END = "==== OPENAI-PORT-CHECK END"
+OPENAI_SOCKET_NAME = "agropipe-server-b-openai-test.socket"
+OPENAI_SERVICE_NAME = "agropipe-server-b-openai-test.service"
+
+_SYSTEMCTL_STUB = r'''#!{python}
+import os
+import sys
+
+args = [value for value in sys.argv[1:] if value != "--quiet"]
+verb, unit = args[0], args[1]
+
+
+def listed(name):
+    return unit in os.environ.get(name, "").split()
+
+
+if verb == "is-active":
+    sys.exit(0 if listed("STUB_ACTIVE") else 3)
+if verb == "is-enabled":
+    # Коды настоящего systemctl: enabled и static – 0, disabled – 1.
+    if listed("STUB_ENABLED"):
+        print("enabled")
+        sys.exit(0)
+    if listed("STUB_STATIC"):
+        print("static")
+        sys.exit(0)
+    print("disabled")
+    sys.exit(1)
+sys.exit(99)
+'''
+
+
+def _port_check_block() -> str:
+    lines = _text(INSTALLER).splitlines()
+    begins = [index for index, line in enumerate(lines) if PORT_CHECK_BEGIN in line]
+    ends = [index for index, line in enumerate(lines) if PORT_CHECK_END in line]
+    assert len(begins) == 1 and len(ends) == 1, (
+        "метки OPENAI-PORT-CHECK должны быть в установщике ровно по одному разу: "
+        "без них тест проверял бы пустоту"
+    )
+    assert begins[0] < ends[0], "метки OPENAI-PORT-CHECK переставлены"
+    block = "\n".join(lines[begins[0] + 1:ends[0]])
+    assert "systemctl" in _code(block), "блок OPENAI-PORT-CHECK не опрашивает systemctl"
+    return block
+
+
+def _run_port_check(tmp_path: Path, *, active=(), enabled=(), static=()):
+    import sys
+
+    stub = tmp_path / "bin" / "systemctl"
+    stub.parent.mkdir()
+    stub.write_text(_SYSTEMCTL_STUB.format(python=sys.executable), encoding="utf-8")
+    stub.chmod(0o755)
+    program = "set -euo pipefail\n" + _port_check_block() + "\necho PORT-CHECK-PASSED\n"
+    environment = {
+        "PATH": f"{stub.parent}:/usr/bin:/bin",
+        "STUB_ACTIVE": " ".join(active),
+        "STUB_ENABLED": " ".join(enabled),
+        "STUB_STATIC": " ".join(static),
+    }
+    return subprocess.run(["bash", "-c", program], env=environment, capture_output=True, text=True)
+
+
+@pytest.mark.fast
+def test_stub_reports_static_with_exit_zero_like_systemd(tmp_path):
+    # Без этого тест ниже прошёл бы на заглушке, которая static не умеет.
+    stub_dir = tmp_path / "probe"
+    stub_dir.mkdir()
+    import sys
+
+    stub = stub_dir / "systemctl"
+    stub.write_text(_SYSTEMCTL_STUB.format(python=sys.executable), encoding="utf-8")
+    stub.chmod(0o755)
+    completed = subprocess.run(
+        [str(stub), "is-enabled", OPENAI_SERVICE_NAME],
+        env={"STUB_STATIC": OPENAI_SERVICE_NAME},
+        capture_output=True,
+        text=True,
+    )
+    assert (completed.returncode, completed.stdout.strip()) == (0, "static")
+
+
+@pytest.mark.fast
+def test_static_idle_openai_service_does_not_block_installation(tmp_path):
+    # Состояние B после шага 3 перехода A/B: сокет disabled + inactive, служба
+    # static + inactive. Порт свободен – установщик идёт дальше.
+    completed = _run_port_check(tmp_path, static=(OPENAI_SERVICE_NAME,))
+    assert completed.returncode == 0, completed.stderr
+    assert "PORT-CHECK-PASSED" in completed.stdout
+
+
+@pytest.mark.fast
+def test_running_openai_service_still_blocks_installation(tmp_path):
+    completed = _run_port_check(
+        tmp_path, active=(OPENAI_SERVICE_NAME,), static=(OPENAI_SERVICE_NAME,)
+    )
+    assert completed.returncode == 1
+    assert "PORT-CHECK-PASSED" not in completed.stdout
+    assert OPENAI_SERVICE_NAME in completed.stderr
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("active", "enabled"),
+    (((OPENAI_SOCKET_NAME,), ()), ((), (OPENAI_SOCKET_NAME,))),
+    ids=("socket-active", "socket-enabled"),
+)
+def test_active_or_enabled_openai_socket_still_blocks_installation(tmp_path, active, enabled):
+    completed = _run_port_check(
+        tmp_path, active=active, enabled=enabled, static=(OPENAI_SERVICE_NAME,)
+    )
+    assert completed.returncode == 1
+    assert "PORT-CHECK-PASSED" not in completed.stdout
+    assert OPENAI_SOCKET_NAME in completed.stderr
+
+
 @pytest.mark.fast
 @pytest.mark.parametrize("script", (PROVISION, INSTALLER), ids=lambda p: p.name)
 def test_shell_scripts_parse(script):

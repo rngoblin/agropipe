@@ -1333,10 +1333,13 @@ curl -sS http://127.0.0.1:8000/health/workflow
 systemctl is-enabled agropipe-server-b-openai-test.service || true
 ```
 
-`static` – ожидаемо: у юнита службы нет секции `[Install]`, его запускает сокет;
-обе команды ниже выйдут с кодом `0`. `not-found` – не стоп: файла службы нет,
-останавливать нечего, вторая команда ниже выйдет с кодом `1` («Unit file …
-does not exist»), это ожидаемо.
+`static` – ожидаемо: у юнита службы нет секции `[Install]`, его запускает сокет.
+Вторая команда ниже напечатает предупреждение systemd «The unit files have no
+installation config…» – это не ошибка, выключать у такого юнита нечего. Шагу 8
+`static` не мешает: установщик Anthropic проверяет у службы OpenAI только
+`is-active`, у сокета – `is-active || is-enabled`. `not-found` – не стоп: файла
+службы нет, останавливать нечего, вторая команда ниже выйдет с кодом `1` («Unit
+file … does not exist»), это ожидаемо.
 
 ```bash
 sudo systemctl disable --now agropipe-server-b-openai-test.socket
@@ -1413,8 +1416,8 @@ sudo /opt/agropipe/server-b/current/deploy/server-b/provision_anthropic_eval_key
   его прочитать (`:612`). Служба не root и не владелец, значит читает через
   группу: `root:agropipe-b 0640`;
 * установщик профиля требует обычный файл, не ссылку
-  (`deploy/server-b/install_anthropic_test_profile.sh:50-56`) и при записи SHA
-  сохраняет владельца и права файла (`:82-114`).
+  (`deploy/server-b/install_anthropic_test_profile.sh:58-64`) и при записи SHA
+  сохраняет владельца и права файла (`:90-122`).
 
 ```bash
 sudo install -o root -g agropipe-b -m 0640 "/opt/agropipe/server-b/releases/$RELEASE_SHA/deploy/server-b/anthropic-test.env.example" /etc/agropipe/server-b/anthropic-test.env
@@ -1436,7 +1439,7 @@ sudo grep -hE '^AGROPIPE_B_(HOST|PORT|HMAC_FILE|TLS_[A-Z_]+|RELEASE_MANIFEST)=' 
 
 **Сознательное исключение до решения части 2б `TASK_owner_test_path.md`:**
 установщик собирает `.venv-anthropic` внутри текущего release
-(`install_anthropic_test_profile.sh:67-73`), хотя `install_release.sh`
+(`install_anthropic_test_profile.sh:75-81`), хотя `install_release.sh`
 распакованный release на месте не пересобирает. На шаге 4 env Anthropic ещё не
 было, поэтому окружение Anthropic может собрать только установщик.
 
@@ -1518,6 +1521,52 @@ curl -sS http://127.0.0.1:8000/health/workflow
 Ожидается: `AGROPIPE_OWNER_WORKFLOW_ENABLED` в Environment нет, код `200` и
 `{"status":"ready","owner_workflow":"running"}`. `enabled: true` в
 `bot_config.yaml` при этом должен остаться как есть.
+
+#### Повтор перехода на новом release после остановки на шаге 8
+
+**Когда:** шаги 1–7 выполнены на одном release, шаг 8 остановился, и починка
+пришла новым release. Так было 17.09: установщик Anthropic принимал `static`
+службы OpenAI за включённую (`AUDIT.md`, «Закрыто»).
+
+**Что не повторяется:** шаг 1 (путь владельца уже выключен), шаг 3 (OpenAI уже
+выключен), шаг 6 (ключ Anthropic на месте), шаг 7 (`anthropic-test.env` на
+месте, SHA в нём пишет активация). Шаг 0 не повторяется, но состояние перед
+шагом 4 сверить:
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/health/workflow
+```
+
+На SERVER A, ожидается `503`.
+
+```bash
+systemctl is-enabled agropipe-server-b-openai-test.socket agropipe-server-b-anthropic-test.socket || true
+```
+
+```bash
+systemctl is-active agropipe-server-b-openai-test.socket agropipe-server-b-anthropic-test.socket || true
+```
+
+На SERVER B, ожидается `disabled` и `not-found`, затем `inactive` и `inactive`.
+Сокет Anthropic `enabled` или `active` – стоп: шаг 8 прошлого release дошёл
+дальше проверки, разбирать до повтора.
+
+**Порядок:** шаг 2 → шаг 4 → шаг 5 → шаги 8, 9, 10, 11, каждый с SHA, напечатанным
+на маке в шаге 2 этого повтора.
+
+Отличия от первого прохода:
+
+* **Шаг 4.** `anthropic-test.env` уже есть, поэтому профиль Anthropic для
+  активации установлен: она соберёт `.venv-anthropic` вместе с `.venv-openai`,
+  запишет новый SHA в `anthropic-test.env` и поставит юниты Anthropic, сокет не
+  включит. Строка по-прежнему `до активации: ни одного`.
+* **Шаг 5.** Fast-forward идёт с release первого прохода; `PREVIOUS_SHA` – он.
+* **Шаг 8.** `.venv-anthropic` уже собран активацией: установщик не создаёт его
+  заново (`install_anthropic_test_profile.sh:75-77`), а доустанавливает пакеты
+  по тем же пинам и повторяет `pip check` (`:78-80`), что без изменений проходит.
+  SHA в `anthropic-test.env` записывается тот же.
+* **Шаг 9.** Выполняется впервые, `AGROPIPE_OWNER_TEST_EXPECTED_RELEASE` –
+  новый SHA.
 
 ## L. Rollback
 

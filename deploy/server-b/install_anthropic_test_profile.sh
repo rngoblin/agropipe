@@ -39,13 +39,21 @@ if value.get("commit_sha") != expected:
     raise SystemExit("release manifest does not match the requested SHA")
 PY
 
+# ==== OPENAI-PORT-CHECK BEGIN – НЕ ТРОГАТЬ МЕТКУ: тест вырезает и исполняет блок ====
 # Порт 8444 принадлежит профилю OpenAI, пока его сокет активен или включён.
-for unit in agropipe-server-b-openai-test.socket agropipe-server-b-openai-test.service; do
-  if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit"; then
-    echo "$unit is active or enabled; disable the OpenAI profile first." >&2
-    exit 1
-  fi
-done
+# Служба проверяется только на запуск: у неё нет [Install], и `is-enabled`
+# для такого (static) юнита выходит с кодом 0, как для включённого.
+openai_socket=agropipe-server-b-openai-test.socket
+openai_service=agropipe-server-b-openai-test.service
+if systemctl is-active --quiet "$openai_socket" || systemctl is-enabled --quiet "$openai_socket"; then
+  echo "$openai_socket is active or enabled; disable the OpenAI profile first." >&2
+  exit 1
+fi
+if systemctl is-active --quiet "$openai_service"; then
+  echo "$openai_service is active; disable the OpenAI profile first." >&2
+  exit 1
+fi
+# ==== OPENAI-PORT-CHECK END – НЕ ТРОГАТЬ МЕТКУ ====
 
 profile=/etc/agropipe/server-b/anthropic-test.env
 credential=/etc/agropipe/server-b/anthropic-eval.env
