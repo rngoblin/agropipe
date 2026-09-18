@@ -1110,6 +1110,10 @@ def _remote_stage(
         "duration_ms": duration_ms,
         "output": output.name,
         "output_sha256": accepted.output_sha256,
+        # Размер видимого ответа модели: байты канонического JSON принятого
+        # вывода, без отступов файла. Вместе с usage.output_tokens даёт долю
+        # скрытого рассуждения в токенах вывода (TAILS.md, находка 7).
+        "output_bytes": len(canonical_json_bytes(accepted.validated_structured_output)),
         "attempt_number": accepted.provenance.attempt_number,
         "validation": accepted.validation.model_dump(mode="json"),
     }

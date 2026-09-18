@@ -38,6 +38,7 @@ from server_boundary import b_service
 from server_boundary.limits import BoundaryLimits
 from server_boundary.manage_keys import generate_pair
 from server_boundary.network_server import BoundaryApplication
+from server_boundary.security import canonical_json_bytes
 from server_boundary.server_a import ServerAClient
 from server_boundary.server_b import ServerBService
 from server_boundary.transport import SerializedInProcessTransport
@@ -1096,6 +1097,17 @@ def test_owner_test_a_records_name_heuristic_in_result_as_timeline_warning(tmp_p
     assert finding["value_sha256"].startswith("sha256:")
     assert warning["details"]["job_id"] == "job_" + "a" * 32
     assert text not in json.dumps(rows, ensure_ascii=False)
+
+
+@pytest.mark.fast
+def test_owner_test_a_records_visible_output_size_in_succeeded_event(tmp_path, monkeypatch):
+    # Находка 7 первого прогона: время рассуждения растёт с токенами вывода,
+    # а доля видимого ответа в них не видна. A пишет размер принятого ответа
+    # модели в байтах канонического JSON – не зависит от отступов файла.
+    output = {"frames": [{"quality_note": "резкий"}], "gaps": ["ярус"]}
+    _, rows = _succeeded_stage(tmp_path, monkeypatch, output)
+    succeeded = next(row for row in rows if row["event"] == "extraction_succeeded")
+    assert succeeded["details"]["output_bytes"] == len(canonical_json_bytes(output))
 
 
 @pytest.mark.fast
