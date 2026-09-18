@@ -95,6 +95,8 @@ def assembled_case(tmp_path, monkeypatch):
     asyncio.run(bot.handle_message_callback(_callback(PAPER_SHEET_PAYLOAD, "paper-step"), api))
     asyncio.run(bot.handle_message_created(_message(photos=("sheet",)), api))
     asyncio.run(bot.handle_message_callback(_callback(bot.SUBMIT_ASIS_PAYLOAD, "paper-submit"), api))
+    # шаг даты съёмки (18.09.2026) «как есть» не пропускает
+    asyncio.run(bot.handle_message_callback(_callback(bot.SURVEY_DATE_PAYLOADS["unknown"], "paper-date"), api))
 
     case_dirs = [p for p in cases.iterdir() if p.is_dir() and not p.name.startswith(("_", "."))]
     assert len(case_dirs) == 1, [p.name for p in cases.iterdir()]

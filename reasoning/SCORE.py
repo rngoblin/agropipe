@@ -92,6 +92,10 @@ def confidence(flags: dict, geo: dict | None = None) -> dict:
     flags = dict(flags)
     if geo is not None:
         flags["geo_present"] = geo.get("precision") == "точная"
+        # 18.09.2026, решение владельца: «дата съёмки известна» – по дате,
+        # разрешённой кодом (geo.resolve_date: EXIF > анкета > текст), а не
+        # по флагу модели. Без geo.json (старые кейсы) – флаг модели, как был.
+        flags["survey_date_known"] = survey_timing_from_mapping(geo).date_survey is not None
 
     rows, total = [], 0
     for flag, (weight, name) in WEIGHTS.items():

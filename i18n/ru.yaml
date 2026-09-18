@@ -26,10 +26,12 @@ harvest_target_display:
   силос: силос
   семена: семена
 # TASK_exif_extract.md, п.4: источник даты съёмки в шапке документа –
-# geo.resolve_date() пишет ровно одно из этих двух значений в
-# meta.date_survey_source, третьего не бывает.
+# geo.resolve_date() пишет ровно одно из этих значений в
+# meta.date_survey_source: EXIF, анкета бота (с 18.09.2026) или перенос
+# модели из свободного текста.
 date_source_label:
   exif: по метаданным снимка
+  intake: по анкете
   text: со слов обращения
 date_mismatch_note: "заявлено {claimed} – расхождение с датой по снимку больше суток"
 # WEIGHTS в reasoning/SCORE.py – 14 критериев, name дословно, basis по

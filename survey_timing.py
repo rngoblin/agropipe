@@ -6,13 +6,20 @@
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Literal, Mapping, Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-SURVEY_TIMING_SCHEMA = "agro.survey_timing/v1.0"
+# v1.1 (18.09.2026, решение владельца): дата из анкеты на A минуя модель
+# (источник intake), ответ на шаг даты в боте (given / unknown / not_asked –
+# «не знаю» и «не спросили» различаются), перенос даты моделью для сверки и
+# признак расхождения. Документы v1.0 (исторические кейсы) читаются как были.
+SURVEY_TIMING_SCHEMA_V1_0 = "agro.survey_timing/v1.0"
+SURVEY_TIMING_SCHEMA = "agro.survey_timing/v1.1"
+SUPPORTED_SURVEY_TIMING_SCHEMAS = (SURVEY_TIMING_SCHEMA_V1_0, SURVEY_TIMING_SCHEMA)
+V1_1_FIELDS = ("date_survey_answer", "date_survey_model", "date_model_mismatch")
 TIMING_FIELDS = (
     "timing_schema",
     "date_survey",
@@ -20,6 +27,7 @@ TIMING_FIELDS = (
     "date_survey_claimed",
     "date_mismatch",
     "date_spread_days",
+    *V1_1_FIELDS,
 )
 
 
@@ -29,31 +37,57 @@ class SurveyTimingV1(BaseModel):
     `date_survey` сохраняет историческое имя wire-поля, но по контракту это
     только resolved date. Claimed date имеет отдельное поле и не используется
     как альтернативный downstream input после появления geo.json.
+
+    Claimed – заявленная дата: из анкеты (`intake`), а без неё – перенесённая
+    моделью из текста (`text`). `date_survey_model` – что перенесла модель,
+    всегда, для сверки с анкетой.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    timing_schema: Literal["agro.survey_timing/v1.0"] = SURVEY_TIMING_SCHEMA
+    timing_schema: Literal["agro.survey_timing/v1.0", "agro.survey_timing/v1.1"] = SURVEY_TIMING_SCHEMA
     date_survey: date | None = None
-    date_survey_source: Literal["exif", "text"] | None = None
+    date_survey_source: Literal["exif", "intake", "text"] | None = None
     date_survey_claimed: date | None = None
     date_mismatch: bool = False
     date_spread_days: int = Field(default=0, ge=0)
+    date_survey_answer: Literal["given", "unknown", "not_asked"] = "not_asked"
+    date_survey_model: date | None = None
+    date_model_mismatch: bool = False
 
     @model_validator(mode="after")
     def validate_semantics(self):
         resolved = self.date_survey
         claimed = self.date_survey_claimed
+        model = self.date_survey_model
+
+        # источник intake требует ответа given, а он в v1.0 запрещён – так
+        # v1.0 не принимает и источник intake
+        if self.timing_schema == SURVEY_TIMING_SCHEMA_V1_0 and (
+            self.date_survey_answer != "not_asked"
+            or model is not None
+            or self.date_model_mismatch
+        ):
+            raise ValueError("survey timing v1.0 cannot carry v1.1 fields")
+        if self.date_survey_source == "intake" and self.date_survey_answer != "given":
+            raise ValueError("intake-resolved survey date requires answer 'given'")
+        if model is not None and claimed is not None and model != claimed:
+            if not self.date_model_mismatch:
+                raise ValueError("model-transferred date differs from claimed date without flag")
+        elif self.date_model_mismatch:
+            raise ValueError("model mismatch requires a model date different from the claimed date")
 
         if resolved is None:
             if self.date_survey_source is not None or claimed is not None or self.date_mismatch:
                 raise ValueError("unresolved survey date cannot have source, claimed value or mismatch")
+            if model is not None:
+                raise ValueError("unresolved survey date cannot have a model-transferred date")
             return self
 
         if self.date_survey_source is None:
             raise ValueError("resolved survey date requires date_survey_source")
-        if self.date_survey_source == "text" and claimed is not None and resolved != claimed:
-            raise ValueError("text-resolved survey date must equal claimed survey date")
+        if self.date_survey_source in ("text", "intake") and claimed is not None and resolved != claimed:
+            raise ValueError("stated survey date must equal claimed survey date")
         if self.date_mismatch:
             if self.date_survey_source != "exif" or claimed is None:
                 raise ValueError("date mismatch requires EXIF-resolved and claimed survey dates")
@@ -73,6 +107,8 @@ class SurveyTimingV1(BaseModel):
         return self.date_survey_claimed.isoformat() if self.date_survey_claimed else None
 
     def as_json_dict(self) -> dict:
+        if self.timing_schema == SURVEY_TIMING_SCHEMA_V1_0:
+            return self.model_dump(mode="json", exclude=set(V1_1_FIELDS))
         return self.model_dump(mode="json")
 
 
@@ -81,3 +117,17 @@ def survey_timing_from_mapping(data: Mapping[str, Any] | None) -> SurveyTimingV1
     source = data or {}
     payload = {field: source[field] for field in TIMING_FIELDS if field in source}
     return SurveyTimingV1.model_validate(payload)
+
+
+def parse_intake_survey_date(value: str | None) -> date | None:
+    """Строка «съёмка» intake.md: бот пишет ДД.ММ.ГГГГ; ISO тоже принимается.
+    Заглушка («не заявлена») и свободный текст – None, дата не выдумывается."""
+    if not value:
+        return None
+    text = value.strip()
+    for fmt in ("%d.%m.%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None

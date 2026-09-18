@@ -28,7 +28,11 @@ from pydantic import (
     model_validator,
 )
 
-from survey_timing import SURVEY_TIMING_SCHEMA, SurveyTimingV1
+from survey_timing import (
+    SUPPORTED_SURVEY_TIMING_SCHEMAS,
+    SURVEY_TIMING_SCHEMA_V1_0,
+    SurveyTimingV1,
+)
 from template.case_schema import Case, Outcome
 
 
@@ -864,11 +868,11 @@ def load_extraction(path: str | Path) -> dict[str, Any]:
 def validate_geo(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
     data = _with_version(payload, "geo", GEO_SCHEMA, source, allow_missing_legacy=True)
     if "timing_schema" not in data:
-        data["timing_schema"] = SURVEY_TIMING_SCHEMA
-    elif data["timing_schema"] != SURVEY_TIMING_SCHEMA:
+        data["timing_schema"] = SURVEY_TIMING_SCHEMA_V1_0
+    elif data["timing_schema"] not in SUPPORTED_SURVEY_TIMING_SCHEMAS:
         raise UnsupportedArtifactVersion(
             f"unsupported survey timing schema in {source}: "
-            f"{data['timing_schema']!r}; supported: {SURVEY_TIMING_SCHEMA!r}"
+            f"{data['timing_schema']!r}; supported: {SUPPORTED_SURVEY_TIMING_SCHEMAS!r}"
         )
     return _validate(GeoV1, data, "geo", GEO_SCHEMA, source)
 
@@ -911,10 +915,10 @@ def validate_score(payload: Mapping[str, Any], source: str = "<memory>") -> dict
     timing_schema = (
         applicability.get("timing_schema") if isinstance(applicability, dict) else None
     )
-    if timing_schema is not None and timing_schema != SURVEY_TIMING_SCHEMA:
+    if timing_schema is not None and timing_schema not in SUPPORTED_SURVEY_TIMING_SCHEMAS:
         raise UnsupportedArtifactVersion(
             f"unsupported survey timing schema in {source}: {timing_schema!r}; "
-            f"supported: {SURVEY_TIMING_SCHEMA!r}"
+            f"supported: {SUPPORTED_SURVEY_TIMING_SCHEMAS!r}"
         )
     return _validate(ScoreV1, data, "score", SCORE_SCHEMA, source)
 

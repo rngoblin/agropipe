@@ -157,6 +157,40 @@ RECEIVED_TEXT = (
 )
 
 
+# 18.09.2026, решение владельца: шаг даты съёмки перед сборкой – отдельно от
+# переспроса полей, «Отправить как есть» его не пропускает (intake.py,
+# survey_date_step_pending). «Не знаю» – законный выход, в шаге не запираем.
+SURVEY_DATE_PAYLOADS = {
+    "today": "survey_date_today",
+    "yesterday": "survey_date_yesterday",
+    "other": "survey_date_other",
+    "unknown": "survey_date_unknown",
+}
+_SURVEY_DATE_CHOICE_BY_PAYLOAD = {payload: choice for choice, payload in SURVEY_DATE_PAYLOADS.items()}
+SURVEY_DATE_QUESTION = (
+    "Когда сделаны фотографии? От даты зависит, можно ли по разбору "
+    "назначать сроки обработки."
+)
+SURVEY_DATE_OTHER_PROMPT = "Напишите дату съёмки, например 03.09.2026."
+SURVEY_DATE_RETRY = (
+    "Не получилось разобрать дату, или она позже сегодняшней. "
+    "Напишите дату, например 03.09.2026, или выберите вариант."
+)
+
+
+def _survey_date_buttons() -> list[list[dict]]:
+    return [
+        [
+            {"type": "callback", "text": "Сегодня", "payload": SURVEY_DATE_PAYLOADS["today"]},
+            {"type": "callback", "text": "Вчера", "payload": SURVEY_DATE_PAYLOADS["yesterday"]},
+        ],
+        [
+            {"type": "callback", "text": "Другая дата", "payload": SURVEY_DATE_PAYLOADS["other"]},
+            {"type": "callback", "text": "Не знаю", "payload": SURVEY_DATE_PAYLOADS["unknown"]},
+        ],
+    ]
+
+
 def _intake_buttons() -> list[list[dict]]:
     return [
         [{"type": "callback", "text": COMPLETE_BUTTON_TEXT, "payload": SUBMIT_PAYLOAD}],
@@ -835,6 +869,21 @@ async def handle_message_created(
 
         meta = intake.load_meta(user_id)
 
+        # Шаг даты, кнопка «Другая дата»: следующий текст – дата съёмки.
+        # Неразборчиво или позже сегодняшней – переспрос с кнопками шага.
+        if meta.get("awaiting_survey_date") and text:
+            claimed = intake.apply_survey_date_reply(meta, text)
+            intake.save_meta(user_id, meta)
+            if claimed is None:
+                await api.send_text(user_id, SURVEY_DATE_RETRY, buttons=_survey_date_buttons())
+            else:
+                await api.send_text(
+                    user_id,
+                    f"Записал дату съёмки: {claimed}. Можно нажимать «Материалы загружены».",
+                    buttons=_intake_buttons(),
+                )
+            return
+
         # TASK_polish_queue.md, блок B3: ответ на переспрос обязательных
         # полей (см. handle_message_callback, SUBMIT_PAYLOAD) – разбирается
         # отдельно от обычного приёма, чтобы не задваивать текст и полем,
@@ -997,6 +1046,30 @@ async def handle_message_callback(body, api: intake.MaxAPI):
         if await intake.handle_outcome_callback(payload, user_id, api, callback_id, log=_log):
             return
 
+    if payload in _SURVEY_DATE_CHOICE_BY_PAYLOAD:
+        user_id = (cb.get("user") or {}).get("user_id")
+        if not user_id:
+            return
+        choice = _SURVEY_DATE_CHOICE_BY_PAYLOAD[payload]
+        async with intake.get_user_lock(user_id):
+            meta = intake.load_meta(user_id)
+            intake.apply_survey_date_choice(meta, choice)
+            intake.save_meta(user_id, meta)
+        if choice == "other":
+            await api.answer_callback(callback_id, SURVEY_DATE_OTHER_PROMPT)
+            await api.send_text(user_id, SURVEY_DATE_OTHER_PROMPT)
+            return
+        # ответ записан – сборка продолжается тем же путём, что кнопка
+        # «Отправить как есть»: шаг даты показывается только после ворот
+        # переспроса полей, повторять переспрос нельзя; остальные ворота
+        # (число кадров, дневной лимит, сама дата) проверяются заново
+        await handle_message_callback(
+            {"callback": {"callback_id": callback_id, "payload": SUBMIT_ASIS_PAYLOAD,
+                          "user": {"user_id": user_id}}},
+            api,
+        )
+        return
+
     if payload not in (SUBMIT_PAYLOAD, SUBMIT_ASIS_PAYLOAD):
         return
     user_id = (cb.get("user") or {}).get("user_id")
@@ -1070,6 +1143,14 @@ async def handle_message_callback(body, api: intake.MaxAPI):
                 user_id, intake.build_fields_prompt(),
                 buttons=[[{"type": "callback", "text": "Отправить как есть", "payload": SUBMIT_ASIS_PAYLOAD}]],
             )
+            return
+
+        # Шаг даты съёмки – после переспроса полей, до сборки, для обеих
+        # кнопок: «Отправить как есть» его не пропускает. Дата, уже названная
+        # в полях или тексте, шаг закрывает.
+        if intake.survey_date_step_pending(meta):
+            await api.answer_callback(callback_id, "Остался один вопрос, смотрите чат.")
+            await api.send_text(user_id, SURVEY_DATE_QUESTION, buttons=_survey_date_buttons())
             return
 
         try:

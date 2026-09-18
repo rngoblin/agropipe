@@ -524,6 +524,10 @@ async def check_required_fields_prompt_and_asis() -> list[str]:
         await bot.handle_message_created(_photo_msg([f"v{i}" for i in range(3)]), api)
         await bot.handle_message_callback(_cb_submit(), api)  # включает переспрос
         await bot.handle_message_callback(_cb(bot.SUBMIT_ASIS_PAYLOAD), api)
+        # 18.09.2026: «как есть» пропускает переспрос полей, но не шаг даты
+        if await _assembled_case(cases_dir) is not None:
+            bad.append("B3 («как есть»): кейс собран без ответа на шаг даты съёмки")
+        await bot.handle_message_callback(_cb(bot.SURVEY_DATE_PAYLOADS["unknown"]), api)
         assembled = await _assembled_case(cases_dir)
         if assembled is None:
             bad.append(f"B3 («как есть»): ожидался ровно один собранный кейс, найдено {len(list(cases_dir.iterdir()))}")
@@ -552,6 +556,10 @@ async def check_partial_fields_reply() -> list[str]:
             bad.append(f"B3 (частично): ожидалось ровно одно поле, получено {meta.get('fields')!r}")
 
         await bot.handle_message_callback(_cb_submit(), api)  # не должен спросить снова
+        if any("Пришлите одним сообщением" in t for _, t, _ in api.sent[-1:]):
+            bad.append("B3 (частично): переспрос полей повторился")
+        # 18.09.2026: дата не названа – перед сборкой шаг даты
+        await bot.handle_message_callback(_cb(bot.SURVEY_DATE_PAYLOADS["unknown"]), api)
         assembled = await _assembled_case(cases_dir)
         if assembled is None:
             bad.append(f"B3 (частично): ожидался ровно один собранный кейс, найдено {len(list(cases_dir.iterdir()))}")

@@ -1084,6 +1084,65 @@ def parse_survey_date_claim(text: str) -> str | None:
     return parsed.strftime("%d.%m.%Y")
 
 
+# 18.09.2026, решение владельца (TAILS.md, находки 1 и 12): у кадров из MAX
+# нет EXIF, а общий переспрос полей пропускается кнопкой «Отправить как
+# есть». Дата съёмки спрашивается отдельным шагом перед сборкой, «как есть»
+# его не пропускает. Ответ живёт только на A: дата – в строке «съёмка»
+# intake.md, «не знаю» – в assembly.json (survey_date_answer). Ключа нет –
+# шага не было («не спросили»). На B ответ «не знаю» не едет: шапку
+# intake.md граница режет по белому списку, assembly.json не отправляется.
+SURVEY_DATE_ANSWERS = ("given", "unknown")
+
+
+def _survey_key() -> str:
+    return _FIELD_KEY_BY_INTAKE_LINE.get("съёмка", "дата съёмки")
+
+
+def _stated_survey_date(meta: dict):
+    value = (meta.get("fields") or {}).get(_survey_key())
+    try:
+        return datetime.strptime(value, "%d.%m.%Y").date() if value else None
+    except ValueError:
+        return None
+
+
+def survey_date_step_pending(meta: dict) -> bool:
+    """Сборка ждёт шага даты: ответа нет и разборчивой даты в полях нет."""
+    return meta.get("survey_date_answer") not in SURVEY_DATE_ANSWERS and _stated_survey_date(meta) is None
+
+
+def apply_survey_date_choice(meta: dict, choice: str) -> None:
+    """Кнопка шага: today / yesterday / unknown. «Другая дата» ставит
+    ожидание текста и ответа не записывает."""
+    meta["awaiting_survey_date"] = choice == "other"
+    if choice in ("today", "yesterday"):
+        day = datetime.now().date() - timedelta(days=0 if choice == "today" else 1)
+        meta.setdefault("fields", {})[_survey_key()] = day.strftime("%d.%m.%Y")
+        meta["survey_date_answer"] = "given"
+    elif choice == "unknown":
+        meta["survey_date_answer"] = "unknown"
+
+
+def apply_survey_date_reply(meta: dict, text: str) -> str | None:
+    """Ответ текстом после «Другая дата». Неразборчиво или позже обращения
+    (сегодня) – None, ничего не записано, бот переспрашивает."""
+    claimed = parse_survey_date_claim(text)
+    if claimed is None:
+        return None
+    if datetime.strptime(claimed, "%d.%m.%Y").date() > datetime.now().date():
+        return None
+    meta.setdefault("fields", {})[_survey_key()] = claimed
+    meta["survey_date_answer"] = "given"
+    meta["awaiting_survey_date"] = False
+    return claimed
+
+
+def survey_date_answer_for_assembly(meta: dict) -> str | None:
+    if meta.get("survey_date_answer") in SURVEY_DATE_ANSWERS:
+        return meta["survey_date_answer"]
+    return "given" if _stated_survey_date(meta) is not None else None
+
+
 def apply_intake_text_fields(meta: dict, text: str) -> dict:
     parsed, _ = parse_fields_reply(text)
     if parsed:
@@ -1547,6 +1606,11 @@ async def assemble_case(
                     "summary": summary,
                     "media_invariants": media_invariants,
                     "media_slots": media_slots,
+                    **(
+                        {"survey_date_answer": survey_answer}
+                        if (survey_answer := survey_date_answer_for_assembly(meta))
+                        else {}
+                    ),
                 },
                 expected_sha256=None,
             )
