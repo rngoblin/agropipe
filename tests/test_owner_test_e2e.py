@@ -1207,6 +1207,40 @@ def test_owner_test_timeout_examples_of_both_sides_keep_order(b_example):
     assert owner_test_e2e.timeout_chain_violations(**_example_chain(b_example)) == []
 
 
+# Первый полный прогон 18.09: рассуждение 32 634 токена за 506,5 с – 64 ток/с
+# (С1 – 67, извлечение – 68). Скорость для расчёта берётся ниже замера на
+# 16 %, чтобы потолок вывода срабатывал раньше таймаута и на медленном
+# вызове: переполнение тогда – output_incomplete с известным числом токенов,
+# а не неоднозначный таймаут без usage (TAILS.md, находка 3 и запись 7).
+_PLANNING_TOKENS_PER_SECOND = 54
+
+
+def _ceiling_budget(stage: str) -> tuple[int, float]:
+    """(потолок вывода прохода, секунды SDK) по примерам A и профиля Anthropic."""
+    a = _example_values(_A_EXAMPLE)
+    b = _example_values(_B_EXAMPLES[1])
+    ceiling = min(
+        int(a[f"AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_{stage}"]),
+        int(b[f"AGROPIPE_B_ANTHROPIC_MAX_OUTPUT_TOKENS_{stage}"]),
+    )
+    timeout = min(
+        float(a[f"AGROPIPE_OWNER_TEST_TIMEOUT_{stage}"]),
+        float(b["AGROPIPE_B_PROVIDER_TIMEOUT"]),
+    )
+    sdk_margin = float(b["AGROPIPE_B_ANTHROPIC_SDK_MARGIN_SECONDS"])
+    return ceiling, timeout - sdk_margin
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("stage", ("EXTRACTION", "REASONING"))
+def test_owner_test_anthropic_output_ceiling_fires_before_the_time_limit(stage):
+    ceiling, sdk_seconds = _ceiling_budget(stage)
+    assert ceiling <= sdk_seconds * _PLANNING_TOKENS_PER_SECOND, (
+        f"{stage}: потолок {ceiling} токенов при {_PLANNING_TOKENS_PER_SECOND} ток/с "
+        f"требует {ceiling / _PLANNING_TOKENS_PER_SECOND:.0f} с, у SDK {sdk_seconds:g} с"
+    )
+
+
 @pytest.mark.fast
 @pytest.mark.parametrize("link", _CHAIN[:-1])
 def test_owner_test_timeout_chain_catches_a_link_overtaking_the_next(link):

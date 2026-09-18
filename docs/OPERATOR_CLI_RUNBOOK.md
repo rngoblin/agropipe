@@ -1425,7 +1425,7 @@ sudo install -o root -g agropipe-b -m 0640 "/opt/agropipe/server-b/releases/$REL
 
 Руками ничего не заполняется: `AGROPIPE_B_EXPECTED_RELEASE_SHA` остаётся
 заглушкой из примера – её пишет установщик на шаге 8; модель, потолки, усилие,
-таймауты `600/615`, адрес `10.77.0.2:8444`, файл HMAC и пути TLS берутся из
+таймауты `900/915`, адрес `10.77.0.2:8444`, файл HMAC и пути TLS берутся из
 примера. Сверить общие с профилем OpenAI значения – они должны совпасть
 построчно:
 
@@ -1489,7 +1489,7 @@ curl --fail --silent --show-error --resolve server-b.staging.internal:8444:10.77
 
 Ожидается: `provider` `anthropic`, `model` `claude-opus-5`, `execution_profile`
 `owner-test-anthropic`, `reasoning_effort` `high`, `store` `null`,
-`provider_timeout_seconds` `600`, `execution_timeout_seconds` `615`, `release`
+`provider_timeout_seconds` `900`, `execution_timeout_seconds` `915`, `release`
 – `RELEASE_SHA`.
 
 #### Шаг 11. SERVER A: включить автоматический путь владельца и проверить

@@ -1074,3 +1074,16 @@
   выводится. Модель, ошибившаяся при переносе даты, ошиблась в
   `extraction.json`, который видит второй проход; поднимать ли это до ручной
   проверки – решение владельца.
+
+- **17. Ручной шаг раскатки: числа цепочки таймаутов в настоящих env.** С
+  коммита «Цепочка таймаутов owner-test…» примеры – извлечение 310,
+  рассуждение 900, B 900/915, ответ A 930, TTL 1200 (правило в
+  `deploy/server-a/owner-test.env.example`). Настоящие файлы сами не
+  меняются: на A – четыре строки `AGROPIPE_OWNER_TEST_TIMEOUT_EXTRACTION`,
+  `_TIMEOUT_REASONING`, `_RESPONSE_TIMEOUT`, `_JOB_TTL` в
+  `~/.config/agropipe-owner-test/owner-test.env`; на B – две строки
+  `AGROPIPE_B_PROVIDER_TIMEOUT`, `AGROPIPE_B_EXECUTION_TIMEOUT` в
+  `/etc/agropipe/server-b/anthropic-test.env` и `openai-test.env`, затем
+  перезапуск службы профиля. Менять на обеих сторонах в одну раскатку: A сверяет
+  порядок по готовности B и при старых числах B (600/615) против новых A
+  (900) встанет до вызова провайдера – так задумано. Действие владельца.
