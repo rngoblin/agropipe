@@ -35,7 +35,7 @@ import outcome
 from audio_safety import canonicalize_audio
 from artifact_contracts import validate_outcome
 from httpx_body import raise_with_body
-from resize_photos import resize_one
+from resize_photos import normalize_working_frame, resize_one
 from case_state import (
     CLIENT_DELIVERY_POLICY,
     TEST_OWNER_ONLY_POLICY,
@@ -851,7 +851,7 @@ def append_photo_to_case(
             if existing_path.is_file() and sha256_file(existing_path) == sha256_bytes(content):
                 extracted = exif_extract.read_one(existing_path)
                 exif_extract.update_case_file(case_dir, {existing_path.name: extracted})
-                resize_one(existing_path)
+                normalize_working_frame(existing_path)
                 break
         return None
     n = len(existing) + 1
@@ -860,8 +860,10 @@ def append_photo_to_case(
     extracted = exif_extract.read_one(p)
     if extracted["date"] is None and extracted["lat"] is None:
         print(f"! кадр {p.name}: EXIF пуст или нечитаем")
+    # Имя рабочего кадра в учёте и в photo_exif.json – итоговое, после
+    # приведения к JPEG: кадр приходит и в webp, и в png (IMAGE_EXT).
+    p = normalize_working_frame(p)
     exif_extract.update_case_file(case_dir, {p.name: extracted})
-    resize_one(p)
     media_retention.record_working_derivative(
         case_dir,
         kind="photo",
@@ -1121,10 +1123,10 @@ def _collect_photos(src_dir: Path, dst_dir: Path) -> tuple[int, bool]:
             if im.info.get("exif"):
                 exif_present = True
         extracted = exif_extract.read_one(dst)
-        new_entries[dst.name] = extracted
         if extracted["date"] is None and extracted["lat"] is None:
             print(f"! кадр {dst.name}: EXIF пуст или нечитаем")
-        resize_one(dst)
+        dst = normalize_working_frame(dst)
+        new_entries[dst.name] = extracted
         n += 1
         media_retention.record_working_derivative(
             dst_dir.parent,

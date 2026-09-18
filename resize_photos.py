@@ -48,6 +48,47 @@ def resize_one(path: Path) -> bool:
     return resized
 
 
+def normalize_working_frame(path: Path) -> Path:
+    """Рабочий кадр кейса – всегда JPEG с расширением `.jpg`, каким бы ни был
+    присланный формат. Возвращает путь итогового файла (для не-JPEG он новый:
+    расширение меняется, исходный файл удаляется).
+
+    Найдено кейсом 2026-09-18_001: MAX прислал `image/webp`, приём сохранял
+    `001.webp`, а контракт извлечения (`artifact_contracts.CanonicalFrameFilename`)
+    принимает только `.jpg` – кейс встал уже после оплаченного ответа модели.
+    Там же вторая сторона: границе и адаптеру провайдера кадр объявлялся как
+    `image/jpeg` независимо от содержимого. Неизменяемый исходник в
+    `original_media/` остаётся в присланном формате, меняется только рабочая копия.
+
+    EXIF вычищается тем же способом, что в resize_one, и по той же причине:
+    нужное уже извлечено раньше (exif_extract), дальше метаданным хода нет."""
+    target = path.with_suffix(".jpg")
+    if target != path and target.exists():
+        raise ValueError(f"рабочий кадр уже существует: {target}")
+    with Image.open(path) as source:
+        image_format = source.format or {
+            ".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP",
+        }.get(path.suffix.lower())
+        if image_format is None:
+            raise ValueError(f"неизвестный формат изображения: {path}")
+        if image_format == "JPEG" and target == path:
+            resize_one(path)
+            return path
+        img = ImageOps.exif_transpose(source).copy()
+        img.info.clear()
+        if max(source.size) > MAX_SIDE:
+            img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+        if img.mode not in ("RGB", "L"):
+            # У WebP и PNG бывает альфа-канал, JPEG его не знает.
+            img = img.convert("RGB")
+        output = BytesIO()
+        img.save(output, format="JPEG")  # без exif= – метаданные не публикуются
+    atomic_write_bytes(target, output.getvalue())
+    if target != path:
+        path.unlink()
+    return target
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("python resize_photos.py <папка с кадрами>")
