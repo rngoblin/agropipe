@@ -142,11 +142,13 @@ def from_attachment(case_dir: Path) -> dict | None:
         lat, lon = float(d["lat"]), float(d["lon"])
     except (KeyError, ValueError, TypeError, json.JSONDecodeError):
         return None
+    # 19.09.2026, решение владельца: геометка – место телефона при отправке,
+    # а не метаданные снимка; точность «заявленная», не «точная» как у EXIF.
     return {
         "lat": lat, "lon": lon,
-        "precision": "точная",
+        "precision": "заявленная",
         "source": "geo_attachment",
-        "note": "из геометки, приложенной к кейсу",
+        "note": "из геометки, отправленной с приёмом кейса (точка заявлена отправителем)",
     }
 
 

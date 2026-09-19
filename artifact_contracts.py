@@ -373,7 +373,7 @@ class GeoV1(GeoSurveyTimingV1):
     schema_id: Literal["agro.geo/v1.0"] = Field(alias="schema")
     lat: Number | None
     lon: Number | None
-    precision: Literal["точная", "район", "нет"]
+    precision: Literal["точная", "заявленная", "район", "нет"]
     source: Literal["photo_exif", "exif", "geo_attachment", "geocode"] | None
     note: StrictStr
     matched_name: StrictStr | None = None

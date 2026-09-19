@@ -45,6 +45,7 @@ score_basis:
   "нет": "no"
   "полностью": "fully"
   "частично": "partially"
+  "да, точка заявлена отправителем": "yes, point declared by the sender"
 score_basis_angles_ok: "{n} angles"
 score_basis_angles_low: "{n} angles, 3 required"
 

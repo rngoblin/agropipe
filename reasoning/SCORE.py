@@ -57,6 +57,13 @@ BANDS = [(59, "Недостаточная. Только описание"),
          (100, "Высокая")]
 
 
+# Точность, при которой координаты – «геопривязка материалов». «Заявленная» –
+# геометка MAX: место телефона при отправке, не метаданные снимка; баллы те
+# же, основание другое (TASK_geo_and_date_channels.md, «Точность геометки»).
+GEO_PRESENT_PRECISIONS = ("точная", "заявленная")
+GEO_DECLARED_BASIS = "да, точка заявлена отправителем"
+
+
 def _got(flag: str, val, weight: int) -> tuple[int, str]:
     if flag == "angles_count":
         n = int(val or 0)
@@ -85,13 +92,16 @@ def confidence(flags: dict, geo: dict | None = None) -> dict:
     есть. TASK_exif_extract.md, п.6: geo_present должен засчитываться по
     наличию координат в кейсе, а не по строке в intake.md (и уж тем более
     не по догадке модели, на которой держался этот признак до сих пор) –
-    "точная" (EXIF кадра или геометка-вложение, geo.py) значит признак
-    выполнен, "район" (геокодировано по названию, не по материалам) и
-    "нет" – не выполнен. Без geo.json (старые кейсы, вызов без case_dir) –
-    берётся то, что прислал первый проход, поведение как раньше."""
+    "точная" (EXIF кадра) и "заявленная" (геометка отправителя, решение
+    владельца 19.09, вариант Б) значат признак выполнен, "район"
+    (геокодировано по названию, не по материалам) и "нет" – не выполнен.
+    У "заявленной" своё основание строки (GEO_DECLARED_BASIS): score.json
+    уходит во второй проход, так различие видят и модель, и документ.
+    Без geo.json (старые кейсы, вызов без case_dir) – берётся то, что
+    прислал первый проход, поведение как раньше."""
     flags = dict(flags)
     if geo is not None:
-        flags["geo_present"] = geo.get("precision") == "точная"
+        flags["geo_present"] = geo.get("precision") in GEO_PRESENT_PRECISIONS
         # 18.09.2026, решение владельца: «дата съёмки известна» – по дате,
         # разрешённой кодом (geo.resolve_date: EXIF > анкета > текст), а не
         # по флагу модели. Без geo.json (старые кейсы) – флаг модели, как был.
@@ -101,6 +111,8 @@ def confidence(flags: dict, geo: dict | None = None) -> dict:
     for flag, (weight, name) in WEIGHTS.items():
         got, why = _got(flag, flags.get(flag), weight)
         total += got
+        if flag == "geo_present" and got and geo is not None and geo.get("precision") == "заявленная":
+            why = GEO_DECLARED_BASIS
         # "flag" – чисто добавочное поле, ничего не меняет для существующих
         # потребителей rows (name/weight/got/basis как были). Нужно
         # build_case.py, чтобы перегенерировать name/basis на нужном языке
