@@ -30,7 +30,7 @@ import intake  # noqa: E402
 import reasoning.SCORE as score_mod  # noqa: E402
 from llm_execution.stages import build_request, hydrate_request  # noqa: E402
 from server_boundary.privacy import sanitize_provider_inputs  # noqa: E402
-from survey_timing import SURVEY_TIMING_SCHEMA, SurveyTimingV1  # noqa: E402
+from survey_timing import SURVEY_TIMING_SCHEMA, GeoSurveyTimingV1, SurveyTimingV1  # noqa: E402
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -275,21 +275,21 @@ def test_without_an_intake_date_the_model_date_from_free_text_still_counts(tmp_p
 @pytest.mark.fast
 def test_contract_rejects_intake_source_with_a_different_claimed_date():
     with pytest.raises(ValidationError):
-        SurveyTimingV1(date_survey="2026-09-10", date_survey_source="intake",
+        GeoSurveyTimingV1(date_survey="2026-09-10", date_survey_source="intake",
                        date_survey_claimed="2026-09-08", date_survey_answer="given")
 
 
 @pytest.mark.fast
 def test_contract_rejects_a_silent_model_divergence():
     with pytest.raises(ValidationError):
-        SurveyTimingV1(date_survey="2026-09-10", date_survey_source="intake",
+        GeoSurveyTimingV1(date_survey="2026-09-10", date_survey_source="intake",
                        date_survey_claimed="2026-09-10", date_survey_answer="given",
                        date_survey_model="2026-09-01", date_model_mismatch=False)
 
 
 @pytest.mark.fast
 def test_contract_keeps_historical_v1_0_documents_and_forbids_new_values_in_them():
-    old = SurveyTimingV1.model_validate({
+    old = GeoSurveyTimingV1.model_validate({
         "timing_schema": "agro.survey_timing/v1.0", "date_survey": "2026-09-10",
         "date_survey_source": "text", "date_survey_claimed": "2026-09-10",
         "date_mismatch": False, "date_spread_days": 0,
@@ -301,10 +301,20 @@ def test_contract_keeps_historical_v1_0_documents_and_forbids_new_values_in_them
         {"date_survey_source": "text", "date_survey_model": "2026-09-10"},
     ):
         with pytest.raises(ValidationError):
-            SurveyTimingV1.model_validate({
+            GeoSurveyTimingV1.model_validate({
                 "timing_schema": "agro.survey_timing/v1.0", "date_survey": "2026-09-10",
                 "date_survey_claimed": "2026-09-10", **extra,
             })
+
+
+@pytest.mark.fast
+def test_common_timing_contract_rejects_a_only_fields():
+    # score.applicability – общий контракт: поля стороны A он не принимает,
+    # так score.json с ними не пройдёт validate_score (TAILS.md, запись 18)
+    for extra in ({"date_survey_answer": "unknown"}, {"date_survey_model": "2026-09-01"}):
+        with pytest.raises(ValidationError):
+            SurveyTimingV1.model_validate({"date_survey": "2026-09-10", "date_survey_source": "text",
+                                           "date_survey_claimed": "2026-09-10", **extra})
 
 
 # ---------------------------------------------------------------- SCORE
@@ -336,3 +346,59 @@ def test_intake_source_has_a_label_in_both_languages():
     for lang in ("ru", "en"):
         labels = yaml.safe_load((REPO_ROOT / "i18n" / f"{lang}.yaml").read_text(encoding="utf-8"))
         assert labels["date_source_label"].get("intake"), lang
+
+
+# ---------------------------------------------------------------- пакет второго прохода
+
+
+_A_ONLY_TIMING_FIELDS = ("date_survey_answer", "date_survey_model", "date_model_mismatch")
+
+
+def _reasoning_ready_case(tmp_path, *, answer: str) -> Path:
+    """Кейс до второго прохода: geo.json с полями v1.1, score.json и
+    cropcalc.json настоящими функциями конвейера. Координаты – из геометки,
+    чтобы geo.resolve не ходил в геокодер."""
+    import CROPCALC
+
+    case_dir = _case(tmp_path, intake_date="10.09.2026", model_date="2026-09-01", answer=answer)
+    (case_dir / "geo_attachment.json").write_text(json.dumps({"lat": 52.0, "lon": 52.0}), encoding="utf-8")
+    geo_doc = geo.resolve(case_dir)
+    geo_doc.update(geo.resolve_date(case_dir))
+    (case_dir / "geo.json").write_text(json.dumps(geo_doc, ensure_ascii=False), encoding="utf-8")
+    extraction = json.loads((case_dir / "extraction.json").read_text(encoding="utf-8"))
+    score = score_mod.score(extraction, case_dir=case_dir)
+    (case_dir / "score.json").write_text(json.dumps(score, ensure_ascii=False), encoding="utf-8")
+    cropcalc = CROPCALC.calc(extraction)
+    cropcalc["vegetation"] = CROPCALC.calc_vegetation(extraction, None, geo_doc)
+    (case_dir / "cropcalc.json").write_text(json.dumps(cropcalc, ensure_ascii=False), encoding="utf-8")
+    return case_dir
+
+
+def _keys(value) -> set[str]:
+    if isinstance(value, dict):
+        return set(value) | {k for v in value.values() for k in _keys(v)}
+    if isinstance(value, list):
+        return {k for v in value for k in _keys(v)}
+    return set()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("answer", ("given", "unknown"))
+def test_a_only_date_fields_never_reach_the_reasoning_package(tmp_path, answer):
+    import base64
+
+    case_dir = _reasoning_ready_case(tmp_path, answer=answer)
+    geo_doc = json.loads((case_dir / "geo.json").read_text(encoding="utf-8"))
+    assert set(_A_ONLY_TIMING_FIELDS) <= set(geo_doc), "поля должны остаться в geo.json на A"
+    assert geo_doc["date_model_mismatch"] is True
+
+    request = build_request("reasoning", case_dir)
+    inputs = hydrate_request(request, case_dir)
+    artifacts, media = sanitize_provider_inputs(request, inputs)
+    assert media == ()
+    assert {item.role for item in artifacts} == {"extraction", "score", "cropcalc", "refbook"}
+    for item in artifacts:
+        if item.media_type != "application/json":
+            continue
+        keys = _keys(json.loads(base64.b64decode(item.content_base64)))
+        assert not keys & set(_A_ONLY_TIMING_FIELDS), (item.role, keys & set(_A_ONLY_TIMING_FIELDS))

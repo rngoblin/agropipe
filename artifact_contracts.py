@@ -31,6 +31,7 @@ from pydantic import (
 from survey_timing import (
     SUPPORTED_SURVEY_TIMING_SCHEMAS,
     SURVEY_TIMING_SCHEMA_V1_0,
+    GeoSurveyTimingV1,
     SurveyTimingV1,
 )
 from template.case_schema import Case, Outcome
@@ -368,7 +369,7 @@ class StoredExtractionV2(ExtractionV2):
     frames: list[StoredFrame]
 
 
-class GeoV1(SurveyTimingV1):
+class GeoV1(GeoSurveyTimingV1):
     schema_id: Literal["agro.geo/v1.0"] = Field(alias="schema")
     lat: Number | None
     lon: Number | None

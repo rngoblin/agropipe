@@ -64,7 +64,7 @@ from artifact_contracts import (
 )
 from httpx_body import raise_with_body
 from outbound import parse_intake_md
-from survey_timing import SurveyTimingV1, parse_intake_survey_date
+from survey_timing import GeoSurveyTimingV1, parse_intake_survey_date
 from state_atomicity import atomic_update_json, atomic_write_json
 
 HERE = Path(__file__).resolve().parent
@@ -360,7 +360,7 @@ def resolve_date(case_dir: Path) -> dict:
         "date_model_mismatch": model_mismatch,
     }
     if not exif_date:
-        return SurveyTimingV1(
+        return GeoSurveyTimingV1(
             date_survey=claimed,
             date_survey_source=stated_source,
             date_mismatch=False,
@@ -368,7 +368,7 @@ def resolve_date(case_dir: Path) -> dict:
         ).as_json_dict()
 
     mismatch = bool(claimed and abs((_date.fromisoformat(exif_date) - claimed).days) > 1)
-    return SurveyTimingV1(
+    return GeoSurveyTimingV1(
         date_survey=exif_date,
         date_survey_source="exif",
         date_mismatch=mismatch,
