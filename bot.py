@@ -212,6 +212,9 @@ PAPER_SHEET_PROMPT_TEXT = (
 PAPER_SHEET_RECEIVED_TEXT = "Листок принят, в разбор он не пойдёт."
 
 UNSUPPORTED_ATTACHMENT_TEXT = "Принимаются фотографии, текст и голосовые — этот файл не подходит."
+# 19.09.2026: геометка MAX – координаты для привязки и погоды, остаются у нас
+# (TASK_geo_and_date_channels.md). Точнее всего – отправленная с поля.
+GEO_ATTACHMENT_RECEIVED_TEXT = "Геометка принята. Точнее всего, если она отправлена с поля."
 
 
 def _redact_log_payload(value, key=""):
@@ -349,6 +352,7 @@ class _DraftSink:
         self.meta = meta
         self.paper_sheet = paper_sheet
         self.added_photos = self.added_voice = self.added_paper_sheets = 0
+        self.added_location = False
 
     @property
     def n_photos(self):
@@ -395,6 +399,10 @@ class _DraftSink:
         self.added_voice += 1
         return saved
 
+    def save_location(self, lat, lon):
+        intake.save_draft_geo_attachment(self.user_id, lat, lon)
+        self.added_location = True
+
     def reconcile_counts(self):
         root = intake.draft_dir(self.user_id)
         photos = root / "photos"
@@ -427,6 +435,7 @@ class _CaseSink:
         self._n_voice = len(list(case_dir.glob("voice*.mp3")))
         self._n_bytes = intake.case_total_bytes(case_dir)
         self.added_photos = self.added_voice = 0
+        self.added_location = False
 
     @property
     def n_photos(self):
@@ -450,6 +459,10 @@ class _CaseSink:
         self._n_bytes += len(content)
         self.added_photos += 1
         return saved
+
+    def save_location(self, lat, lon):
+        intake.write_case_geo_attachment(self.case_dir, lat, lon)
+        self.added_location = True
 
     def save_voice(self, content, ext, *, allow_batch_duplicate=False):
         saved = intake.append_voice_to_case(
@@ -522,6 +535,7 @@ async def _ingest_attachments(
         if state in {
             "committed",
             "duplicate",
+            "accepted_location",
             "rejected_unsupported",
             "rejected_limit",
             "rejected_too_large",
@@ -541,6 +555,20 @@ async def _ingest_attachments(
             continue
         kind = att.get("type")
         url = (att.get("payload") or {}).get("url")
+
+        # 19.09.2026: геометка – не медиа. Не скачивается, в счёт кадров и в
+        # учёт медиа не входит; точка пишется сразу (повтор события после сбоя
+        # найдёт позицию конечной). Неверные числа – отказ, как раньше.
+        if kind == "location":
+            point = intake.parse_location_attachment(att)
+            if point is not None:
+                sink.save_location(*point)
+                got_content = True
+                if ingress_store is not None and ingress_event_key is not None:
+                    ingress_store.record_attachment(
+                        ingress_event_key, position, state="accepted_location"
+                    )
+                continue
 
         # TASK_bot_ux.md, п.8: стикер, видеокружок, документ и т.п. – тип
         # вложения не image/audio (AttachmentTypes: image, video, audio,
@@ -835,7 +863,7 @@ async def handle_message_created(
                 added_text = True
                 got_content = True
 
-            if sink.added_photos or sink.added_voice or added_text:
+            if sink.added_photos or sink.added_voice or added_text or sink.added_location:
                 intake.bump_intake_counts(recent_case, sink.added_photos, sink.added_voice, added_text)
 
             intake.refresh_committed_media_invariants(recent_case)
@@ -849,6 +877,8 @@ async def handle_message_created(
                     parts.append("+голосовое")
                 if added_text:
                     parts.append("+текст")
+                if sink.added_location:
+                    parts.append("+геометка")
                 _log("case_augmented", {"case_id": recent_case.name, "user_id": user_id,
                                          "photos": sink.added_photos, "voice": sink.added_voice,
                                          "text": added_text})
@@ -943,6 +973,9 @@ async def handle_message_created(
 
         if not got_content:
             return
+
+        if sink.added_location:
+            await api.send_text(user_id, GEO_ATTACHMENT_RECEIVED_TEXT)
 
         if paper_sheet_step and sink.added_paper_sheets:
             await api.send_text(user_id, PAPER_SHEET_RECEIVED_TEXT, buttons=_intake_buttons())

@@ -14,6 +14,7 @@ platform-api2.max.ru не поднимается.
 import asyncio
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -649,6 +650,58 @@ def save_photo(
     p = d / f"{n:03d}.{ext}"
     atomic_write_bytes(p, content, expected_sha256=None)
     return p
+
+
+# 19.09.2026, решение владельца (TASK_geo_and_date_channels.md): EXIF в пути
+# MAX не появится никогда, координаты – только вложением location. MAX кладёт
+# их числами на верхний уровень вложения (опыт 1). Точка хранится только на A:
+# в черновике, затем cases/<id>/geo_attachment.json, который читает geo.py.
+# В intake.md – только «геометка: есть/нет», и эта строка на B не уходит
+# (outbound_config.yaml, forbidden_intake_keys).
+GEO_ATTACHMENT_FILENAME = "geo_attachment.json"
+
+
+def parse_location_attachment(attachment: dict) -> tuple[float, float] | None:
+    """(lat, lon) из вложения location или None: не числа (bool и строки –
+    нет), не конечные или вне пределов – вложение отвергается как раньше."""
+    lat, lon = attachment.get("latitude"), attachment.get("longitude")
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (lat, lon)):
+        return None
+    lat, lon = float(lat), float(lon)
+    if not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return lat, lon
+
+
+def save_draft_geo_attachment(user_id, lat: float, lon: float) -> Path:
+    """Последняя геометка черновика заменяет прежнюю."""
+    path = draft_dir(user_id) / GEO_ATTACHMENT_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(path, {"lat": lat, "lon": lon})
+    return path
+
+
+def write_case_geo_attachment(case_dir: Path, lat: float, lon: float) -> Path:
+    """Окно дослания: геометка, пришедшая после сборки, – прямо в кейс."""
+    path = Path(case_dir) / GEO_ATTACHMENT_FILENAME
+    atomic_write_json(path, {"lat": lat, "lon": lon})
+    intake_md = Path(case_dir) / "intake.md"
+    if intake_md.is_file():
+        text = intake_md.read_text(encoding="utf-8")
+        updated = re.sub(r"^геометка:\s*нет$", "геометка:      есть", text, count=1, flags=re.MULTILINE)
+        if updated != text:
+            atomic_write_text(intake_md, updated)
+    return path
+
+
+def _collect_geo_attachment(draft: Path, staging_dir: Path) -> bool:
+    source = draft / GEO_ATTACHMENT_FILENAME
+    if not source.is_file():
+        return False
+    point = json.loads(source.read_text(encoding="utf-8"))
+    atomic_write_json(staging_dir / GEO_ATTACHMENT_FILENAME,
+                      {"lat": point["lat"], "lon": point["lon"]}, expected_sha256=None)
+    return True
 
 
 def save_paper_sheet(
@@ -1300,7 +1353,8 @@ def _field_value(fields: dict, intake_line: str) -> str | None:
     return fields.get(key) if key else None
 
 
-def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: int, comment_text: str) -> str:
+def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: int, comment_text: str,
+                      *, geotag: bool = False) -> str:
     fields = meta.get("fields", {})
     culture = _field_value(fields, "культура")
     region = _field_value(fields, "регион")
@@ -1334,7 +1388,7 @@ def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: in
         f"цель уборки:   {harvest_target}" if harvest_target else "цель уборки:   не заявлена",
         f"подсчёты:      {counts}" if counts else "подсчёты:      не проводились",
         f"exif:          {'есть' if exif_present else 'вычищен'}",
-        "геометка:      нет",
+        f"геометка:      {'есть' if geotag else 'нет'}",
         f"комментарий:   {_comment_label(bool(comment_text), voice_n)}",
         "представитель: не заявлено",
         f"max_user_id:   {meta['user_id']}",
@@ -1574,12 +1628,13 @@ async def assemble_case(
             )
             voice_n = await asyncio.to_thread(_collect_voice, d, staging_dir)
             media_slots = await asyncio.to_thread(_collect_paper_sheets, d, staging_dir)
+            geotag = await asyncio.to_thread(_collect_geo_attachment, d, staging_dir)
             text_path = d / "text.txt"
             comment_text = text_path.read_text(encoding="utf-8").strip() if text_path.is_file() else ""
 
             atomic_write_text(
                 staging_dir / "intake.md",
-                _render_intake_md(meta, exif_present, photos_n, voice_n, comment_text),
+                _render_intake_md(meta, exif_present, photos_n, voice_n, comment_text, geotag=geotag),
                 expected_sha256=None,
             )
             comment_present = bool(comment_text)

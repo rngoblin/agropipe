@@ -883,6 +883,7 @@ class IngressStore:
         terminal = (
             "committed",
             "duplicate",
+            "accepted_location",
             "rejected_unsupported",
             "rejected_limit",
             "rejected_too_large",
@@ -893,7 +894,7 @@ class IngressStore:
             row = connection.execute(
                 """
                 SELECT s.expected_count,
-                       SUM(CASE WHEN i.state IN (?, ?, ?, ?, ?) THEN 1 ELSE 0 END) AS done
+                       SUM(CASE WHEN i.state IN (?, ?, ?, ?, ?, ?) THEN 1 ELSE 0 END) AS done
                 FROM ingress_attachment_sets s
                 LEFT JOIN ingress_attachment_items i ON i.event_key = s.event_key
                 WHERE s.event_key = ? GROUP BY s.event_key
