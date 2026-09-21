@@ -1100,6 +1100,26 @@ def test_owner_test_a_records_name_heuristic_in_result_as_timeline_warning(tmp_p
 
 
 @pytest.mark.fast
+@pytest.mark.parametrize("text", ("Сорт Скороспелка Уральская", "Иван Петров"))
+def test_owner_test_a_records_person_rule_in_result_as_timeline_warning(tmp_path, monkeypatch, text):
+    # Решение владельца 21.09 (AUDIT_fable_2026-09-21.md, §1.4; TAILS.md Ф4):
+    # два слова с заглавной в ответе модели – предупреждение без текста, не отказ.
+    _, rows = _succeeded_stage(
+        tmp_path, monkeypatch, {"frames": [{"quality_note": "резкий"}, {"quality_note": text}]}
+    )
+    events = [row["event"] for row in rows]
+    assert "extraction_succeeded" in events
+    assert "extraction_privacy_warning" in events
+    warning = next(row for row in rows if row["event"] == "extraction_privacy_warning")
+    (finding,) = [f for f in warning["details"]["findings"] if f["rule"] == "obvious_person_heuristic"]
+    assert finding["json_path"] == "$.frames[1].quality_note"
+    assert finding["category"] == "person"
+    assert finding["value_length"] == len(text)
+    assert finding["value_sha256"].startswith("sha256:")
+    assert text not in json.dumps(rows, ensure_ascii=False)
+
+
+@pytest.mark.fast
 def test_owner_test_a_records_visible_output_size_in_succeeded_event(tmp_path, monkeypatch):
     # Находка 7 первого прогона: время рассуждения растёт с токенами вывода,
     # а доля видимого ответа в них не видна. A пишет размер принятого ответа

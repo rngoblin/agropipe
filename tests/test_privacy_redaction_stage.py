@@ -478,7 +478,8 @@ def test_result_safe_neutral_agronomic_prose_and_false_positive_terms_pass():
     ("text", "category"),
     (
         ("Материал подготовило ООО Ромашка.", "organization"),
-        ("Осмотр провёл Иван Петров.", "person"),
+        # «Осмотр провёл Иван Петров.» – класс person на ответе модели с 21.09
+        # предупреждение, не отказ (tests/test_result_name_heuristic.py).
         ("Участок находится в Кетовском районе.", "address"),
         ("Ответ направить agronom@example.org.", "email"),
         ("На бумажке OCR: КФХ Иванов.", "organization"),

@@ -372,6 +372,12 @@ def _assert_free_text_safe(text: str, local_case_id: str | None = None) -> None:
 # предупреждение, которое A пишет в timeline (result_privacy_warnings).
 _NAME_HEURISTIC_REASON = "имя собственное"
 NAME_HEURISTIC_RULE = "name_near_field_heuristic"
+# Правило «два слова с заглавной подряд» (_OBVIOUS_PERSON_RE) на ответе модели –
+# тоже предупреждение, не отказ (решение владельца 21.09, AUDIT_fable_2026-09-21.md,
+# §1.4; TAILS.md Ф4): оно отвергало сорта, гибриды, республики и марки
+# техники после оплаченного вызова. На входе A (assert_json_safe) и в пакетах
+# обоих проходов правило остаётся жёстким отказом.
+PERSON_RULE = "obvious_person_heuristic"
 
 
 def _assert_structured_text_safe(
@@ -379,10 +385,11 @@ def _assert_structured_text_safe(
     local_case_id: str | None = None,
     *,
     name_heuristic_rejects: bool = True,
+    person_rejects: bool = True,
 ) -> None:
     normalized = normalize_privacy_text(text)
     _assert_no_direct_private_text(normalized, local_case_id)
-    if _OBVIOUS_PERSON_RE.search(_normalize_mixed_script_tokens(normalized)):
+    if person_rejects and _OBVIOUS_PERSON_RE.search(_normalize_mixed_script_tokens(normalized)):
         raise PrivacyError("structured free text contains an obvious identity")
     reasons = find_review_reasons(normalized)
     if any(
@@ -541,7 +548,9 @@ def result_privacy_evidence(
             if _RESULT_PLACEHOLDER_RE.search(item):
                 add(path, field, "input_placeholder_echo", "placeholder_echo", item)
             try:
-                _assert_structured_text_safe(item, name_heuristic_rejects=False)
+                _assert_structured_text_safe(
+                    item, name_heuristic_rejects=False, person_rejects=False
+                )
             except PrivacyError as exc:
                 add(path, field, "structured_text", privacy_error_code(exc), item)
 
@@ -575,9 +584,23 @@ def result_privacy_evidence(
 def result_privacy_warnings(
     stage: StageName, value: dict[str, Any]
 ) -> tuple[PrivacyFailureFindingV1, ...]:
-    """Result strings the rough name heuristic flags: never a rejection, and,
-    like rejection evidence, never the text itself."""
+    """Result strings the rough name heuristic or the obvious-person rule
+    flags: never a rejection, and, like rejection evidence, never the text
+    itself."""
     warnings: list[PrivacyFailureFindingV1] = []
+
+    def warn(path: str, field: str, rule: str, category: str, item: str) -> None:
+        value_type, value_length, value_sha256 = _json_value_metadata(item)
+        warnings.append(PrivacyFailureFindingV1(
+            json_path=path,
+            schema_field=field,
+            rule=rule,
+            category=category,
+            stage=stage,
+            value_type=value_type,
+            value_length=value_length,
+            value_sha256=value_sha256,
+        ))
 
     def scan(item: Any, path: str, field: str) -> None:
         if isinstance(item, BaseModel):
@@ -590,19 +613,12 @@ def result_privacy_warnings(
             for index, child in enumerate(item):
                 scan(child, f"{path}[{index}]", field)
         elif isinstance(item, str):
-            reasons = find_review_reasons(normalize_privacy_text(item))
+            normalized = normalize_privacy_text(item)
+            reasons = find_review_reasons(normalized)
             if any(reason.startswith(_NAME_HEURISTIC_REASON) for reason in reasons):
-                value_type, value_length, value_sha256 = _json_value_metadata(item)
-                warnings.append(PrivacyFailureFindingV1(
-                    json_path=path,
-                    schema_field=field,
-                    rule=NAME_HEURISTIC_RULE,
-                    category="identity_like",
-                    stage=stage,
-                    value_type=value_type,
-                    value_length=value_length,
-                    value_sha256=value_sha256,
-                ))
+                warn(path, field, NAME_HEURISTIC_RULE, "identity_like", item)
+            if _OBVIOUS_PERSON_RE.search(_normalize_mixed_script_tokens(normalized)):
+                warn(path, field, PERSON_RULE, "person", item)
 
     scan(value, "$", "root")
     return tuple(warnings)

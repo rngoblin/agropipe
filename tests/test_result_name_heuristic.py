@@ -92,8 +92,7 @@ def test_name_heuristic_in_a_model_result_is_a_content_free_warning(text):
     (
         ("Звонить 8 912 345 67 89", "phone_or_tax_id"),
         ("Материал подготовило ООО Ромашка.", "organization"),
-        # Два слова с заглавной подряд – жёсткое правило «person», не эвристика.
-        ("Поля Иванова не видно", "person"),
+        ("Поле у Кетовского района", "address"),
     ),
 )
 def test_hard_rules_still_reject_a_model_result(text, category):
@@ -110,3 +109,79 @@ def test_a_input_still_rejects_on_the_name_heuristic(text):
     # Вход A (assert_json_safe) не меняется: там за эвристикой стоит человек.
     with pytest.raises(PrivacyError, match="identity-like"):
         assert_json_safe({"note": text})
+
+
+# ---------------------------------------------------------------- правило person на ответе модели
+# Решение владельца 21.09 (AUDIT_fable_2026-09-21.md, §1.4, §1.6; TAILS.md Ф4):
+# на ответе модели (проверка на B и повторное сканирование на A) «два слова с
+# заглавной» – предупреждение в timeline A по образцу эвристики имён; на входе
+# A и в пакетах обоих проходов – жёсткий отказ, как был. Имя от сорта не
+# отличаем: правило одно.
+
+PERSON_PHRASES = (
+    "Сорт Скороспелка Уральская",
+    "Гибрид Краснодарский 291 АМВ",
+    "Джон Дир",
+    "Фаза Цветение Корзинки",
+    "Иван Петров",
+    "Поля Иванова не видно",
+)
+PERSON_RULE = "obvious_person_heuristic"
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("text", PERSON_PHRASES)
+def test_person_rule_never_rejects_a_model_result(text):
+    # Ровно то, что делают B (server_b.py) и повторная проверка A (server_a.py).
+    assert result_privacy_evidence(StageName.EXTRACTION, _payload(text)) is None
+    assert_result_privacy(StageName.EXTRACTION, _payload(text))
+    assert result_privacy_evidence(StageName.REASONING, {"objects": [{"note": text}]}) is None
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("text", PERSON_PHRASES)
+def test_person_in_a_model_result_is_a_content_free_warning(text):
+    warnings = [w for w in _warnings(text) if w.rule == PERSON_RULE]
+    assert len(warnings) == 1
+    finding = warnings[0]
+    assert finding.json_path == "$.frames[1].quality_note"
+    assert finding.schema_field == "quality_note"
+    assert finding.category == "person"
+    assert finding.stage == StageName.EXTRACTION
+    assert finding.value_type == "string"
+    assert finding.value_length == len(text)
+    assert finding.value_sha256.startswith("sha256:")
+    assert text not in json.dumps(finding.model_dump(mode="json"), ensure_ascii=False)
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("text", PERSON_PHRASES)
+def test_a_input_still_rejects_person(text):
+    with pytest.raises(PrivacyError, match="obvious identity"):
+        assert_json_safe({"note": text})
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("text", PERSON_PHRASES)
+def test_reasoning_package_still_rejects_person(text):
+    # Пакет второго прохода на A: sanitize_json_artifact, роли extraction/score/cropcalc.
+    payload = json.dumps({"schema": "agro.extraction/v2.0", "observations": [{"what": text}]},
+                         ensure_ascii=False).encode("utf-8")
+    with pytest.raises(PrivacyError, match="obvious identity"):
+        privacy.sanitize_json_artifact(payload, "extraction", "local_case")
+    with pytest.raises(PrivacyError, match="obvious identity"):
+        privacy.sanitize_json_artifact(payload, "score", "local_case")
+
+
+@pytest.mark.fast
+def test_republic_region_still_blocks_the_reasoning_package_on_a():
+    # Пакет C (AUDIT_fable_2026-09-21.md, §1.6; TAILS.md Ф6): эта правка кейс из
+    # республики не чинит – region_oblast_only оставляет «Республика …», и пакет
+    # второго прохода на A отвергается правилом person, как раньше.
+    payload = json.dumps({
+        "schema": "agro.extraction/v2.0",
+        "identification": {"region": {"value": "Республика Башкортостан, село Байрамгулово",
+                                       "confidence": 0.9, "source": "text"}},
+    }, ensure_ascii=False).encode("utf-8")
+    with pytest.raises(PrivacyError, match="obvious identity"):
+        privacy.sanitize_json_artifact(payload, "extraction", "local_case")

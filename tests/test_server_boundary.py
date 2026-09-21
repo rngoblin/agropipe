@@ -954,3 +954,43 @@ def test_concurrent_logical_create_has_one_job_and_recovers_after_restart(tmp_pa
     recovered = _create_cleared_job(restarted, request, case_dir)
     assert recovered == jobs[0]
     assert case_dir.name not in recovered.idempotency_key
+
+
+# ---------------------------------------------------------------- правило person на ответе: A принимает
+# Решение владельца 21.09 (AUDIT_fable_2026-09-21.md, §1.4; TAILS.md Ф4). B и
+# повторное сканирование A – одна функция, но правка на A ломается отдельно
+# (например, входной assert_json_safe вместо assert_result_privacy) – этот
+# тест держит именно A.
+
+PERSON_PHRASE = "Сорт Скороспелка Уральская"
+
+
+class _PersonPhraseProvider:
+    provider_name = "mock"
+
+    def __init__(self):
+        self.inner = MockLLMProvider()
+
+    @property
+    def model_name(self):
+        return self.inner.model_name
+
+    def execute(self, request, inputs):
+        response = self.inner.execute(request, inputs)
+        payload = json.loads(response.output_text)
+        payload["frames"][1]["quality_note"] = PERSON_PHRASE
+        return response.model_copy(update={"output_text": json.dumps(payload, ensure_ascii=False)})
+
+
+@pytest.mark.integration
+def test_person_rule_in_model_output_is_accepted_by_b_and_a(tmp_path):
+    case_dir = _extraction_case(tmp_path, "person_phrase_case")
+    client, service, transport = _components(tmp_path, provider=_PersonPhraseProvider())
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
+    response = transport.send(client.serialize_job(job))
+    assert _open_result(response)["status"] == "succeeded", "B отверг ответ с person"
+    target = client.accept_result(response, case_dir)
+    assert target == case_dir / "extraction.json"
+    stored = json.loads(target.read_text(encoding="utf-8"))
+    assert stored["frames"][1]["quality_note"] == PERSON_PHRASE
