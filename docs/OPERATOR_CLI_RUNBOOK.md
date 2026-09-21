@@ -1,20 +1,24 @@
 # Операторский CLI runbook AUTOMATIZATION
 
-Актуальность: 2026-09-13. Источник текущего статуса — `PROJECT_HANDOFF.md`,
-проверенный повторно на LOCAL MAC, Server A и Server B. Старые status-фразы в
-`RUNBOOK.md`, `PROJECT_CONTEXT.md`, `CLAUDE.md` и архивных документах не
-переопределяют этот runbook.
+Актуальность: 2026-09-21, после выкладки `8799e24`. Источник текущего статуса –
+состояние, снятое на LOCAL MAC, Server A и Server B по шагам этой выкладки.
+Старые status-фразы в `RUNBOOK.md`, `PROJECT_CONTEXT.md`, `CLAUDE.md` и архивных
+документах не переопределяют этот runbook.
 
 Текущее важное состояние:
 
 | Объект | Exact SHA / состояние |
 |---|---|
 | LOCAL MAC repository | `/Users/Ouroboros/AUTOMATIZATION`; ветка `main` |
-| Server A application | `/home/nikita/agropipe`; `f56d90489d63c856ae9800c206594f7154405522` |
-| Server B `current` | `/opt/agropipe/server-b/releases/f56d90489d63c856ae9800c206594f7154405522` |
+| Server A application | `/home/nikita/agropipe`; `8799e24a368293a3d07e3f0310984347db0aa81d` |
+| Server B `current` | `/opt/agropipe/server-b/releases/8799e24a368293a3d07e3f0310984347db0aa81d` |
 | Server B default | `mock`, `10.77.0.2:8443`, active + enabled |
-| Server B scoped OpenAI | `10.77.0.2:8444`, inactive + disabled; listener отсутствует |
-| Следующий подготовленный code candidate | `4f06ea137300f07bec60d47e3a07de6afdace462`; собран и проверен, но не установлен |
+| Server B scoped Anthropic | `10.77.0.2:8444`; сокет enabled + active, служба inactive (поднимается сокетом, простаивает 120 с) |
+| Server B scoped OpenAI | `10.77.0.2:8444`, disabled + inactive; порт общий с Anthropic, профили взаимоисключающие |
+| Цепочка таймаутов owner-test | A: извлечение 310, рассуждение 900, ответ 930, TTL задачи 1200; B: `PROVIDER_TIMEOUT` 900, `EXECUTION_TIMEOUT` 915 (оба профиля) |
+| Потолки вывода owner-test | извлечение 16 000, рассуждение 48 000 |
+| Автоматический путь владельца на A | включён, `/health/workflow` – `200`, `running` |
+| Следующий подготовленный code candidate | нет |
 
 SSH-команды ниже зависят от локального `~/.ssh/config`:
 
@@ -1597,8 +1601,29 @@ Anthropic включает обратно сама активация.
 
   Ожидается `active`, затем `inactive`.
 * **Шаг 5.** `PREVIOUS_SHA` – release, на котором стояли A и B.
-* **Шаг 9.** Меняется только `AGROPIPE_OWNER_TEST_EXPECTED_RELEASE` – новый SHA;
-  провайдер, модель, профиль, усилие, store и числа цепочки остаются.
+* **Шаг 9.** Провайдер, модель, профиль, усилие и `store` остаются. Всегда
+  меняется `AGROPIPE_OWNER_TEST_EXPECTED_RELEASE` – новый SHA.
+* **Числа цепочки таймаутов**, если релиз их меняет (сверить
+  `deploy/server-a/owner-test.env.example` и
+  `deploy/server-b/*-test.env.example` этого релиза с настоящими env). Сами
+  файлы не обновляются ничем – это ручной шаг оператора, на обеих сторонах в
+  одну выкладку: A сверяет порядок звеньев по готовности B и при
+  рассогласовании останавливает кейс до вызова провайдера.
+  - **На B – сразу после шага 4**, чтобы не пересечься с установщиком: он
+    переписывает в тех же файлах строку `AGROPIPE_B_EXPECTED_RELEASE_SHA`.
+    Меняются `AGROPIPE_B_PROVIDER_TIMEOUT` и `AGROPIPE_B_EXECUTION_TIMEOUT` в
+    `/etc/agropipe/server-b/anthropic-test.env` и `openai-test.env` (резервный
+    профиль держим согласованным). Основную службу (`server-b.env`) не трогать.
+    После правки – `sudo systemctl stop agropipe-server-b-<профиль>-test.service`,
+    сокет остаётся включённым и поднимет службу с новыми числами. Права и
+    владельца файлов сверить до и после: `640 root agropipe-b`.
+  - **На A – вместе с шагом 9**: `AGROPIPE_OWNER_TEST_TIMEOUT_EXTRACTION`,
+    `_TIMEOUT_REASONING`, `_RESPONSE_TIMEOUT`, `_JOB_TTL` в
+    `~/.config/agropipe-owner-test/owner-test.env`. Перезапуск для них не нужен:
+    конфиг owner-test читается заново на каждом кейсе.
+  - Проверка – шаг 10: `provider_timeout_seconds` и `execution_timeout_seconds`
+    в готовности B равны новым числам. Старые числа там – служба читает старый
+    env, вернуться к правке на B.
 * **Шаг 10.** `release` – новый SHA, остальные поля как при переходе.
 
 Кейсы в `BLOCKED` выкладка не трогает и не повторяет.
