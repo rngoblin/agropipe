@@ -156,9 +156,15 @@ def _resolved_lag_days(extraction: dict, geo: dict | None) -> int | None:
     считаться от него, а не от заявленной модели даты. date_intake код
     не поправляет – это дата обращения, объективно проставленная intake.py
     при сборке (не EXIF-зависима), первый проход её просто транскрибирует."""
-    resolved_date = survey_timing_from_mapping(geo).resolved_iso if geo is not None else None
-    if not resolved_date:
+    if geo is None:
         return extraction.get("timing", {}).get("lag_days")
+    resolved_date = survey_timing_from_mapping(geo).resolved_iso
+    if not resolved_date:
+        # geo.json есть, а дата кодом не разрешена (например, ответ «не знаю»
+        # на шаг даты): лаг не считается вовсе. Перенос модели из
+        # extraction.timing здесь не подставляется – иначе «не знаю»
+        # перебивался бы моделью (AUDIT_fable_2026-09-21.md, §3.1; TAILS.md Ф15).
+        return None
     date_intake = extraction.get("timing", {}).get("date_intake", {}).get("value")
     if not date_intake:
         return extraction.get("timing", {}).get("lag_days")
@@ -182,6 +188,14 @@ def applicability(extraction: dict, geo: dict | None = None) -> dict:
     if lag is None:
         return {"level": "не определена", "lag_days": None, "mobile": mobile,
                 "note": "дата съёмки не установлена, срок материала не рассчитывается", **date_extra}
+    if lag < 0:
+        # Дата съёмки позже даты обращения – опечатка или будущая дата в
+        # анкете. Раньше «-8 сут., выводы применимы» (AUDIT_fable_2026-09-21.md,
+        # §3.2; TAILS.md Ф16). Лаг сохраняется как улика, уровень – как у
+        # неустановленной даты: сроки не назначаются.
+        return {"level": "не определена", "lag_days": lag, "mobile": mobile,
+                "note": f"дата съёмки позже даты обращения на {-lag} сут., срок материала "
+                        f"не рассчитывается – проверить дату", **date_extra}
     if lag <= ok:
         return {"level": "актуально", "lag_days": lag, "mobile": mobile,
                 "note": f"материалу {lag} сут., выводы применимы", **date_extra}

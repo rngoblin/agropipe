@@ -453,7 +453,12 @@ def build(reasoning, score, case_dir, lang="ru"):
     appl = dict(score["applicability"])
     survey_timing = _canonical_survey_timing(case_dir, appl)
     appl_note_key = "appl_note_" + appl["level"].replace(" ", "_")
-    appl["note"] = t[appl_note_key].format(lag=appl.get("lag_days"))
+    lag_days = appl.get("lag_days")
+    if lag_days is not None and lag_days < 0:
+        # reasoning/SCORE.py: дата съёмки позже даты обращения – уровень
+        # «не определена», но причина другая, и документ её называет.
+        appl_note_key = "appl_note_дата_позже_обращения"
+    appl["note"] = t[appl_note_key].format(lag=lag_days, days=abs(lag_days or 0))
 
     objects = []
     for o in reasoning.get("objects", []):
@@ -484,9 +489,12 @@ def build(reasoning, score, case_dir, lang="ru"):
     # timing.* модели – документ обязан показывать ту же дату/лаг, по
     # которым посчитана применимость выше, а не расходящуюся пару.
     # Без geo.json (старый кейс) appl.get("date_survey") пуст – тогда
-    # запасной вариант ровно тот, что был всегда.
-    resolved_date_survey = (survey_timing.resolved_iso
-                            or timing.get("date_survey", {}).get("value"))
+    # запасной вариант ровно тот, что был всегда. С geo.json запасного
+    # варианта нет: дата, не разрешённая кодом (ответ «не знаю»), в документ
+    # не подставляется из переноса модели (AUDIT_fable_2026-09-21.md, §3.1).
+    resolved_date_survey = survey_timing.resolved_iso
+    if resolved_date_survey is None and not (case_dir / "geo.json").is_file():
+        resolved_date_survey = timing.get("date_survey", {}).get("value")
     date_survey_claimed_ddmm = (iso_to_ddmm(survey_timing.claimed_iso, lang)
                                  if survey_timing.claimed_iso else None)
     date_mismatch_note = (t["date_mismatch_note"].format(claimed=date_survey_claimed_ddmm)

@@ -261,6 +261,16 @@ def check(path: str) -> list[str]:
         v = timing.get(key, {}).get("value")
         if v and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
             bad.append(f"{key}: формат должен быть YYYY-MM-DD (ISO), получено «{v}»")
+    # Дата съёмки позже даты обращения – опечатка или будущая дата во вводных;
+    # раньше давала отрицательный лаг и «актуально» в reasoning/SCORE.py
+    # (AUDIT_fable_2026-09-21.md, §3.2; TAILS.md Ф16).
+    survey_v = timing.get("date_survey", {}).get("value")
+    intake_v = timing.get("date_intake", {}).get("value")
+    if survey_v and intake_v and survey_v > intake_v:
+        bad.append(f"timing: дата съёмки {survey_v} позже даты обращения {intake_v}")
+    lag_v = timing.get("lag_days")
+    if isinstance(lag_v, int) and not isinstance(lag_v, bool) and lag_v < 0:
+        bad.append(f"timing.lag_days: отрицательный лаг {lag_v}")
 
     ca = {x["what"].lower() for x in d.get("checked_absent", [])}
     nc = {x["what"].lower() for x in d.get("not_checked", [])}

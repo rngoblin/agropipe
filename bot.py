@@ -900,9 +900,16 @@ async def handle_message_created(
         meta = intake.load_meta(user_id)
 
         # Шаг даты, кнопка «Другая дата»: следующий текст – дата съёмки.
-        # Неразборчиво или позже сегодняшней – переспрос с кнопками шага.
+        # Неразборчиво или позже сегодняшней – переспрос с кнопками шага, а
+        # сам текст остаётся комментарием, не выбрасывается. Вложения этого
+        # же сообщения принимаются ниже обычным порядком: у события в MAX нет
+        # «следующего хода», ссылки на файлы живут сутки
+        # (AUDIT_fable_2026-09-21.md, §7.2; TAILS.md Ф25).
         if meta.get("awaiting_survey_date") and text:
             claimed = intake.apply_survey_date_reply(meta, text)
+            if claimed is None:
+                intake.append_text(user_id, text)
+                meta["texts"] = meta.get("texts", 0) + 1
             intake.save_meta(user_id, meta)
             if claimed is None:
                 await api.send_text(user_id, SURVEY_DATE_RETRY, buttons=_survey_date_buttons())
@@ -912,14 +919,16 @@ async def handle_message_created(
                     f"Записал дату съёмки: {claimed}. Можно нажимать «Материалы загружены».",
                     buttons=_intake_buttons(),
                 )
-            return
+            if not attachments:
+                return
+            text = None  # текст разобран, дальше – только вложения
 
         # TASK_polish_queue.md, блок B3: ответ на переспрос обязательных
         # полей (см. handle_message_callback, SUBMIT_PAYLOAD) – разбирается
         # отдельно от обычного приёма, чтобы не задваивать текст и полем,
-        # и комментарием. Вложения в этом же сообщении (редкий случай) в
-        # этот ход не обрабатываются – следующим сообщением обычным порядком.
-        if meta.get("awaiting_fields") and text:
+        # и комментарием. Вложения этого же сообщения – ниже, обычным
+        # порядком, в этот же ход.
+        elif meta.get("awaiting_fields") and text:
             parsed, leftover = intake.parse_fields_reply(text)
             meta.setdefault("fields", {}).update(parsed)
             meta["awaiting_fields"] = False
@@ -934,7 +943,9 @@ async def handle_message_created(
                 user_id, confirm + " Можно нажимать «Материалы загружены».",
                 buttons=_intake_buttons(),
             )
-            return
+            if not attachments:
+                return
+            text = None
 
         if not meta.get("name"):
             meta["name"] = sender.get("name") or " ".join(

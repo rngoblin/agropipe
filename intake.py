@@ -1096,17 +1096,26 @@ def parse_fields_reply(text: str) -> tuple[dict, str]:
                     leftover_lines.append(description)
             elif value:
                 if canonical_key == survey_key:
-                    value = parse_survey_date_claim(value) or value
+                    claimed = parse_survey_date_claim(value)
+                    if claimed is not None and not survey_date_is_acceptable(claimed):
+                        # будущая дата не становится полем: шаг даты останется
+                        # открытым, а сам текст не теряется
+                        leftover_lines.append(f"{raw_key}: {value}")
+                        continue
+                    value = claimed or value
                 parsed[canonical_key] = value
             elif raw_key:
                 leftover_lines.append(f"{raw_key}:")
     survey_date = parse_survey_date_claim(text)
-    if survey_date and survey_key not in parsed:
+    if survey_date and survey_key not in parsed and survey_date_is_acceptable(survey_date):
         parsed[survey_key] = survey_date
     return parsed, "\n".join(leftover_lines)
 
 
-_SURVEY_DATE_VALUE_RE = r"(?P<date>\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})"
+# Год из двух цифр («18.09.26») принимается: так пишут в ответ на «Другая
+# дата» (AUDIT_fable_2026-09-21.md, §7.2). Четырёхзначный год стоит первым в
+# альтернативе, иначе «18.09.2026» совпал бы как «18.09.20».
+_SURVEY_DATE_VALUE_RE = r"(?P<date>\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{2})"
 _SURVEY_DATE_PATTERNS = (
     re.compile(rf"(?iu)\bдата\s+съ[её]мки\s*:?\s*{_SURVEY_DATE_VALUE_RE}"),
     re.compile(rf"(?iu)\bснято\s*:?\s*{_SURVEY_DATE_VALUE_RE}"),
@@ -1130,11 +1139,24 @@ def parse_survey_date_claim(text: str) -> str | None:
     if match is None:
         return None
     raw = match.group("date")
+    layout = "%Y-%m-%d" if "-" in raw else ("%d.%m.%y" if len(raw) == 8 else "%d.%m.%Y")
     try:
-        parsed = datetime.strptime(raw, "%Y-%m-%d" if "-" in raw else "%d.%m.%Y")
+        parsed = datetime.strptime(raw, layout)
     except ValueError:
         return None
     return parsed.strftime("%d.%m.%Y")
+
+
+def survey_date_is_acceptable(claimed: str) -> bool:
+    """Дата съёмки не позже сегодняшнего дня по времени сервера. Одна проверка
+    на все пути, которыми дата попадает в поля черновика: кнопка «Другая
+    дата», переспрос полей, «фото от …» в свободном тексте. Будущая дата в
+    любом из них давала отрицательный лаг и «актуально» (AUDIT_fable_2026-09-21.md,
+    §3.2, §7.1; TAILS.md Ф16, Ф24)."""
+    try:
+        return datetime.strptime(claimed, "%d.%m.%Y").date() <= datetime.now().date()
+    except ValueError:
+        return False
 
 
 # 18.09.2026, решение владельца (TAILS.md, находки 1 и 12): у кадров из MAX
@@ -1180,9 +1202,7 @@ def apply_survey_date_reply(meta: dict, text: str) -> str | None:
     """Ответ текстом после «Другая дата». Неразборчиво или позже обращения
     (сегодня) – None, ничего не записано, бот переспрашивает."""
     claimed = parse_survey_date_claim(text)
-    if claimed is None:
-        return None
-    if datetime.strptime(claimed, "%d.%m.%Y").date() > datetime.now().date():
+    if claimed is None or not survey_date_is_acceptable(claimed):
         return None
     meta.setdefault("fields", {})[_survey_key()] = claimed
     meta["survey_date_answer"] = "given"

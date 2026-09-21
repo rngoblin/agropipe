@@ -261,14 +261,6 @@ def test_unknown_and_not_asked_are_distinct_states(tmp_path, answer, expected):
     assert timing["date_survey_answer"] == expected
 
 
-@pytest.mark.fast
-def test_without_an_intake_date_the_model_date_from_free_text_still_counts(tmp_path):
-    timing = geo.resolve_date(_case(tmp_path, intake_date=None, model_date="2026-09-07", answer="unknown"))
-    assert timing["date_survey"] == "2026-09-07"
-    assert timing["date_survey_source"] == "text"
-    assert timing["date_model_mismatch"] is False
-
-
 # ---------------------------------------------------------------- контракт
 
 
@@ -402,3 +394,161 @@ def test_a_only_date_fields_never_reach_the_reasoning_package(tmp_path, answer):
             continue
         keys = _keys(json.loads(base64.b64decode(item.content_base64)))
         assert not keys & set(_A_ONLY_TIMING_FIELDS), (item.role, keys & set(_A_ONLY_TIMING_FIELDS))
+
+
+# ---------------------------------------------------------------- аудит Fable 21.09, пакет A
+# AUDIT_fable_2026-09-21.md §3.1, §3.2, §7.1, §7.2; TAILS.md Ф15, Ф16, Ф24, Ф25.
+
+import build_case  # noqa: E402
+from extraction.CHECK_EXTRACTION import check as check_extraction  # noqa: E402
+
+BASE_REASONING = REPO_ROOT / "fixtures" / "reasoning_kukuruza_zerno.json"
+
+
+def _future(days: int = 2) -> str:
+    return (datetime.now().date() + timedelta(days=days)).strftime("%d.%m.%Y")
+
+
+def _draft_text(user_id) -> str:
+    path = intake.draft_dir(user_id) / "text.txt"
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+@pytest.mark.integration
+def test_future_date_in_free_text_does_not_close_the_step(api):
+    # Ф24: «фото от <будущая дата>» в комментарии раньше закрывало шаг даты.
+    _run(bot.handle_message_created(_photos(text=f"Подсолнечник, фото от {_future()}"), api))
+    _run(bot.handle_message_callback(_callback(bot.SUBMIT_PAYLOAD, "submit"), api))
+    _run(bot.handle_message_callback(_callback(bot.SUBMIT_ASIS_PAYLOAD, "asis"), api))
+    assert _cases(api) == [], "кейс собран с будущей датой съёмки"
+    assert SURVEY_KEY not in (intake.load_meta(USER_ID).get("fields") or {})
+    assert _step_payloads(api.sent[-1][2]) == set(bot.SURVEY_DATE_PAYLOADS.values())
+
+
+@pytest.mark.integration
+def test_future_date_in_the_fields_reply_does_not_close_the_step(api):
+    # Ф24: ответ на переспрос полей с будущей датой – то же самое.
+    _run(bot.handle_message_created(_photos(), api))
+    _run(bot.handle_message_callback(_callback(bot.SUBMIT_PAYLOAD, "submit"), api))
+    future = _future()
+    _run(bot.handle_message_created(_text(f"культура: подсолнечник\nдата съёмки: {future}"), api))
+    meta = intake.load_meta(USER_ID)
+    assert meta["fields"].get("культура") == "подсолнечник"
+    assert SURVEY_KEY not in meta["fields"]
+    assert future in _draft_text(USER_ID), "будущая дата пропала вместо того, чтобы остаться комментарием"
+    _run(bot.handle_message_callback(_callback(bot.SUBMIT_PAYLOAD, "submit-2"), api))
+    assert _cases(api) == []
+    assert _step_payloads(api.sent[-1][2]) == set(bot.SURVEY_DATE_PAYLOADS.values())
+
+
+@pytest.mark.integration
+def test_unparsed_text_after_other_date_is_kept_as_comment(api):
+    # Ф25: текст, не разобранный как дата, раньше выбрасывался.
+    _submit_asis(api)
+    _run(bot.handle_message_callback(_callback(bot.SURVEY_DATE_PAYLOADS["other"], "date"), api))
+    note = "снимали позавчера у лесополосы, пятна по краю"
+    _run(bot.handle_message_created(_text(note), api))
+    assert _step_payloads(api.sent[-1][2]) == set(bot.SURVEY_DATE_PAYLOADS.values())
+    assert note in _draft_text(USER_ID)
+    assert intake.load_meta(USER_ID).get("survey_date_answer") is None
+
+
+@pytest.mark.integration
+def test_attachments_sent_with_the_date_reply_are_ingested(api):
+    # Ф25: фото в одном сообщении с ответом на «Другая дата» раньше не скачивались.
+    _submit_asis(api)
+    _run(bot.handle_message_callback(_callback(bot.SURVEY_DATE_PAYLOADS["other"], "date"), api))
+    past = (datetime.now().date() - timedelta(days=4)).strftime("%d.%m.%Y")
+    message = _photos(n=1, text=past)
+    message["message"]["body"]["attachments"][0]["payload"]["url"] = "https://invalid/9"
+    _run(bot.handle_message_created(message, api))
+    meta = intake.load_meta(USER_ID)
+    assert meta["survey_date_answer"] == "given" and meta["fields"][SURVEY_KEY] == past
+    assert meta["photos"] == 4, "кадр из сообщения с датой потерян"
+
+
+@pytest.mark.integration
+def test_two_digit_year_is_accepted_after_other_date(api):
+    _submit_asis(api)
+    _run(bot.handle_message_callback(_callback(bot.SURVEY_DATE_PAYLOADS["other"], "date"), api))
+    past = datetime.now().date() - timedelta(days=3)
+    _run(bot.handle_message_created(_text(past.strftime("%d.%m.%y")), api))
+    assert intake.load_meta(USER_ID)["fields"][SURVEY_KEY] == past.strftime("%d.%m.%Y")
+
+
+@pytest.mark.fast
+def test_unknown_is_not_overridden_by_the_model_date(tmp_path):
+    # Ф15, решение владельца 21.09: «не знаю» не перебивается переносом модели.
+    timing = geo.resolve_date(_case(tmp_path, intake_date=None, model_date="2026-09-07", answer="unknown"))
+    assert timing["date_survey"] is None
+    assert timing["date_survey_source"] is None
+    assert timing["date_survey_answer"] == "unknown"
+    assert timing["date_survey_model"] is None
+
+
+@pytest.mark.fast
+def test_not_asked_still_takes_the_model_date_from_free_text(tmp_path):
+    # Исторический или ручной кейс без шага даты – как было.
+    timing = geo.resolve_date(_case(tmp_path, intake_date=None, model_date="2026-09-07", answer=None))
+    assert timing["date_survey"] == "2026-09-07"
+    assert timing["date_survey_source"] == "text"
+    assert timing["date_survey_answer"] == "not_asked"
+
+
+def _geo_json(case_dir: Path) -> dict:
+    result = geo.resolve(case_dir)
+    result.update(geo.resolve_date(case_dir))
+    (case_dir / "geo.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    return result
+
+
+def _built(case_dir: Path) -> tuple[dict, dict]:
+    extraction = json.loads((case_dir / "extraction.json").read_text(encoding="utf-8"))
+    score = score_mod.score(extraction, case_dir=case_dir)
+    (case_dir / "score.json").write_text(json.dumps(score, ensure_ascii=False), encoding="utf-8")
+    reasoning = json.loads(BASE_REASONING.read_text(encoding="utf-8"))
+    return score, build_case.build(reasoning, score, case_dir)
+
+
+@pytest.mark.fast
+def test_unknown_case_has_no_lag_and_no_document_date(tmp_path):
+    # Ф15 ниже по потоку: ни SCORE, ни build_case не подставляют дату модели.
+    case_dir = _case(tmp_path, intake_date=None, model_date="2026-09-07", answer="unknown")
+    _geo_json(case_dir)
+    score, case = _built(case_dir)
+    assert score["applicability"]["level"] == "не определена"
+    assert score["applicability"]["lag_days"] is None
+    assert score["confidence"]["rows"][9]["flag"] == "survey_date_known"
+    assert score["confidence"]["rows"][9]["got"] == 0
+    assert case["meta"]["date_survey"] is None
+    assert case["verdict"]["applicability"]["level"] == "не определена"
+
+
+@pytest.mark.fast
+def test_survey_date_after_the_intake_date_is_not_applicable(tmp_path):
+    # Ф16: раньше «-8 сут., выводы применимы».
+    case_dir = _case(tmp_path, intake_date="20.09.2026", model_date="2026-09-20", answer="given")
+    _geo_json(case_dir)
+    score, case = _built(case_dir)
+    applicability = score["applicability"]
+    assert applicability["level"] == "не определена"
+    assert applicability["lag_days"] == -10
+    assert "позже даты обращения" in applicability["note"]
+    assert "позже даты обращения" in case["verdict"]["applicability"]["note"]
+    assert case["meta"]["urgency"] == case["meta"]["urgency"]  # ключ уровня существует
+
+
+@pytest.mark.fast
+def test_check_extraction_rejects_a_survey_date_after_the_intake_date(tmp_path):
+    case_dir = _case(tmp_path, intake_date=None, model_date="2026-09-20", answer=None)
+    (case_dir / "photos").mkdir()
+    for name in ("paper.jpg", "field.jpg", "row.jpg", "split.jpg", "ruler.jpg", "frame.jpg"):
+        (case_dir / "photos" / name).write_bytes(_jpeg(3))
+    problems = check_extraction(str(case_dir / "extraction.json"))
+    assert any("позже даты обращения" in p for p in problems), problems
+    extraction = json.loads((case_dir / "extraction.json").read_text(encoding="utf-8"))
+    extraction["timing"]["date_survey"]["value"] = "2026-09-01"
+    extraction["timing"]["lag_days"] = -3
+    (case_dir / "extraction.json").write_text(json.dumps(extraction, ensure_ascii=False), encoding="utf-8")
+    problems = check_extraction(str(case_dir / "extraction.json"))
+    assert any("отрицательный лаг" in p for p in problems), problems

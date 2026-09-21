@@ -225,6 +225,7 @@ appl_note_не_определена: "survey date not established, material lag 
 appl_note_актуально: "material lag {lag} d., findings are valid"
 appl_note_справочно: "material lag {lag} d. The phenological state may have changed: timing conclusions require confirmation by a site visit"
 appl_note_недействительно: "material lag {lag} d. Over this period the observed objects developed further. The document records the facts as of the survey date and sets a re-inspection protocol, but is not a basis for treatment"
+appl_note_дата_позже_обращения: "survey date is {days} d. later than the intake date – check the date; material lag is not calculated and no timing is set"
 
 footer_no_visit: Compiled from photo material without a site visit
 footer_species_none: species not identified for any object

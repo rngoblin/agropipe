@@ -341,6 +341,15 @@ def resolve_date(case_dir: Path) -> dict:
 
     intake_date = _intake_survey_date(case_dir)
     answer = _survey_date_answer(case_dir)
+    if intake_date is None and answer == "unknown":
+        # 21.09.2026, решение владельца (AUDIT_fable_2026-09-21.md, §3.1;
+        # TAILS.md Ф15): человек ответил «не знаю» – перенос даты моделью из
+        # свободного текста заявленной датой не становится. Дата остаётся
+        # неразрешённой (применимость «не определена»), перенос модели в
+        # geo.json не пишется: контракт не допускает дату модели без
+        # разрешённой даты. Ответ «не спросили» (исторический или ручной
+        # кейс) по-прежнему берёт перенос модели.
+        model_date = None
     claimed = intake_date or model_date
     stated_source = "intake" if intake_date else ("text" if model_date else None)
     if stated_source == "intake" and answer != "given":
