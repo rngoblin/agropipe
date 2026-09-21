@@ -1,6 +1,6 @@
 # Операторский CLI runbook AUTOMATIZATION
 
-Актуальность: 2026-09-21, после выкладки `8799e24`. Источник текущего статуса –
+Актуальность: 2026-09-21, после выкладки `7c1ef63`. Источник текущего статуса –
 состояние, снятое на LOCAL MAC, Server A и Server B по шагам этой выкладки.
 Старые status-фразы в `RUNBOOK.md`, `PROJECT_CONTEXT.md`, `CLAUDE.md` и архивных
 документах не переопределяют этот runbook.
@@ -10,8 +10,8 @@
 | Объект | Exact SHA / состояние |
 |---|---|
 | LOCAL MAC repository | `/Users/Ouroboros/AUTOMATIZATION`; ветка `main` |
-| Server A application | `/home/nikita/agropipe`; `8799e24a368293a3d07e3f0310984347db0aa81d` |
-| Server B `current` | `/opt/agropipe/server-b/releases/8799e24a368293a3d07e3f0310984347db0aa81d` |
+| Server A application | `/home/nikita/agropipe`; `7c1ef632eeb71e9687d02531d01b08d5fa0ffd2f` |
+| Server B `current` | `/opt/agropipe/server-b/releases/7c1ef632eeb71e9687d02531d01b08d5fa0ffd2f` |
 | Server B default | `mock`, `10.77.0.2:8443`, active + enabled |
 | Server B scoped Anthropic | `10.77.0.2:8444`; сокет enabled + active, служба inactive (поднимается сокетом, простаивает 120 с) |
 | Server B scoped OpenAI | `10.77.0.2:8444`, disabled + inactive; порт общий с Anthropic, профили взаимоисключающие |
