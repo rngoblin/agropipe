@@ -6,7 +6,10 @@ on:
 
 jobs:
   regression:
-    runs-on: ubuntu-latest
+    # Ровно ОС Server B (bootstrap_ubuntu_24_04.sh), не ubuntu-latest: метка
+    # latest с 19.10.2026 переезжает на Ubuntu 26, а гейт должен совпадать
+    # с сервером (TAILS.md, запись рядом с хвостом про Node.js 24).
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
