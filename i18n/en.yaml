@@ -205,6 +205,11 @@ title_untitled: Untitled
 farm_not_stated: farm not stated
 crop_not_identified: crop not identified
 refbook_not_specified: not specified
+# Метка SUBJECT TO VERIFICATION здесь намеренно не используется: CHECK_EN
+# требует привязать к ней полную оговорку про государственный каталог
+# пестицидов, а нота про справочник к регистрации пестицидов отношения
+# не имеет (i18n/glossary.yaml, «справочник культуры не подключён»).
+refbook_not_attached_note: no crop reference book is attached; thresholds and timings rest on general knowledge and require verification
 status_draft: draft
 
 farm_missing: "Farm · Tax ID · contact person · field and its number · area, ha · variety · sowing date and rate · predecessor · season treatments"

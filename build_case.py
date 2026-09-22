@@ -522,6 +522,9 @@ def build(reasoning, score, case_dir, lang="ru"):
             "presenter": read_presenter(case_dir),
             "prompt_version": prompt_version,
             "refbook_version": refbook_version,
+            # Признак считает SCORE.py, документ его только показывает
+            # (TASK_crop_expansion.md, Р9: статус ставит код, вёрстка печатает).
+            "refbook_attached": score.get("refbook_attached"),
             "generated_at": date.today().isoformat() if lang != "ru" else date.today().strftime("%d.%m.%Y"),
         },
         "verdict": {

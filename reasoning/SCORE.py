@@ -21,6 +21,7 @@ from artifact_contracts import (  # noqa: E402
     validate_extraction,
     validate_score,
 )
+from crop_domain import refbook_attached  # noqa: E402
 from survey_timing import survey_timing_from_mapping  # noqa: E402
 from state_atomicity import atomic_write_json  # noqa: E402
 
@@ -217,10 +218,16 @@ def score(extraction: dict, case_dir: Path | None = None) -> dict:
         geo_path = Path(case_dir) / "geo.json"
         if geo_path.is_file():
             geo = load_geo(geo_path)
+    crop_value = extraction.get("identification", {}).get("crop", {}).get("value")
     result = {
         "schema": SCORE_SCHEMA,
         "confidence": confidence(extraction.get("evidence_flags", {}), geo),
         "applicability": applicability(extraction, geo),
+        # Признак ставится всегда, а не только когда справочника нет: иначе
+        # «поля нет» означало бы разом и «старый артефакт», и «справочник
+        # подключён», и CHECK_REASONING не смог бы их различить
+        # (TASK_crop_expansion.md, Р6, пункт 3).
+        "refbook_attached": refbook_attached(crop_value),
         "provenance": {
             "producer": "reasoning/SCORE.py",
             "method": "deterministic_weights_v1",

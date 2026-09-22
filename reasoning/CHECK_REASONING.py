@@ -161,6 +161,12 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
     if cropcalc is not None:
         cropcalc = validate_cropcalc(cropcalc)
     bad: list[str] = []
+    # Три состояния признака: True, False, отсутствует. Отказ вызывает только
+    # явное False – отсутствие означает «неизвестно» (артефакт собран до
+    # пакета 0), и на нём проверка ведёт себя как прежде.
+    refbook_not_attached = (
+        score is not None and score.get("refbook_attached") is False
+    )
     blob = json.dumps(reasoning, ensure_ascii=False).lower()
 
     for w, pattern in HEDGE_PATTERNS:
@@ -297,6 +303,15 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
             if v.get("src") not in ("refbook", "memory"):
                 bad.append(f"{o.get('label')} / {v['name']}: src не «refbook» и не «memory» "
                             f"(получено {v.get('src')!r})")
+            # Пакет 0, пункт 3 (TASK_crop_expansion.md, Р6): справочник этой
+            # культуры в пакет второго прохода не попадал, значит прочитать
+            # его модель физически не могла. src: "refbook" в таком ответе –
+            # неверно названный источник: содержание пришло из памяти.
+            # Признак неизвестен (старый score.json без поля) – поведение
+            # прежнее, иначе отказ накрыл бы все артефакты до этой правки.
+            elif v.get("src") == "refbook" and refbook_not_attached:
+                bad.append(f"{o.get('label')} / {v['name']}: src «refbook», но справочник "
+                            f"культуры в пакет не подавался (score.refbook_attached: false)")
 
     diag = reasoning.get("verdict", {}).get("diagnosis", "").lower()
     if leading_weak and "не установлен" not in diag:

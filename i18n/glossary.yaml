@@ -193,6 +193,15 @@
   состояние посева:
     en: Stand condition
 
+  справочник культуры не подключён:
+    en: no crop reference book is attached
+    note: >
+      Нота документа при score.refbook_attached: false (пакет 0, пункт 3).
+      Метка SUBJECT TO VERIFICATION в английской ноте намеренно не
+      используется: CHECK_EN требует привязать к ней полную оговорку про
+      государственный каталог пестицидов, а эта нота к регистрации
+      пестицидов отношения не имеет. Вместо метки – «require verification».
+
   что зафиксировано:
     en: What was recorded
 

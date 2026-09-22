@@ -403,6 +403,9 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     # omitted_sections выше по этому же файлу).
     base_data.setdefault("meta", {}).setdefault("date_survey_source", None)
     base_data["meta"].setdefault("date_mismatch_note", None)
+    # то же самое для признака подключённости справочника: кейсы, собранные
+    # до пакета 0 (пункт 3), его не несут, а шаблон читает meta напрямую
+    base_data["meta"].setdefault("refbook_attached", None)
     base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
     t = load_lang(lang)
     base_data = _with_constant_executor(base_data, t, case_path)

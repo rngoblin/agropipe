@@ -1,6 +1,8 @@
 """Dependency-free crop family mapping shared by deterministic stages."""
 from __future__ import annotations
 
+from pathlib import Path
+
 
 # Корни, а не полные слова: значение культуры приходит от модели свободным
 # текстом, и «пшеницы», «ячменя», «овса», «ржи» обязаны получать семью так же,
@@ -57,3 +59,31 @@ def crop_family(crop_value: object) -> str | None:
     if any(stem in value for stem in CEREAL_STEMS):
         return "колосовые"
     return None
+
+
+REFBOOK_DIR = Path(__file__).resolve().parent / "refbook"
+
+
+def refbook_filename(crop_value: object) -> str | None:
+    """Имя файла справочника для значения культуры либо None."""
+    return REFBOOK_FILES.get(crop_family(crop_value))
+
+
+def refbook_attached(crop_value: object, refbook_dir: Path | str | None = None) -> bool:
+    """Подключён ли справочник этой культуры.
+
+    Единственный источник ответа для всего конвейера: его зовёт и
+    `CROPCALC.load_refbook`, и `reasoning/SCORE.py`, который пишет признак
+    в `score.json`. Смотрит на диск, а не только на таблицу имён: запись,
+    указывающая на отсутствующий файл, даёт «не подключён», иначе признак
+    утверждал бы наличие справочника, которого нет.
+
+    Признак служебный: он выводится из имени культуры, которое и так уезжает
+    провайдеру в извлечении, и из наличия файла в нашем репозитории. Данных
+    клиента он не несёт (TASK_crop_expansion.md, Р6, пункт 3).
+    """
+    filename = refbook_filename(crop_value)
+    if not filename:
+        return False
+    directory = Path(refbook_dir) if refbook_dir is not None else REFBOOK_DIR
+    return (directory / filename).is_file()

@@ -53,6 +53,10 @@ class Meta(Strict):
     presenter: str = ""
     prompt_version: Optional[str] = None
     refbook_version: Optional[str] = None
+    # Подключён ли справочник культуры. Три состояния: True, False,
+    # None – неизвестно (кейс собран до пакета 0, пункт 3). Разрешено
+    # владельцем 22.09 как одно необязательное поле под ноту в документе.
+    refbook_attached: Optional[bool] = None
     generated_at: str
 
 

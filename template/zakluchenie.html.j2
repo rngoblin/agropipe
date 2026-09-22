@@ -254,6 +254,7 @@ ul.clean li:before{content:"";position:absolute;left:0;top:.48em;width:1.4mm;bor
       <div class="meta-line"><span class="key">{{ t.survey_word }}</span><span>{{ meta.date_survey }}{% if meta.date_survey_source %} · {{ t.date_source_label[meta.date_survey_source] }}{% endif %}<br>{{ t.intake_word }} {{ meta.date_intake }}</span></div>
       <div class="meta-line"><span class="key">{{ t.lag_word_short }}</span><span>{{ meta.lag_days }} {{ t.days_short }} · {{ t.version_word_lc }} {{ meta.version }}</span></div>
       {% if meta.date_mismatch_note %}<div class="meta-line"><span class="key">{{ t.canonical_attention }}</span><span>{{ meta.date_mismatch_note }}</span></div>{% endif %}
+      {% if meta.refbook_attached is sameas false %}<div class="meta-line"><span class="key">{{ t.canonical_attention }}</span><span>{{ t.refbook_not_attached_note }}</span></div>{% endif %}
     </div>
   </header>
 

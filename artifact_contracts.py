@@ -610,6 +610,17 @@ class ScoreV1(StrictModel):
     applicability: ScoreApplicability
     provenance: ScoreProvenance = Field(default_factory=ScoreProvenance)
 
+    # Подключён ли справочник культуры (TASK_crop_expansion.md, Р6, пункт 3).
+    # Три состояния, решение владельца 22.09: True – подключён, False – нет,
+    # отсутствует – неизвестно. Последнее бывает только у артефактов, собранных
+    # до этой правки: SCORE.py ставит признак всегда. Поле необязательное
+    # именно ради старых артефактов – эталоны и кейсы не переписываются.
+    #
+    # Признак служебный, не содержание: выводится из имени культуры и наличия
+    # файла в репозитории, данных клиента не несёт. Едет провайдеру внутри
+    # score.json, новой роли артефакта не появляется.
+    refbook_attached: StrictBool | None = None
+
 
 class ReasoningVerdict(StrictModel):
     diagnosis: StrictStr

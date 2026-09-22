@@ -1235,6 +1235,13 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
                 str(case_dir / "score.json"),
             ],
         )
+        # Пакет 0, пункт 3: культура без справочника оставляет след в timeline,
+        # а не проходит молча. Признак уже посчитан SCORE.py, здесь он только
+        # читается – второго источника истины не заводим.
+        if json.loads((case_dir / "score.json").read_text(encoding="utf-8")).get(
+            "refbook_attached"
+        ) is False:
+            _event(case_dir, "refbook_not_attached", reason="no_refbook_for_crop")
         reasoning = _remote_stage(
             config=config,
             case_dir=case_dir,

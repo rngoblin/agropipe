@@ -28,6 +28,7 @@ EVENT_STAGES = {
     "weather_completed": "DETERMINISTIC_RUNNING",
     "weather_not_applicable": "DETERMINISTIC_RUNNING",
     "cropcalc_completed": "DETERMINISTIC_RUNNING",
+    "refbook_not_attached": "DETERMINISTIC_RUNNING",
     "score_completed": "DETERMINISTIC_COMPLETE",
     "reasoning_job_created": "REASONING_RUNNING",
     "extraction_failed": "EXTRACTION_RUNNING",
