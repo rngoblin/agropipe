@@ -54,6 +54,7 @@ from artifact_contracts import (
     validate_cropcalc,
     validate_extraction,
     validate_geo,
+    validate_refbook,
     validate_weather,
 )
 from crop_domain import REFBOOK_FILES, crop_family
@@ -246,13 +247,21 @@ CLIMATE_WINDOW = ((8, 1), (12, 15))  # окно поиска перехода: 1
 
 
 def load_refbook(fam: str) -> dict | None:
+    """Справочник семьи культуры либо None, если его нет.
+
+    "Нет справочника" – штатное состояние (культура вне REFBOOK_FILES или
+    файла нет на диске), вегетация становится протоколом. А вот справочник,
+    который есть, но не проходит структурный контракт, – отказ на загрузке:
+    иначе отсутствующий ключ всплывает через сто строк голым KeyError без
+    имени файла (TASK_crop_expansion.md, находки 1 и 2).
+    """
     fname = REFBOOK_FILES.get(fam)
     if not fname:
         return None
     path = HERE / "refbook" / fname
     if not path.is_file():
         return None
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    return validate_refbook(yaml.safe_load(path.read_text(encoding="utf-8")), str(path))
 
 
 def maturity_group_for(extraction: dict, refbook: dict) -> tuple:

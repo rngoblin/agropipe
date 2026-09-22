@@ -494,6 +494,67 @@ class CropcalcV1(StrictModel):
     vegetation: VegetationResult
 
 
+# ------------------------------------------------------------------ справочник
+# Справочник культуры – единственный вход конвейера, который заполняет человек,
+# а не порождает код, и до пакета 0 единственный без структурной проверки
+# (TASK_crop_expansion.md, находки 1 и 2). Поля `schema` он не несёт и не
+# версионируется: проверяется состав разделов и типы тех значений, которые
+# читает код, а не version boundary.
+#
+# Три ключа обязательны, потому что код обращается к ним напрямую:
+# `base_temp_c` (CROPCALC.calc_vegetation), `maturity_groups` и `cultivars`
+# (CROPCALC.maturity_group_for). Остальные разделы читает только модель, они
+# уезжают ей файлом целиком – их наличие не проверяется, а состав закрыт,
+# чтобы опечатка в имени раздела не прошла молча мимо и кода, и модели.
+
+REFBOOK_STRUCTURE = "refbook structure v1"
+
+
+class RefbookMaturityGroup(StrictModel):
+    """Границы суммы эффективных температур одной группы спелости.
+
+    `days_to_maturity_range()` читает `group["gdd_min"]` и `group["gdd_max"]`
+    прямым обращением – это тот же `KeyError` одной строкой дальше, что и у
+    `base_temp_c`, и закрывается здесь же.
+    """
+
+    gdd_min: Number
+    gdd_max: Number
+    src: StrictStr | None = None
+    note: StrictStr | None = None
+
+    @model_validator(mode="after")
+    def bounds_are_ordered(self):
+        if self.gdd_max < self.gdd_min:
+            raise ValueError("gdd_max must not be lower than gdd_min")
+        return self
+
+
+class RefbookCultivar(StrictModel):
+    """Строка таблицы гибридов: единственный источник группы спелости."""
+
+    maturity_group: StrictStr
+    src: StrictStr | None = None
+    note: StrictStr | None = None
+
+
+class Refbook(StrictModel):
+    base_temp_c: Number
+    maturity_groups: dict[StrictStr, RefbookMaturityGroup]
+    cultivars: dict[StrictStr, RefbookCultivar]
+
+    # разделы для модели: код их не читает, содержание не проверяется
+    crop: StrictStr | None = None
+    latin: StrictStr | None = None
+    harvest_targets: list[StrictStr] | None = None
+    phases: list[dict[StrictStr, Any]] | None = None
+    thresholds: list[dict[StrictStr, Any]] | None = None
+    yield_components: dict[StrictStr, Any] | None = None
+    quality_params: list[dict[StrictStr, Any]] | None = None
+    pests: list[dict[StrictStr, Any]] | None = None
+    needs_review: list[dict[StrictStr, Any]] | None = None
+
+
 class ConfidenceFactor(StrictModel):
     flag: Literal[
         "photos_present",
@@ -908,6 +969,25 @@ def validate_cropcalc(payload: Mapping[str, Any], source: str = "<memory>") -> d
 def load_cropcalc(path: str | Path) -> dict[str, Any]:
     payload, source = _read_json_object(path, "cropcalc")
     return validate_cropcalc(payload, source)
+
+
+def validate_refbook(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    """Структурная проверка справочника культуры.
+
+    Вызывается из `CROPCALC.load_refbook()` сразу после разбора YAML, то есть
+    до любого обращения к ключам. Справочник, не прошедший проверку, не
+    доезжает ни до арифметики, ни до пакета второго прохода.
+
+    Отсутствие файла справочника проверкой не считается: культура без
+    справочника – штатное состояние, вегетация становится протоколом.
+    Проверяется содержимое того файла, который есть.
+    """
+    if not isinstance(payload, Mapping):
+        raise ArtifactContractError(
+            f"refbook {source} must be a YAML mapping, got {type(payload).__name__}"
+        )
+    data = dict(payload)
+    return _validate(Refbook, data, "refbook", REFBOOK_STRUCTURE, source)
 
 
 def validate_score(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
