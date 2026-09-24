@@ -555,6 +555,61 @@ class Refbook(StrictModel):
     needs_review: list[dict[StrictStr, Any]] | None = None
 
 
+# ------------------------------------------------------------- таблица сортов
+# Отдельный от справочника файл: справочник уходит модели в пакет второго
+# прохода целиком, таблица сортов читается только кодом на стороне A и в пакет
+# не попадает (решение владельца 24.09). Поэтому и контракт у неё свой.
+#
+# `maturity_group` – обязательный ключ, допускающий `null`. Обязательность не
+# даёт забыть поле при заполнении вручную; `null` позволяет положить таблицу
+# до того, как владелец составит словарь «слово реестра -> ключ справочника».
+# Пустое значение читается как «группа не определена»: вегетация остаётся
+# протоколом, ровно как при отсутствии записи.
+
+CULTIVARS_STRUCTURE = "cultivars table structure v1"
+
+RegionNumber = Annotated[StrictInt, Field(ge=1, le=12)]
+
+
+class CultivarEntry(StrictModel):
+    registry_maturity: StrictStr
+    maturity_group: StrictStr | None
+    regions: list[RegionNumber]
+    year: StrictInt | None = None
+    code: StrictStr | None = None
+    note: StrictStr | None = None
+
+
+class CultivarsTable(StrictModel):
+    crop: StrictStr
+    source: StrictStr
+    exported: StrictStr
+    cultivars: dict[StrictStr, CultivarEntry]
+
+    _validate_exported = field_validator("exported")(_require_iso_date)
+
+    @model_validator(mode="after")
+    def names_are_unique_after_normalisation(self):
+        """Два ключа, неразличимые для поиска, – отказ, а не потеря записи.
+
+        Поиск позиции идёт по нормализованному имени, поэтому «АВГУСТА» и
+        «Августа» в одном файле неразличимы. Молча оставить одну запись
+        значило бы потерять вторую.
+        """
+        from crop_domain import normalize_cultivar_name
+
+        seen: dict[str, str] = {}
+        for name in self.cultivars:
+            key = normalize_cultivar_name(name)
+            if key in seen:
+                raise ValueError(
+                    f"названия неразличимы после нормализации: «{seen[key]}» и "
+                    f"«{name}» дают один ключ «{key}»"
+                )
+            seen[key] = name
+        return self
+
+
 class ConfidenceFactor(StrictModel):
     flag: Literal[
         "photos_present",
@@ -999,6 +1054,21 @@ def validate_refbook(payload: Mapping[str, Any], source: str = "<memory>") -> di
         )
     data = dict(payload)
     return _validate(Refbook, data, "refbook", REFBOOK_STRUCTURE, source)
+
+
+def validate_cultivars(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    """Структурная проверка таблицы сортов.
+
+    Вызывается из `cultivars.load_cultivars()` сразу после разбора YAML.
+    Отсутствие файла проверкой не считается: культура без таблицы – штатное
+    состояние, группа спелости тогда не определяется.
+    """
+    if not isinstance(payload, Mapping):
+        raise ArtifactContractError(
+            f"cultivars {source} must be a YAML mapping, got {type(payload).__name__}"
+        )
+    data = dict(payload)
+    return _validate(CultivarsTable, data, "cultivars", CULTIVARS_STRUCTURE, source)
 
 
 def validate_score(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
