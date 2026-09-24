@@ -87,3 +87,29 @@ def lookup_cultivar(table: dict | None, cultivar_value: object) -> CultivarLooku
         return CultivarLookup(searched=searched, normalized=normalized, matches=1,
                                name=name, entry=entry)
     return CultivarLookup(searched=searched, normalized=normalized, matches=len(hits))
+
+
+def cultivar_miss_details(extraction: dict, table: dict | None) -> dict | None:
+    """Подробности промаха для события timeline либо None, если промаха нет.
+
+    Промах – это «позиция названа, но не опознана». Если гибрид в материалах не
+    назван вовсе, событию сообщать не о чем: таблица тут ни при чём.
+
+    `table_present` различает два случая, которые нельзя смешивать: таблицы для
+    культуры нет вовсе (закрывается заведением файла) и таблица есть, а имени в
+    ней нет (закрывается дописыванием позиции). По числам должно быть видно,
+    что делать.
+    """
+    identification = extraction.get("identification", {}) or {}
+    cultivar = (identification.get("cultivar") or {}).get("value")
+    if not str(cultivar or "").strip():
+        return None
+    found = lookup_cultivar(table, cultivar)
+    if found.found:
+        return None
+    return {
+        "cultivar": found.searched,
+        "crop": (identification.get("crop") or {}).get("value"),
+        "matches": found.matches,
+        "table_present": table is not None,
+    }

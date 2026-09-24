@@ -58,7 +58,7 @@ from artifact_contracts import (
     validate_weather,
 )
 from crop_domain import REFBOOK_FILES, crop_family
-from cultivars import load_cultivars
+from cultivars import load_cultivars, lookup_cultivar
 import weather as weather_mod
 from survey_timing import survey_timing_from_mapping
 from state_atomicity import atomic_write_json
@@ -280,14 +280,14 @@ def maturity_group_for(extraction: dict, refbook: dict,
     Источник 1 (анкета со слов) пока не заведён структурно – см. TAILS.md.
     """
     cultivar = extraction.get("identification", {}).get("cultivar", {}).get("value")
-    entries = (cultivars_table or {}).get("cultivars") or {}
-    if cultivar and cultivar in entries:
-        group_name = entries[cultivar].get("maturity_group")
+    found = lookup_cultivar(cultivars_table, cultivar)
+    if found.found:
+        group_name = (found.entry or {}).get("maturity_group")
         group = (refbook.get("maturity_groups") or {}).get(group_name)
         if group:
             return (group_name, group,
                     f"группа спелости «{group_name}» принята по таблице сортов "
-                    f"для позиции «{cultivar}»")
+                    f"для позиции «{found.name}» (в материалах названа «{found.searched}»)")
     return None, None, None
 
 

@@ -21,6 +21,7 @@ from typing import Any
 
 import case_state
 import media_retention
+from cultivars import cultivar_miss_details, load_cultivars
 import dashboard.config as dashboard_config
 from dashboard.audit import AuditLog
 from dashboard.auth import load_auth_settings
@@ -1226,6 +1227,18 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
                 str(case_dir / "geo.json"),
             ],
         )
+        # Промах поиска позиции в таблице сортов – событие в timeline A
+        # (решение владельца 24.09): нужны числа, а не догадки, сколько раз
+        # имя из извлечения не нашлось, по какой культуре и сколько было
+        # совпадений. Считается тем же поиском, что использовал CROPCALC, –
+        # второго источника истины не заводим.
+        _extraction = json.loads(
+            (case_dir / "extraction.json").read_text(encoding="utf-8"))
+        _crop = (_extraction.get("identification", {}).get("crop") or {}).get("value")
+        _cultivar_miss = cultivar_miss_details(_extraction, load_cultivars(_crop))
+        if _cultivar_miss is not None:
+            _event(case_dir, "cultivar_not_matched", **_cultivar_miss)
+
         _run_command(
             case_dir,
             "score_completed",

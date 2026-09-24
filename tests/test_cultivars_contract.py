@@ -281,3 +281,175 @@ def test_load_reads_a_valid_file(tmp_path, monkeypatch):
     table = cultivars_mod.load_cultivars("Пшеница мягкая озимая")
     assert table["crop"] == "Пшеница мягкая озимая"
     assert set(table["cultivars"]) == {"АВГУСТА", "АВГУСТИНА"}
+
+
+# ============================================================ шаг 3: поиск
+
+MATURITY_REFBOOK = {
+    "base_temp_c": 5,
+    "maturity_groups": {"среднеспелая": {"gdd_min": 1400, "gdd_max": 1600}},
+}
+
+
+def _extraction_with_cultivar(name, crop="Пшеница мягкая озимая"):
+    return {
+        "identification": {
+            "crop": {"value": crop},
+            "cultivar": {"value": name},
+        }
+    }
+
+
+@pytest.mark.parametrize("written", [
+    "АВГУСТИНА", "Августина", "августина", "  Августина ",
+    "«АВГУСТИНА»", '"Августина"',
+])
+def test_lookup_finds_the_position_however_the_name_is_written(written):
+    """Регистр, кавычки и пробелы не мешают найти позицию.
+
+    В реестре имена заглавными, а модель пишет то, что сказал агроном.
+    Точное совпадение ключа не срабатывало бы почти никогда.
+    """
+    result = cultivars_mod.lookup_cultivar(VALID, written)
+    assert result.found
+    assert result.name == "АВГУСТИНА"
+    assert result.matches == 1
+
+
+def test_lookup_finds_a_name_written_with_yo():
+    table = copy.deepcopy(VALID)
+    table["cultivars"]["СКОРОСПЕЛКА"] = {
+        "registry_maturity": "ранний (раннеспелый)",
+        "maturity_group": None, "regions": [9],
+    }
+    assert cultivars_mod.lookup_cultivar(table, "Скороспёлка").name == "СКОРОСПЕЛКА"
+
+
+def test_lookup_does_not_match_a_latin_lookalike():
+    """Латиницу не складываем – промах, а не ложное попадание."""
+    table = copy.deepcopy(VALID)
+    table["cultivars"]["КСС 5145"] = {
+        "registry_maturity": "очень ранний", "maturity_group": None, "regions": [3]}
+    result = cultivars_mod.lookup_cultivar(table, "KCC 5145")
+    assert not result.found
+    assert result.matches == 0
+
+
+def test_lookup_reports_zero_matches_for_an_unknown_name():
+    result = cultivars_mod.lookup_cultivar(VALID, "НЕИЗВЕСТНЫЙ 1")
+    assert result.matches == 0
+    assert result.searched == "НЕИЗВЕСТНЫЙ 1"
+    assert result.normalized == "неизвестный 1"
+
+
+def test_lookup_without_a_table_is_a_miss_not_a_crash():
+    result = cultivars_mod.lookup_cultivar(None, "АВГУСТА")
+    assert result.matches == 0
+    assert not result.found
+
+
+def test_lookup_without_a_name_is_a_miss():
+    assert cultivars_mod.lookup_cultivar(VALID, None).matches == 0
+    assert cultivars_mod.lookup_cultivar(VALID, "  ").matches == 0
+
+
+def test_several_matches_are_reported_and_never_chosen():
+    """Неоднозначность – не повод выбрать первую.
+
+    В файле, прошедшем контракт, такого быть не может: неразличимые ключи
+    отвергаются на загрузке. Но функция поиска обязана вести себя правильно
+    и на словаре, собранном в коде.
+    """
+    table = {"crop": "x", "source": "y", "exported": "2026-09-24", "cultivars": {
+        "АВГУСТА": {"registry_maturity": "ранний", "maturity_group": "среднеспелая",
+                     "regions": [5]},
+        "августа": {"registry_maturity": "поздний", "maturity_group": "среднеспелая",
+                     "regions": [6]},
+    }}
+    result = cultivars_mod.lookup_cultivar(table, "Августа")
+    assert result.matches == 2
+    assert not result.found
+    assert result.entry is None
+
+
+# ------------------------------------------- связка с группой спелости
+
+def test_group_is_taken_through_the_normalised_lookup():
+    import CROPCALC
+
+    table = copy.deepcopy(VALID)
+    name, group, assumption = CROPCALC.maturity_group_for(
+        _extraction_with_cultivar("августина"), MATURITY_REFBOOK, table)
+    assert name == "среднеспелая"
+    assert group == {"gdd_min": 1400, "gdd_max": 1600}
+    assert "августина" in assumption.lower()
+
+
+def test_an_empty_maturity_group_leaves_the_group_undetermined():
+    """`maturity_group: null` – группа не определена, а не пустая строка.
+
+    Словарь «слово реестра -> ключ справочника» заполняет владелец; пока он
+    не заполнен, вегетация остаётся протоколом.
+    """
+    import CROPCALC
+
+    name, group, _ = CROPCALC.maturity_group_for(
+        _extraction_with_cultivar("АВГУСТА"), MATURITY_REFBOOK, copy.deepcopy(VALID))
+    assert (name, group) == (None, None)
+
+
+def test_a_group_name_absent_from_the_refbook_leaves_it_undetermined():
+    import CROPCALC
+
+    table = copy.deepcopy(VALID)
+    table["cultivars"]["АВГУСТИНА"]["maturity_group"] = "которой-нет"
+    name, group, _ = CROPCALC.maturity_group_for(
+        _extraction_with_cultivar("АВГУСТИНА"), MATURITY_REFBOOK, table)
+    assert (name, group) == (None, None)
+
+
+# ----------------------------------------------------- событие на промахе
+
+def test_a_miss_produces_event_details_with_name_crop_and_count():
+    """Каждый промах – событие в timeline A (решение владельца 24.09).
+
+    Нужны числа, а не догадки: сколько раз имя из извлечения не нашлось в
+    таблице, по какой культуре и сколько совпадений было.
+    """
+    details = cultivars_mod.cultivar_miss_details(
+        _extraction_with_cultivar("НЕИЗВЕСТНЫЙ 1"), VALID)
+    assert details["cultivar"] == "НЕИЗВЕСТНЫЙ 1"
+    assert details["crop"] == "Пшеница мягкая озимая"
+    assert details["matches"] == 0
+    assert details["table_present"] is True
+
+
+def test_a_hit_produces_no_event():
+    assert cultivars_mod.cultivar_miss_details(
+        _extraction_with_cultivar("Августина"), VALID) is None
+
+
+def test_no_cultivar_named_produces_no_event():
+    """Гибрид не назван – это не промах таблицы, событию не о чем сообщать."""
+    assert cultivars_mod.cultivar_miss_details(
+        _extraction_with_cultivar(None), VALID) is None
+
+
+def test_a_crop_without_a_table_is_reported_as_such():
+    """«Таблицы нет» и «имени в таблице нет» – разные случаи.
+
+    Первое закрывается заведением таблицы, второе – дописыванием позиции.
+    Смешать их значило бы не понять по числам, что делать.
+    """
+    details = cultivars_mod.cultivar_miss_details(
+        _extraction_with_cultivar("АВГУСТА", crop="Рапс"), None)
+    assert details["table_present"] is False
+    assert details["crop"] == "Рапс"
+
+
+def test_the_timeline_event_has_a_declared_stage():
+    import owner_workflow_state
+
+    assert owner_workflow_state.EVENT_STAGES["cultivar_not_matched"] == (
+        "DETERMINISTIC_RUNNING")
+    assert "cultivar_not_matched" in owner_workflow_state.SUCCESS_EVENTS
