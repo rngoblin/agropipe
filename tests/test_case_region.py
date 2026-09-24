@@ -342,6 +342,22 @@ def test_no_candidates_produce_no_ambiguity_event():
 
 # ------------------------------------------------------ geo.json пишет регион
 
+@pytest.fixture(autouse=True)
+def no_geocoding(monkeypatch):
+    """Запретить геокодирование во всём файле.
+
+    `geo.resolve()` без координат доходит до геокодера и уходит в сеть, а
+    попутно пишет `geo_cache.json` в корне репозитория – защищённый путь, за
+    которым следит снимок `tests/conftest.py`. Тесты региона к геокодированию
+    отношения не имеют: регион разрешается из текста приёма.
+
+    Поймано снимком conftest: он честно выдал SAFETY FAIL на записанный кеш.
+    """
+    import geo
+
+    monkeypatch.setattr(geo, "geocode", lambda _place: None)
+
+
 def _case(tmp_path, intake_region=None, extraction_region=None):
     case_dir = tmp_path / "case"
     case_dir.mkdir()
