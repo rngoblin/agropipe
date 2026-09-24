@@ -85,13 +85,32 @@ def _write_case_inputs(case_dir: Path, spec: dict, extraction: dict) -> None:
 
 
 def _synthetic_refbook() -> dict:
+    """Справочник без раздела `cultivars`.
+
+    Решение владельца 24.09: таблица сортов переехала в `cultivars/<слаг>.yaml`,
+    и `cultivars` в справочнике стал неизвестным разделом – контракт его
+    отвергает. Имя группы теперь приходит из таблицы (см.
+    `_synthetic_cultivars`), границы суммы температур остаются здесь.
+    """
     return {
         "base_temp_c": 10,
         "maturity_groups": {
             "синтетическая": {"gdd_min": 240, "gdd_max": 260},
         },
+    }
+
+
+def _synthetic_cultivars() -> dict:
+    return {
+        "crop": "Синтетическая культура",
+        "source": "синтетическая регрессия, не Госреестр",
+        "exported": "2026-09-24",
         "cultivars": {
-            "Синтетический гибрид": {"maturity_group": "синтетическая"},
+            "Синтетический гибрид": {
+                "registry_maturity": "синтетический",
+                "maturity_group": "синтетическая",
+                "regions": [5],
+            },
         },
     }
 
@@ -172,6 +191,8 @@ def _run_pipeline(spec: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         "note": "synthetic regression fixture",
     }
     monkeypatch.setattr(CROPCALC, "load_refbook", lambda _fam: refbook)
+    monkeypatch.setattr(CROPCALC, "load_cultivars",
+                         lambda _crop: _synthetic_cultivars())
     monkeypatch.setattr(CROPCALC, "temperature_limit", lambda *_args, **_kwargs: limit)
 
     cropcalc = CROPCALC.calc(extraction)

@@ -501,11 +501,17 @@ class CropcalcV1(StrictModel):
 # версионируется: проверяется состав разделов и типы тех значений, которые
 # читает код, а не version boundary.
 #
-# Три ключа обязательны, потому что код обращается к ним напрямую:
-# `base_temp_c` (CROPCALC.calc_vegetation), `maturity_groups` и `cultivars`
+# Два ключа обязательны, потому что код обращается к ним напрямую:
+# `base_temp_c` (CROPCALC.calc_vegetation) и `maturity_groups`
 # (CROPCALC.maturity_group_for). Остальные разделы читает только модель, они
 # уезжают ей файлом целиком – их наличие не проверяется, а состав закрыт,
 # чтобы опечатка в имени раздела не прошла молча мимо и кода, и модели.
+#
+# Раздела `cultivars` здесь больше нет (решение владельца 24.09): таблица
+# сортов переехала в `cultivars/<слаг>.yaml`, потому что справочник уходит
+# модели в пакет целиком, а таблицу читает только код на стороне A. Ключ стал
+# неизвестным разделом и даёт отказ – намеренно, чтобы заполненная по привычке
+# таблица в справочнике не осталась незамеченной.
 
 REFBOOK_STRUCTURE = "refbook structure v1"
 
@@ -530,18 +536,9 @@ class RefbookMaturityGroup(StrictModel):
         return self
 
 
-class RefbookCultivar(StrictModel):
-    """Строка таблицы гибридов: единственный источник группы спелости."""
-
-    maturity_group: StrictStr
-    src: StrictStr | None = None
-    note: StrictStr | None = None
-
-
 class Refbook(StrictModel):
     base_temp_c: Number
     maturity_groups: dict[StrictStr, RefbookMaturityGroup]
-    cultivars: dict[StrictStr, RefbookCultivar]
 
     # разделы для модели: код их не читает, содержание не проверяется
     crop: StrictStr | None = None

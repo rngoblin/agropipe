@@ -58,6 +58,7 @@ from artifact_contracts import (
     validate_weather,
 )
 from crop_domain import REFBOOK_FILES, crop_family
+from cultivars import load_cultivars
 import weather as weather_mod
 from survey_timing import survey_timing_from_mapping
 from state_atomicity import atomic_write_json
@@ -264,17 +265,29 @@ def load_refbook(fam: str) -> dict | None:
     return validate_refbook(yaml.safe_load(path.read_text(encoding="utf-8")), str(path))
 
 
-def maturity_group_for(extraction: dict, refbook: dict) -> tuple:
+def maturity_group_for(extraction: dict, refbook: dict,
+                        cultivars_table: dict | None = None) -> tuple:
     """(имя_группы, диапазон {gdd_min, gdd_max}, допущение) или (None, None, None).
-    Источник 1 (анкета со слов) пока не заведён структурно – см. TAILS.md."""
+
+    Название позиции ищется в **таблице сортов** (`cultivars/<слаг>.yaml`), а не
+    в справочнике: раздела `cultivars` в справочнике больше нет, потому что он
+    уходит модели в пакет целиком, а таблицу читает только код на стороне A
+    (решение владельца 24.09).
+
+    Границы суммы температур по-прежнему берутся из справочника: таблица даёт
+    только имя группы, числа остаются агрономией и живут в `maturity_groups`.
+
+    Источник 1 (анкета со слов) пока не заведён структурно – см. TAILS.md.
+    """
     cultivar = extraction.get("identification", {}).get("cultivar", {}).get("value")
-    cultivars = refbook.get("cultivars") or {}
-    if cultivar and cultivar in cultivars:
-        group_name = cultivars[cultivar].get("maturity_group")
+    entries = (cultivars_table or {}).get("cultivars") or {}
+    if cultivar and cultivar in entries:
+        group_name = entries[cultivar].get("maturity_group")
         group = (refbook.get("maturity_groups") or {}).get(group_name)
         if group:
             return (group_name, group,
-                    f"группа спелости «{group_name}» принята по справочнику для гибрида «{cultivar}»")
+                    f"группа спелости «{group_name}» принята по таблице сортов "
+                    f"для позиции «{cultivar}»")
     return None, None, None
 
 
@@ -432,9 +445,11 @@ def calc_vegetation(extraction: dict, weather: dict | None, geo: dict | None) ->
     if not weather or not weather.get("complete"):
         missing.append("полные погодные данные от даты сева до даты съёмки")
 
-    group_name, group, group_assumption = maturity_group_for(extraction, refbook)
+    cultivars_table = load_cultivars(crop_id.get("value"))
+    group_name, group, group_assumption = maturity_group_for(
+        extraction, refbook, cultivars_table)
     if not group:
-        missing.append("группа спелости гибрида (со слов либо по справочнику)")
+        missing.append("группа спелости гибрида (со слов либо по таблице сортов)")
 
     if missing:
         base["missing"] = missing

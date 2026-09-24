@@ -10,7 +10,13 @@
 
 Решение Р6, пункт 2: справочник с неизвестным разделом или без обязательного
 ключа отвергается **при загрузке**, с сообщением, называющим файл и место.
-Обязательные ключи – `base_temp_c`, `maturity_groups`, `cultivars`.
+Обязательные ключи – `base_temp_c` и `maturity_groups`.
+
+Решение владельца 24.09: раздела `cultivars` в справочнике **больше нет**.
+Таблица сортов переехала в `cultivars/<слаг>.yaml`, потому что справочник
+уходит модели в пакет второго прохода целиком, а таблица нужна только коду на
+стороне A. Три проверки этого файла из пакета 0 перевёрнуты: `cultivars` был
+обязательным ключом, теперь он неизвестный раздел и даёт отказ.
 
 Справочник не версионируется полем `schema`: это файл, который владелец
 заполняет руками, а не артефакт, порождённый кодом. Поэтому проверяется
@@ -61,7 +67,7 @@ def test_all_sections_of_the_shipped_refbooks_are_allowed():
 
 # ----------------------------------------------------- обязательные ключи
 
-@pytest.mark.parametrize("key", ["base_temp_c", "maturity_groups", "cultivars"])
+@pytest.mark.parametrize("key", ["base_temp_c", "maturity_groups"])
 def test_missing_required_key_is_rejected(key):
     payload = _corn()
     del payload[key]
@@ -72,16 +78,23 @@ def test_missing_required_key_is_rejected(key):
     assert "refbook/wheat.yaml" in message
 
 
-def test_empty_cultivars_table_is_allowed():
-    """`cultivars: {}` – законное состояние, не ошибка.
+def test_a_refbook_carrying_a_cultivars_section_is_rejected():
+    """Перевёрнутая проверка пакета 0: `cultivars` в справочнике – отказ.
 
-    Пустая таблица гибридов означает «ни один гибрид не сверен» и даёт
-    протокол вегетации. Это и есть сегодняшнее состояние обоих файлов;
-    контракт требует наличия ключа, а не его наполнения.
+    Раньше ключ был обязательным, а пустая таблица – законным состоянием.
+    Решением владельца 24.09 таблица сортов переехала в `cultivars/<слаг>.yaml`:
+    справочник уходит модели в пакет целиком, и возить в нём словарь гибридов,
+    который читает только код на стороне A, незачем.
+
+    Отказ, а не молчаливое игнорирование: оставленный, но никем не читаемый
+    ключ кто-нибудь заполнит снова и будет выяснять, почему ничего не
+    происходит.
     """
     payload = _corn()
     payload["cultivars"] = {}
-    assert validate_refbook(payload, "refbook/corn.yaml")["cultivars"] == {}
+    with pytest.raises(ArtifactContractError) as exc:
+        validate_refbook(payload, "refbook/corn.yaml")
+    assert "cultivars" in str(exc.value)
 
 
 def test_base_temp_c_must_be_a_number():
@@ -205,4 +218,4 @@ def test_load_refbook_reads_the_shipped_files():
         loaded = CROPCALC.load_refbook(family)
         assert loaded["base_temp_c"] is not None
         assert "maturity_groups" in loaded
-        assert "cultivars" in loaded
+        assert "cultivars" not in loaded
