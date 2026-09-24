@@ -177,6 +177,69 @@ def parse_rows(page_html: str, base_url: str = REGISTRY_URL) -> list[dict[str, s
     return rows
 
 
+SUBJECTS_URL = BASE + "/publication/"
+
+SUBJECTS_COLUMNS = ["код", "субъект", "регион_название", "регион_номер"]
+
+_SUBJECT_NAME_RE = re.compile(r'region\["([A-Z0-9_]+)"\]\s*=\s*"([^"]*)"')
+_SUBJECT_TYPE_RE = re.compile(r'region_type\["([A-Z0-9_]+)"\]\s*=\s*"([^"]*)"')
+_SUBJECT_NUM_RE = re.compile(r'region_num\["([A-Z0-9_]+)"\]\s*=\s*"reg(\d+)"')
+
+
+def parse_subjects(page_html: str) -> list[dict]:
+    """Сопоставление «субъект РФ -> регион допуска» со страницы публикаций.
+
+    Лежит на странице готовым, в скрипте: `region[КОД]`, `region_type[КОД]`,
+    `region_num[КОД]`. Ни браузера, ни разбора вёрстки не нужно.
+
+    Номера отдаются **дословно, 1–13**: в таблице субъектов Дальний Восток
+    разделён на Северный (12) и Южный (13), а в перечнях сортов это один
+    регион 12. Схлопывание – не здесь, а в `regions.collapse_to_listing_region`
+    (решение владельца 25.09, `TAILS.md`).
+    """
+    names = dict(_SUBJECT_NAME_RE.findall(page_html))
+    types = dict(_SUBJECT_TYPE_RE.findall(page_html))
+    numbers = dict(_SUBJECT_NUM_RE.findall(page_html))
+    rows = [
+        {
+            "код": code,
+            "субъект": _clean(name),
+            "регион_название": _clean(types.get(code, "")),
+            "регион_номер": int(numbers[code]) if code in numbers else None,
+        }
+        for code, name in names.items()
+    ]
+    return sorted(rows, key=lambda row: (row["регион_номер"] or 0, row["субъект"]))
+
+
+def subjects_problems(rows: list[dict]) -> list[str]:
+    """Что не так с выгрузкой субъектов. Пустой список – выгрузка пригодна.
+
+    Проверяется то, из-за чего субъект тихо выпал бы из сопоставления: нет
+    номера, пустое название, номер вне 1–13, одинаковые названия у двух
+    субъектов (сопоставление идёт по названию из текста обращения).
+    """
+    problems = []
+    seen: dict[str, str] = {}
+    for row in rows:
+        code = row.get("код") or "<без кода>"
+        if not (row.get("субъект") or "").strip():
+            problems.append(f"{code}: пустое название субъекта")
+            continue
+        if row.get("регион_номер") is None:
+            problems.append(f"{code} «{row['субъект']}»: нет номера региона")
+        elif row["регион_номер"] not in range(1, 14):
+            problems.append(
+                f"{code} «{row['субъект']}»: номер региона {row['регион_номер']} вне 1–13")
+        key = row["субъект"].casefold()
+        if key in seen:
+            problems.append(
+                f"название субъекта повторяется: «{row['субъект']}» "
+                f"у кодов {seen[key]} и {code}")
+        seen[key] = code
+    return problems
+
+
 def parse_filter_options(page_html: str, param_name: str) -> dict[str, str]:
     """Отображение «человеческое название -> id» для одного списка формы.
 
@@ -408,7 +471,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="Выгрузка Госреестра сортов в CSV, по списку культур.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--crop", action="append", required=True, metavar="КУЛЬТУРА",
+    parser.add_argument("--subjects", action="store_true",
+                        help="выгрузить сопоставление «субъект РФ -> регион допуска» "
+                             "и выйти; номера дословно, 1–13")
+    parser.add_argument("--crop", action="append", metavar="КУЛЬТУРА",
                         help="культура, можно повторять; полное название культуры "
                              "как в реестре, не подстрока (регистр и «ё» не важны)")
     parser.add_argument("--maturity", metavar="ГРУППА",
@@ -437,9 +503,69 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def export_subjects(fetcher: "Fetcher", out_dir: Path, today: str,
+                     *, dry_run: bool, show: int) -> int:
+    """Сопоставление субъектов отдельным файлом с датой. Возврат – код выхода."""
+    print(f"читаю таблицу субъектов: {SUBJECTS_URL}", file=sys.stderr)
+    rows = parse_subjects(fetcher.get(SUBJECTS_URL))
+    problems = subjects_problems(rows)
+
+    by_region: dict[int | None, int] = {}
+    for row in rows:
+        by_region[row["регион_номер"]] = by_region.get(row["регион_номер"], 0) + 1
+    print(f"\nсубъектов: {len(rows)}, регионов: {len(by_region)}")
+    for number in sorted(by_region, key=lambda value: (value is None, value)):
+        name = next((row["регион_название"] for row in rows
+                      if row["регион_номер"] == number), "")
+        print(f"   {str(number):>4}  {by_region[number]:>3} субъектов  {name}")
+    for row in rows[:show]:
+        print(f"      {row['код']:>5}  {row['субъект'][:40]:42} "
+              f"регион {row['регион_номер']}")
+
+    if problems:
+        print("\nВЫГРУЗКА НЕПРИГОДНА:", file=sys.stderr)
+        for problem in problems:
+            print(f"   {problem}", file=sys.stderr)
+        return 1
+    print("\nпроверки пройдены: у каждого субъекта есть номер, пустых нет, "
+          "названия не повторяются")
+
+    if not dry_run:
+        prepare_out_dir(out_dir)
+        path = out_dir / f"gosreestr_subjects_{today}.csv"
+        with path.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=SUBJECTS_COLUMNS)
+            writer.writeheader()
+            writer.writerows(rows)
+        write_meta(path.with_suffix(".meta.json"), {
+            "источник": SUBJECTS_URL,
+            "снято": datetime.now(timezone.utc).isoformat(),
+            "субъектов": len(rows),
+            "регионов": len(by_region),
+            "колонки": SUBJECTS_COLUMNS,
+            "примечание_нумерация": (
+                "Номера дословно из таблицы субъектов, 1–13. В перечнях сортов "
+                "и в фильтре поиска регионов двенадцать, и двенадцатый – "
+                "«Дальневосточный»; здесь 12 – «Дальневосточный Северный», "
+                "13 – «Дальневосточный Южный». Схлопывание 13 в 12 делает "
+                "regions.collapse_to_listing_region и только при сопоставлении "
+                "с сортами и региональными уточнениями (TAILS.md, 25.09)."
+            ),
+        })
+        print(f"записано: {path}", file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     today = date.today().isoformat()
+
+    if args.subjects:
+        with Fetcher(pause=args.pause, retries=args.retries) as fetcher:
+            return export_subjects(fetcher, args.out_dir, today,
+                                    dry_run=args.dry_run, show=args.show)
+    if not args.crop:
+        build_parser().error("нужен --crop либо --subjects")
 
     with Fetcher(pause=args.pause, retries=args.retries) as fetcher:
         print("читаю значения фильтров из формы реестра", file=sys.stderr)
