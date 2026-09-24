@@ -219,3 +219,139 @@ def test_load_refbook_reads_the_shipped_files():
         assert loaded["base_temp_c"] is not None
         assert "maturity_groups" in loaded
         assert "cultivars" not in loaded
+
+
+# ================================================ региональные уточнения
+
+def _with_regional(regional, section="pests"):
+    payload = _corn()
+    payload[section][0]["regional"] = regional
+    return payload
+
+
+def test_the_shipped_refbooks_carry_the_regional_policy_sentence():
+    """Фраза о базовом значении – обязательное поле уровня файла.
+
+    Решение владельца 25.09, пункт 7: когда уточнения для региона кейса нет,
+    действует базовое значение, и это сказано модели в самом справочнике.
+    Формулировка фиксированная, поэтому контракт сверяет её дословно, а не
+    просто требует непустую строку: иначе каждый новый справочник сказал бы
+    это своими словами.
+    """
+    from artifact_contracts import REFBOOK_REGIONAL_POLICY
+
+    for filename in ("corn.yaml", "sunflower.yaml"):
+        payload = yaml.safe_load((REFBOOK_DIR / filename).read_text(encoding="utf-8"))
+        assert " ".join(payload["regional_policy"].split()) == \
+               " ".join(REFBOOK_REGIONAL_POLICY.split())
+
+
+def test_the_policy_field_is_required():
+    payload = _corn()
+    del payload["regional_policy"]
+    with pytest.raises(ArtifactContractError) as exc:
+        validate_refbook(payload, "refbook/wheat.yaml")
+    assert "regional_policy" in str(exc.value)
+
+
+def test_a_reworded_policy_is_rejected():
+    payload = _corn()
+    payload["regional_policy"] = "уточнений может не быть, тогда берите общее"
+    with pytest.raises(ArtifactContractError) as exc:
+        validate_refbook(payload, "refbook/wheat.yaml")
+    assert "regional_policy" in str(exc.value)
+
+
+def test_a_policy_differing_only_by_line_breaks_is_accepted():
+    """Свёрнутый скаляр YAML переносит строки иначе – это не рассогласование."""
+    payload = _corn()
+    payload["regional_policy"] = payload["regional_policy"].replace(" ", "\n  ")
+    assert validate_refbook(payload, "refbook/corn.yaml")
+
+
+@pytest.mark.parametrize("section", ["pests", "thresholds"])
+def test_a_valid_regional_refinement_passes(section):
+    payload = _with_regional(
+        [{"regions": [5, 6], "note": "порог ниже", "src": "источник"}], section)
+    assert validate_refbook(payload, "refbook/corn.yaml")
+
+
+@pytest.mark.parametrize("section", ["pests", "thresholds"])
+def test_an_empty_regional_list_is_rejected(section):
+    """Пустой список запрещён – решение владельца.
+
+    Иначе появилось бы третье состояние между «уточнений нет» и «уточнения
+    есть», и по файлу нельзя было бы понять, искали их или нет.
+    """
+    with pytest.raises(ArtifactContractError) as exc:
+        validate_refbook(_with_regional([], section), "refbook/corn.yaml")
+    assert "regional" in str(exc.value)
+
+
+@pytest.mark.parametrize("missing", ["regions", "note", "src"])
+def test_every_field_of_a_refinement_is_required(missing):
+    """`src` обязателен наравне с остальным.
+
+    Уточнение без источника хуже отсутствующего: оно выглядит проверенным.
+    """
+    refinement = {"regions": [5], "note": "порог ниже", "src": "источник"}
+    del refinement[missing]
+    with pytest.raises(ArtifactContractError) as exc:
+        validate_refbook(_with_regional([refinement]), "refbook/corn.yaml")
+    assert missing in str(exc.value)
+
+
+def test_an_unknown_field_in_a_refinement_is_rejected():
+    with pytest.raises(ArtifactContractError) as exc:
+        validate_refbook(_with_regional(
+            [{"regions": [5], "note": "n", "src": "s", "порог": 3}]),
+            "refbook/corn.yaml")
+    assert "порог" in str(exc.value)
+
+
+@pytest.mark.parametrize("regions", [[13], [0], [5, 13], ["5"], []])
+def test_refinement_regions_stay_within_the_listing_numbering(regions):
+    """Нумерация та же, что в таблице сортов: 1–12.
+
+    Тринадцатый регион существует только в таблице субъектов; в справочнике и
+    в сортах его нет, и схлопывание делается до сопоставления, а не здесь
+    (`regions.collapse_to_listing_region`, `TAILS.md` 25.09).
+    """
+    with pytest.raises(ArtifactContractError):
+        validate_refbook(_with_regional(
+            [{"regions": regions, "note": "n", "src": "s"}]), "refbook/corn.yaml")
+
+
+def test_regions_of_a_refinement_must_not_repeat():
+    """Повтор внутри одного уточнения называется своей причиной.
+
+    Внешняя проверка «один регион – одно уточнение» тоже его перехватила бы,
+    но сообщила бы «уточнениями [0] и [0]», что читателя только запутает.
+    Поэтому проверка внутри уточнения отдельная, и тест сверяет именно её
+    сообщение – иначе он не отличал бы одну проверку от другой.
+    """
+    with pytest.raises(ArtifactContractError) as exc:
+        validate_refbook(_with_regional(
+            [{"regions": [5, 5], "note": "n", "src": "s"}]), "refbook/corn.yaml")
+    assert "указан в уточнении дважды" in str(exc.value)
+
+
+def test_two_refinements_must_not_claim_the_same_region():
+    """Один регион – одно уточнение, иначе какое из них действует.
+
+    Выбирать первое подходящее нельзя по той же причине, по которой нельзя
+    выбирать первое совпадение имени сорта.
+    """
+    with pytest.raises(ArtifactContractError) as exc:
+        validate_refbook(_with_regional([
+            {"regions": [5, 6], "note": "одно", "src": "s"},
+            {"regions": [6, 7], "note": "другое", "src": "s"},
+        ]), "refbook/corn.yaml")
+    assert "6" in str(exc.value)
+
+
+def test_a_record_without_refinements_is_still_valid():
+    """Уточнений нет – справочник законен, это обычное состояние."""
+    payload = _corn()
+    assert all("regional" not in pest for pest in payload["pests"])
+    assert validate_refbook(payload, "refbook/corn.yaml")

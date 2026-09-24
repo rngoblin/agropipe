@@ -536,9 +536,44 @@ class RefbookMaturityGroup(StrictModel):
         return self
 
 
+# Фраза о базовом значении: обязательное поле уровня файла с фиксированной
+# формулировкой (решение владельца 25.09, пункт 7). Сверяется дословно, а не
+# «непустая строка»: иначе каждый новый справочник сказал бы это своими словами,
+# и модель получала бы разные правила из разных файлов. Переносы строк не
+# считаются: свёрнутый скаляр YAML расставляет их по своей ширине.
+REFBOOK_REGIONAL_POLICY = (
+    "Уточнения по регионам необязательны. Если для региона кейса уточнения нет, "
+    "действует базовое значение, и в документе это называется прямо: «порог общий, "
+    "региональное уточнение отсутствует»."
+)
+
+
+class RefbookRegional(StrictModel):
+    """Региональное уточнение базового значения.
+
+    Живёт вложенным списком внутри самой записи вредного объекта или порога, а
+    не отдельным разделом: связь «уточнение к чему» тогда структурная, а не по
+    имени, и потерять её нельзя.
+
+    `src` обязателен наравне с остальным: уточнение без источника хуже
+    отсутствующего, потому что выглядит проверенным.
+    """
+
+    regions: Annotated[list[RegionNumber], Field(min_length=1)]
+    note: Annotated[StrictStr, Field(min_length=1)]
+    src: Annotated[StrictStr, Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def regions_do_not_repeat(self):
+        if len(set(self.regions)) != len(self.regions):
+            raise ValueError("регион указан в уточнении дважды")
+        return self
+
+
 class Refbook(StrictModel):
     base_temp_c: Number
     maturity_groups: dict[StrictStr, RefbookMaturityGroup]
+    regional_policy: StrictStr
 
     # разделы для модели: код их не читает, содержание не проверяется
     crop: StrictStr | None = None
@@ -550,6 +585,57 @@ class Refbook(StrictModel):
     quality_params: list[dict[StrictStr, Any]] | None = None
     pests: list[dict[StrictStr, Any]] | None = None
     needs_review: list[dict[StrictStr, Any]] | None = None
+
+    @model_validator(mode="after")
+    def regional_policy_is_the_fixed_wording(self):
+        if " ".join(self.regional_policy.split()) != " ".join(
+                REFBOOK_REGIONAL_POLICY.split()):
+            raise ValueError(
+                "regional_policy отличается от фиксированной формулировки; "
+                "возьмите её из шаблона (artifact_contracts.REFBOOK_REGIONAL_POLICY)"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def regional_refinements_are_well_formed(self):
+        """Проверить `regional` там, где он встретился.
+
+        Разделы для модели остаются нетипизированными намеренно: их содержание
+        задаёт владелец. Но уточнения читает сопоставление по региону, поэтому
+        их форма проверяется, где бы они ни стояли.
+        """
+        for section in ("pests", "thresholds"):
+            for position, record in enumerate(getattr(self, section) or []):
+                if not isinstance(record, dict) or "regional" not in record:
+                    continue
+                raw = record["regional"]
+                where = f"{section}[{position}].regional"
+                if not isinstance(raw, list) or not raw:
+                    raise ValueError(
+                        f"{where}: пустой или не список – уточнений либо нет вовсе, "
+                        f"либо они перечислены; третьего состояния не бывает"
+                    )
+                claimed: dict[int, int] = {}
+                for index, item in enumerate(raw):
+                    if not isinstance(item, dict):
+                        raise ValueError(f"{where}[{index}]: уточнение должно быть объектом")
+                    try:
+                        refinement = RefbookRegional.model_validate(item)
+                    except ValidationError as error:
+                        details = "; ".join(
+                            ".".join(str(part) for part in problem["loc"]) + ": " + problem["msg"]
+                            for problem in error.errors(include_url=False)
+                        )
+                        raise ValueError(f"{where}[{index}]: {details}") from error
+                    for region in refinement.regions:
+                        if region in claimed:
+                            raise ValueError(
+                                f"{where}: регион {region} заявлен дважды – "
+                                f"уточнениями [{claimed[region]}] и [{index}]; "
+                                f"какое из них действует, из файла не следует"
+                            )
+                        claimed[region] = index
+        return self
 
 
 # ------------------------------------------------------------- таблица сортов
