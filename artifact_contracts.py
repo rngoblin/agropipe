@@ -66,6 +66,10 @@ ConfidenceValue = Annotated[Number, Field(ge=0, le=1)]
 Probability = Annotated[StrictInt, Field(ge=0, le=100)]
 ScoreValue = Annotated[StrictInt, Field(ge=0, le=100)]
 NonNegativeInt = Annotated[StrictInt, Field(ge=0)]
+# Регионы допуска. Две нумерации сайта, см. regions.py и TAILS.md 25.09:
+# перечни сортов и региональные уточнения знают 1–12, таблица субъектов 1–13.
+RegionNumber = Annotated[StrictInt, Field(ge=1, le=12)]
+SubjectRegionNumber = Annotated[StrictInt, Field(ge=1, le=13)]
 Source = Literal["photo", "voice", "text", "geo", "exif", "inferred"]
 ComponentSource = Literal[
     "photo", "voice", "text", "geo", "exif", "inferred", "cropcalc"
@@ -376,6 +380,22 @@ class GeoV1(GeoSurveyTimingV1):
     precision: Literal["точная", "заявленная", "район", "нет"]
     source: Literal["photo_exif", "exif", "geo_attachment", "geocode"] | None
     note: StrictStr
+
+    # Регион допуска кейса (решение владельца 25.09, пункт 5). Разрешается из
+    # текста intake.md по таблице субъектов и сверяется с извлечением. Живёт
+    # здесь, а не в score.json, потому что geo.json на B не едет: наружу уходит
+    # только номер. Поля необязательны – кейсы, собранные до этой правки, их
+    # не несут.
+    #
+    # `region_number` – номер таблицы субъектов, 1–13, как на сайте;
+    # `region_listing_number` – он же после схлопывания, 1–12, для
+    # сопоставления с сортами и региональными уточнениями.
+    region_subject: StrictStr | None = None
+    region_number: SubjectRegionNumber | None = None
+    region_listing_number: RegionNumber | None = None
+    region_candidates: list[StrictStr] | None = None
+    region_source: Literal["intake", "extraction"] | None = None
+    region_matches_extraction: StrictBool | None = None
     matched_name: StrictStr | None = None
 
     @model_validator(mode="after")
@@ -651,9 +671,6 @@ class Refbook(StrictModel):
 
 CULTIVARS_STRUCTURE = "cultivars table structure v1"
 
-RegionNumber = Annotated[StrictInt, Field(ge=1, le=12)]
-
-
 class CultivarEntry(StrictModel):
     registry_maturity: StrictStr
     maturity_group: StrictStr | None
@@ -691,6 +708,30 @@ class CultivarsTable(StrictModel):
                 )
             seen[key] = name
         return self
+
+
+# ---------------------------------------------------------- таблица субъектов
+# Сопоставление «субъект РФ -> регион допуска». Читает только код на стороне A:
+# в пакет второго прохода не попадает, как и таблица сортов.
+#
+# Номера здесь **дословно с сайта, 1–13**: в таблице субъектов Дальний Восток
+# разделён на Северный (12) и Южный (13), а в перечнях сортов это один регион.
+# Схлопывание делает regions.collapse_to_listing_region и только при
+# сопоставлении (TAILS.md, 25.09).
+
+SUBJECTS_STRUCTURE = "subjects table structure v1"
+
+class SubjectEntry(StrictModel):
+    region: SubjectRegionNumber
+    region_name: StrictStr
+
+
+class SubjectsTable(StrictModel):
+    source: StrictStr
+    exported: StrictStr
+    subjects: dict[StrictStr, SubjectEntry]
+
+    _validate_exported = field_validator("exported")(_require_iso_date)
 
 
 class ConfidenceFactor(StrictModel):
@@ -758,6 +799,12 @@ class ScoreV1(StrictModel):
     # файла в репозитории, данных клиента не несёт. Едет провайдеру внутри
     # score.json, новой роли артефакта не появляется.
     refbook_attached: StrictBool | None = None
+
+    # Номер региона допуска кейса, уже схлопнутый в нумерацию перечней, 1–12
+    # (решение владельца 25.09, пункт 5). Служебное поле: наружу уходит только
+    # номер, название субъекта остаётся в geo.json, который на B не едет.
+    # Необязательное – кейсы, собранные раньше, его не несут.
+    region_number: RegionNumber | None = None
 
 
 class ReasoningVerdict(StrictModel):
@@ -1152,6 +1199,20 @@ def validate_cultivars(payload: Mapping[str, Any], source: str = "<memory>") -> 
         )
     data = dict(payload)
     return _validate(CultivarsTable, data, "cultivars", CULTIVARS_STRUCTURE, source)
+
+
+def validate_subjects(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:
+    """Структурная проверка таблицы субъектов.
+
+    Номера принимаются 1–13, как их пишет сайт. Схлопывание 13 в 12 –
+    не здесь, а при сопоставлении.
+    """
+    if not isinstance(payload, Mapping):
+        raise ArtifactContractError(
+            f"subjects {source} must be a YAML mapping, got {type(payload).__name__}"
+        )
+    data = dict(payload)
+    return _validate(SubjectsTable, data, "subjects", SUBJECTS_STRUCTURE, source)
 
 
 def validate_score(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:

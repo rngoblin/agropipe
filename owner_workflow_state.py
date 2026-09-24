@@ -30,6 +30,7 @@ EVENT_STAGES = {
     "cropcalc_completed": "DETERMINISTIC_RUNNING",
     "refbook_not_attached": "DETERMINISTIC_RUNNING",
     "cultivar_not_matched": "DETERMINISTIC_RUNNING",
+    "region_ambiguous": "DETERMINISTIC_RUNNING",
     "score_completed": "DETERMINISTIC_COMPLETE",
     "reasoning_job_created": "REASONING_RUNNING",
     "extraction_failed": "EXTRACTION_RUNNING",

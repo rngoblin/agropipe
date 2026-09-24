@@ -65,7 +65,8 @@ from artifact_contracts import (
     validate_geo,
 )
 from httpx_body import raise_with_body
-from outbound import parse_intake_md
+from outbound import _clean_value, parse_intake_md
+import regions as regions_mod
 from survey_timing import GeoSurveyTimingV1, parse_intake_survey_date
 from state_atomicity import atomic_update_json, atomic_write_json
 
@@ -270,16 +271,65 @@ def geocode(place_name: str) -> dict | None:
     return None
 
 
+def _case_region(case_dir: Path) -> dict:
+    """Регион допуска кейса: из текста приёма, со сверкой с извлечением.
+
+    Решение владельца 25.09, пункт 5. Разрешается из строки «регион» в
+    `intake.md`: её печатает оператор, и это самый устойчивый источник текста.
+    Извлечение служит сверкой, а не источником: расхождение называется, но
+    регион остаётся тем, что в приёме – кто прав, из данных не следует.
+
+    Ни одного кандидата или несколько – регион не разрешён, действуют базовые
+    значения справочника, и выбирать первый нельзя (пункт 6). Номер таблицы
+    субъектов хранится как есть, 1–13; рядом лежит он же, схлопнутый в
+    нумерацию перечней, 1–12, для сопоставления с сортами и уточнениями.
+    """
+    table = regions_mod.load_subjects()
+    intake_text = None
+    path = case_dir / "intake.md"
+    if path.is_file():
+        fields, _ = parse_intake_md(path.read_text(encoding="utf-8"))
+        # _clean_value снимает заглушки приёма («не заявлен», «нет») и приставку
+        # «со слов» – тем же разбором, что у границы данных.
+        intake_text = _clean_value(fields.get("регион"))
+
+    extraction_region = None
+    extraction_path = case_dir / "extraction.json"
+    if extraction_path.is_file():
+        try:
+            extraction = load_extraction(extraction_path)
+        except ArtifactContractError:
+            extraction = None
+        if extraction:
+            extraction_region = (
+                extraction.get("identification", {}).get("region") or {}).get("value")
+
+    found = regions_mod.resolve_region(intake_text, table)
+    check = regions_mod.cross_check(intake_text, extraction_region, table)
+    return {
+        "region_subject": found.subject,
+        "region_number": found.region,
+        "region_listing_number": found.listing_region,
+        "region_candidates": found.candidates,
+        "region_source": "intake" if found.subject else None,
+        "region_matches_extraction": check["agrees"],
+    }
+
+
 def resolve(case_dir: Path) -> dict:
+    # Регион допуска не зависит от того, каким путём нашлись координаты:
+    # он разрешается из текста приёма и добавляется к любому исходу.
+    region = _case_region(case_dir)
+
     hit = from_photo_exif(case_dir)
     if hit:
-        return {"schema": GEO_SCHEMA, **hit}
+        return {"schema": GEO_SCHEMA, **hit, **region}
     hit = from_exif(case_dir / "photos")
     if hit:
-        return {"schema": GEO_SCHEMA, **hit}
+        return {"schema": GEO_SCHEMA, **hit, **region}
     hit = from_attachment(case_dir)
     if hit:
-        return {"schema": GEO_SCHEMA, **hit}
+        return {"schema": GEO_SCHEMA, **hit, **region}
 
     extraction_path = case_dir / "extraction.json"
     place_name = None
@@ -289,10 +339,10 @@ def resolve(case_dir: Path) -> dict:
     if place_name:
         hit = geocode(place_name)
         if hit:
-            return {"schema": GEO_SCHEMA, **hit}
+            return {"schema": GEO_SCHEMA, **hit, **region}
 
     return {"schema": GEO_SCHEMA, "lat": None, "lon": None, "precision": "нет", "source": None,
-            "note": "координаты не определены ни одним из источников"}
+            "note": "координаты не определены ни одним из источников", **region}
 
 
 def _intake_survey_date(case_dir: Path) -> _date | None:

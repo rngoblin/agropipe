@@ -22,6 +22,7 @@ from typing import Any
 import case_state
 import media_retention
 from cultivars import cultivar_miss_details, load_cultivars
+from regions import region_ambiguity_details
 import dashboard.config as dashboard_config
 from dashboard.audit import AuditLog
 from dashboard.auth import load_auth_settings
@@ -1209,6 +1210,14 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
             privacy_clearance_id=clearance.clearance_id,
         )
         _run_command(case_dir, "geo_completed", ["geo.py", str(case_dir)])
+        # Несколько названных регионов – базовые значения справочника без
+        # выбора, и событие с кандидатами (решение владельца 25.09, пункт 6).
+        # Ни одного региона событием не считается: это отсутствие данных, а не
+        # неоднозначность.
+        _region_trouble = region_ambiguity_details(
+            json.loads((case_dir / "geo.json").read_text(encoding="utf-8")))
+        if _region_trouble is not None:
+            _event(case_dir, "region_ambiguous", **_region_trouble)
 
         from weather import _auto_params
 

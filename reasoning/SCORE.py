@@ -228,6 +228,12 @@ def score(extraction: dict, case_dir: Path | None = None) -> dict:
         # подключён», и CHECK_REASONING не смог бы их различить
         # (TASK_crop_expansion.md, Р6, пункт 3).
         "refbook_attached": refbook_attached(crop_value),
+        # Только номер региона и ничего больше (решение владельца 25.09,
+        # пункт 5). Название субъекта остаётся на стороне A в geo.json: модель
+        # и так видит регион текстом в извлечении, а для сопоставления
+        # региональных уточнений нужен номер. Номер уже схлопнут в нумерацию
+        # перечней, 1–12.
+        "region_number": (geo or {}).get("region_listing_number"),
         "provenance": {
             "producer": "reasoning/SCORE.py",
             "method": "deterministic_weights_v1",
