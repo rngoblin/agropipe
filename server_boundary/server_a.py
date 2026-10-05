@@ -630,7 +630,13 @@ class ServerAClient:
         )
         store.save_authoritative_output_binding(output_binding)
         exact_inputs = hydrate_request(request, case_dir)
-        if validate_semantics(mapping.stage, authoritative_candidate, exact_inputs):
+        # Durable acceptance and hashes were verified above. Replaying an old
+        # accepted artifact must not apply a newly tightened ingress policy.
+        # First-time acceptance below always requires the complete manifest.
+        if validate_semantics(
+            mapping.stage, authoritative_candidate, exact_inputs,
+            require_complete_media_manifest=False,
+        ):
             raise ProtocolError("accepted output failed recovery semantic validation")
         target = Path(case_dir).resolve() / STAGES[mapping.stage].output_filename
 
@@ -645,7 +651,10 @@ class ServerAClient:
                 actual = sha256_bytes(canonical_json_bytes(validated_target))
                 if actual != authoritative_sha256:
                     raise ValueError("target canonical hash differs from authoritative output")
-                if validate_semantics(mapping.stage, validated_target, exact_inputs):
+                if validate_semantics(
+                    mapping.stage, validated_target, exact_inputs,
+                    require_complete_media_manifest=False,
+                ):
                     raise ValueError("target semantic validation failed")
             except Exception as exc:
                 store.save_publication_conflict(

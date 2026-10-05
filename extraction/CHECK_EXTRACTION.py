@@ -108,7 +108,11 @@ def _check_observation_references(d: dict) -> list[str]:
     return bad
 
 
-def check(path: str) -> list[str]:
+def check(
+    path: str,
+    *,
+    expected_media_filenames: tuple[str, ...] | None = None,
+) -> list[str]:
     case_dir = Path(path).resolve().parent
     d = load_extraction(path)
     blob = json.dumps(d, ensure_ascii=False).lower()
@@ -210,6 +214,23 @@ def check(path: str) -> list[str]:
         if item.is_file() and not item.is_symlink()
     } if (case_dir / "photos").is_dir() else set()
     frames = d.get("frames", [])
+    # New provider outputs must account for every transmitted image, including
+    # unusable frames. The caller supplies the exact request manifest; directory
+    # contents alone are not proof that a file was transmitted. None preserves
+    # the historical file-reader policy for already accepted artifacts.
+    if expected_media_filenames is not None:
+        expected = Counter(expected_media_filenames)
+        returned = Counter(frame["file"] for frame in frames)
+        for label, counts in (("input media manifest", expected), ("frames", returned)):
+            duplicates = sorted(name for name, count in counts.items() if count > 1)
+            if duplicates:
+                bad.append(f"{label}: повторяются имена файлов: {duplicates}")
+        missing = sorted(expected.keys() - returned.keys())
+        unknown = sorted(returned.keys() - expected.keys())
+        if missing:
+            bad.append(f"frames: отсутствуют файлы из input media manifest: {missing}")
+        if unknown:
+            bad.append(f"frames: неизвестные файлы вне input media manifest: {unknown}")
     if evidence_flags.get("photos_present") is True and not frames:
         bad.append("evidence_flags.photos_present=true, но нет ни одной ссылки frames "
                    "на переданный media manifest")

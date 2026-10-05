@@ -41,7 +41,11 @@ def _extraction_case(tmp_path: Path, name: str = "sanitized_extraction") -> Path
         encoding="utf-8",
     )
     (case_dir / "voice.txt").write_text("Цель уборки – зерно.\n", encoding="utf-8")
-    for source in FIXTURES.joinpath("photos").iterdir():
+    # Match this Mock's corn fixture, not unrelated chickpea images sharing
+    # fixtures/photos. A success case must contain the exact returned manifest.
+    extraction = json.loads((FIXTURES / "extraction_kukuruza_zerno.json").read_text())
+    for frame in extraction["frames"]:
+        source = FIXTURES / "photos" / frame["file"]
         _copy(source, photos / source.name)
     return case_dir
 

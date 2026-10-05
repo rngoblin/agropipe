@@ -358,6 +358,8 @@ def validate_semantics(
     stage: StageName,
     payload: dict[str, Any],
     inputs: ProviderInputs,
+    *,
+    require_complete_media_manifest: bool = True,
 ) -> list[str]:
     if stage == StageName.REASONING:
         return check_reasoning(
@@ -375,4 +377,10 @@ def validate_semantics(
             (photos / Path(media.relative_path).name).write_bytes(media.content)
         candidate = root / "extraction.json"
         candidate.write_bytes(canonical_json_bytes(payload))
-        return check_extraction(str(candidate))
+        return check_extraction(
+            str(candidate),
+            expected_media_filenames=(
+                tuple(Path(media.relative_path).name for media in inputs.ordered_media)
+                if require_complete_media_manifest else None
+            ),
+        )
