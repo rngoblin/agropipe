@@ -867,6 +867,17 @@ def _process_with_policy(
             policy_version=policy_version,
             classification=classification,
         )
+    from voice_transcription import ensure_transcripts
+
+    try:
+        voice_manifest = ensure_transcripts(case_dir)
+    except Exception as exc:
+        _event(case_dir, "workflow_failed", failure_type="voice_transcription",
+               failure_category="voice transcription incomplete; EXTRACTION blocked")
+        raise OwnerTestE2EError("voice transcription incomplete; EXTRACTION blocked") from exc
+    if voice_manifest is not None:
+        _event(case_dir, "voice_transcription_completed",
+               voice_count=len(voice_manifest["inputs"]), policy=voice_manifest["policy"])
     prepared = prepare(case_id, operator, config_path)
     config = load_route_config(config_path)
     signing = load_signing_material(config.hmac_file)

@@ -148,11 +148,23 @@ def _ordered_media(case_dir: Path) -> tuple[OrderedMedia, ...]:
     return tuple(rows)
 
 
+def _transcript_input(case_dir: Path) -> InputArtifact | None:
+    from voice_transcription import validated_transcript
+
+    proof = validated_transcript(case_dir)
+    if proof is None:
+        return None
+    path, revision = proof
+    return _artifact("transcript", path, ArtifactScope.CASE, case_dir).model_copy(
+        update={"revision": revision}
+    )
+
+
 def _extraction_inputs(case_dir: Path) -> tuple[tuple[InputArtifact, ...], tuple[OrderedMedia, ...]]:
     artifacts = [_artifact("intake", case_dir / "intake.md", ArtifactScope.CASE, case_dir)]
-    transcript = case_dir / "voice.txt"
-    if transcript.is_file():
-        artifacts.append(_artifact("transcript", transcript, ArtifactScope.CASE, case_dir))
+    transcript = _transcript_input(case_dir)
+    if transcript is not None:
+        artifacts.append(transcript)
     return tuple(artifacts), _ordered_media(case_dir)
 
 
@@ -273,6 +285,11 @@ def _resolved_input_path(case_dir: Path, item: InputArtifact) -> Path:
 
 def hydrate_request(request: LLMRequest, case_dir: Path | str) -> ProviderInputs:
     case_dir = Path(case_dir).resolve()
+    if request.stage == StageName.EXTRACTION:
+        current_transcript = _transcript_input(case_dir)
+        expected_transcripts = tuple(a for a in request.input_artifacts if a.role == "transcript")
+        if expected_transcripts != ((current_transcript,) if current_transcript is not None else ()):
+            raise StaleCaseRevision("voice input or transcript provenance changed")
     prompt = load_prompt(request.stage)
     if (
         prompt.spec.prompt_id != request.prompt_id

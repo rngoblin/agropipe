@@ -1313,9 +1313,23 @@ def _assert_media_slots_ready(case_dir: Path, rows: list[dict]) -> None:
 
 
 def _collect_voice(draft: Path, case_dir: Path) -> int:
+    def receive_order(path: Path) -> int:
+        match = re.fullmatch(r"voice(?:_(\d+))?\.[^.]+", path.name)
+        if match is None:
+            raise CaseCommitBlocked("voice filename has no intake position")
+        return int(match.group(1) or 1)
+
     voice_files = sorted(
-        path for path in draft.glob("voice*.*") if path.name != "voice_hashes.json"
+        (path for path in draft.glob("voice*.*") if path.name != "voice_hashes.json"),
+        key=receive_order,
     )
+    if voice_files:
+        expected = json.loads((draft / "voice_hashes.json").read_text())
+        if (
+            [receive_order(path) for path in voice_files] != list(range(1, len(voice_files) + 1))
+            or [hashlib.sha256(path.read_bytes()).hexdigest() for path in voice_files] != expected
+        ):
+            raise CaseCommitBlocked("voice files do not match intake receive order")
     hashes = []
     for i, src in enumerate(voice_files, start=1):
         content = src.read_bytes()

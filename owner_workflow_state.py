@@ -14,6 +14,7 @@ FILENAME = "owner_workflow.json"
 EVENT_STAGES = {
     "AUTO_CLASSIFIED_TEST_OWNER": "TEST_BOUND",
     "owner_test_classified": "TEST_BOUND",
+    "voice_transcription_completed": "VOICE_TRANSCRIBED",
     "privacy_bundle_prepared": "PRIVACY_PROCESSING",
     "privacy_auto_cleared": "PRIVACY_CLEARED",
     "openai_test_authorized": "AUTHORIZED",

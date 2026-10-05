@@ -13,14 +13,43 @@
 """
 import os
 import sys
+from functools import lru_cache
+from importlib.metadata import version
 from pathlib import Path
 
 from audio_safety import probe_audio
-from state_atomicity import atomic_write_text
+from state_atomicity import atomic_write_text, sha256_file
 
 MODEL = "medium"
 LANGUAGE = "ru"
 EXTS = (".mp3", ".ogg")
+
+
+def _local_model_path() -> Path:
+    from faster_whisper.utils import download_model
+
+    # Resolve existing cache only. Autonomous processing must never download.
+    return Path(download_model(MODEL, local_files_only=True))
+
+
+@lru_cache(maxsize=4)
+def _model_hashes(fingerprint: tuple) -> dict[str, str]:
+    return {Path(path).name: sha256_file(Path(path)) for path, _, _ in fingerprint}
+
+
+def transcriber_identity() -> dict:
+    root = _local_model_path()
+    files = sorted(path for path in root.iterdir() if path.is_file())
+    if not (root / "model.bin").is_file() or not (root / "tokenizer.json").is_file():
+        raise RuntimeError("local transcription model files are incomplete")
+    fingerprint = tuple((str(path), path.stat().st_size, path.stat().st_mtime_ns) for path in files)
+    return {
+        "engine": "faster-whisper", "engine_version": version("faster-whisper"),
+        "runtime_version": version("ctranslate2"), "model": MODEL,
+        "model_revision": root.name, "model_files_sha256": _model_hashes(fingerprint),
+        "adapter_version": "local-whisper/v1", "language": LANGUAGE,
+        "device": "cpu", "compute_type": "int8", "vad_filter": True,
+    }
 
 
 def find_audio(case_dir: Path) -> list[Path]:
@@ -38,8 +67,9 @@ def transcribe(audio_path: Path) -> str:
     # ровно os.cpu_count() потоков конфликтует с отдельным пулом onnxruntime
     # для vad_filter и роняет процесс с recursive_mutex lock failed при выходе,
     # проверено на реальном файле – один поток в запасе убирает краш.
-    model = WhisperModel(MODEL, device="cpu", compute_type="int8",
-                          cpu_threads=max(1, os.cpu_count() - 1))
+    model = WhisperModel(str(_local_model_path()), device="cpu", compute_type="int8",
+                          cpu_threads=max(1, (os.cpu_count() or 2) - 1),
+                          local_files_only=True)
     segments, _ = model.transcribe(str(audio_path), language=LANGUAGE, vad_filter=True)
     return " ".join(seg.text.strip() for seg in segments).strip()
 
