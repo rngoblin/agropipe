@@ -31,7 +31,10 @@ def aggregate_results(results: Iterable[EvalStageResult]) -> tuple[StageAggregat
     aggregates = []
     for (stage, provider, model), rows in sorted(groups.items(), key=lambda item: tuple(map(str, item[0]))):
         count = len(rows)
-        costs = [row.usage_cost.estimated_cost for row in rows]
+        costs = [
+            row.usage_cost.estimated_cost if row.usage_cost.cost_completeness == "COMPLETE" else None
+            for row in rows
+        ]
         currencies = {row.usage_cost.currency for row in rows if row.usage_cost.currency}
         cost_per_case = None if any(cost is None for cost in costs) else mean(costs)  # type: ignore[arg-type]
         aggregates.append(StageAggregate(

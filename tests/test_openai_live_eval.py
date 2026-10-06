@@ -256,7 +256,10 @@ def test_live_sol_runner_is_sequential_bounded_and_writes_required_evidence(tmp_
     assert len(run.results) == 10
     assert all(result.hard_pass for result in run.results)
     assert {result.stage.value for result in run.results} == {"extraction", "reasoning"}
-    assert all(result.usage_cost.estimated_cost is not None for result in run.results)
+    # This archived fixture supplies ambiguous v1 usage and legacy tariffs.
+    # M2 must not present its old cache subtraction as verified accounting.
+    assert all(result.usage_cost.estimated_cost is None for result in run.results)
+    assert all(result.usage_cost.cost_completeness == 'UNKNOWN' for result in run.results)
     assert (run_dir / "results.json").is_file()
     assert (run_dir / "summary.md").is_file()
     assert (run_dir / "human_review.md").is_file()

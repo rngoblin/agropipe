@@ -875,6 +875,7 @@ def main(argv: list[str] | None = None) -> int:
         temporary_root=config.temporary_root,
         provider=provider,
         state_store=state_store,
+        execution_profile_id=config.execution_profile,
         limits=config.limits,
         log_sink=_metadata_log,
         terminal_retention_days=_positive_int("AGROPIPE_B_TERMINAL_RETENTION_DAYS", 30),

@@ -14,6 +14,8 @@ schedule; keeping them parallel is what lets either one be replaced alone.
 """
 from __future__ import annotations
 
+from .usage import CanonicalUsage, ProviderTokenUsage
+
 import base64
 import json
 import math
@@ -197,8 +199,12 @@ def _usage(response: Any) -> TokenUsage | None:
         "total_tokens": None,
         "cached_input_tokens": token("cache_read_input_tokens"),
     }
+    uncached, read, write = token("input_tokens"), token("cache_read_input_tokens"), token("cache_creation_input_tokens")
+    canonical = dict(input_total_tokens=uncached+read+write if all(x is not None for x in (uncached,read,write)) else None,
+        input_uncached_tokens=uncached, input_cache_read_tokens=read, input_cache_write_tokens=write,
+        output_total_tokens=token("output_tokens"), input_partition="uncached_plus_read_plus_write")
     try:
-        return TokenUsage(**values)
+        return ProviderTokenUsage(**values, canonical=CanonicalUsage(**canonical))
     except ValueError:
         return None
 
@@ -224,8 +230,8 @@ def _response_metadata(
     }
     if provider_response_id:
         metadata["provider_response_id"] = provider_response_id
-    if provider_request_id or provider_response_id:
-        metadata["provider_request_id"] = provider_request_id or provider_response_id
+    if provider_request_id:
+        metadata["provider_request_id"] = provider_request_id
     return metadata
 
 
@@ -258,10 +264,27 @@ class AnthropicProvider:
 
     def __init__(self, config: AnthropicProviderConfig, *, client: Any | None = None):
         self.config = config
-        self._client = client
+        self._client_holder = [client]
+        self._client_injected = client is not None
         self._bounded_calls = BoundedCalls(config.max_concurrent_calls)
-        self.calls = 0
+        self._call_counter = [0]
         self.provider_durations_ms: list[float] = []
+
+    @property
+    def _client(self):
+        return self._client_holder[0]
+
+    @_client.setter
+    def _client(self, value):
+        self._client_holder[0] = value
+
+    @property
+    def calls(self):
+        return self._call_counter[0]
+
+    @calls.setter
+    def calls(self, value):
+        self._call_counter[0] = value
 
     @property
     def model_name(self) -> str:
@@ -382,6 +405,8 @@ class AnthropicProvider:
                 }
             )
 
+        if request.generation.temperature not in (None, 0.0):
+            raise AnthropicProviderInputError("unsupported temperature override")
         timeout_seconds = min(
             self.config.timeout_seconds,
             request.generation.timeout_seconds,
@@ -404,6 +429,18 @@ class AnthropicProvider:
         if stage_generation.effort is not None:
             payload["output_config"] = {"effort": stage_generation.effort}
         return payload, timeout_seconds
+
+    def execution_settings(self, request, inputs):
+        from .evidence import digest
+        payload, timeout = self._request_payload(request, inputs)
+        return dict(sdk_name="anthropic", sdk_version=ANTHROPIC_SDK_VERSION,
+            client_mode="injected" if self._client_injected else "native",
+            configured_max_output_tokens=self.config.for_stage(request.stage).max_output_tokens,
+            effective_max_output_tokens=payload["max_tokens"],
+            configured_timeout_seconds=self.config.timeout_seconds, effective_timeout_seconds=timeout,
+            sdk_timeout_seconds=timeout-min(self.config.sdk_margin_seconds, timeout/2),
+            reasoning_mode="adaptive", reasoning_effort=payload.get("output_config", {}).get("effort"),
+            output_schema_mode="local_validation", stream=False)
 
     def validate_inputs(self, request: LLMRequest, inputs: ProviderInputs) -> None:
         """Run the complete local request preflight without contacting Anthropic."""
@@ -463,6 +500,7 @@ class AnthropicProvider:
                 disposition=ExecutionDisposition.SAFE_RETRYABLE,
                 category="connect_failure_before_send",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider connection failed before request bytes were sent",
             )
         if isinstance(exc, TimeoutError) or "timeout" in folded:
@@ -471,6 +509,7 @@ class AnthropicProvider:
                 disposition=ExecutionDisposition.AMBIGUOUS,
                 category="ambiguous_provider_timeout",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider request timed out after dispatch may have begun",
             )
         if error_type == "authentication_error" or status_code == 401 or "authentication" in folded:
@@ -479,6 +518,7 @@ class AnthropicProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="authentication_failure",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider authentication failed",
             )
         if (
@@ -492,6 +532,7 @@ class AnthropicProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="permission_or_model_unavailable",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider permission or configured model is unavailable",
             )
         if error_type in _QUOTA_ERROR_TYPES or status_code == 402:
@@ -500,6 +541,7 @@ class AnthropicProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="provider_quota_unavailable",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider quota or billing state is unavailable",
             )
         if error_type == "rate_limit_error" or status_code == 429 or "ratelimit" in folded:
@@ -509,6 +551,7 @@ class AnthropicProvider:
                     disposition=ExecutionDisposition.AMBIGUOUS,
                     category="ambiguous_rate_limit_after_generation",
                     metadata=metadata,
+                    usage=_usage(getattr(exc, "body", None)),
                     message="rate-limited provider failure contains generation evidence",
                 )
             return self._failure(
@@ -516,6 +559,7 @@ class AnthropicProvider:
                 disposition=ExecutionDisposition.SAFE_RETRYABLE,
                 category="rate_limit_before_inference",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider rejected the request before inference due to rate limits",
             )
         if error_type in _OVERLOAD_ERROR_TYPES or (
@@ -526,6 +570,7 @@ class AnthropicProvider:
                 disposition=ExecutionDisposition.AMBIGUOUS,
                 category="ambiguous_provider_5xx",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider server error occurred after dispatch may have begun",
             )
         if error_type in _TERMINAL_ERROR_TYPES or (
@@ -536,6 +581,7 @@ class AnthropicProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="provider_request_rejected",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider rejected the request",
             )
         if isinstance(exc, ConnectionError) or "connection" in folded:
@@ -544,6 +590,7 @@ class AnthropicProvider:
                 disposition=ExecutionDisposition.AMBIGUOUS,
                 category="ambiguous_connection_failure",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider connection failed after dispatch may have begun",
             )
         return self._failure(
@@ -551,6 +598,7 @@ class AnthropicProvider:
             disposition=ExecutionDisposition.AMBIGUOUS,
             category="ambiguous_unexpected_provider_error",
             metadata=metadata,
+            usage=_usage(getattr(exc, "body", None)),
             message="unexpected provider failure after dispatch may have begun",
         )
 
@@ -662,7 +710,13 @@ class AnthropicProvider:
                 self.calls += 1
                 return client.messages.create(**payload)
 
-            response = self._bounded_calls.run(dispatch, timeout_seconds)
+            response = self._bounded_calls.run(
+                dispatch, timeout_seconds,
+                on_late=(lambda value, error: self._late_callback(
+                    self._normalize_exception(error, len(inputs.ordered_media)) if error
+                    else self._normalize_response(value, len(inputs.ordered_media))))
+                if getattr(self, '_late_callback', None) is not None else None,
+            )
         except AttemptCapacityExceeded:
             return self._failure(
                 status=ProviderStatus.PROVIDER_ERROR,

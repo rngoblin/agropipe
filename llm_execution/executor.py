@@ -24,6 +24,7 @@ from .contracts import (
     ValidationState,
 )
 from .prompts import sha256_bytes
+from .evidence import prepare_execution, Telemetry, Transformation, text_digest, validator_digest, KNOWN_FAILURE_CATEGORIES
 from .normalization import (
     NormalizationError,
     normalize_stage_output,
@@ -59,7 +60,10 @@ PROVIDER_STATUS_MAP = {
 
 
 class LLMExecutor:
-    def __init__(self, provider: LLMProvider, retry_policy: RetryPolicy | None = None):
+    def __init__(self, provider: LLMProvider, retry_policy: RetryPolicy | None = None, *, telemetry_sink=None, job_id=None, profile_id=None):
+        self.telemetry_sink = telemetry_sink
+        self.job_id = job_id
+        self.profile_id = profile_id
         self.provider = provider
         self.retry_policy = retry_policy or RetryPolicy()
 
@@ -124,9 +128,55 @@ class LLMExecutor:
         )
 
         inputs = None
+        plan = None
+        dispatched_at = None
+        provider_ms = None
+        evidence = None
         try:
             assert_request_fresh(request, case_dir)
             inputs = hydrate_request(request, case_dir)
+            plan = prepare_execution(self.provider, request, inputs, self.retry_policy, profile_id=self.profile_id)
+            dispatched_at = datetime.now(timezone.utc)
+            evidence = Telemetry(
+                job_id=self.job_id, request_id=request.request_id, attempt_id=attempt_id,
+                attempt_number=request.attempt_number, stage=request.stage, profile=plan.profile,
+                execution_profile_sha256=plan.profile.sha256,
+                input_manifest_sha256=request.input_manifest_hash, validator_sha256=validator_digest(),
+                created_at=started_at, dispatched_at=dispatched_at, phase='running', status='running', disposition='ambiguous')
+            write_json_exclusive(attempt_dir / 'telemetry_started.json', evidence)
+            if self.telemetry_sink is not None:
+                self.telemetry_sink(evidence)
+            def late_response(late):
+                # A late response is accounting evidence, never permission to
+                # publish output or retry a call already marked ambiguous.
+                metadata = late.sanitized_response or {}
+                import re
+                def identifier(key):
+                    value = metadata.get(key)
+                    return value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', value) else None
+                late_evidence = evidence.model_copy(update={
+                    'phase': 'late', 'status': 'ambiguous', 'disposition': 'ambiguous',
+                    'failure_category': 'ambiguous_provider_timeout', 'failure_layer': 'provider',
+                    'completed_at': datetime.now(timezone.utc),
+                    'usage': getattr(late.usage, 'canonical', None),
+                    'provider_http_request_id': identifier('provider_request_id'),
+                    'provider_response_id': identifier('provider_response_id'),
+                    'returned_model': identifier('returned_model'),
+                    'provider_status': identifier('response_status') or identifier('stop_reason'),
+                    'raw_sha256': text_digest(late.output_text) if late.output_text is not None else None,
+                    'normalized_sha256': text_digest(late.output_text) if late.output_text is not None else None,
+                    'provider_ms': (time.monotonic()-provider_timer)*1000,
+                    'total_ms': (time.monotonic()-timer)*1000,
+                })
+                if self.telemetry_sink is not None:
+                    self.telemetry_sink(late_evidence)
+                elif attempt_dir.is_dir():
+                    write_json_exclusive(attempt_dir / 'telemetry_late.json', late_evidence)
+            # The callback captures no input content; durable storage works even
+            # after the temporary directory has been removed.
+            if hasattr(plan.provider, 'config'):
+                plan.provider._late_callback = late_response
+
         except StaleCaseRevision as exc:
             response = ProviderResponse(
                 status=ProviderStatus.CANCELLED,
@@ -149,7 +199,9 @@ class LLMExecutor:
             )
         else:
             try:
-                response = self.provider.execute(request, inputs)
+                provider_timer = time.monotonic()
+                response = plan.execute()
+                provider_ms = (time.monotonic() - provider_timer) * 1000
             except TimeoutError as exc:
                 response = ProviderResponse(
                     status=ProviderStatus.TIMEOUT,
@@ -171,6 +223,17 @@ class LLMExecutor:
                     sanitized_response={"executor": "ambiguous provider exception"},
                 )
 
+        validation_timer = time.monotonic()
+        transformations = []
+        raw_text = response.output_text
+        raw_hash = text_digest(raw_text) if raw_text is not None else None
+        normalized_hash = raw_hash
+        if raw_text is not None:
+            stripped = strip_code_fence(raw_text)
+            if stripped != raw_text:
+                normalized_hash = text_digest(stripped)
+                transformations.append(Transformation(transformation_id='STRIP_MARKDOWN_FENCE',
+                    version='1.0', before_sha256=raw_hash, after_sha256=normalized_hash))
         response_path = storage.save_provider_response(attempt_dir, response)
         raw_reference = relative_reference(response_path, case_dir)
         status = (
@@ -230,6 +293,12 @@ class LLMExecutor:
                         validated, normalization = normalize_stage_output(
                             request.stage, validated
                         )
+                        if normalization is not None and normalization.changed:
+                            transformations.append(Transformation(
+                                transformation_id='STABLE_HYPOTHESIS_ORDER', version='2.0',
+                                before_sha256=normalization.input_sha256,
+                                after_sha256=normalization.output_sha256))
+                            normalized_hash = text_digest(canonical_json_bytes(validated).decode('utf-8'))
                         if normalization is not None:
                             normalized_path = storage.save_normalized_output(
                                 attempt_dir, validated
@@ -307,6 +376,7 @@ class LLMExecutor:
                             disposition = ExecutionDisposition.SUCCESS
                             accepted_reference = relative_reference(published, case_dir)
 
+        validation_ms = (time.monotonic() - validation_timer) * 1000
         finished_at = datetime.now(timezone.utc)
         latency_ms = (time.monotonic() - timer) * 1000
         provider_request_id = None
@@ -368,6 +438,44 @@ class LLMExecutor:
             validation=validation,
             provenance=attempt_provenance,
         )
+        # Allowlisted statuses and identifiers only, never exception text or
+        # validator messages (which can contain rejected user content).
+        metadata = response.sanitized_response or {}
+        import re
+        def safe_id(key):
+            value = metadata.get(key)
+            return value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', value) else None
+        safe_rules = {'invalid_json', 'structural_validation', 'semantic_validation', 'normalization',
+                      'stale_case_revision', 'artifact_conflict', 'local_preflight_failure'}
+        failure_category = error_category if error_category in KNOWN_FAILURE_CATEGORIES else None
+        failure_layer = {
+            'invalid_json': 'parse', 'structural_validation': 'structural',
+            'semantic_validation': 'semantic', 'normalization': 'normalization',
+            'local_preflight_failure': 'preflight', 'artifact_conflict': 'publication',
+            'stale_case_revision': 'preflight' if inputs is None else 'publication',
+        }.get(error_category, 'provider' if failure_category is not None else None)
+        final_evidence = Telemetry(
+            job_id=self.job_id, request_id=request.request_id, attempt_id=attempt_id,
+            attempt_number=request.attempt_number, stage=request.stage,
+            profile=plan.profile if plan else None,
+            execution_profile_sha256=plan.profile.sha256 if plan else None,
+            input_manifest_sha256=request.input_manifest_hash,
+            validator_sha256=evidence.validator_sha256 if evidence else validator_digest(),
+            created_at=started_at, dispatched_at=dispatched_at, completed_at=finished_at,
+            status=status.value, disposition=disposition.value,
+            failure_category=failure_category, failure_layer=failure_layer,
+            provider_http_request_id=safe_id('provider_request_id'),
+            provider_response_id=safe_id('provider_response_id'), returned_model=safe_id('returned_model'),
+            provider_status=safe_id('response_status') or safe_id('stop_reason'),
+            provider_ms=provider_ms, validation_ms=validation_ms,
+            total_ms=latency_ms, raw_sha256=raw_hash, normalized_sha256=normalized_hash,
+            normalization_changed=bool(transformations), transformations=tuple(transformations),
+            structural=validation.structural.value, semantic=validation.semantic.value,
+            rule_ids=(error_category,) if error_category in safe_rules else (),
+            usage=getattr(response.usage, 'canonical', None))
+        write_json_exclusive(attempt_dir / 'telemetry.json', final_evidence)
+        if self.telemetry_sink is not None:
+            self.telemetry_sink(final_evidence)
         storage.save_result(attempt_dir, result)
         storage.save_attempt(attempt_dir, attempt)
         return result

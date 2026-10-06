@@ -15,6 +15,9 @@ from llm_execution.contracts import ExecutionStatus, LLMAttempt, TokenUsage, Val
 from llm_execution.contracts import model_payload
 from llm_execution.providers import MockLLMProvider
 
+from llm_execution.usage import CanonicalUsage, Pricing, estimate, aggregate, Cost
+from llm_execution.evidence import Telemetry
+
 from .compare import aggregate_results
 from .contracts import (
     EvalCase,
@@ -234,21 +237,37 @@ def _finding(
     )
 
 
-def _estimate_cost(usage: TokenUsage | None, pricing: PricingSnapshot | None) -> tuple[float | None, str | None, str | None]:
-    if usage is None or pricing is None:
+def _estimate_cost(usage, pricing):
+    # Historical v1 input_tokens has provider-dependent meaning; do not guess.
+    if pricing is None:
         return None, None, None
-    if usage.input_tokens is None or usage.output_tokens is None:
+    canonical = getattr(usage, 'canonical', usage)
+    if not isinstance(canonical, CanonicalUsage) or not isinstance(pricing, Pricing):
         return None, pricing.currency, pricing.snapshot_id
-    cached = usage.cached_input_tokens or 0
-    uncached = max(usage.input_tokens - cached, 0)
-    cached_price = pricing.cached_input_per_million
-    input_cost = uncached * pricing.input_per_million / 1_000_000
-    if cached:
-        input_cost += cached * (
-            cached_price if cached_price is not None else pricing.input_per_million
-        ) / 1_000_000
-    output_cost = usage.output_tokens * pricing.output_per_million / 1_000_000
-    return input_cost + output_cost, pricing.currency, pricing.snapshot_id
+    cost = estimate(canonical, pricing, provider=pricing.provider, model=pricing.model)
+    return float(cost.amount) if cost.amount is not None else None, pricing.currency, pricing.snapshot_id
+
+
+def _attempt_costs(case_dir, request_id, attempts, pricing):
+    costs = []
+    if case_dir is None:
+        return Cost()
+    for attempt in attempts:
+        root = case_dir / 'llm_attempts' / request_id / 'attempts'
+        directory = next(root.glob('*_' + attempt.attempt_id), None)
+        record = None
+        if directory is not None:
+            for name in ('telemetry_late.json', 'telemetry.json'):
+                path = directory / name
+                if path.is_file():
+                    record = Telemetry.model_validate_json(path.read_bytes())
+                    break
+        if record is None or record.profile is None or not isinstance(pricing, Pricing):
+            costs.append(Cost())
+        else:
+            costs.append(estimate(record.usage, pricing, provider=record.profile.provider,
+                                  model=record.returned_model))
+    return aggregate(costs)
 
 
 def _load_attempts(case_dir: Path, request_id: str) -> list[LLMAttempt]:
@@ -265,7 +284,8 @@ def score_execution(
     *,
     total_ms: float,
     provider_ms: float,
-    pricing: PricingSnapshot | None = None,
+    pricing: Pricing | PricingSnapshot | None = None,
+    case_dir: Path | None = None,
     fallback_usage: TokenUsage | None = None,
 ) -> EvalStageResult:
     """Apply the unchanged deterministic rubric to an executed provider result."""
@@ -400,27 +420,16 @@ def score_execution(
             group=group,
         ))
 
-    last_usage = attempts[-1].usage if attempts else fallback_usage
-    input_tokens = sum(item.usage.input_tokens or 0 for item in attempts if item.usage) or (
-        None if not attempts or all(item.usage is None or item.usage.input_tokens is None for item in attempts) else 0
-    )
-    output_tokens = sum(item.usage.output_tokens or 0 for item in attempts if item.usage) or (
-        None if not attempts or all(item.usage is None or item.usage.output_tokens is None for item in attempts) else 0
-    )
-    cached_tokens = sum(item.usage.cached_input_tokens or 0 for item in attempts if item.usage) or (
-        None if not attempts or all(item.usage is None or item.usage.cached_input_tokens is None for item in attempts) else 0
-    )
-    if not attempts and fallback_usage is not None:
-        input_tokens = fallback_usage.input_tokens
-        output_tokens = fallback_usage.output_tokens
-        cached_tokens = fallback_usage.cached_input_tokens
-    aggregate_usage = TokenUsage(
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        total_tokens=(input_tokens + output_tokens if input_tokens is not None and output_tokens is not None else None),
-        cached_input_tokens=cached_tokens,
-    ) if last_usage is not None else None
-    cost, currency, snapshot_id = _estimate_cost(aggregate_usage, pricing)
+    def complete_sum(field):
+        values = [getattr(item.usage, field) if item.usage is not None else None for item in attempts]
+        return sum(values) if values and all(x is not None for x in values) else None
+    input_tokens = complete_sum('input_tokens')
+    output_tokens = complete_sum('output_tokens')
+    cached_tokens = complete_sum('cached_input_tokens')
+    accounting = _attempt_costs(case_dir, request.request_id, attempts, pricing)
+    cost = float(accounting.amount) if accounting.amount is not None else None
+    currency = pricing.currency if pricing else None
+    snapshot_id = pricing.snapshot_id if pricing else None
     attempt_latency = sum(item.latency_ms or 0 for item in attempts)
     return EvalStageResult(
         case_id=case.case_id,
@@ -456,6 +465,9 @@ def score_execution(
             cached_input_tokens=cached_tokens,
             image_count=len(request.ordered_media),
             estimated_cost=cost,
+            known_cost_subtotal=float(accounting.known_subtotal),
+            cost_completeness=accounting.completeness,
+            accounting_policy='canonical/v2',
             currency=currency,
             pricing_snapshot_id=snapshot_id,
         ),
@@ -525,6 +537,7 @@ def evaluate_case(
         provider_ms=provider_ms,
         pricing=pricing,
         fallback_usage=usage,
+        case_dir=case_dir,
     )
 
 

@@ -1,6 +1,7 @@
 """Crash-safe Server B idempotency state with memory and SQLite backends."""
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from dataclasses import dataclass, replace
@@ -10,6 +11,8 @@ from pathlib import Path
 from typing import Protocol
 
 from .contracts import RemoteLLMJobV1
+from llm_execution.evidence import Telemetry
+from llm_execution.storage import canonical_json_bytes
 from .errors import IdempotencyConflict, ProtocolError, UnknownRemoteJob
 
 
@@ -360,7 +363,7 @@ class MemoryBJobStore:
 class SQLiteBJobStore:
     """SQLite backend with one transaction per critical state transition."""
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def __init__(self, path: Path | str):
         self.path = Path(path).resolve()
@@ -376,9 +379,17 @@ class SQLiteBJobStore:
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Create new fixture/runtime databases privately before SQLite opens
+        # them, so WAL files inherit the same permissions.
+        try:
+            descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            os.close(descriptor)
         with self._connect() as connection:
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version not in {0, self.SCHEMA_VERSION}:
+            if version not in {0, 1, self.SCHEMA_VERSION}:
                 raise ProtocolError(
                     f"Server B database schema {version} is incompatible with "
                     f"runtime schema {self.SCHEMA_VERSION}"
@@ -409,6 +420,14 @@ class SQLiteBJobStore:
                     result_checksum TEXT,
                     FOREIGN KEY(job_id) REFERENCES jobs(job_id)
                 );
+                CREATE TABLE IF NOT EXISTS llm_telemetry (
+                    job_id TEXT NOT NULL,
+                    attempt_id TEXT NOT NULL,
+                    phase TEXT NOT NULL CHECK(phase IN ('running', 'completed', 'late')),
+                    record BLOB NOT NULL CHECK(length(record) <= 65536),
+                    PRIMARY KEY(job_id, attempt_id, phase),
+                    FOREIGN KEY(job_id) REFERENCES jobs(job_id)
+                );
                 CREATE TABLE IF NOT EXISTS job_tombstones (
                     job_id TEXT PRIMARY KEY,
                     idempotency_key TEXT NOT NULL UNIQUE,
@@ -420,8 +439,54 @@ class SQLiteBJobStore:
                 """
             )
 
-            if version == 0:
+            if version in {0, 1}:
                 connection.execute(f"PRAGMA user_version={self.SCHEMA_VERSION}")
+
+    def save_telemetry(self, record: Telemetry) -> None:
+        record = Telemetry.model_validate(record.model_dump())
+        if record.job_id is None or record.request_id != 'req_' + record.job_id[4:]:
+            raise ProtocolError('telemetry job/request mismatch')
+        content = canonical_json_bytes(record.model_dump(mode='json'))
+        if len(content) > 65536:
+            raise ProtocolError('telemetry exceeds bounded record size')
+        phase = record.phase
+        with self._connect() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            existing = connection.execute(
+                'SELECT record FROM llm_telemetry WHERE job_id=? AND attempt_id=? AND phase=?',
+                (record.job_id, record.attempt_id, phase)).fetchone()
+            if existing:
+                if bytes(existing[0]) != content:
+                    raise ProtocolError('immutable telemetry conflict')
+                return
+            count = connection.execute('SELECT COUNT(*) FROM llm_telemetry WHERE job_id=?',
+                                       (record.job_id,)).fetchone()[0]
+            if count >= 15:
+                raise ProtocolError('telemetry attempt bound exceeded')
+            started = connection.execute(
+                "SELECT record FROM llm_telemetry WHERE job_id=? AND attempt_id=? AND phase='running'",
+                (record.job_id, record.attempt_id)).fetchone()
+            if started:
+                original = Telemetry.model_validate_json(bytes(started[0]))
+                binding = ('request_id', 'attempt_id', 'attempt_number', 'stage', 'profile',
+                           'execution_profile_sha256', 'input_manifest_sha256', 'validator_sha256',
+                           'created_at', 'dispatched_at')
+                if any(getattr(original, key) != getattr(record, key) for key in binding):
+                    raise ProtocolError('telemetry profile binding changed')
+            connection.execute('INSERT INTO llm_telemetry VALUES (?, ?, ?, ?)',
+                               (record.job_id, record.attempt_id, phase, content))
+
+    def read_telemetry(self, job_id: str) -> tuple[Telemetry, ...]:
+        with self._connect() as connection:
+            rows = connection.execute("""
+                SELECT record FROM llm_telemetry t WHERE job_id=? AND
+                (phase='late' OR (phase='completed' AND NOT EXISTS (
+                    SELECT 1 FROM llm_telemetry l WHERE l.job_id=t.job_id AND l.attempt_id=t.attempt_id AND l.phase='late')) OR (phase='running' AND NOT EXISTS (
+                    SELECT 1 FROM llm_telemetry f WHERE f.job_id=t.job_id
+                    AND f.attempt_id=t.attempt_id AND f.phase IN ('completed','late'))))
+                ORDER BY attempt_id
+            """, (job_id,)).fetchall()
+        return tuple(Telemetry.model_validate_json(bytes(row[0])) for row in rows)
 
     def ready(self) -> bool:
         return bool(self.health()["ok"])
@@ -823,6 +888,7 @@ class SQLiteBJobStore:
                         now.isoformat(),
                     ),
                 )
+                connection.execute("DELETE FROM llm_telemetry WHERE job_id = ?", (row["job_id"],))
                 connection.execute("DELETE FROM attempts WHERE job_id = ?", (row["job_id"],))
                 connection.execute("DELETE FROM jobs WHERE job_id = ?", (row["job_id"],))
             removed_tombstones = connection.execute(

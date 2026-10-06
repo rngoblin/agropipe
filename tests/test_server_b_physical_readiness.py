@@ -208,7 +208,7 @@ def test_sqlite_schema_health_and_future_version_guard(tmp_path):
         "quick_check": "ok",
         "journal_mode": "wal",
         "synchronous": "FULL",
-        "schema_version": 1,
+        "schema_version": 2,
     }
     with sqlite3.connect(path) as connection:
         connection.execute("PRAGMA user_version=99")

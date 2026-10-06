@@ -90,6 +90,7 @@ class ServerBService:
         retry_policy: RetryPolicy | None = None,
         replay_store: ReplayStore | None = None,
         log_sink: Callable[[dict[str, Any]], None] | None = None,
+        execution_profile_id: str | None = None,
         terminal_retention_days: int = 30,
         tombstone_retention_days: int = 90,
     ):
@@ -99,6 +100,7 @@ class ServerBService:
         self.temporary_root = Path(temporary_root).resolve()
         self.temporary_root.mkdir(parents=True, exist_ok=True)
         self.provider = provider or MockLLMProvider()
+        self.execution_profile_id = execution_profile_id
         self.state_store = state_store or MemoryBJobStore()
         self.state_store.initialize()
         if replay_store is None:
@@ -266,7 +268,11 @@ class ServerBService:
                 generation=job.generation,
             ).model_copy(update={"idempotency_key": job.idempotency_key})
             self._verify_materialized_request(job, request)
-            result = LLMExecutor(self.provider, self.retry_policy).execute(request, case_dir)
+            result = LLMExecutor(
+                self.provider, self.retry_policy, job_id=job.job_id, profile_id=self.execution_profile_id,
+                telemetry_sink=(self.state_store.save_telemetry
+                                if isinstance(self.state_store, SQLiteBJobStore) else None),
+            ).execute(request, case_dir)
             self._verify_execution_result(request, result)
             privacy_failure = None
             if result.validated_structured_output is not None:

@@ -94,6 +94,7 @@ def replay_saved_run(
             result,
             attempts,
             total_ms=total_ms,
+            case_dir=case_dir,
             provider_ms=sum(provider.provider_durations_ms),
             pricing=suite.pricing_snapshot,
         )

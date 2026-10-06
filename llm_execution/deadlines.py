@@ -51,7 +51,7 @@ class AttemptCapacityExceeded(RuntimeError):
 class BoundedCalls:
     """Keep capacity occupied until the actual call ends, including late calls.
 
-    Daemon threads cannot cancel remote work. Their late results are discarded;
+    Daemon threads cannot cancel remote work. Optional late evidence is observed;
     the caller has already persisted AMBIGUOUS. No automatic retry occurs here.
     A permanently stuck call consumes a slot until process restart, rather than
     creating an unbounded queue of detached calls.
@@ -59,7 +59,7 @@ class BoundedCalls:
     def __init__(self, capacity: int = 2):
         self._capacity = threading.BoundedSemaphore(capacity)
 
-    def run(self, call: Callable[[], Any], timeout: float):
+    def run(self, call: Callable[[], Any], timeout: float, *, on_late=None):
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("attempt deadline must be finite and positive")
         if not self._capacity.acquire(blocking=False):
@@ -83,5 +83,14 @@ class BoundedCalls:
         try:
             return future.result(timeout=timeout)
         except FutureTimeout as exc:
+            if future.done() and isinstance(future.exception(), TimeoutError):
+                # Preserve the SDK exception's known usage/HTTP request ID.
+                # Its disposition is still ambiguous in the provider adapter.
+                raise future.exception()
+            if on_late is not None:
+                def observe(completed):
+                    error = completed.exception()
+                    on_late(None if error else completed.result(), error)
+                future.add_done_callback(observe)
             # A provider's own TimeoutError also conservatively becomes ambiguous.
             raise AttemptDeadlineExceeded("provider attempt deadline elapsed") from exc

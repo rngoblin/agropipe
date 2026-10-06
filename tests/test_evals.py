@@ -239,7 +239,7 @@ def test_fixture_privacy_failure_refuses_run(suite, tmp_path):
 
 
 @pytest.mark.fast
-def test_cost_is_null_without_snapshot_and_numeric_with_snapshot():
+def test_legacy_cost_is_unknown_without_canonical_usage():
     usage = TokenUsage(
         input_tokens=1_000_000,
         output_tokens=500_000,
@@ -255,7 +255,7 @@ def test_cost_is_null_without_snapshot_and_numeric_with_snapshot():
         cached_input_per_million=1,
     )
     cost, currency, snapshot_id = _estimate_cost(usage, snapshot)
-    assert cost == pytest.approx(3.8)
+    assert cost is None  # v1 usage does not establish provider cache semantics
     assert currency == "USD"
     assert snapshot_id == "test-prices-v1"
 

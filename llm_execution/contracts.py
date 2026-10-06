@@ -109,7 +109,12 @@ class OrderedMedia(FrozenModel):
 
 class GenerationRequirements(FrozenModel):
     response_format: Literal["json_object"] = "json_object"
-    temperature: float | None = Field(default=0.0, ge=0, le=2)
+    temperature: float | None = Field(
+        default=0.0, ge=0, le=2,
+        description="Legacy v1 zero/None means no override (execution-profile policy "
+                    "legacy_zero_unspecified/v1). Nonzero overrides must match a supported "
+                    "configured provider value or be rejected before dispatch.",
+    )
     max_output_tokens: int | None = Field(default=None, gt=0)
     timeout_seconds: float = Field(default=120.0, gt=0)
 

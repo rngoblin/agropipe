@@ -307,10 +307,10 @@ def _provider_duration(provider, start_index: int) -> float:
 
 def _usage(attempts: list[LLMAttempt]) -> dict[str, int | None]:
     def total(name: str) -> int | None:
-        values = [getattr(item.usage, name) for item in attempts if item.usage]
-        if not values or all(value is None for value in values):
+        values = [getattr(item.usage, name) if item.usage else None for item in attempts]
+        if not values or any(value is None for value in values):
             return None
-        return sum(value or 0 for value in values)
+        return sum(values)
 
     return {
         "input_tokens": total("input_tokens"),
@@ -356,7 +356,10 @@ def _ensure_model(result, model: str) -> None:
 def _stage_stats(rows) -> dict[str, Any]:
     latencies = [row.timing.total_ms / 1000 for row in rows]
     provider_latencies = [row.timing.provider_ms / 1000 for row in rows]
-    costs = [row.usage_cost.estimated_cost for row in rows]
+    costs = [
+        row.usage_cost.estimated_cost if row.usage_cost.cost_completeness == "COMPLETE" else None
+        for row in rows
+    ]
     if any(cost is None for cost in costs):
         cost_stats = {"min": None, "mean": None, "max": None}
     else:
@@ -637,6 +640,7 @@ def _run_live_evaluation(
             result,
             attempts,
             total_ms=total_ms,
+            case_dir=case_dir,
             provider_ms=provider_ms,
             pricing=pricing,
         )

@@ -5,6 +5,8 @@ not need the optional dependency.  No SDK object crosses this module boundary.
 """
 from __future__ import annotations
 
+from .usage import CanonicalUsage, ProviderTokenUsage
+
 import base64
 import json
 import math
@@ -88,6 +90,7 @@ class OpenAIProviderConfig:
     max_concurrent_calls: int = 2
     reasoning_effort: str | None = None
     temperature: float | None = None
+    image_detail: str = "auto"
     # Потолок и усилие задаются на каждый проход отдельно: у извлечения и
     # рассуждения разные аппетиты (замер 2026-09-16). Пусто – оба прохода
     # идут на общих значениях выше.
@@ -104,6 +107,8 @@ class OpenAIProviderConfig:
         )
 
     def __post_init__(self) -> None:
+        if self.image_detail not in {"auto", "low", "high"}:
+            raise ValueError("invalid image detail")
         if type(self.max_concurrent_calls) is not int or not 1 <= self.max_concurrent_calls <= 2:
             raise ValueError("provider concurrency must be one or two")
         if self.api_key is not None and not self.api_key.strip():
@@ -243,8 +248,19 @@ def _usage(response: Any) -> TokenUsage | None:
         "total_tokens": token("total_tokens"),
         "cached_input_tokens": token("cached_tokens", details),
     }
+    total = token("input_tokens")
+    cached = token("cached_tokens", details)
+    output = token("output_tokens")
+    reasoning = token("reasoning_tokens", _value(raw, "output_tokens_details"))
+    canonical = dict(input_total_tokens=total,
+        input_uncached_tokens=total-cached if total is not None and cached is not None else None,
+        input_cache_read_tokens=cached,
+        input_cache_write_tokens=token("cache_write_tokens", details),
+        output_total_tokens=output, output_reasoning_tokens=reasoning,
+        output_visible_tokens=output-reasoning if output is not None and reasoning is not None else None,
+        input_partition="uncached_plus_read")
     try:
-        return TokenUsage(**values)
+        return ProviderTokenUsage(**values, canonical=CanonicalUsage(**canonical))
     except ValueError:
         return None
 
@@ -278,8 +294,8 @@ def _response_metadata(
     }
     if provider_response_id:
         metadata["provider_response_id"] = provider_response_id
-    if provider_request_id or provider_response_id:
-        metadata["provider_request_id"] = provider_request_id or provider_response_id
+    if provider_request_id:
+        metadata["provider_request_id"] = provider_request_id
     return metadata
 
 
@@ -319,10 +335,27 @@ class OpenAIProvider:
 
     def __init__(self, config: OpenAIProviderConfig, *, client: Any | None = None):
         self.config = config
-        self._client = client
+        self._client_holder = [client]
+        self._client_injected = client is not None
         self._bounded_calls = BoundedCalls(config.max_concurrent_calls)
-        self.calls = 0
+        self._call_counter = [0]
         self.provider_durations_ms: list[float] = []
+
+    @property
+    def _client(self):
+        return self._client_holder[0]
+
+    @_client.setter
+    def _client(self, value):
+        self._client_holder[0] = value
+
+    @property
+    def calls(self):
+        return self._call_counter[0]
+
+    @calls.setter
+    def calls(self, value):
+        self._call_counter[0] = value
 
     @property
     def model_name(self) -> str:
@@ -431,9 +464,12 @@ class OpenAIProvider:
                 {
                     "type": "input_image",
                     "image_url": "data:image/jpeg;base64," + encoded,
+                    "detail": self.config.image_detail,
                 }
             )
 
+        if request.generation.temperature not in (None, 0.0, self.config.temperature):
+            raise OpenAIProviderInputError("unsupported temperature override")
         timeout_seconds = min(
             self.config.timeout_seconds,
             request.generation.timeout_seconds,
@@ -467,6 +503,22 @@ class OpenAIProvider:
         if payload.get("store") is not False:
             raise AssertionError("OpenAI Responses requests must set store=false")
         return payload, timeout_seconds
+
+    def execution_settings(self, request, inputs):
+        from .evidence import digest
+        payload, timeout = self._request_payload(request, inputs)
+        return dict(sdk_name="openai", sdk_version=OPENAI_SDK_VERSION,
+            client_mode="injected" if self._client_injected else "native",
+            configured_max_output_tokens=self.config.for_stage(request.stage).max_output_tokens,
+            effective_max_output_tokens=payload["max_output_tokens"],
+            configured_timeout_seconds=self.config.timeout_seconds, effective_timeout_seconds=timeout,
+            sdk_timeout_seconds=timeout-min(self.config.sdk_margin_seconds, timeout/2),
+            reasoning_mode="effort" if "reasoning" in payload else None,
+            reasoning_effort=payload.get("reasoning", {}).get("effort"),
+            effective_temperature=payload.get("temperature"),
+            output_schema_sha256=digest(payload["text"]["format"]["schema"]),
+            output_schema_mode="json_schema_strict", image_detail=self.config.image_detail, store=False,
+            stream=False, truncation="disabled")
 
     def validate_inputs(self, request: LLMRequest, inputs: ProviderInputs) -> None:
         """Run the complete local request preflight without contacting OpenAI."""
@@ -528,6 +580,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.SAFE_RETRYABLE,
                 category="connect_failure_before_send",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider connection failed before request bytes were sent",
             )
         if isinstance(exc, TimeoutError) or "timeout" in folded:
@@ -536,6 +589,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.AMBIGUOUS,
                 category="ambiguous_provider_timeout",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider request timed out after dispatch may have begun",
             )
         if status_code == 401 or "authentication" in folded:
@@ -544,6 +598,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="authentication_failure",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider authentication failed",
             )
         if status_code in {403, 404} or "permissiondenied" in folded or "notfound" in folded:
@@ -552,6 +607,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="permission_or_model_unavailable",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider permission or configured model is unavailable",
             )
         if status_code == 429 or "ratelimit" in folded:
@@ -561,6 +617,7 @@ class OpenAIProvider:
                     disposition=ExecutionDisposition.AMBIGUOUS,
                     category="ambiguous_rate_limit_after_generation",
                     metadata=metadata,
+                    usage=_usage(getattr(exc, "body", None)),
                     message="rate-limited provider failure contains generation evidence",
                 )
             if code in _QUOTA_ERROR_CODES:
@@ -569,6 +626,7 @@ class OpenAIProvider:
                     disposition=ExecutionDisposition.TERMINAL,
                     category="provider_quota_unavailable",
                     metadata=metadata,
+                    usage=_usage(getattr(exc, "body", None)),
                     message="provider quota or spend limit is unavailable",
                 )
             return self._failure(
@@ -576,6 +634,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.SAFE_RETRYABLE,
                 category="rate_limit_before_inference",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider rejected the request before inference due to rate limits",
             )
         if code in _POLICY_ERROR_CODES:
@@ -584,6 +643,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="content_policy_block",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider content policy blocked the request",
             )
         if code in {"invalid_json_schema", "invalid_schema"}:
@@ -592,6 +652,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="invalid_structured_output_schema",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider rejected the structured output schema",
             )
         if status_code is not None and status_code >= 500:
@@ -600,6 +661,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.AMBIGUOUS,
                 category="ambiguous_provider_5xx",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider server error occurred after dispatch may have begun",
             )
         if isinstance(exc, ConnectionError) or "connection" in folded:
@@ -608,6 +670,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.AMBIGUOUS,
                 category="ambiguous_connection_failure",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider connection failed after dispatch may have begun",
             )
         if status_code is not None and 400 <= status_code < 500:
@@ -616,6 +679,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="provider_request_rejected",
                 metadata=metadata,
+                usage=_usage(getattr(exc, "body", None)),
                 message="provider rejected the request",
             )
         return self._failure(
@@ -623,6 +687,7 @@ class OpenAIProvider:
             disposition=ExecutionDisposition.AMBIGUOUS,
             category="ambiguous_unexpected_provider_error",
             metadata=metadata,
+            usage=_usage(getattr(exc, "body", None)),
             message="unexpected provider failure after dispatch may have begun",
         )
 
@@ -797,7 +862,13 @@ class OpenAIProvider:
                 client = self._client_for_request(sdk_seconds)
                 self.calls += 1
                 return client.responses.create(**payload)
-            response = self._bounded_calls.run(dispatch, timeout_seconds)
+            response = self._bounded_calls.run(
+                dispatch, timeout_seconds,
+                on_late=(lambda value, error: self._late_callback(
+                    self._normalize_exception(error, len(inputs.ordered_media)) if error
+                    else self._normalize_response(value, len(inputs.ordered_media))))
+                if getattr(self, '_late_callback', None) is not None else None,
+            )
         except AttemptCapacityExceeded:
             return self._failure(
                 status=ProviderStatus.PROVIDER_ERROR,

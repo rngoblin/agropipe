@@ -5,6 +5,8 @@ They describe evaluation inputs, deterministic checks, findings and aggregates.
 """
 from __future__ import annotations
 
+from llm_execution.usage import Pricing
+
 from datetime import date, datetime
 import math
 from enum import Enum
@@ -195,12 +197,12 @@ class PricingSnapshot(FrozenModel):
 
 
 class EvalSuite(FrozenModel):
-    schema_id: Literal["agro.eval.suite/v1.0"] = Field(
-        default="agro.eval.suite/v1.0", alias="schema"
+    schema_id: Literal["agro.eval.suite/v1.0", "agro.eval.suite/v1.1"] = Field(
+        default="agro.eval.suite/v1.1", alias="schema"
     )
     suite_id: SafeId
     cases: tuple[EvalCase, ...]
-    pricing_snapshot: PricingSnapshot | None = None
+    pricing_snapshot: Pricing | PricingSnapshot | None = None
 
     @model_validator(mode="after")
     def suite_has_unique_cases_and_both_stages(self):
@@ -250,13 +252,16 @@ class EvalUsageCost(FrozenModel):
     cached_input_tokens: int | None = Field(default=None, ge=0)
     image_count: int = Field(ge=0)
     estimated_cost: float | None = Field(default=None, ge=0)
+    known_cost_subtotal: float = Field(default=0, ge=0)
+    cost_completeness: Literal['COMPLETE', 'PARTIAL', 'UNKNOWN'] = 'UNKNOWN'
+    accounting_policy: Literal['legacy', 'canonical/v2'] = 'legacy'
     currency: str | None = None
     pricing_snapshot_id: str | None = None
 
 
 class EvalStageResult(FrozenModel):
-    schema_id: Literal["agro.eval.stage_result/v1.0"] = Field(
-        default="agro.eval.stage_result/v1.0", alias="schema"
+    schema_id: Literal["agro.eval.stage_result/v1.0", "agro.eval.stage_result/v1.1"] = Field(
+        default="agro.eval.stage_result/v1.1", alias="schema"
     )
     case_id: SafeId
     stage: StageName
@@ -306,8 +311,8 @@ class StageAggregate(FrozenModel):
 
 
 class EvalRun(FrozenModel):
-    schema_id: Literal["agro.eval.run/v1.0"] = Field(
-        default="agro.eval.run/v1.0", alias="schema"
+    schema_id: Literal["agro.eval.run/v1.0", "agro.eval.run/v1.1"] = Field(
+        default="agro.eval.run/v1.1", alias="schema"
     )
     run_id: SafeId
     suite_id: SafeId
