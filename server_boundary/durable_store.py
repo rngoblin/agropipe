@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Protocol
 
 from .contracts import RemoteLLMJobV1
-from llm_execution.evidence import Telemetry
+from llm_execution.evidence import Telemetry, parse_telemetry
 from llm_execution.storage import canonical_json_bytes
 from .errors import IdempotencyConflict, ProtocolError, UnknownRemoteJob
 
@@ -443,7 +443,7 @@ class SQLiteBJobStore:
                 connection.execute(f"PRAGMA user_version={self.SCHEMA_VERSION}")
 
     def save_telemetry(self, record: Telemetry) -> None:
-        record = Telemetry.model_validate(record.model_dump())
+        record = parse_telemetry(record.model_dump())
         if record.job_id is None or record.request_id != 'req_' + record.job_id[4:]:
             raise ProtocolError('telemetry job/request mismatch')
         content = canonical_json_bytes(record.model_dump(mode='json'))
@@ -467,11 +467,12 @@ class SQLiteBJobStore:
                 "SELECT record FROM llm_telemetry WHERE job_id=? AND attempt_id=? AND phase='running'",
                 (record.job_id, record.attempt_id)).fetchone()
             if started:
-                original = Telemetry.model_validate_json(bytes(started[0]))
+                original = parse_telemetry(bytes(started[0]))
                 binding = ('request_id', 'attempt_id', 'attempt_number', 'stage', 'profile',
                            'execution_profile_sha256', 'input_manifest_sha256', 'validator_sha256',
-                           'created_at', 'dispatched_at')
-                if any(getattr(original, key) != getattr(record, key) for key in binding):
+                           'created_at', 'dispatched_at', 'schema_id')
+                if (any(getattr(original, key) != getattr(record, key) for key in binding)
+                        or getattr(original, 'route_id', None) != getattr(record, 'route_id', None)):
                     raise ProtocolError('telemetry profile binding changed')
             connection.execute('INSERT INTO llm_telemetry VALUES (?, ?, ?, ?)',
                                (record.job_id, record.attempt_id, phase, content))
@@ -486,7 +487,7 @@ class SQLiteBJobStore:
                     AND f.attempt_id=t.attempt_id AND f.phase IN ('completed','late'))))
                 ORDER BY attempt_id
             """, (job_id,)).fetchall()
-        return tuple(Telemetry.model_validate_json(bytes(row[0])) for row in rows)
+        return tuple(parse_telemetry(bytes(row[0])) for row in rows)
 
     def ready(self) -> bool:
         return bool(self.health()["ok"])

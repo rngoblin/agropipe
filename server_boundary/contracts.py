@@ -434,3 +434,39 @@ class AJobEventV1(FrozenModel):
     status: RemoteJobStatus
     occurred_at: datetime
     result_checksum: HashValue | None = None
+
+
+# Explicit new wire versions. Legacy models remain byte-compatible readers.
+from .route_contracts import RouteBinding
+
+class RoutedJobV1(RemoteLLMJobV1):
+    schema_id: Literal['agro.remote_llm.job/v1.2'] = Field(default='agro.remote_llm.job/v1.2', alias='schema')
+    protocol_version: Literal['1.2'] = '1.2'
+    route: RouteBinding
+
+    @model_validator(mode='after')
+    def route_stage_matches(self):
+        if self.route.stage != self.stage:
+            raise ValueError('route stage mismatch')
+        return self
+
+class RoutedResultV1(RemoteLLMResultV1):
+    schema_id: Literal['agro.remote_llm.result/v1.1'] = Field(default='agro.remote_llm.result/v1.1', alias='schema')
+    protocol_version: Literal['1.1'] = '1.1'
+    route: RouteBinding
+
+
+def parse_remote_job(value):
+    if isinstance(value, (str, bytes)):
+        import json
+        value = json.loads(value)
+    cls = RoutedJobV1 if value.get('schema',value.get('schema_id')) == 'agro.remote_llm.job/v1.2' else RemoteLLMJobV1
+    return cls.model_validate(value)
+
+
+def parse_remote_result(value):
+    if isinstance(value, (str, bytes)):
+        import json
+        value = json.loads(value)
+    cls = RoutedResultV1 if value.get('schema',value.get('schema_id')) == 'agro.remote_llm.result/v1.1' else RemoteLLMResultV1
+    return cls.model_validate(value)

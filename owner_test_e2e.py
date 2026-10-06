@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ from server_boundary.privacy import result_privacy_warnings
 from server_boundary.security import canonical_json_bytes, sha256_bytes
 from server_boundary.server_a import ServerAClient
 from server_boundary.store import AJobStore
+from server_boundary.routes import RouteStore, ExecutionRoute
 from state_atomicity import atomic_append_text, atomic_write_json, sha256_file
 import owner_workflow_state
 
@@ -48,14 +49,13 @@ DEFAULT_CONFIG = Path.home() / ".config" / "agropipe-owner-test" / "owner-test.e
 AUTHORIZATION_FILENAME = "owner_test_openai_authorization.json"
 AUTO_CLASSIFICATION_FILENAME = "AUTO_CLASSIFIED_TEST_OWNER.json"
 TIMELINE_FILENAME = "owner_test_e2e_timeline.jsonl"
-AUTH_SCHEMA = "agro.owner-test-openai-authorization/v1.1"
+LEGACY_AUTH_SCHEMA = "agro.owner-test-openai-authorization/v1.1"
+AUTH_SCHEMA = "agro.owner-test-authorization/v1.2"
 ROUTE_BINDING_SCHEMA = "agro.owner-test-openai-route-binding/v1.0"
-PROFILE_PREFIX = "owner-test-"
 # Звенья цепочки таймаутов A -> B: запрос прохода укладывается в предел B
 # (равенство допустимо, как в BoundaryLimits.validate_job), каждое следующее
 # звено больше предыдущего не меньше чем на этот запас.
 TIMEOUT_CHAIN_MARGIN_SECONDS = 5.0
-STORE_VALUES = {"false": False, "none": None}
 FORBIDDEN_CASE_IDS = frozenset({
     "2026-09-08_001",
     "2026-09-13_001",
@@ -81,10 +81,8 @@ class RouteConfig:
     client_private_key: Path
     expected_release: str
     execution_profile: str
-    expected_provider: str
-    expected_model: str
-    expected_reasoning_effort: str
-    expected_store: bool | None
+    route_store_path: Path
+    route: ExecutionRoute
     extraction_timeout_seconds: float
     reasoning_timeout_seconds: float
     response_timeout_seconds: float
@@ -159,14 +157,6 @@ def _positive_int(values: dict[str, str], name: str) -> int:
     return int(raw)
 
 
-def _expected_store(values: dict[str, str]) -> bool | None:
-    name = "AGROPIPE_OWNER_TEST_EXPECTED_STORE"
-    raw = _required(values, name)
-    if raw not in STORE_VALUES:
-        raise _invalid(name)
-    return STORE_VALUES[raw]
-
-
 def timeout_chain_violations(
     *,
     extraction_timeout: float,
@@ -197,20 +187,25 @@ def timeout_chain_violations(
     return violations
 
 
-def load_route_config(path: Path | str = DEFAULT_CONFIG) -> RouteConfig:
+def load_route_config(path: Path | str = DEFAULT_CONFIG, *, route_id=None) -> RouteConfig:
     values = _read_env(Path(path))
     try:
         port = int(_required(values, "AGROPIPE_OWNER_TEST_B_PORT"))
     except ValueError as exc:
         raise OwnerTestE2EError("owner-test B port is invalid") from exc
     expected_release = _required(values, "AGROPIPE_OWNER_TEST_EXPECTED_RELEASE")
-    profile = _required(values, "AGROPIPE_OWNER_TEST_EXECUTION_PROFILE")
+    route_path = Path(_required(values, "AGROPIPE_OWNER_TEST_ROUTE_STORE"))
+    if not route_path.is_absolute() or not route_path.is_file():
+        raise OwnerTestE2EError('AGROPIPE_OWNER_TEST_ROUTE_STORE must identify an initialized store')
+    try:
+        route = RouteStore(route_path).route(route_id)
+    except ValueError as exc:
+        raise OwnerTestE2EError('route configuration unavailable') from exc
+    profile = route.execution_profile_id
     if not 1 <= port <= 65535 or port == 8443:
         raise OwnerTestE2EError("owner-test B port must be isolated from default Mock")
     if not COMMIT_RE.fullmatch(expected_release):
         raise OwnerTestE2EError("owner-test expected release must be an exact Git SHA")
-    if not profile.startswith(PROFILE_PREFIX) or profile == PROFILE_PREFIX:
-        raise OwnerTestE2EError("owner-test execution profile is not an owner-test profile")
     return RouteConfig(
         hmac_file=Path(_required(values, "AGROPIPE_OWNER_TEST_HMAC_FILE")),
         host=_required(values, "AGROPIPE_OWNER_TEST_B_HOST"),
@@ -221,12 +216,8 @@ def load_route_config(path: Path | str = DEFAULT_CONFIG) -> RouteConfig:
         client_private_key=Path(_required(values, "AGROPIPE_OWNER_TEST_A_KEY")),
         expected_release=expected_release,
         execution_profile=profile,
-        expected_provider=_required(values, "AGROPIPE_OWNER_TEST_EXPECTED_PROVIDER"),
-        expected_model=_required(values, "AGROPIPE_OWNER_TEST_EXPECTED_MODEL"),
-        expected_reasoning_effort=_required(
-            values, "AGROPIPE_OWNER_TEST_EXPECTED_REASONING_EFFORT"
-        ),
-        expected_store=_expected_store(values),
+        route_store_path=route_path,
+        route=route,
         extraction_timeout_seconds=_positive_seconds(
             values, "AGROPIPE_OWNER_TEST_TIMEOUT_EXTRACTION"
         ),
@@ -501,20 +492,16 @@ def _verify_readiness(
     readiness: dict[str, Any],
     release: str,
 ) -> dict[str, Any]:
-    expected = {
-        "status": "ready",
-        "provider": config.expected_provider,
-        "model": config.expected_model,
-        "reasoning_effort": config.expected_reasoning_effort,
-        "execution_profile": config.execution_profile,
-        "release": release,
-        "store": config.expected_store,
-    }
-    if any(
-        key not in readiness or readiness[key] != value
-        for key, value in expected.items()
-    ):
-        raise OwnerTestE2EError("scoped Server B readiness does not match the authorized profile")
+    expected = {"status":"ready", "release":release}
+    route_status = readiness.get('routes', {}).get(config.route.route_id)
+    if (any(readiness.get(k) != v for k,v in expected.items())
+            or route_status != config.route.readiness()
+            or config.route.release != release):
+        raise OwnerTestE2EError('scoped Server B readiness does not match the authorized route')
+    if any(_generation(config,stage) != config.route.for_stage(stage).generation for stage in StageName):
+        raise OwnerTestE2EError('authorized route budget differs from A requirements')
+    expected['route_id'] = config.route.route_id
+    expected['route_sha256'] = config.route.sha256
     limits = {}
     for key in ("provider_timeout_seconds", "execution_timeout_seconds"):
         value = readiness.get(key)
@@ -581,10 +568,13 @@ def _authorization_material(
     authorization_mode: str,
     policy_version: str,
     execution_profile: str,
+    route: ExecutionRoute | None = None,
+    authorized_routes: tuple[ExecutionRoute, ...] = (),
 ) -> dict[str, Any]:
     owner_reference = f"max_user_id:{OWNER_USER_ID}".encode("utf-8")
     return {
-        "schema": AUTH_SCHEMA,
+        "schema": AUTH_SCHEMA if route else LEGACY_AUTH_SCHEMA,
+        **({"route":route.model_dump(mode="json"), "authorized_routes":[r.model_dump(mode="json") for r in authorized_routes]} if route else {}),
         "authorization_id": "otauth_" + uuid.uuid4().hex,
         "purpose": "owner-only-test-processing",
         "authorization_mode": authorization_mode,
@@ -625,7 +615,10 @@ def _validate_authorization(
         "outbound_bundle_sha256", "privacy_clearance_id", "authorization_sha256",
         "signature",
     }
-    if set(record) != required or record.get("schema") != AUTH_SCHEMA:
+    routed = record.get('schema') == AUTH_SCHEMA
+    if routed:
+        required.update({'route','authorized_routes'})
+    if set(record) != required or record.get("schema") not in {AUTH_SCHEMA,LEGACY_AUTH_SCHEMA}:
         raise OwnerTestE2EError("owner-test authorization schema is invalid")
     material = {key: value for key, value in record.items() if key not in {"authorization_sha256", "signature"}}
     expected_hash = sha256_bytes(canonical_json_bytes(material))
@@ -669,7 +662,25 @@ def _validate_authorization(
         )
     ):
         raise OwnerTestE2EError("owner-test authorization context does not match")
+    if routed:
+        route = ExecutionRoute.model_validate(record['route'])
+        choices = tuple(ExecutionRoute.model_validate(r) for r in record['authorized_routes'])
+        if not 1 <= len(choices) <= 64 or route not in choices or len({r.route_id for r in choices}) != len(choices):
+            raise OwnerTestE2EError('authorization route catalog invalid')
+        if any(r.release != route.release or not r.enabled for r in choices):
+            raise OwnerTestE2EError('authorization route compatibility invalid')
+        if route.execution_profile_id != execution_profile or route.release != record['application_release']:
+            raise OwnerTestE2EError('authorization route context does not match')
     return record
+
+
+def _bound_config(config, record):
+    if record.get('schema') != AUTH_SCHEMA:
+        raise OwnerTestE2EError('legacy authorization is readable but cannot create routed jobs')
+    route = ExecutionRoute.model_validate(record['route'])
+    if RouteStore(config.route_store_path).route(route.route_id) != route:
+        raise OwnerTestE2EError('authorized route projection changed')
+    return config
 
 
 def prepare(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -> dict[str, Any]:
@@ -750,11 +761,13 @@ def authorize(
         raise OwnerTestE2EError("authorization validity must be between one and 24 hours")
     authorization_path = case_dir / AUTHORIZATION_FILENAME
     if authorization_path.is_file():
+        prior = _load_json(authorization_path)
+        config = _bound_config(config, prior)
         existing = _validate_authorization(
             case_dir,
             _load_json(authorization_path),
             signing,
-            execution_profile=config.execution_profile,
+            execution_profile=prior["execution_profile"],
         )
         if any(
             existing.get(key) != value
@@ -811,6 +824,9 @@ def authorize(
         authorization_mode=authorization_mode,
         policy_version=policy_version,
         execution_profile=config.execution_profile,
+        route=config.route,
+        authorized_routes=tuple(r for r in RouteStore(config.route_store_path).list()
+                                if r.enabled and r.release == release),
     )
     authorization_hash = sha256_bytes(canonical_json_bytes(material))
     record = {
@@ -970,8 +986,13 @@ def _load_authorization(
 
 
 def _bind_job(case_dir: Path, authorization: dict[str, Any], job, signing: SigningMaterial) -> dict[str, Any]:
+    if authorization.get('schema') == AUTH_SCHEMA:
+        allowed = tuple(ExecutionRoute.model_validate(r) for r in authorization['authorized_routes'])
+        if getattr(job,'route',None) is None or not any(job.route == r.binding(job.stage) for r in allowed):
+            raise OwnerTestE2EError('job route is not authorized')
     material = {
         "schema": ROUTE_BINDING_SCHEMA,
+        **({'route':job.route.model_dump(mode='json')} if getattr(job,'route',None) else {}),
         "authorization_id": authorization["authorization_id"],
         "authorization_sha256": authorization["authorization_sha256"],
         "job_id": job.job_id,
@@ -1054,6 +1075,11 @@ def _remote_stage(
     privacy_clearance_id: str | None,
 ) -> dict[str, Any]:
     request = _request(config, stage, case_dir)
+    if isinstance(client, ServerAClient):
+        client.route_store = RouteStore(config.route_store_path)
+        client.authorized_routes = tuple(ExecutionRoute.model_validate(r) for r in authorization["authorized_routes"])
+        if request.generation != config.route.for_stage(stage).generation:
+            raise OwnerTestE2EError('request budget differs from authorized route')
     job = client.create_job(
         request,
         case_dir,
@@ -1153,7 +1179,9 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
     release = _release_head()
     if release != config.expected_release:
         raise OwnerTestE2EError("Server A release does not match owner-test configuration")
-    authorization = _load_authorization(case_dir, signing, config.execution_profile)
+    prior = _load_json(case_dir / AUTHORIZATION_FILENAME)
+    config = _bound_config(config, prior)
+    authorization = _load_authorization(case_dir, signing, prior["execution_profile"])
     if authorization["authorized_by"] != operator or authorization["application_release"] != release:
         raise OwnerTestE2EError("authorization operator or application release changed")
     extraction_request = _request(config, StageName.EXTRACTION, case_dir)
@@ -1209,6 +1237,8 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
         _event(case_dir, "analysis_started")
 
     client = _client(signing)
+    client.route_store = RouteStore(config.route_store_path)
+    client.authorized_routes = tuple(ExecutionRoute.model_validate(r) for r in authorization["authorized_routes"])
     try:
         extraction = _remote_stage(
             config=config,

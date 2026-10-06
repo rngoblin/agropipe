@@ -21,9 +21,10 @@ from llm_execution.contracts import (
 )
 from llm_execution.prompts import load_prompt
 from llm_execution.providers import LLMProvider
-from llm_execution.stages import STAGES, build_request
+from llm_execution.stages import STAGES, build_request, hydrate_request
 
 from .contracts import (
+    parse_remote_job, parse_remote_result,
     MediaSlot,
     RemoteJobStatus,
     RemoteLLMJobV1,
@@ -91,6 +92,8 @@ class ServerBService:
         replay_store: ReplayStore | None = None,
         log_sink: Callable[[dict[str, Any]], None] | None = None,
         execution_profile_id: str | None = None,
+        routes=None,
+        release=None,
         terminal_retention_days: int = 30,
         tombstone_retention_days: int = 90,
     ):
@@ -101,6 +104,8 @@ class ServerBService:
         self.temporary_root.mkdir(parents=True, exist_ok=True)
         self.provider = provider or MockLLMProvider()
         self.execution_profile_id = execution_profile_id
+        self.routes = dict(routes or {})
+        self.release = release
         self.state_store = state_store or MemoryBJobStore()
         self.state_store.initialize()
         if replay_store is None:
@@ -231,6 +236,15 @@ class ServerBService:
                 RemoteJobStatus.ACCEPTED_BY_B,
                 payload_bytes=len(serialized),
             )
+        route = getattr(job, 'route', None)
+        selected = None
+        if route is not None:
+            selected = self.routes.get(route.route_id)
+            if selected is None or selected.route.binding(job.stage) != route:
+                raise IntegrityError('route profile not authorized on B')
+            selected.verify(release=self.release, database_schema=SQLiteBJobStore.SCHEMA_VERSION)
+        elif self.routes:
+            raise ProtocolError('legacy job cannot dispatch on routed runtime')
         self._checkpoint("after_accepted", job)
         attempt_reference = "batt_" + uuid.uuid4().hex
         owner = execution_owner or "worker_" + uuid.uuid4().hex
@@ -268,8 +282,11 @@ class ServerBService:
                 generation=job.generation,
             ).model_copy(update={"idempotency_key": job.idempotency_key})
             self._verify_materialized_request(job, request)
+            plan = selected.prepare(job, request, hydrate_request(request, case_dir)) if selected else None
             result = LLMExecutor(
-                self.provider, self.retry_policy, job_id=job.job_id, profile_id=self.execution_profile_id,
+                plan.provider if plan else self.provider, RetryPolicy() if plan else self.retry_policy,
+                job_id=job.job_id, profile_id=route.execution_profile_id if route else self.execution_profile_id,
+                prepared_plan=plan, route_id=route.route_id if route else None,
                 telemetry_sink=(self.state_store.save_telemetry
                                 if isinstance(self.state_store, SQLiteBJobStore) else None),
             ).execute(request, case_dir)
@@ -361,7 +378,7 @@ class ServerBService:
         )
         payload = envelope.payload
         try:
-            job = RemoteLLMJobV1.model_validate(payload)
+            job = parse_remote_job(payload)
         except ValidationError as exc:
             raise ProtocolError("unsupported or malformed remote job") from exc
         try:
@@ -495,7 +512,7 @@ class ServerBService:
                 keyring={self.signing_key_id: self.signing_secret},
                 now=stored_envelope.issued_at,
             )
-            result = RemoteLLMResultV1.model_validate(verified.payload)
+            result = parse_remote_result(verified.payload)
             verify_result_integrity(result)
         except BoundaryError:
             raise
@@ -677,10 +694,13 @@ class ServerBService:
             "started_at": started_at.isoformat(),
             "finished_at": finished_at.isoformat(),
         }
+        if getattr(job, 'route', None) is not None:
+            payload.update(schema='agro.remote_llm.result/v1.1', protocol_version='1.1',
+                           route=job.route.model_dump(mode='json'))
         payload["result_checksum"] = "sha256:" + "0" * 64
-        normalized = RemoteLLMResultV1.model_validate(payload).model_dump(
+        normalized = parse_remote_result(payload).model_dump(
             mode="json",
             by_alias=True,
         )
         normalized["result_checksum"] = calculate_result_checksum(normalized)
-        return RemoteLLMResultV1.model_validate(normalized)
+        return parse_remote_result(normalized)

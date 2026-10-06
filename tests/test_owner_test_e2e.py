@@ -111,14 +111,15 @@ def _configuration(
 ) -> tuple[Path, Path]:
     root = tmp_path / "config"
     root.mkdir()
-    profile = _PROVIDER_PROFILES[provider]
-    route = {
-        **_ROUTE_NUMBERS,
-        "AGROPIPE_OWNER_TEST_EXECUTION_PROFILE": profile["profile"],
-        "AGROPIPE_OWNER_TEST_EXPECTED_REASONING_EFFORT": profile["effort"],
-        "AGROPIPE_OWNER_TEST_EXPECTED_STORE": profile["store"],
-        **(overrides or {}),
-    }
+    route = {**_ROUTE_NUMBERS, **(overrides or {})}
+    try:
+        projection = _test_route(provider,route)
+    except ValueError:
+        projection = _test_route(provider)
+    from server_boundary.routes import RouteStore
+    store = RouteStore(root/'routes.sqlite')
+    store.install(projection)
+    store.switch(projection.route_id,readiness=lambda r:r.readiness(),release=RELEASE)
     a_hmac = root / "hmac.env"
     b_hmac = root / "b-hmac.env"
     generate_pair(a_hmac, b_hmac, namespace="owner-test")
@@ -133,8 +134,7 @@ def _configuration(
             f"AGROPIPE_OWNER_TEST_A_CERT={root / 'a.crt'}",
             f"AGROPIPE_OWNER_TEST_A_KEY={root / 'a.key'}",
             f"AGROPIPE_OWNER_TEST_EXPECTED_RELEASE={RELEASE}",
-            f"AGROPIPE_OWNER_TEST_EXPECTED_PROVIDER={provider}",
-            f"AGROPIPE_OWNER_TEST_EXPECTED_MODEL={model}",
+            f"AGROPIPE_OWNER_TEST_ROUTE_STORE={store.path}",
             *(f"{name}={value}" for name, value in route.items()),
             "",
         )),
@@ -206,6 +206,9 @@ def test_owner_test_authorization_binds_real_ingress_revision_bundle_and_hmac(tm
     assert record["a_signing_key_id"].startswith("a-owner-test-")
     assert "max_user_id:4242" not in json.dumps(record)
 
+    from server_boundary.routes import RouteStore, ExecutionRoute
+    client.route_store = RouteStore(route.route_store_path)
+    client.authorized_routes = tuple(ExecutionRoute.model_validate(r) for r in record['authorized_routes'])
     job = client.create_job(
         request,
         case,
@@ -468,6 +471,10 @@ def test_autonomous_owner_workflow_mock_replay_reaches_dashboard_delivery_sent(
         provider=provider,
         limits=limits,
     )
+    from server_boundary.b_routes import BoundRoute
+    route = _test_route()
+    service.routes = {route.route_id:BoundRoute(route,provider,True)}
+    service.release = RELEASE
     delegate = SerializedInProcessTransport(service)
 
     class MockPhysicalTransport:
@@ -615,6 +622,10 @@ def test_max_shaped_intake_runs_autonomously_to_ready_and_mocked_sent(
             max_pending_jobs=0,
         ),
     )
+    from server_boundary.b_routes import BoundRoute
+    route = _test_route()
+    b_service_instance.routes = {route.route_id:BoundRoute(route,provider,True)}
+    b_service_instance.release = RELEASE
     delegate = SerializedInProcessTransport(b_service_instance)
 
     class MockPhysicalTransport:
@@ -870,41 +881,35 @@ def test_owner_test_b_sends_the_model_from_its_config(tmp_path, monkeypatch, mod
     assert client.responses.calls[0]["model"] == model
 
 
-def _ready(model: str, provider: str = "openai", **changes) -> dict:
-    profile = _PROVIDER_PROFILES.get(provider, _PROVIDER_PROFILES["openai"])
-    return {
-        "status": "ready",
-        "provider": provider,
-        "model": model,
-        "reasoning_effort": profile["effort"],
-        "execution_profile": profile["profile"],
-        "release": RELEASE,
-        "store": _STORE_VALUES[profile["store"]],
-        "provider_timeout_seconds": 600.0,
-        "execution_timeout_seconds": 615.0,
-        **changes,
-    }
+def _test_route(provider='openai', numbers=None):
+    from server_boundary.b_routes import describe_route, profile_examples
+    from llm_execution.contracts import GenerationRequirements
+    numbers = numbers or _ROUTE_NUMBERS
+    # The profile model is Mock in these hermetic workflow tests.
+    generations = {stage:GenerationRequirements(temperature=None,
+        max_output_tokens=int(numbers['AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_'+stage.upper()]),
+        timeout_seconds=float(numbers['AGROPIPE_OWNER_TEST_TIMEOUT_'+stage.upper()])) for stage in ['extraction','reasoning']}
+    return describe_route('route-primary' if provider=='openai' else 'route-reserve',
+        _PROVIDER_PROFILES[provider]['profile'],MockLLMProvider(),profile_examples(generations),release=RELEASE)
+
+
+def _ready(model='', provider='openai', **changes):
+    route = _test_route(provider)
+    return {'status':'ready','release':RELEASE,'routes':{route.route_id:route.readiness()},
+            'provider_timeout_seconds':600.0,'execution_timeout_seconds':615.0,**changes}
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize("model", ["gpt-5.6-sol", "reserve-model-from-config"])
-def test_owner_test_a_expects_provider_and_model_from_its_config(tmp_path, model):
-    config_path, _ = _configuration(tmp_path, model=model)
+def test_owner_test_a_expects_opaque_route_from_its_config(tmp_path):
+    config_path,_ = _configuration(tmp_path)
     config = owner_test_e2e.load_route_config(config_path)
-    assert owner_test_e2e._verify_readiness(config, _ready(model), RELEASE)["model"] == model
-    for readiness in (_ready("another-model"), _ready(model, provider="another-provider")):
-        with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="readiness does not match"):
-            owner_test_e2e._verify_readiness(config, readiness, RELEASE)
+    assert owner_test_e2e._verify_readiness(config,_ready(),RELEASE)['route_id'] == config.route.route_id
+    for readiness in [_ready(provider='anthropic'),_ready(routes={})]:
+        with pytest.raises(owner_test_e2e.OwnerTestE2EError,match='readiness does not match'):
+            owner_test_e2e._verify_readiness(config,readiness,RELEASE)
 
 
-_ROUTE_KEYS = (
-    "AGROPIPE_OWNER_TEST_EXPECTED_PROVIDER",
-    "AGROPIPE_OWNER_TEST_EXPECTED_MODEL",
-    "AGROPIPE_OWNER_TEST_EXECUTION_PROFILE",
-    "AGROPIPE_OWNER_TEST_EXPECTED_REASONING_EFFORT",
-    "AGROPIPE_OWNER_TEST_EXPECTED_STORE",
-    *_ROUTE_NUMBERS,
-)
+_ROUTE_KEYS = ('AGROPIPE_OWNER_TEST_ROUTE_STORE', *_ROUTE_NUMBERS)
 
 
 @pytest.mark.fast
@@ -924,8 +929,6 @@ def test_owner_test_a_has_no_code_default_for_route_values(tmp_path, name):
 @pytest.mark.parametrize(
     ("name", "value"),
     [
-        ("AGROPIPE_OWNER_TEST_EXPECTED_STORE", "true"),
-        ("AGROPIPE_OWNER_TEST_EXPECTED_STORE", "False"),
         ("AGROPIPE_OWNER_TEST_TIMEOUT_REASONING", "0"),
         ("AGROPIPE_OWNER_TEST_JOB_TTL", "inf"),
         ("AGROPIPE_OWNER_TEST_MAX_OUTPUT_TOKENS_REASONING", "48000.5"),
@@ -939,30 +942,16 @@ def test_owner_test_a_refuses_invalid_route_values(tmp_path, name, value):
 
 
 @pytest.mark.fast
-def test_owner_test_a_accepts_anthropic_profile_effort_and_store_from_its_config(tmp_path):
-    config_path, _ = _configuration(tmp_path, provider="anthropic", model="claude-opus-5")
+def test_owner_test_a_accepts_reserve_route_without_provider_knobs(tmp_path):
+    config_path,_ = _configuration(tmp_path,provider='anthropic')
     config = owner_test_e2e.load_route_config(config_path)
-    ready = _ready("claude-opus-5", "anthropic")
-    expected = owner_test_e2e._verify_readiness(config, ready, RELEASE)
-    assert expected["execution_profile"] == ready["execution_profile"]
-    assert expected["reasoning_effort"] == ready["reasoning_effort"]
-    assert expected["store"] is None
-    openai = _PROVIDER_PROFILES["openai"]
-    for change in (
-        {"execution_profile": openai["profile"]},
-        {"reasoning_effort": openai["effort"]},
-        {"store": False},
-    ):
-        with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="readiness does not match"):
-            owner_test_e2e._verify_readiness(config, {**ready, **change}, RELEASE)
-
-
-@pytest.mark.fast
-def test_owner_test_a_openai_config_refuses_readiness_without_store_false(tmp_path):
-    config_path, _ = _configuration(tmp_path)
-    config = owner_test_e2e.load_route_config(config_path)
-    with pytest.raises(owner_test_e2e.OwnerTestE2EError, match="readiness does not match"):
-        owner_test_e2e._verify_readiness(config, _ready("gpt-5.6-sol", store=None), RELEASE)
+    expected = owner_test_e2e._verify_readiness(config,_ready(provider='anthropic'),RELEASE)
+    assert expected['route_sha256'] == config.route.sha256
+    for field in ['route_sha256','release','available','authorized','compatible']:
+        ready = _ready(provider='anthropic')
+        ready['routes'][config.route.route_id][field] = False
+        with pytest.raises(owner_test_e2e.OwnerTestE2EError,match='readiness does not match'):
+            owner_test_e2e._verify_readiness(config,ready,RELEASE)
 
 
 @pytest.mark.fast
@@ -1287,6 +1276,7 @@ def test_owner_test_a_refuses_readiness_when_timeout_chain_is_out_of_order(tmp_p
     config = owner_test_e2e.load_route_config(_configuration_with_chain(tmp_path, broken))
     readiness = {
         **_ready("gpt-5.6-sol"),
+        "routes": {config.route.route_id:config.route.readiness()},
         "provider_timeout_seconds": broken["provider_timeout"],
         "execution_timeout_seconds": broken["execution_timeout"],
     }

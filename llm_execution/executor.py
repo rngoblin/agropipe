@@ -60,12 +60,20 @@ PROVIDER_STATUS_MAP = {
 
 
 class LLMExecutor:
-    def __init__(self, provider: LLMProvider, retry_policy: RetryPolicy | None = None, *, telemetry_sink=None, job_id=None, profile_id=None):
+    def __init__(self, provider: LLMProvider, retry_policy: RetryPolicy | None = None, *, telemetry_sink=None, job_id=None, profile_id=None, prepared_plan=None, route_id=None):
         self.telemetry_sink = telemetry_sink
         self.job_id = job_id
         self.profile_id = profile_id
+        self.prepared_plan = prepared_plan
+        self.route_id = route_id
         self.provider = provider
         self.retry_policy = retry_policy or RetryPolicy()
+
+    def _telemetry(self, **values):
+        if self.route_id is not None:
+            from .evidence import RoutedTelemetry
+            return RoutedTelemetry(route_id=self.route_id, **values)
+        return Telemetry(**values)
 
     def execute(self, request: LLMRequest, case_dir: Path | str) -> LLMResult:
         case_dir = Path(case_dir).resolve()
@@ -135,9 +143,11 @@ class LLMExecutor:
         try:
             assert_request_fresh(request, case_dir)
             inputs = hydrate_request(request, case_dir)
-            plan = prepare_execution(self.provider, request, inputs, self.retry_policy, profile_id=self.profile_id)
+            plan = self.prepared_plan or prepare_execution(self.provider, request, inputs, self.retry_policy, profile_id=self.profile_id)
+            if self.prepared_plan and (plan.request != request or plan.inputs != inputs):
+                raise ValueError("prepared route execution request changed")
             dispatched_at = datetime.now(timezone.utc)
-            evidence = Telemetry(
+            evidence = self._telemetry(
                 job_id=self.job_id, request_id=request.request_id, attempt_id=attempt_id,
                 attempt_number=request.attempt_number, stage=request.stage, profile=plan.profile,
                 execution_profile_sha256=plan.profile.sha256,
@@ -454,7 +464,7 @@ class LLMExecutor:
             'local_preflight_failure': 'preflight', 'artifact_conflict': 'publication',
             'stale_case_revision': 'preflight' if inputs is None else 'publication',
         }.get(error_category, 'provider' if failure_category is not None else None)
-        final_evidence = Telemetry(
+        final_evidence = self._telemetry(
             job_id=self.job_id, request_id=request.request_id, attempt_id=attempt_id,
             attempt_number=request.attempt_number, stage=request.stage,
             profile=plan.profile if plan else None,

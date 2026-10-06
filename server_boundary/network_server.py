@@ -90,6 +90,8 @@ class BoundaryApplication:
             runtime = self.readiness_check()
             details["ok"] = bool(details["ok"] and runtime.get("ok"))
             details.update(runtime)
+        if getattr(self.service, 'routes', None):
+            details.pop('provider', None)
         return details
 
     def close(self) -> None:

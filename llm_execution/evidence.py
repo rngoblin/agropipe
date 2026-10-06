@@ -216,3 +216,16 @@ def validator_digest():
     files = ('artifact_contracts.py', 'llm_execution/stages.py', 'llm_execution/normalization.py',
              'extraction/CHECK_EXTRACTION.py', 'reasoning/CHECK_REASONING.py', 'version_rows.py')
     return digest({name: text_digest((root/name).read_text()) for name in files})
+
+
+class RoutedTelemetry(Telemetry):
+    schema_id: Literal['agro.llm.telemetry/v1.1'] = 'agro.llm.telemetry/v1.1'
+    route_id: str = Field(pattern=r'^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$')
+
+
+def parse_telemetry(value):
+    if isinstance(value, (bytes, str)):
+        import json
+        value = json.loads(value)
+    cls = RoutedTelemetry if value.get('schema_id') == 'agro.llm.telemetry/v1.1' else Telemetry
+    return cls.model_validate(value)

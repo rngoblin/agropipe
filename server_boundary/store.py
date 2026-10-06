@@ -20,6 +20,7 @@ from state_atomicity import (
 )
 
 from .contracts import (
+    parse_remote_job, parse_remote_result,
     AAuthoritativeOutputBindingV1,
     AJobEventV1,
     AJobMappingV1,
@@ -207,7 +208,8 @@ class AJobStore:
                     self.create(mapping, request, remote_job)
                     return remote_job, True
                 if (
-                    existing_mapping.idempotency_key != mapping.idempotency_key
+                    getattr(existing_job, "route", None) != getattr(remote_job, "route", None)
+                    or existing_mapping.idempotency_key != mapping.idempotency_key
                     or existing_job.idempotency_key != mapping.idempotency_key
                     or existing_request.idempotency_key != request.idempotency_key
                     or existing_request.case_revision != request.case_revision
@@ -237,7 +239,7 @@ class AJobStore:
         path = self.job_dir(job_id) / "remote_job.json"
         if not path.is_file():
             raise CorrelationError("persisted remote job snapshot is missing")
-        return RemoteLLMJobV1.model_validate_json(path.read_text(encoding="utf-8"))
+        return parse_remote_job(path.read_text(encoding="utf-8"))
 
     def events(self, job_id: str) -> tuple[AJobEventV1, ...]:
         directory = self.job_dir(job_id) / "events"
@@ -331,7 +333,7 @@ class AJobStore:
         path = self.job_dir(result.job_id) / "accepted_remote_result.json"
         with bounded_file_lock(self._job_lock_path(result.job_id), timeout_seconds=10.0):
             if path.is_file():
-                existing = RemoteLLMResultV1.model_validate_json(
+                existing = parse_remote_result(
                     path.read_text(encoding="utf-8")
                 )
                 if existing.result_checksum != result.result_checksum:
@@ -348,7 +350,7 @@ class AJobStore:
         path = self.job_dir(job_id) / "accepted_remote_result.json"
         if not path.is_file():
             return None
-        return RemoteLLMResultV1.model_validate_json(path.read_text(encoding="utf-8"))
+        return parse_remote_result(path.read_text(encoding="utf-8"))
 
     def save_authoritative_output_binding(
         self,

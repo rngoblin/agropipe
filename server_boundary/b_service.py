@@ -819,6 +819,23 @@ def _runtime_readiness(config: RuntimeConfig, state_store: SQLiteBJobStore) -> d
     }
 
 
+def _routed_readiness(config, state_store, routes):
+    base = _runtime_readiness(config,state_store)
+    if not routes:
+        return base
+    statuses = {}
+    for key,bound in routes.items():
+        try:
+            statuses[key] = bound.verify(release=config.expected_release_sha,
+                                         database_schema=state_store.SCHEMA_VERSION)
+        except (ValueError, RuntimeError):
+            statuses[key] = {'available':False,'compatible':False}
+    return {key:base[key] for key in ('ok','database','directories','free_bytes')} | {
+        'routes':statuses,
+        'provider_timeout_seconds':config.limits.max_provider_timeout_seconds,
+        'execution_timeout_seconds':config.limits.execution_timeout_seconds}
+
+
 def _metadata_log(row: dict) -> None:
     payload = sanitize_log_record({"event": "server_b_state", **row})
     sys.stderr.buffer.write(canonical_json_bytes(payload) + b"\n")
@@ -848,7 +865,26 @@ def main(argv: list[str] | None = None) -> int:
 
     config = _runtime_config()
     validated = _validate_runtime_paths(config)
+    routes = {}
+    route_catalog = os.environ.get('AGROPIPE_B_ROUTE_CATALOG')
+    if route_catalog:
+        if (config.port == 8443 or config.limits.max_concurrent_jobs != 1
+                or config.limits.max_pending_jobs != 0
+                or not config.signing_key_id.startswith('b-owner-test-')
+                or len(config.a_verification_keys) != 1
+                or not all(k.startswith('a-owner-test-') for k in config.a_verification_keys)):
+            raise RuntimeError('routed runtime requires isolated owner-only service')
+        # check-config must not migrate or create the B database.
+        if config.database_path.exists():
+            import sqlite3
+            with sqlite3.connect(config.database_path.as_uri() + '?mode=ro', uri=True) as database:
+                if database.execute('PRAGMA user_version').fetchone()[0] != SQLiteBJobStore.SCHEMA_VERSION:
+                    raise RuntimeError('routed runtime database schema incompatible')
+        from .b_routes import load_catalog
+        routes = load_catalog(route_catalog,release=config.expected_release_sha)
     status = _safe_config_status(config, validated)
+    if routes:
+        status['routes'] = {key:value.route.readiness() for key,value in routes.items()}
     if args.action == "check-config":
         sys.stdout.buffer.write(canonical_json_bytes(status) + b"\n")
         return 0
@@ -876,6 +912,7 @@ def main(argv: list[str] | None = None) -> int:
         provider=provider,
         state_store=state_store,
         execution_profile_id=config.execution_profile,
+        routes=routes, release=config.expected_release_sha,
         limits=config.limits,
         log_sink=_metadata_log,
         terminal_retention_days=_positive_int("AGROPIPE_B_TERMINAL_RETENTION_DAYS", 30),
@@ -891,7 +928,7 @@ def main(argv: list[str] | None = None) -> int:
             "release": config.expected_release_sha,
             "protocols": dict(PROTOCOL_VERSIONS),
         },
-        readiness_check=lambda: _runtime_readiness(config, state_store),
+        readiness_check=lambda: _routed_readiness(config, state_store, routes),
     )
     server = create_mtls_server(
         host=config.host,
@@ -903,7 +940,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         idle_timeout = _nonnegative_int("AGROPIPE_B_IDLE_SHUTDOWN_SECONDS", 0)
-        if idle_timeout and not PROVIDERS[config.provider_name].idle_shutdown:
+        if idle_timeout and not routes and not PROVIDERS[config.provider_name].idle_shutdown:
             raise RuntimeError("idle shutdown is allowed only for the scoped owner-test profile")
         serve_until_idle(server, idle_timeout_seconds=idle_timeout)
     finally:

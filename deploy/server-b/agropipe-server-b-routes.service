@@ -1,0 +1,55 @@
+[Unit]
+Description=Agropipe Server B scoped owner-test routed execution plane
+After=network-online.target agropipe-server-b.service
+Wants=network-online.target
+Requires=agropipe-server-b.service
+
+[Service]
+Type=simple
+User=agropipe-b
+Group=agropipe-b
+UMask=0077
+WorkingDirectory=/opt/agropipe/server-b/current
+Environment=AGROPIPE_B_ENV_FILE=/etc/agropipe/server-b/routes.env
+Environment=AGROPIPE_B_HMAC_FILE=/etc/agropipe/server-b/openai-test-hmac.env
+EnvironmentFile=/etc/agropipe/server-b/routes.env
+EnvironmentFile=/etc/agropipe/server-b/openai-test-hmac.env
+EnvironmentFile=/etc/agropipe/server-b/openai-eval.env
+EnvironmentFile=/etc/agropipe/server-b/anthropic-eval.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=AGROPIPE_B_IDLE_SHUTDOWN_SECONDS=120
+ExecStartPre=/opt/agropipe/server-b/current/.venv-routes/bin/python -m server_boundary.b_service check-config
+ExecStart=/opt/agropipe/server-b/current/.venv-routes/bin/python -m server_boundary.b_service serve
+Restart=no
+TimeoutStartSec=30
+TimeoutStopSec=210
+KillSignal=SIGTERM
+KillMode=mixed
+StateDirectory=agropipe-server-b-routes
+StateDirectoryMode=0700
+RuntimeDirectory=agropipe-server-b-routes
+RuntimeDirectoryMode=0700
+ReadWritePaths=/var/lib/agropipe-server-b-routes
+ReadWritePaths=/run/agropipe-server-b-routes
+ReadOnlyPaths=/etc/agropipe/server-b
+ReadOnlyPaths=/opt/agropipe/server-b/current
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET
+SystemCallArchitectures=native
+LimitNOFILE=4096

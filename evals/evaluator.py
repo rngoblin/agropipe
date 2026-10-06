@@ -16,7 +16,7 @@ from llm_execution.contracts import model_payload
 from llm_execution.providers import MockLLMProvider
 
 from llm_execution.usage import CanonicalUsage, Pricing, estimate, aggregate, Cost
-from llm_execution.evidence import Telemetry
+from llm_execution.evidence import Telemetry, parse_telemetry
 
 from .compare import aggregate_results
 from .contracts import (
@@ -260,7 +260,7 @@ def _attempt_costs(case_dir, request_id, attempts, pricing):
             for name in ('telemetry_late.json', 'telemetry.json'):
                 path = directory / name
                 if path.is_file():
-                    record = Telemetry.model_validate_json(path.read_bytes())
+                    record = parse_telemetry(path.read_bytes())
                     break
         if record is None or record.profile is None or not isinstance(pricing, Pricing):
             costs.append(Cost())

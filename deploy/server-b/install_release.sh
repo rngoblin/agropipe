@@ -75,6 +75,13 @@ if [ -d "$rollback_root" ] && [ -n "$(ls -A "$rollback_root")" ]; then
   exit 1
 fi
 
+# The legacy release transaction does not update routed catalog digests/env.
+# Refuse before any filesystem/service mutation; route switch is independent.
+if [ "$activate" -eq 1 ] && { systemctl is-active --quiet agropipe-server-b-routes.socket || systemctl is-enabled --quiet agropipe-server-b-routes.socket || systemctl is-active --quiet agropipe-server-b-routes.service; }; then
+  echo "Routed runtime requires a coordinated compatible release plan." >&2
+  exit 1
+fi
+
 # Установка без --activate только распаковывает релиз и готовит его окружения;
 # current, SHA, юниты и службы меняет только --activate. releases/<sha> никогда
 # не перезаписывается: повторная распаковка того же SHA сверяет манифест

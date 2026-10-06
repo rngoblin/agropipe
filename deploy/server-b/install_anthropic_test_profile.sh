@@ -25,6 +25,12 @@ if [ "${#expected}" -ne 40 ]; then
   exit 2
 fi
 
+# Routed runtime exclusively owns the owner-test port.
+if systemctl is-active --quiet agropipe-server-b-routes.socket || systemctl is-enabled --quiet agropipe-server-b-routes.socket; then
+  echo "Routed service owns the owner-test port; use route_cli switch." >&2
+  exit 1
+fi
+
 release="/opt/agropipe/server-b/releases/$expected"
 if [ "$(readlink -f /opt/agropipe/server-b/current)" != "$release" ]; then
   echo "Current Server B release does not match the requested SHA." >&2

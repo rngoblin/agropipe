@@ -30,6 +30,7 @@ from llm_execution.stages import (
 from llm_execution.storage import canonical_json_bytes as execution_canonical_json_bytes
 
 from .contracts import (
+    parse_remote_job, parse_remote_result,
     AAuthoritativeOutputBindingV1,
     AJobMappingV1,
     ALocalMediaBindingV1,
@@ -177,11 +178,17 @@ class ServerAClient:
         signing_secret: bytes,
         b_verification_keys: Mapping[str, bytes],
         image_limits: ImageSafetyLimits = DEFAULT_IMAGE_LIMITS,
+        route_store=None,
+        authorized_route=None,
+        authorized_routes=None,
     ):
         self.signing_key_id = signing_key_id
         self.signing_secret = signing_secret
         self.b_verification_keys = dict(b_verification_keys)
         self.image_limits = image_limits
+        self.route_store = route_store
+        self.authorized_route = authorized_route
+        self.authorized_routes = authorized_routes
 
     def _bundle_for_request(
         self,
@@ -420,12 +427,26 @@ class ServerAClient:
             "created_at": created_at.isoformat(),
             "expires_at": (created_at + timedelta(seconds=ttl_seconds)).isoformat(),
         }
+        # Existing logical identity is independent of the default route. A switch
+        # cannot manufacture another inference for the same case/revision.
+        if store.job_dir(job_id).is_dir():
+            existing = store.load_remote_job(job_id)
+            if getattr(existing, 'route', None) is None and self.route_store is not None:
+                # Historical state stays explicitly legacy; no guessed binding.
+                self._verify_durable_media_binding(store, store.load_mapping(job_id))
+                if existing.idempotency_key != idempotency_key:
+                    raise CorrelationError('legacy logical job identity conflict')
+                return existing
+        if self.route_store is not None:
+            binding = self.route_store.bind(job_id, request.stage, authorized_route=self.authorized_route, allowed_routes=self.authorized_routes)
+            payload.update(schema='agro.remote_llm.job/v1.2', protocol_version='1.2',
+                           route=binding.model_dump(mode='json'))
         payload["payload_sha256"] = calculate_job_payload_hash(payload)
         payload["idempotency_key"] = idempotency_key
         payload["request_checksum"] = "sha256:" + "0" * 64
-        normalized = RemoteLLMJobV1.model_validate(payload).model_dump(mode="json", by_alias=True)
+        normalized = parse_remote_job(payload).model_dump(mode="json", by_alias=True)
         normalized["request_checksum"] = calculate_job_checksum(normalized)
-        job = RemoteLLMJobV1.model_validate(normalized)
+        job = parse_remote_job(normalized)
         mapping = AJobMappingV1(
             job_id=job.job_id,
             correlation_id=job.correlation_id,
@@ -525,6 +546,8 @@ class ServerAClient:
         result: RemoteLLMResultV1,
     ) -> tuple[LLMRequest, RemoteLLMJobV1]:
         request, job = cls._verify_durable_media_binding(store, mapping)
+        if getattr(result, 'route', None) != getattr(job, 'route', None):
+            raise CorrelationError('signed result route differs from authorized job')
         provenance = result.provenance
         if result.output_schema_id != job.expected_output_schema:
             raise CorrelationError("result declares an unexpected output schema")
@@ -779,7 +802,7 @@ class ServerAClient:
         )
         payload = verified.payload
         try:
-            result = RemoteLLMResultV1.model_validate(payload)
+            result = parse_remote_result(payload)
         except ValidationError as exc:
             raise ProtocolError("unsupported or malformed remote result") from exc
         verify_result_integrity(result)
