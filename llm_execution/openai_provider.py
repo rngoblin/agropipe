@@ -200,6 +200,18 @@ def _exception_status(exc: BaseException) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _exception_payload(exc: BaseException) -> Any:
+    # Native SDK status errors expose only the nested `error` as exc.body.
+    # The already-read HTTP response can also contain usage/output evidence.
+    # Inspect it locally; never persist the body or provider error prose.
+    response = getattr(exc, "response", None)
+    try:
+        payload = response.json() if response is not None else None
+    except (AttributeError, TypeError, ValueError):
+        payload = None
+    return payload if isinstance(payload, dict) else getattr(exc, "body", None)
+
+
 def _generation_evidence(value: Any, *, depth: int = 0) -> bool:
     """Detect usage or generated output without persisting provider content."""
     if value is None or depth > 3:
@@ -568,7 +580,9 @@ class OpenAIProvider:
             metadata["provider_error_code"] = code
         if request_id is not None:
             metadata["provider_request_id"] = request_id
-        generation_evidence = _generation_evidence(exc)
+        payload = _exception_payload(exc)
+        generation_evidence = _generation_evidence(exc) or _generation_evidence(payload)
+        usage = _usage(payload) or _usage(getattr(exc, "body", None))
         metadata["generation_evidence"] = generation_evidence
 
         if (
@@ -580,7 +594,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.SAFE_RETRYABLE,
                 category="connect_failure_before_send",
                 metadata=metadata,
-                usage=_usage(getattr(exc, "body", None)),
+                usage=usage,
                 message="provider connection failed before request bytes were sent",
             )
         if isinstance(exc, TimeoutError) or "timeout" in folded:
@@ -589,7 +603,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.AMBIGUOUS,
                 category="ambiguous_provider_timeout",
                 metadata=metadata,
-                usage=_usage(getattr(exc, "body", None)),
+                usage=usage,
                 message="provider request timed out after dispatch may have begun",
             )
         if status_code == 401 or "authentication" in folded:
@@ -598,7 +612,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="authentication_failure",
                 metadata=metadata,
-                usage=_usage(getattr(exc, "body", None)),
+                usage=usage,
                 message="provider authentication failed",
             )
         if status_code in {403, 404} or "permissiondenied" in folded or "notfound" in folded:
@@ -607,7 +621,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="permission_or_model_unavailable",
                 metadata=metadata,
-                usage=_usage(getattr(exc, "body", None)),
+                usage=usage,
                 message="provider permission or configured model is unavailable",
             )
         if status_code == 429 or "ratelimit" in folded:
@@ -617,7 +631,7 @@ class OpenAIProvider:
                     disposition=ExecutionDisposition.AMBIGUOUS,
                     category="ambiguous_rate_limit_after_generation",
                     metadata=metadata,
-                    usage=_usage(getattr(exc, "body", None)),
+                    usage=usage,
                     message="rate-limited provider failure contains generation evidence",
                 )
             if code in _QUOTA_ERROR_CODES:
@@ -626,7 +640,7 @@ class OpenAIProvider:
                     disposition=ExecutionDisposition.TERMINAL,
                     category="provider_quota_unavailable",
                     metadata=metadata,
-                    usage=_usage(getattr(exc, "body", None)),
+                    usage=usage,
                     message="provider quota or spend limit is unavailable",
                 )
             return self._failure(
@@ -634,7 +648,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.SAFE_RETRYABLE,
                 category="rate_limit_before_inference",
                 metadata=metadata,
-                usage=_usage(getattr(exc, "body", None)),
+                usage=usage,
                 message="provider rejected the request before inference due to rate limits",
             )
         if code in _POLICY_ERROR_CODES:
@@ -643,7 +657,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="content_policy_block",
                 metadata=metadata,
-                usage=_usage(getattr(exc, "body", None)),
+                usage=usage,
                 message="provider content policy blocked the request",
             )
         if code in {"invalid_json_schema", "invalid_schema"}:
@@ -652,7 +666,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="invalid_structured_output_schema",
                 metadata=metadata,
-                usage=_usage(getattr(exc, "body", None)),
+                usage=usage,
                 message="provider rejected the structured output schema",
             )
         if status_code is not None and status_code >= 500:
@@ -661,7 +675,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.AMBIGUOUS,
                 category="ambiguous_provider_5xx",
                 metadata=metadata,
-                usage=_usage(getattr(exc, "body", None)),
+                usage=usage,
                 message="provider server error occurred after dispatch may have begun",
             )
         if isinstance(exc, ConnectionError) or "connection" in folded:
@@ -670,7 +684,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.AMBIGUOUS,
                 category="ambiguous_connection_failure",
                 metadata=metadata,
-                usage=_usage(getattr(exc, "body", None)),
+                usage=usage,
                 message="provider connection failed after dispatch may have begun",
             )
         if status_code is not None and 400 <= status_code < 500:
@@ -679,7 +693,7 @@ class OpenAIProvider:
                 disposition=ExecutionDisposition.TERMINAL,
                 category="provider_request_rejected",
                 metadata=metadata,
-                usage=_usage(getattr(exc, "body", None)),
+                usage=usage,
                 message="provider rejected the request",
             )
         return self._failure(
@@ -687,7 +701,7 @@ class OpenAIProvider:
             disposition=ExecutionDisposition.AMBIGUOUS,
             category="ambiguous_unexpected_provider_error",
             metadata=metadata,
-            usage=_usage(getattr(exc, "body", None)),
+            usage=usage,
             message="unexpected provider failure after dispatch may have begun",
         )
 

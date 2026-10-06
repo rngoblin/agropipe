@@ -1,0 +1,1498 @@
+{
+  "method": "POST",
+  "path": "/v1/responses",
+  "content_type": "application/json",
+  "auth_present": true,
+  "body": {
+    "input": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "<artifact role=\"intake\"><synthetic-redacted></artifact>"
+          },
+          {
+            "type": "input_text",
+            "text": "<artifact role=\"transcript\"><synthetic-redacted></artifact>"
+          },
+          {
+            "type": "input_text",
+            "text": "<image position=\"1\" file=\"paper.jpg\">"
+          },
+          {
+            "type": "input_image",
+            "image_url": "data:image/jpeg;base64,<synthetic-jpeg>",
+            "detail": "high"
+          },
+          {
+            "type": "input_text",
+            "text": "<image position=\"2\" file=\"field.jpg\">"
+          },
+          {
+            "type": "input_image",
+            "image_url": "data:image/jpeg;base64,<synthetic-jpeg>",
+            "detail": "high"
+          },
+          {
+            "type": "input_text",
+            "text": "<image position=\"3\" file=\"row.jpg\">"
+          },
+          {
+            "type": "input_image",
+            "image_url": "data:image/jpeg;base64,<synthetic-jpeg>",
+            "detail": "high"
+          },
+          {
+            "type": "input_text",
+            "text": "<image position=\"4\" file=\"split.jpg\">"
+          },
+          {
+            "type": "input_image",
+            "image_url": "data:image/jpeg;base64,<synthetic-jpeg>",
+            "detail": "high"
+          },
+          {
+            "type": "input_text",
+            "text": "<image position=\"5\" file=\"ruler.jpg\">"
+          },
+          {
+            "type": "input_image",
+            "image_url": "data:image/jpeg;base64,<synthetic-jpeg>",
+            "detail": "high"
+          },
+          {
+            "type": "input_text",
+            "text": "<image position=\"6\" file=\"frame.jpg\">"
+          },
+          {
+            "type": "input_image",
+            "image_url": "data:image/jpeg;base64,<synthetic-jpeg>",
+            "detail": "high"
+          }
+        ]
+      }
+    ],
+    "instructions": "<canonical-prompt>",
+    "max_output_tokens": 12000,
+    "model": "openai-test-model",
+    "reasoning": {
+      "effort": "low"
+    },
+    "store": false,
+    "stream": false,
+    "text": {
+      "format": {
+        "type": "json_schema",
+        "name": "extraction_v2",
+        "strict": true,
+        "schema": {
+          "$defs": {
+            "BasisFact": {
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Value"
+                },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minimum": 0,
+                  "maximum": 1,
+                  "title": "Confidence"
+                },
+                "source": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "photo",
+                        "voice",
+                        "text",
+                        "geo",
+                        "exif",
+                        "inferred"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Source"
+                },
+                "basis": {
+                  "title": "Basis",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "value",
+                "confidence",
+                "source",
+                "basis"
+              ],
+              "title": "BasisFact",
+              "type": "object"
+            },
+            "CheckedAbsent": {
+              "additionalProperties": false,
+              "properties": {
+                "what": {
+                  "title": "What",
+                  "type": "string"
+                },
+                "where": {
+                  "title": "Where",
+                  "type": "string"
+                },
+                "note": {
+                  "title": "Note",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "what",
+                "where",
+                "note"
+              ],
+              "title": "CheckedAbsent",
+              "type": "object"
+            },
+            "CropFact": {
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Value"
+                },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minimum": 0,
+                  "maximum": 1,
+                  "title": "Confidence"
+                },
+                "source": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "photo",
+                        "voice",
+                        "text",
+                        "geo",
+                        "exif",
+                        "inferred"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Source"
+                },
+                "latin": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Latin"
+                },
+                "basis": {
+                  "title": "Basis",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "value",
+                "confidence",
+                "source",
+                "latin",
+                "basis"
+              ],
+              "title": "CropFact",
+              "type": "object"
+            },
+            "DateFact": {
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Value"
+                },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minimum": 0,
+                  "maximum": 1,
+                  "title": "Confidence"
+                },
+                "source": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "photo",
+                        "voice",
+                        "text",
+                        "geo",
+                        "exif",
+                        "inferred"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Source"
+                }
+              },
+              "required": [
+                "value",
+                "confidence",
+                "source"
+              ],
+              "title": "DateFact",
+              "type": "object"
+            },
+            "EvidenceFlags": {
+              "additionalProperties": false,
+              "properties": {
+                "photos_present": {
+                  "title": "Photos Present",
+                  "type": "boolean"
+                },
+                "angles_count": {
+                  "minimum": 0,
+                  "title": "Angles Count",
+                  "type": "integer"
+                },
+                "closeup_of_affected_organ": {
+                  "title": "Closeup Of Affected Organ",
+                  "type": "boolean"
+                },
+                "overview_for_distribution": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "full",
+                        "partial",
+                        "minimal",
+                        "none"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Overview For Distribution"
+                },
+                "comment_present": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "full",
+                        "partial",
+                        "minimal",
+                        "none"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Comment Present"
+                },
+                "crop_identified": {
+                  "title": "Crop Identified",
+                  "type": "boolean"
+                },
+                "phase_identified": {
+                  "title": "Phase Identified",
+                  "type": "boolean"
+                },
+                "geo_present": {
+                  "title": "Geo Present",
+                  "type": "boolean"
+                },
+                "farm_field_identified": {
+                  "title": "Farm Field Identified",
+                  "type": "boolean"
+                },
+                "survey_date_known": {
+                  "title": "Survey Date Known",
+                  "type": "boolean"
+                },
+                "counts_provided": {
+                  "title": "Counts Provided",
+                  "type": "boolean"
+                },
+                "field_history_provided": {
+                  "title": "Field History Provided",
+                  "type": "boolean"
+                },
+                "underside_examined": {
+                  "title": "Underside Examined",
+                  "type": "boolean"
+                },
+                "lab_confirmation": {
+                  "title": "Lab Confirmation",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "photos_present",
+                "angles_count",
+                "closeup_of_affected_organ",
+                "overview_for_distribution",
+                "comment_present",
+                "crop_identified",
+                "phase_identified",
+                "geo_present",
+                "farm_field_identified",
+                "survey_date_known",
+                "counts_provided",
+                "field_history_provided",
+                "underside_examined",
+                "lab_confirmation"
+              ],
+              "title": "EvidenceFlags",
+              "type": "object"
+            },
+            "ExtractionCount": {
+              "additionalProperties": false,
+              "properties": {
+                "what": {
+                  "title": "What",
+                  "type": "string"
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "title": "Value"
+                },
+                "unit": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Unit"
+                },
+                "metric": {
+                  "enum": [
+                    "густота",
+                    "озернённость",
+                    "рядов_зерна",
+                    "зёрен_в_ряду",
+                    "продуктивных_стеблей",
+                    "зёрен_в_колосе",
+                    "масса_1000",
+                    "диаметр_корзинки",
+                    "длина_початка",
+                    "иное"
+                  ],
+                  "title": "Metric",
+                  "type": "string"
+                },
+                "how": {
+                  "title": "How",
+                  "type": "string"
+                },
+                "source": {
+                  "enum": [
+                    "photo",
+                    "voice",
+                    "text",
+                    "geo",
+                    "exif",
+                    "inferred"
+                  ],
+                  "title": "Source",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "what",
+                "value",
+                "unit",
+                "metric",
+                "how",
+                "source"
+              ],
+              "title": "ExtractionCount",
+              "type": "object"
+            },
+            "ExtractionTiming": {
+              "additionalProperties": false,
+              "properties": {
+                "date_survey": {
+                  "$ref": "#/$defs/DateFact"
+                },
+                "date_intake": {
+                  "$ref": "#/$defs/DateFact"
+                },
+                "lag_days": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Lag Days"
+                }
+              },
+              "required": [
+                "date_survey",
+                "date_intake",
+                "lag_days"
+              ],
+              "title": "ExtractionTiming",
+              "type": "object"
+            },
+            "Fact": {
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Value"
+                },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minimum": 0,
+                  "maximum": 1,
+                  "title": "Confidence"
+                },
+                "source": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "photo",
+                        "voice",
+                        "text",
+                        "geo",
+                        "exif",
+                        "inferred"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Source"
+                }
+              },
+              "required": [
+                "value",
+                "confidence",
+                "source"
+              ],
+              "title": "Fact",
+              "type": "object"
+            },
+            "FieldContext": {
+              "additionalProperties": false,
+              "properties": {
+                "farm": {
+                  "$ref": "#/$defs/SuppressedIdentityFact"
+                },
+                "field": {
+                  "$ref": "#/$defs/SuppressedIdentityFact"
+                },
+                "area_ha": {
+                  "$ref": "#/$defs/Fact"
+                },
+                "sowing_date": {
+                  "$ref": "#/$defs/DateFact"
+                },
+                "predecessor": {
+                  "$ref": "#/$defs/Fact"
+                },
+                "harvest_target": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/HarvestTargetFact"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "treatments": {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TreatmentFact"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "title": "Treatments",
+                  "type": "array"
+                }
+              },
+              "required": [
+                "farm",
+                "field",
+                "area_ha",
+                "sowing_date",
+                "predecessor",
+                "harvest_target",
+                "treatments"
+              ],
+              "title": "FieldContext",
+              "type": "object"
+            },
+            "Frame": {
+              "additionalProperties": false,
+              "properties": {
+                "slot": {
+                  "enum": [
+                    "БУМАЖКА",
+                    "ПОЛЕ",
+                    "РЯДОК",
+                    "РАСТЕНИЕ",
+                    "ВПЛОТНУЮ",
+                    "ИЗНАНКА",
+                    "РАЗЛОМ",
+                    "ЛИНЕЙКА",
+                    "РАМКА",
+                    "без_слота"
+                  ],
+                  "title": "Slot",
+                  "type": "string"
+                },
+                "file": {
+                  "pattern": "^(?:paper|field|row|plant|close|back|split|ruler|frame|\\d{3}|img_\\d{2}|media_\\d{3})\\.jpg$",
+                  "title": "File",
+                  "type": "string"
+                },
+                "usable": {
+                  "title": "Usable",
+                  "type": "boolean"
+                },
+                "quality_note": {
+                  "title": "Quality Note",
+                  "type": "string"
+                },
+                "scale_reference": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Scale Reference"
+                },
+                "persons_in_frame": {
+                  "title": "Persons In Frame",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "items": {
+                    "$ref": "#/$defs/ObservationRef"
+                  },
+                  "title": "Contains",
+                  "type": "array"
+                }
+              },
+              "required": [
+                "slot",
+                "file",
+                "usable",
+                "quality_note",
+                "scale_reference",
+                "persons_in_frame",
+                "contains"
+              ],
+              "title": "Frame",
+              "type": "object"
+            },
+            "HarvestTargetFact": {
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "зерно",
+                        "силос",
+                        "семена"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Value"
+                },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minimum": 0,
+                  "maximum": 1,
+                  "title": "Confidence"
+                },
+                "source": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "photo",
+                        "voice",
+                        "text",
+                        "geo",
+                        "exif",
+                        "inferred"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Source"
+                }
+              },
+              "required": [
+                "value",
+                "confidence",
+                "source"
+              ],
+              "title": "HarvestTargetFact",
+              "type": "object"
+            },
+            "Identification": {
+              "additionalProperties": false,
+              "properties": {
+                "crop": {
+                  "$ref": "#/$defs/CropFact"
+                },
+                "phase": {
+                  "$ref": "#/$defs/PhaseFact"
+                },
+                "cultivar": {
+                  "$ref": "#/$defs/Fact"
+                },
+                "region": {
+                  "$ref": "#/$defs/Fact"
+                },
+                "stand_state": {
+                  "$ref": "#/$defs/BasisFact"
+                }
+              },
+              "required": [
+                "crop",
+                "phase",
+                "cultivar",
+                "region",
+                "stand_state"
+              ],
+              "title": "Identification",
+              "type": "object"
+            },
+            "LegacyMediaMeta": {
+              "additionalProperties": false,
+              "properties": {
+                "photo_count": {
+                  "minimum": 0,
+                  "title": "Photo Count",
+                  "type": "integer"
+                },
+                "video_count": {
+                  "minimum": 0,
+                  "title": "Video Count",
+                  "type": "integer"
+                },
+                "audio_present": {
+                  "title": "Audio Present",
+                  "type": "boolean"
+                },
+                "exif_stripped": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Exif Stripped"
+                },
+                "geo_in_exif": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Geo In Exif"
+                },
+                "note": {
+                  "title": "Note",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "photo_count",
+                "video_count",
+                "audio_present",
+                "exif_stripped",
+                "geo_in_exif",
+                "note"
+              ],
+              "title": "LegacyMediaMeta",
+              "type": "object"
+            },
+            "NotChecked": {
+              "additionalProperties": false,
+              "properties": {
+                "what": {
+                  "title": "What",
+                  "type": "string"
+                },
+                "why": {
+                  "title": "Why",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "what",
+                "why"
+              ],
+              "title": "NotChecked",
+              "type": "object"
+            },
+            "Observation": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/ObservationRef"
+                },
+                "morphotype": {
+                  "enum": [
+                    "имаго_чешуекрылого",
+                    "гусеница",
+                    "яйцекладка_групповая",
+                    "яйцо_одиночное",
+                    "жук",
+                    "личинка_жука",
+                    "клоп",
+                    "тля",
+                    "трипс",
+                    "клещ",
+                    "муха_комар",
+                    "пятно_некроз",
+                    "пятно_хлороз",
+                    "налёт",
+                    "пустула",
+                    "объедание",
+                    "скелетирование",
+                    "минирование",
+                    "входное_отверстие",
+                    "увядание",
+                    "деформация",
+                    "полегание",
+                    "признак_спелости",
+                    "иное"
+                  ],
+                  "title": "Morphotype",
+                  "type": "string"
+                },
+                "what": {
+                  "title": "What",
+                  "type": "string"
+                },
+                "appearance": {
+                  "title": "Appearance",
+                  "type": "string"
+                },
+                "location": {
+                  "title": "Location",
+                  "type": "string"
+                },
+                "size": {
+                  "$ref": "#/$defs/ObservationSize"
+                },
+                "count": {
+                  "$ref": "#/$defs/ObservationCount"
+                },
+                "freshness": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Freshness"
+                },
+                "frames": {
+                  "items": {
+                    "enum": [
+                      "БУМАЖКА",
+                      "ПОЛЕ",
+                      "РЯДОК",
+                      "РАСТЕНИЕ",
+                      "ВПЛОТНУЮ",
+                      "ИЗНАНКА",
+                      "РАЗЛОМ",
+                      "ЛИНЕЙКА",
+                      "РАМКА",
+                      "без_слота"
+                    ],
+                    "type": "string"
+                  },
+                  "title": "Frames",
+                  "type": "array"
+                },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minimum": 0,
+                  "maximum": 1,
+                  "title": "Confidence"
+                },
+                "source": {
+                  "enum": [
+                    "photo",
+                    "voice",
+                    "text",
+                    "geo",
+                    "exif",
+                    "inferred"
+                  ],
+                  "title": "Source",
+                  "type": "string"
+                },
+                "note": {
+                  "title": "Note",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "morphotype",
+                "what",
+                "appearance",
+                "location",
+                "size",
+                "count",
+                "freshness",
+                "frames",
+                "confidence",
+                "source",
+                "note"
+              ],
+              "title": "Observation",
+              "type": "object"
+            },
+            "ObservationCount": {
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Value"
+                },
+                "unit": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Unit"
+                },
+                "note": {
+                  "title": "Note",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "value",
+                "unit",
+                "note"
+              ],
+              "title": "ObservationCount",
+              "type": "object"
+            },
+            "ObservationRef": {
+              "enum": [
+                "obs_01",
+                "obs_02",
+                "obs_03",
+                "obs_04",
+                "obs_05",
+                "obs_06",
+                "obs_07",
+                "obs_08",
+                "obs_09",
+                "obs_10",
+                "obs_11",
+                "obs_12",
+                "obs_13",
+                "obs_14",
+                "obs_15",
+                "obs_16",
+                "obs_17",
+                "obs_18",
+                "obs_19",
+                "obs_20",
+                "obs_21",
+                "obs_22",
+                "obs_23",
+                "obs_24",
+                "obs_25",
+                "obs_26",
+                "obs_27",
+                "obs_28",
+                "obs_29",
+                "obs_30",
+                "obs_31",
+                "obs_32",
+                "obs_33",
+                "obs_34",
+                "obs_35",
+                "obs_36",
+                "obs_37",
+                "obs_38",
+                "obs_39",
+                "obs_40",
+                "obs_41",
+                "obs_42",
+                "obs_43",
+                "obs_44",
+                "obs_45",
+                "obs_46",
+                "obs_47",
+                "obs_48",
+                "obs_49",
+                "obs_50",
+                "obs_51",
+                "obs_52",
+                "obs_53",
+                "obs_54",
+                "obs_55",
+                "obs_56",
+                "obs_57",
+                "obs_58",
+                "obs_59",
+                "obs_60",
+                "obs_61",
+                "obs_62",
+                "obs_63",
+                "obs_64",
+                "obs_65",
+                "obs_66",
+                "obs_67",
+                "obs_68",
+                "obs_69",
+                "obs_70",
+                "obs_71",
+                "obs_72",
+                "obs_73",
+                "obs_74",
+                "obs_75",
+                "obs_76",
+                "obs_77",
+                "obs_78",
+                "obs_79",
+                "obs_80",
+                "obs_81",
+                "obs_82",
+                "obs_83",
+                "obs_84",
+                "obs_85",
+                "obs_86",
+                "obs_87",
+                "obs_88",
+                "obs_89",
+                "obs_90",
+                "obs_91",
+                "obs_92",
+                "obs_93",
+                "obs_94",
+                "obs_95",
+                "obs_96",
+                "obs_97",
+                "obs_98",
+                "obs_99"
+              ],
+              "type": "string"
+            },
+            "ObservationSize": {
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Value"
+                },
+                "scale_reference": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Scale Reference"
+                }
+              },
+              "required": [
+                "value",
+                "scale_reference"
+              ],
+              "title": "ObservationSize",
+              "type": "object"
+            },
+            "PhaseFact": {
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Value"
+                },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minimum": 0,
+                  "maximum": 1,
+                  "title": "Confidence"
+                },
+                "source": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "photo",
+                        "voice",
+                        "text",
+                        "geo",
+                        "exif",
+                        "inferred"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Source"
+                },
+                "bbch": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Bbch"
+                },
+                "memory": {
+                  "title": "Memory",
+                  "type": "boolean"
+                },
+                "basis": {
+                  "title": "Basis",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "value",
+                "confidence",
+                "source",
+                "bbch",
+                "memory",
+                "basis"
+              ],
+              "title": "PhaseFact",
+              "type": "object"
+            },
+            "RawTension": {
+              "additionalProperties": false,
+              "properties": {
+                "a": {
+                  "$ref": "#/$defs/ObservationRef"
+                },
+                "b": {
+                  "$ref": "#/$defs/ObservationRef"
+                },
+                "fact": {
+                  "title": "Fact",
+                  "type": "string"
+                },
+                "note": {
+                  "title": "Note",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "a",
+                "b",
+                "fact",
+                "note"
+              ],
+              "title": "RawTension",
+              "type": "object"
+            },
+            "SuppressedIdentityFact": {
+              "additionalProperties": false,
+              "description": "An identity-capable extraction slot that must stay empty on Server B.",
+              "properties": {
+                "value": {
+                  "title": "Value",
+                  "type": "null"
+                },
+                "confidence": {
+                  "const": 0,
+                  "title": "Confidence",
+                  "type": "integer"
+                },
+                "source": {
+                  "title": "Source",
+                  "type": "null"
+                }
+              },
+              "required": [
+                "value",
+                "confidence",
+                "source"
+              ],
+              "title": "SuppressedIdentityFact",
+              "type": "object"
+            },
+            "TreatmentFact": {
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Value"
+                },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minimum": 0,
+                  "maximum": 1,
+                  "title": "Confidence"
+                },
+                "source": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "photo",
+                        "voice",
+                        "text",
+                        "geo",
+                        "exif",
+                        "inferred"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Source"
+                },
+                "what": {
+                  "title": "What",
+                  "type": "string"
+                },
+                "note": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Note"
+                }
+              },
+              "required": [
+                "value",
+                "confidence",
+                "source",
+                "what",
+                "note"
+              ],
+              "title": "TreatmentFact",
+              "type": "object"
+            }
+          },
+          "additionalProperties": false,
+          "properties": {
+            "schema": {
+              "const": "agro.extraction/v2.0",
+              "title": "Schema",
+              "type": "string"
+            },
+            "event_type": {
+              "enum": [
+                "обращение",
+                "плановый_осмотр",
+                "демоучасток",
+                "оценка_состояния"
+              ],
+              "title": "Event Type",
+              "type": "string"
+            },
+            "timing": {
+              "$ref": "#/$defs/ExtractionTiming"
+            },
+            "identification": {
+              "$ref": "#/$defs/Identification"
+            },
+            "field_context": {
+              "$ref": "#/$defs/FieldContext"
+            },
+            "counts": {
+              "items": {
+                "$ref": "#/$defs/ExtractionCount"
+              },
+              "title": "Counts",
+              "type": "array"
+            },
+            "frames": {
+              "items": {
+                "$ref": "#/$defs/Frame"
+              },
+              "title": "Frames",
+              "type": "array"
+            },
+            "observations": {
+              "items": {
+                "$ref": "#/$defs/Observation"
+              },
+              "title": "Observations",
+              "type": "array"
+            },
+            "checked_absent": {
+              "items": {
+                "$ref": "#/$defs/CheckedAbsent"
+              },
+              "title": "Checked Absent",
+              "type": "array"
+            },
+            "not_checked": {
+              "items": {
+                "$ref": "#/$defs/NotChecked"
+              },
+              "title": "Not Checked",
+              "type": "array"
+            },
+            "raw_tensions": {
+              "items": {
+                "$ref": "#/$defs/RawTension"
+              },
+              "title": "Raw Tensions",
+              "type": "array"
+            },
+            "evidence_flags": {
+              "$ref": "#/$defs/EvidenceFlags"
+            },
+            "gaps": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Gaps",
+              "type": "array"
+            },
+            "followup_question": {
+              "title": "Followup Question",
+              "type": "string"
+            },
+            "media_meta": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LegacyMediaMeta"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "schema",
+            "event_type",
+            "timing",
+            "identification",
+            "field_context",
+            "counts",
+            "frames",
+            "observations",
+            "checked_absent",
+            "not_checked",
+            "raw_tensions",
+            "evidence_flags",
+            "gaps",
+            "followup_question",
+            "media_meta"
+          ],
+          "title": "ExtractionV2",
+          "type": "object"
+        }
+      }
+    },
+    "truncation": "disabled"
+  },
+  "version": null
+}

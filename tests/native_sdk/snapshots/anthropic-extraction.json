@@ -1,0 +1,105 @@
+{
+  "method": "POST",
+  "path": "/v1/messages",
+  "content_type": "application/json",
+  "auth_present": true,
+  "body": {
+    "max_tokens": 12000,
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<artifact role=\"intake\"><synthetic-redacted></artifact>"
+          },
+          {
+            "type": "text",
+            "text": "<artifact role=\"transcript\"><synthetic-redacted></artifact>"
+          },
+          {
+            "type": "text",
+            "text": "<image position=\"1\" file=\"paper.jpg\">"
+          },
+          {
+            "type": "image",
+            "source": {
+              "type": "base64",
+              "media_type": "image/jpeg",
+              "data": "<synthetic-jpeg>"
+            }
+          },
+          {
+            "type": "text",
+            "text": "<image position=\"2\" file=\"field.jpg\">"
+          },
+          {
+            "type": "image",
+            "source": {
+              "type": "base64",
+              "media_type": "image/jpeg",
+              "data": "<synthetic-jpeg>"
+            }
+          },
+          {
+            "type": "text",
+            "text": "<image position=\"3\" file=\"row.jpg\">"
+          },
+          {
+            "type": "image",
+            "source": {
+              "type": "base64",
+              "media_type": "image/jpeg",
+              "data": "<synthetic-jpeg>"
+            }
+          },
+          {
+            "type": "text",
+            "text": "<image position=\"4\" file=\"split.jpg\">"
+          },
+          {
+            "type": "image",
+            "source": {
+              "type": "base64",
+              "media_type": "image/jpeg",
+              "data": "<synthetic-jpeg>"
+            }
+          },
+          {
+            "type": "text",
+            "text": "<image position=\"5\" file=\"ruler.jpg\">"
+          },
+          {
+            "type": "image",
+            "source": {
+              "type": "base64",
+              "media_type": "image/jpeg",
+              "data": "<synthetic-jpeg>"
+            }
+          },
+          {
+            "type": "text",
+            "text": "<image position=\"6\" file=\"frame.jpg\">"
+          },
+          {
+            "type": "image",
+            "source": {
+              "type": "base64",
+              "media_type": "image/jpeg",
+              "data": "<synthetic-jpeg>"
+            }
+          }
+        ]
+      }
+    ],
+    "model": "claude-test-model",
+    "output_config": {
+      "effort": "low"
+    },
+    "system": "<canonical-prompt>",
+    "thinking": {
+      "type": "adaptive"
+    }
+  },
+  "version": "2023-06-01"
+}

@@ -1,0 +1,836 @@
+{
+  "method": "POST",
+  "path": "/v1/responses",
+  "content_type": "application/json",
+  "auth_present": true,
+  "body": {
+    "input": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "<artifact role=\"extraction\"><synthetic-redacted></artifact>"
+          },
+          {
+            "type": "input_text",
+            "text": "<artifact role=\"score\"><synthetic-redacted></artifact>"
+          },
+          {
+            "type": "input_text",
+            "text": "<artifact role=\"cropcalc\"><synthetic-redacted></artifact>"
+          },
+          {
+            "type": "input_text",
+            "text": "<artifact role=\"refbook\"><synthetic-redacted></artifact>"
+          }
+        ]
+      }
+    ],
+    "instructions": "<canonical-prompt>",
+    "max_output_tokens": 14000,
+    "model": "openai-test-model",
+    "reasoning": {
+      "effort": "high"
+    },
+    "store": false,
+    "stream": false,
+    "text": {
+      "format": {
+        "type": "json_schema",
+        "name": "reasoning_v2",
+        "strict": true,
+        "schema": {
+          "$defs": {
+            "ConsistencyCheck": {
+              "additionalProperties": false,
+              "properties": {
+                "check": {
+                  "title": "Check",
+                  "type": "string"
+                },
+                "result": {
+                  "title": "Result",
+                  "type": "string"
+                },
+                "text": {
+                  "title": "Text",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "check",
+                "result",
+                "text"
+              ],
+              "title": "ConsistencyCheck",
+              "type": "object"
+            },
+            "EconomicsRow": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "title": "Name",
+                  "type": "string"
+                },
+                "value": {
+                  "title": "Value",
+                  "type": "string"
+                },
+                "basis": {
+                  "title": "Basis",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "value",
+                "basis"
+              ],
+              "title": "EconomicsRow",
+              "type": "object"
+            },
+            "HarvestReadiness": {
+              "additionalProperties": false,
+              "properties": {
+                "target": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "зерно",
+                        "силос",
+                        "семена"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Target"
+                },
+                "ready": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Ready"
+                },
+                "window": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Window"
+                },
+                "basis": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Basis"
+                }
+              },
+              "required": [
+                "target",
+                "ready",
+                "window",
+                "basis"
+              ],
+              "title": "HarvestReadiness",
+              "type": "object"
+            },
+            "Hypothesis": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "title": "Name",
+                  "type": "string"
+                },
+                "sub": {
+                  "title": "Sub",
+                  "type": "string"
+                },
+                "p": {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "title": "P",
+                  "type": "integer"
+                },
+                "pro": {
+                  "title": "Pro",
+                  "type": "string"
+                },
+                "contra": {
+                  "title": "Contra",
+                  "type": "string"
+                },
+                "distinguish": {
+                  "title": "Distinguish",
+                  "type": "string"
+                },
+                "hold_reason": {
+                  "title": "Hold Reason",
+                  "type": "string"
+                },
+                "src": {
+                  "enum": [
+                    "refbook",
+                    "memory"
+                  ],
+                  "title": "Src",
+                  "type": "string"
+                },
+                "refs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Refs",
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "sub",
+                "p",
+                "pro",
+                "contra",
+                "distinguish",
+                "hold_reason",
+                "src",
+                "refs"
+              ],
+              "title": "Hypothesis",
+              "type": "object"
+            },
+            "NotDamage": {
+              "additionalProperties": false,
+              "properties": {
+                "found": {
+                  "title": "Found",
+                  "type": "boolean"
+                },
+                "text": {
+                  "title": "Text",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "found",
+                "text"
+              ],
+              "title": "NotDamage",
+              "type": "object"
+            },
+            "ProtectionRecommendation": {
+              "additionalProperties": false,
+              "properties": {
+                "ai": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Ai"
+                },
+                "cls": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Cls"
+                },
+                "why": {
+                  "title": "Why",
+                  "type": "string"
+                },
+                "limit": {
+                  "title": "Limit",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ai",
+                "cls",
+                "why",
+                "limit"
+              ],
+              "title": "ProtectionRecommendation",
+              "type": "object"
+            },
+            "QualityProtocolRow": {
+              "additionalProperties": false,
+              "properties": {
+                "param": {
+                  "title": "Param",
+                  "type": "string"
+                },
+                "how": {
+                  "title": "How",
+                  "type": "string"
+                },
+                "samples": {
+                  "title": "Samples",
+                  "type": "string"
+                },
+                "term": {
+                  "title": "Term",
+                  "type": "string"
+                },
+                "decides": {
+                  "title": "Decides",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "param",
+                "how",
+                "samples",
+                "term",
+                "decides"
+              ],
+              "title": "QualityProtocolRow",
+              "type": "object"
+            },
+            "ReasoningConflict": {
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "title": "Title",
+                  "type": "string"
+                },
+                "text": {
+                  "title": "Text",
+                  "type": "string"
+                },
+                "refs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Refs",
+                  "type": "array"
+                }
+              },
+              "required": [
+                "title",
+                "text",
+                "refs"
+              ],
+              "title": "ReasoningConflict",
+              "type": "object"
+            },
+            "ReasoningCropRow": {
+              "additionalProperties": false,
+              "properties": {
+                "param": {
+                  "title": "Param",
+                  "type": "string"
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Value"
+                },
+                "basis": {
+                  "title": "Basis",
+                  "type": "string"
+                },
+                "src": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Src"
+                }
+              },
+              "required": [
+                "param",
+                "value",
+                "basis",
+                "src"
+              ],
+              "title": "ReasoningCropRow",
+              "type": "object"
+            },
+            "ReasoningEconomics": {
+              "additionalProperties": false,
+              "properties": {
+                "rows": {
+                  "items": {
+                    "$ref": "#/$defs/EconomicsRow"
+                  },
+                  "title": "Rows",
+                  "type": "array"
+                },
+                "note": {
+                  "title": "Note",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rows",
+                "note"
+              ],
+              "title": "ReasoningEconomics",
+              "type": "object"
+            },
+            "ReasoningGaps": {
+              "additionalProperties": false,
+              "properties": {
+                "lead": {
+                  "title": "Lead",
+                  "type": "string"
+                },
+                "items": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Items",
+                  "type": "array"
+                }
+              },
+              "required": [
+                "lead",
+                "items"
+              ],
+              "title": "ReasoningGaps",
+              "type": "object"
+            },
+            "ReasoningObject": {
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "title": "Label",
+                  "type": "string"
+                },
+                "note": {
+                  "title": "Note",
+                  "type": "string"
+                },
+                "basis_for_split": {
+                  "title": "Basis For Split",
+                  "type": "string"
+                },
+                "versions": {
+                  "items": {
+                    "$ref": "#/$defs/Hypothesis"
+                  },
+                  "title": "Versions",
+                  "type": "array"
+                }
+              },
+              "required": [
+                "label",
+                "note",
+                "basis_for_split",
+                "versions"
+              ],
+              "title": "ReasoningObject",
+              "type": "object"
+            },
+            "ReasoningObserved": {
+              "additionalProperties": false,
+              "properties": {
+                "left": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Left",
+                  "type": "array"
+                },
+                "right": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Right",
+                  "type": "array"
+                }
+              },
+              "required": [
+                "left",
+                "right"
+              ],
+              "title": "ReasoningObserved",
+              "type": "object"
+            },
+            "ReasoningVegetation": {
+              "additionalProperties": false,
+              "properties": {
+                "status": {
+                  "enum": [
+                    "рассчитан",
+                    "протокол"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                },
+                "gdd": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Gdd"
+                },
+                "maturity_group": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Maturity Group"
+                },
+                "days_to_maturity_range": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Days To Maturity Range"
+                },
+                "temperature_limit_date": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Temperature Limit Date"
+                },
+                "limited": {
+                  "title": "Limited",
+                  "type": "boolean"
+                },
+                "harvest_window": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Harvest Window"
+                },
+                "assumptions": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Assumptions",
+                  "type": "array"
+                },
+                "note": {
+                  "title": "Note",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status",
+                "gdd",
+                "maturity_group",
+                "days_to_maturity_range",
+                "temperature_limit_date",
+                "limited",
+                "harvest_window",
+                "assumptions",
+                "note"
+              ],
+              "title": "ReasoningVegetation",
+              "type": "object"
+            },
+            "ReasoningVerdict": {
+              "additionalProperties": false,
+              "properties": {
+                "diagnosis": {
+                  "title": "Diagnosis",
+                  "type": "string"
+                },
+                "risk": {
+                  "title": "Risk",
+                  "type": "string"
+                },
+                "action": {
+                  "title": "Action",
+                  "type": "string"
+                },
+                "window": {
+                  "title": "Window",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "diagnosis",
+                "risk",
+                "action",
+                "window"
+              ],
+              "title": "ReasoningVerdict",
+              "type": "object"
+            },
+            "ReasoningYieldPotential": {
+              "additionalProperties": false,
+              "properties": {
+                "status": {
+                  "enum": [
+                    "рассчитан",
+                    "протокол"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                },
+                "range": {
+                  "title": "Range",
+                  "type": "string"
+                },
+                "note": {
+                  "title": "Note",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status",
+                "range",
+                "note"
+              ],
+              "title": "ReasoningYieldPotential",
+              "type": "object"
+            },
+            "SurveyRecommendation": {
+              "additionalProperties": false,
+              "properties": {
+                "what": {
+                  "title": "What",
+                  "type": "string"
+                },
+                "how": {
+                  "title": "How",
+                  "type": "string"
+                },
+                "threshold": {
+                  "title": "Threshold",
+                  "type": "string"
+                },
+                "check": {
+                  "title": "Check",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "what",
+                "how",
+                "threshold",
+                "check"
+              ],
+              "title": "SurveyRecommendation",
+              "type": "object"
+            }
+          },
+          "additionalProperties": false,
+          "properties": {
+            "schema": {
+              "const": "agro.reasoning/v2.0",
+              "title": "Schema",
+              "type": "string"
+            },
+            "verdict": {
+              "$ref": "#/$defs/ReasoningVerdict"
+            },
+            "crop": {
+              "items": {
+                "$ref": "#/$defs/ReasoningCropRow"
+              },
+              "title": "Crop",
+              "type": "array"
+            },
+            "observed": {
+              "$ref": "#/$defs/ReasoningObserved"
+            },
+            "objects": {
+              "items": {
+                "$ref": "#/$defs/ReasoningObject"
+              },
+              "title": "Objects",
+              "type": "array"
+            },
+            "conflicts": {
+              "items": {
+                "$ref": "#/$defs/ReasoningConflict"
+              },
+              "title": "Conflicts",
+              "type": "array"
+            },
+            "consistency": {
+              "items": {
+                "$ref": "#/$defs/ConsistencyCheck"
+              },
+              "title": "Consistency",
+              "type": "array"
+            },
+            "survey": {
+              "items": {
+                "$ref": "#/$defs/SurveyRecommendation"
+              },
+              "title": "Survey",
+              "type": "array"
+            },
+            "protection": {
+              "items": {
+                "$ref": "#/$defs/ProtectionRecommendation"
+              },
+              "title": "Protection",
+              "type": "array"
+            },
+            "protection_note": {
+              "title": "Protection Note",
+              "type": "string"
+            },
+            "technology": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Technology",
+              "type": "array"
+            },
+            "donts": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Donts",
+              "type": "array"
+            },
+            "gaps": {
+              "$ref": "#/$defs/ReasoningGaps"
+            },
+            "economics": {
+              "$ref": "#/$defs/ReasoningEconomics"
+            },
+            "client_note": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Client Note",
+              "type": "array"
+            },
+            "not_damage": {
+              "$ref": "#/$defs/NotDamage"
+            },
+            "quality_protocol": {
+              "items": {
+                "$ref": "#/$defs/QualityProtocolRow"
+              },
+              "title": "Quality Protocol",
+              "type": "array"
+            },
+            "yield_potential": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ReasoningYieldPotential"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "vegetation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ReasoningVegetation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "harvest_readiness": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HarvestReadiness"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "schema",
+            "verdict",
+            "crop",
+            "observed",
+            "objects",
+            "conflicts",
+            "consistency",
+            "survey",
+            "protection",
+            "protection_note",
+            "technology",
+            "donts",
+            "gaps",
+            "economics",
+            "client_note",
+            "not_damage",
+            "quality_protocol",
+            "yield_potential",
+            "vegetation",
+            "harvest_readiness"
+          ],
+          "title": "ReasoningV2",
+          "type": "object"
+        }
+      }
+    },
+    "truncation": "disabled"
+  },
+  "version": null
+}

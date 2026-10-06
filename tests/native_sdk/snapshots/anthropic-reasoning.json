@@ -1,0 +1,41 @@
+{
+  "method": "POST",
+  "path": "/v1/messages",
+  "content_type": "application/json",
+  "auth_present": true,
+  "body": {
+    "max_tokens": 14000,
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<artifact role=\"extraction\"><synthetic-redacted></artifact>"
+          },
+          {
+            "type": "text",
+            "text": "<artifact role=\"score\"><synthetic-redacted></artifact>"
+          },
+          {
+            "type": "text",
+            "text": "<artifact role=\"cropcalc\"><synthetic-redacted></artifact>"
+          },
+          {
+            "type": "text",
+            "text": "<artifact role=\"refbook\"><synthetic-redacted></artifact>"
+          }
+        ]
+      }
+    ],
+    "model": "claude-test-model",
+    "output_config": {
+      "effort": "high"
+    },
+    "system": "<canonical-prompt>",
+    "thinking": {
+      "type": "adaptive"
+    }
+  },
+  "version": "2023-06-01"
+}

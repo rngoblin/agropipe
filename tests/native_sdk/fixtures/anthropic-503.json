@@ -1,0 +1,7 @@
+{
+  "type": "error",
+  "error": {
+    "type": "api_error",
+    "message": "REJECTED_TEXT_SENTINEL"
+  }
+}

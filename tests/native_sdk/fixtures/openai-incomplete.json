@@ -1,0 +1,37 @@
+{
+  "id": "resp_native",
+  "object": "response",
+  "created_at": 0,
+  "model": "openai-test-model",
+  "status": "incomplete",
+  "error": null,
+  "incomplete_details": {
+    "reason": "max_output_tokens"
+  },
+  "output": [
+    {
+      "type": "message",
+      "id": "msg_output",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "{\"schema\": \"agro.extraction/v2.0\", \"event_type\": \"оценка_состояния\", \"timing\": {\"date_survey\": {\"value\": \"2026-09-10\", \"confidence\": 1.0, \"source\": \"text\"}, \"date_intake\": {\"value\": \"2026-09-10\", \"confidence\": 1.0, \"source\": \"text\"}, \"lag_days\": 0}, \"identification\": {\"crop\": {\"value\": \"кукуруза\", \"latin\": \"Zea mays\", \"confidence\": 0.97, \"source\": \"photo\", \"basis\": \"початки с продольными рядами зерновок, крупный прямостоячий стебель\"}, \"phase\": {\"value\": \"полная спелость, чёрный слой у основания зерновки\", \"bbch\": \"89\", \"memory\": true, \"confidence\": 0.85, \"source\": \"photo\", \"basis\": \"на срезе зерна у основания хорошо виден тёмный слой, молочной линии уже нет\"}, \"cultivar\": {\"value\": \"Кубанский 190 СВ\", \"confidence\": 0.9, \"source\": \"photo\"}, \"region\": {\"value\": null, \"confidence\": 0, \"source\": null}, \"stand_state\": {\"value\": \"полог сомкнут, обёртка початка подсохшая, стебель ломкий\", \"confidence\": 0.8, \"source\": \"photo\", \"basis\": \"по кадру рядка: листья ниже початка жёлто-бурые, обёртка сухая, стебель при сгибе трескается\"}}, \"field_context\": {\"farm\": {\"value\": null, \"confidence\": 0, \"source\": null}, \"field\": {\"value\": null, \"confidence\": 0, \"source\": null}, \"area_ha\": {\"value\": null, \"confidence\": 0, \"source\": null}, \"sowing_date\": {\"value\": null, \"confidence\": 0, \"source\": null}, \"predecessor\": {\"value\": null, \"confidence\": 0, \"source\": null}, \"harvest_target\": {\"value\": \"зерно\", \"confidence\": 0.9, \"source\": \"voice\"}, \"treatments\": []}, \"counts\": [{\"what\": \"густота стояния\", \"value\": 6.8, \"unit\": \"растений/м²\", \"metric\": \"густота\", \"how\": \"подсчёт в рамке 0,25 м², результат умножен на 4\", \"source\": \"voice\"}, {\"what\": \"число рядов зерна\", \"value\": 14, \"unit\": \"шт\", \"metric\": \"рядов_зерна\", \"how\": \"подсчёт по срезу початка, кадр РАЗЛОМ\", \"source\": \"photo\"}, {\"what\": \"зёрен в ряду\", \"value\": 32, \"unit\": \"шт\", \"metric\": \"зёрен_в_ряду\", \"how\": \"подсчёт по длине початка, кадр РАЗЛОМ\", \"source\": \"photo\"}, {\"what\": \"масса 1000 зёрен\", \"value\": 290, \"unit\": \"г\", \"metric\": \"масса_1000\", \"how\": \"взвешено на бытовых весах, весы и результат видны на кадре\", \"source\": \"photo\"}], \"frames\": [{\"slot\": \"БУМАЖКА\", \"file\": \"paper.jpg\", \"usable\": true, \"quality_note\": \"дата и номер поля читаются\", \"scale_reference\": null, \"persons_in_frame\": false, \"contains\": []}, {\"slot\": \"ПОЛЕ\", \"file\": \"field.jpg\", \"usable\": true, \"quality_note\": \"общий план массива\", \"scale_reference\": null, \"persons_in_frame\": false, \"contains\": [\"obs_02\"]}, {\"slot\": \"РЯДОК\", \"file\": \"row.jpg\", \"usable\": true, \"quality_note\": \"3-4 метра рядка\", \"scale_reference\": null, \"persons_in_frame\": false, \"contains\": [\"obs_02\"]}, {\"slot\": \"РАЗЛОМ\", \"file\": \"split.jpg\", \"usable\": true, \"quality_note\": \"продольный разлом зерна крупным планом\", \"scale_reference\": null, \"persons_in_frame\": false, \"contains\": [\"obs_01\"]}, {\"slot\": \"ЛИНЕЙКА\", \"file\": \"ruler.jpg\", \"usable\": true, \"quality_note\": \"початок с линейкой и бытовыми весами в кадре\", \"scale_reference\": \"линейка и весы в кадре\", \"persons_in_frame\": false, \"contains\": []}, {\"slot\": \"РАМКА\", \"file\": \"frame.jpg\", \"usable\": true, \"quality_note\": \"рамка 0,25 м² на рядке\", \"scale_reference\": \"рамка 0,25 м²\", \"persons_in_frame\": false, \"contains\": []}], \"observations\": [{\"id\": \"obs_01\", \"morphotype\": \"признак_спелости\", \"what\": \"на продольном разломе зерна у основания зерновки виден тёмный слой, молочной линии нет\", \"appearance\": \"граница между эндоспермом и плодоножкой тёмная, чёткая, по всей ширине зерна\", \"location\": \"срез початка в средней трети, кадр РАЗЛОМ\", \"size\": {\"value\": null, \"scale_reference\": null}, \"count\": {\"value\": null, \"unit\": null, \"note\": \"\"}, \"freshness\": null, \"frames\": [\"РАЗЛОМ\"], \"confidence\": 0.85, \"source\": \"photo\", \"note\": \"признак полной физиологической спелости\"}, {\"id\": \"obs_02\", \"morphotype\": \"иное\", \"what\": \"лист ниже початка жёлто-бурый, обёртка початка сухая, стебель при сгибе трескается\", \"appearance\": \"усыхание типичное для конца вегетации, признаков полегания и излома нет\", \"location\": \"средний ярус растений в осмотренном рядке\", \"size\": {\"value\": null, \"scale_reference\": null}, \"count\": {\"value\": null, \"unit\": null, \"note\": \"\"}, \"freshness\": null, \"frames\": [\"ПОЛЕ\", \"РЯДОК\"], \"confidence\": 0.8, \"source\": \"photo\", \"note\": \"фиксируется как признак фазы: вегетация завершена\"}], \"checked_absent\": [{\"what\": \"полегание, очаговый выпад растений\", \"where\": \"кадры ПОЛЕ и РЯДОК\", \"note\": \"\"}], \"not_checked\": [{\"what\": \"нижняя сторона листьев\", \"why\": \"слот ИЗНАНКА не входит в обязательный набор для оценка_состояния\"}], \"raw_tensions\": [], \"evidence_flags\": {\"photos_present\": true, \"angles_count\": 6, \"closeup_of_affected_organ\": true, \"overview_for_distribution\": \"partial\", \"comment_present\": \"minimal\", \"crop_identified\": true, \"phase_identified\": true, \"geo_present\": false, \"farm_field_identified\": false, \"survey_date_known\": true, \"counts_provided\": true, \"field_history_provided\": false, \"underside_examined\": false, \"lab_confirmation\": false}, \"media_meta\": {\"photo_count\": 6, \"video_count\": 0, \"audio_present\": true, \"exif_stripped\": true, \"geo_in_exif\": false, \"note\": \"голосовое приложено отдельным файлом\"}, \"gaps\": [\"площадь участка не заявлена\", \"хозяйство и поле не идентифицированы\"], \"followup_question\": \"Подскажите площадь участка одной строкой?\"}",
+          "annotations": []
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "input_tokens": 120,
+    "output_tokens": 80,
+    "total_tokens": 200,
+    "input_tokens_details": {
+      "cached_tokens": 20
+    },
+    "output_tokens_details": {
+      "reasoning_tokens": 30
+    }
+  }
+}

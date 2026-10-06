@@ -841,3 +841,40 @@ def test_default_generation_omits_model_specific_temperature_and_reasoning(tmp_p
     outgoing = client.responses.calls[0]
     assert "reasoning" not in outgoing
     assert "temperature" not in outgoing
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize('payload',[
+    {'usage': {'input_tokens':120,'output_tokens':80,'total_tokens':200}},
+    {'output': [{'type':'message','content':[{'type':'output_text','text':'PRIVATE_ERROR_OUTPUT'}]}]},
+])
+def test_sdk_nested_error_body_keeps_full_http_generation_evidence(tmp_path,payload):
+    error=_SDKError(status_code=429,code='rate_limit_exceeded',body={'message':'PRIVATE_ERROR_DETAIL'})
+    error.response=SimpleNamespace(json=lambda:{'error':error.body,**payload})
+    provider,client=_provider(error)
+    case=_extraction_case(tmp_path)
+    request=build_request('extraction',case)
+    result=provider.execute(request,hydrate_request(request,case))
+    assert result.execution_disposition==ExecutionDisposition.AMBIGUOUS
+    assert result.error_category=='ambiguous_rate_limit_after_generation'
+    assert len(client.responses.calls)==1
+    assert 'PRIVATE_ERROR' not in result.model_dump_json()
+    if 'usage' in payload:
+        assert result.usage.canonical.output_total_tokens==80
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize('invalid_json',[False,True])
+def test_http_exception_payload_falls_back_without_leaking_text(tmp_path,invalid_json):
+    error=_SDKError(status_code=429,code='rate_limit_exceeded',body={'usage':{'input_tokens':1,'output_tokens':2,'total_tokens':3}})
+    def http_json():
+        if invalid_json: raise ValueError('PRIVATE_HTTP_ERROR')
+        return 'PRIVATE_HTTP_ERROR'
+    error.response=SimpleNamespace(json=http_json)
+    provider,_=_provider(error)
+    case=_extraction_case(tmp_path)
+    request=build_request('extraction',case)
+    result=provider.execute(request,hydrate_request(request,case))
+    assert result.execution_disposition==ExecutionDisposition.AMBIGUOUS
+    assert result.usage.canonical.output_total_tokens==2
+    assert 'PRIVATE_HTTP_ERROR' not in result.model_dump_json()

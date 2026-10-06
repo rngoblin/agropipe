@@ -1,0 +1,34 @@
+{
+  "id": "resp_native",
+  "object": "response",
+  "created_at": 0,
+  "model": "openai-test-model",
+  "status": "completed",
+  "error": null,
+  "incomplete_details": null,
+  "output": [
+    {
+      "type": "message",
+      "id": "msg_output",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "refusal",
+          "refusal": "REJECTED_TEXT_SENTINEL"
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "input_tokens": 120,
+    "output_tokens": 80,
+    "total_tokens": 200,
+    "input_tokens_details": {
+      "cached_tokens": 20
+    },
+    "output_tokens_details": {
+      "reasoning_tokens": 30
+    }
+  }
+}
