@@ -19,7 +19,8 @@ EnvironmentFile=/etc/agropipe/server-b/anthropic-eval.env
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 Environment=AGROPIPE_B_IDLE_SHUTDOWN_SECONDS=120
-ExecStartPre=/opt/agropipe/server-b/current/.venv-routes/bin/python -m server_boundary.b_service check-config
+# serve validates paths, TLS, release, SQLite and routes before accepting TLS.
+# Avoid a second Python/import/catalog pass on every cold socket activation.
 ExecStart=/opt/agropipe/server-b/current/.venv-routes/bin/python -m server_boundary.b_service serve
 Restart=no
 TimeoutStartSec=30

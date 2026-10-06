@@ -220,3 +220,18 @@ host, and only then remove the copies so that installs are allowed again:
 ```bash
 sudo rm -rf /var/lib/agropipe/server-b/rollback
 ```
+
+### Routed cold socket activation
+
+Routed unit запускает один `server_boundary.b_service serve` без отдельного
+`ExecStartPre check-config`. `serve` сам проверяет config, paths/TLS, release,
+SQLite и route catalog до создания TLS listener. Второй Python/import/catalog
+pass увеличивал cold startup примерно до границы A connect deadline 3 s.
+Standalone `check-config` остаётся deployment preflight перед активацией, но
+не повторяется отдельным процессом при каждом пробуждении socket.
+
+Это оптимизация startup, не изменение transport/provider budget. Warm/cold
+connect deadline остаётся 3 s; SDK/provider/execution timeout и retries не
+меняются. Scoped idle shutdown остаётся 120 s, Restart=no; operator validation
+должна включать холодные циклы, strict readiness, bounded failed activation и
+проверку idle/restart без inference. Legacy service/profile units не меняются.

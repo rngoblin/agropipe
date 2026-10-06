@@ -1,0 +1,10 @@
+[
+  {"source":"egress_policy.py","target":"/usr/local/libexec/agropipe-a-egress/egress_policy.py","owner":"root","group":"root","mode":"0755"},
+  {"source":"verify_egress_policy.py","target":"/usr/local/libexec/agropipe-a-egress/verify_egress_policy.py","owner":"root","group":"root","mode":"0755"},
+  {"source":"provider-hosts.conf","target":"/etc/agropipe/server-a/provider-hosts.conf","owner":"root","group":"root","mode":"0644"},
+  {"source":"README.md","target":"/usr/local/share/doc/agropipe-a-egress/README.md","owner":"root","group":"root","mode":"0644"},
+  {"source":"agropipe-a-egress.service","target":"/etc/systemd/system/agropipe-a-egress.service","owner":"root","group":"root","mode":"0644"},
+  {"source":"agropipe-a-egress.timer","target":"/etc/systemd/system/agropipe-a-egress.timer","owner":"root","group":"root","mode":"0644"},
+  {"source":"agropipe-bot-egress.conf","target":"/etc/systemd/system/agropipe-bot.service.d/10-provider-egress.conf","owner":"root","group":"root","mode":"0644"},
+  {"source":"agropipe-dashboard-egress.conf","target":"/etc/systemd/system/agropipe-dashboard.service.d/10-provider-egress.conf","owner":"root","group":"root","mode":"0644"}
+]

@@ -248,13 +248,16 @@ def test_shipped_host_list_names_every_provider_the_project_can_call():
 @pytest.mark.fast
 def test_provider_host_list_is_shipped_under_a_provider_neutral_name():
     for name in (
-        "install_egress_policy.sh",
         "agropipe-a-egress.service",
         "verify_egress_policy.py",
     ):
         assert INSTALLED_CONFIG in (DEPLOY / name).read_text(encoding="utf-8"), name
+    assert json.loads((DEPLOY / "egress_targets.json").read_text())[2]["target"] == INSTALLED_CONFIG
+    assert 'config_target="${targets[2]}"' in (DEPLOY / "install_egress_policy.sh").read_text()
+    # Rollback alone must recognize an old unit's preserved OpenAI-only config.
+    # Installed active config still comes exclusively from the neutral target spec.
     for path in sorted(DEPLOY.glob("*")):
-        if path.is_file() and path.name != "README.md":
+        if path.is_file() and path.name not in {"README.md", "egress_rollback.py"}:
             text = path.read_text(encoding="utf-8")
             assert "openai-provider-hosts" not in text, path.name
     # README называет старое имя ровно в одном качестве – файл, который

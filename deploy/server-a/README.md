@@ -117,3 +117,25 @@ owned table and the eight managed files.
 
 Provider-blindness is claimed only when all three are independently true:
 provider SDK absent, provider credentials absent, and provider network egress denied.
+
+### Проверка rollback до изменения live state
+
+`egress_targets.json` задаёт source, destination, owner/group и mode для всех
+восьми targets. Installer использует эту же спецификацию при установке и
+восстановлении: private backup остаётся 0600, executables возвращаются как
+root:root 0755, остальные public managed files — root:root 0644.
+
+`install_egress_policy.sh --rollback-check BACKUP_DIRECTORY` только проверяет
+artifact и печатает план. Проверяются private metadata, полное покрытие
+files/absent markers, content manifest, config/cache/systemd state и owned nft
+batch через `nft --check` stdin. Проверка не создаёт файлов и не останавливает
+timer. `--rollback` выполняет тот же preflight до первой live mutation.
+Новые backups имеют private `manifest.json`. Для старого artifact без manifest
+обязательны `--expected-executables SHA_POLICY SHA_VERIFIER`: hashes должны быть
+независимо установлены по соответствующему release/source, а не скопированы из
+непроверенного artifact. Исторический config вне backup остаётся явной внешней
+зависимостью; absent cache восстанавливает отсутствие cache, не новую генерацию.
+
+Не запускайте rollback здорового deny policy ради проверки. Read-only PASS
+подтверждает применимость плана, а не факт выполненного восстановления. При
+возврате старого OpenAI-only policy сначала остановите isolated routed path.

@@ -1346,3 +1346,45 @@ import server_boundary.server_a
         "api.anthropic.com",
     ):
         assert marker not in a_sources
+
+
+@pytest.mark.integration
+def test_routed_readiness_restart_and_idle_do_not_dispatch(tmp_path, mtls_material):
+    from server_boundary.network_server import serve_until_idle
+    for cycle in range(2):
+        store = SQLiteBJobStore(tmp_path / 'readiness-only.sqlite3')
+        service = _b_service(tmp_path, store)
+        server = create_mtls_server(
+            host='127.0.0.1', port=0,
+            application=BoundaryApplication(service, BoundaryLimits()),
+            server_certificate=mtls_material.server_cert,
+            server_private_key=mtls_material.server_key,
+            client_ca_certificate=mtls_material.ca,
+        )
+        thread = threading.Thread(
+            target=serve_until_idle, args=(server,),
+            kwargs={'idle_timeout_seconds':0.3,'poll_seconds':0.05}, daemon=True,
+        )
+        thread.start()
+        try:
+            transport = _network_transport(mtls_material, server.server_address[1], attempts=1)
+            assert transport.timeouts.connect_seconds == 3.0
+            assert transport.health_status('ready')['status'] == 'ready'
+            assert transport.health_status('ready')['status'] == 'ready'
+            assert service.provider.calls == 0
+            thread.join(timeout=3)
+            assert not thread.is_alive(), 'idle lifecycle did not finish'
+        finally:
+            server.server_close()
+
+
+@pytest.mark.integration
+def test_unavailable_tls_activation_is_bounded_without_retry(mtls_material):
+    # Listening activation socket, but no process ever performs the TLS handshake.
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1',0)); listener.listen()
+        transport = _network_transport(mtls_material,listener.getsockname()[1],attempts=1)
+        assert transport.timeouts.connect_seconds == 3.0
+        start=time.monotonic()
+        with pytest.raises(NetworkTimeoutError):transport.health_status('ready')
+        assert time.monotonic()-start < 4.5

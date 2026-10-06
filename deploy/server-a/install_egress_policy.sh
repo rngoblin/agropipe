@@ -5,33 +5,32 @@ source_dir="$(cd "$(dirname "$0")" && pwd -P)"
 state_dir="/var/lib/agropipe-a-egress"
 backup_root="${state_dir}/install-backups"
 nft_bin="/usr/sbin/nft"
-policy_bin="/usr/local/libexec/agropipe-a-egress/egress_policy.py"
-verify_bin="/usr/local/libexec/agropipe-a-egress/verify_egress_policy.py"
-config_target="/etc/agropipe/server-a/provider-hosts.conf"
 
-targets=(
-  "$policy_bin"
-  "$verify_bin"
-  "$config_target"
-  "/usr/local/share/doc/agropipe-a-egress/README.md"
-  "/etc/systemd/system/agropipe-a-egress.service"
-  "/etc/systemd/system/agropipe-a-egress.timer"
-  "/etc/systemd/system/agropipe-bot.service.d/10-provider-egress.conf"
-  "/etc/systemd/system/agropipe-dashboard.service.d/10-provider-egress.conf"
-)
-sources=(
-  "${source_dir}/egress_policy.py"
-  "${source_dir}/verify_egress_policy.py"
-  "${source_dir}/provider-hosts.conf"
-  "${source_dir}/README.md"
-  "${source_dir}/agropipe-a-egress.service"
-  "${source_dir}/agropipe-a-egress.timer"
-  "${source_dir}/agropipe-bot-egress.conf"
-  "${source_dir}/agropipe-dashboard-egress.conf"
-)
+# One authoritative specification supplies both install and restore metadata.
+targets=() sources=() owners=() groups=() modes=()
+while IFS=$'\t' read -r name target owner group mode; do
+  sources+=("${source_dir}/${name}")
+  targets+=("$target") owners+=("$owner") groups+=("$group") modes+=("$mode")
+done < <(python3 -B -c 'import json,sys; [print("\t".join(r[k] for k in ("source","target","owner","group","mode"))) for r in json.load(open(sys.argv[1]))]' "${source_dir}/egress_targets.json")
+[[ "${#targets[@]}" -eq 8 ]] || { echo "invalid target specification" >&2; exit 2; }
+
+policy_bin="${targets[0]}"
+verify_bin="${targets[1]}"
+config_target="${targets[2]}"
+
+install_target() {
+  local index="$1" input="$2"
+  install -D -o "${owners[$index]}" -g "${groups[$index]}" -m "${modes[$index]}" "$input" "${targets[$index]}"
+}
+
+rollback_preflight() {
+  local directory="$1"
+  shift
+  python3 -B "${source_dir}/egress_rollback.py" check "$directory" --nft "$nft_bin" "$@"
+}
 
 usage() {
-  echo "usage: $0 --dry-run | --install | --rollback BACKUP_DIRECTORY" >&2
+  echo "usage: $0 --dry-run | --install | --rollback-check BACKUP_DIRECTORY [--expected-executables SHA0 SHA1] | --rollback BACKUP_DIRECTORY [--expected-executables SHA0 SHA1]" >&2
   exit 2
 }
 
@@ -92,46 +91,32 @@ backup_targets() {
   } > "$directory/systemd-state"
   chmod 0700 "$directory" "$directory/files"
   find "$directory" -type f -exec chmod 0600 {} +
+  python3 -B "${source_dir}/egress_rollback.py" record "$directory"
 }
 
 restore_target_files() {
   local directory="$1" index
   for index in "${!targets[@]}"; do
     if [[ -e "$directory/files/$index.absent" ]]; then
-      rm -f "${targets[$index]}"
+      rm -f "${targets[$index]}" || return
     else
-      mkdir -p "$(dirname "${targets[$index]}")"
-      rm -f "${targets[$index]}"
-      cp -a "$directory/files/$index" "${targets[$index]}"
+      install_target "$index" "$directory/files/$index" || return
     fi
   done
   if [[ -e "$directory/last-known.absent" ]]; then
-    rm -f "${state_dir}/last-known.json"
+    rm -f "${state_dir}/last-known.json" || return
   else
-    cp -a "$directory/last-known.json" "${state_dir}/last-known.json"
+    cp -a "$directory/last-known.json" "${state_dir}/last-known.json" || return
   fi
 }
 
 restore_table() {
-  local directory="$1" current="" rollback_batch=""
+  local directory="$1" current=""
+  # rollback_preflight already checked ownership, scope, hashes and nft syntax.
+  # Stream the batch; never modify the immutable backup with a derived file.
   if [[ ! -e "$directory/before-owned-table.absent" ]]; then
-    rollback_batch="$directory/rollback-owned-table.nft"
-    {
-      printf 'destroy table inet agropipe_a_egress\n\n'
-      cat "$directory/before-owned-table.nft"
-    } > "$rollback_batch"
-    chmod 0600 "$rollback_batch"
-    "$nft_bin" --check --file "$rollback_batch"
-  fi
-  if current="$($nft_bin list table inet agropipe_a_egress 2>/dev/null)"; then
-    if [[ "$current" != *"agropipe-managed:a-egress/v1"* ]]; then
-      echo "rollback stopped: current table is not owned by this mechanism" >&2
-      return 1
-    fi
-  fi
-  if [[ -n "$rollback_batch" ]]; then
-    "$nft_bin" --file "$rollback_batch"
-  elif [[ -n "$current" ]]; then
+    { printf 'destroy table inet agropipe_a_egress\n\n'; cat "$directory/before-owned-table.nft"; } | "$nft_bin" --file -
+  elif "$nft_bin" list table inet agropipe_a_egress >/dev/null 2>&1; then
     "$nft_bin" delete table inet agropipe_a_egress
   fi
 }
@@ -140,19 +125,19 @@ restore_systemd_state() {
   local directory="$1" service_enabled timer_enabled timer_active
   # This file was created root-only by backup_targets; it contains three shell-escaped words.
   source "$directory/systemd-state"
-  systemctl daemon-reload
+  systemctl daemon-reload || return
   if [[ "$service_enabled" == "enabled" ]]; then
-    systemctl enable agropipe-a-egress.service
+    systemctl enable agropipe-a-egress.service || return
   else
     systemctl disable agropipe-a-egress.service 2>/dev/null || true
   fi
   if [[ "$timer_enabled" == "enabled" ]]; then
-    systemctl enable agropipe-a-egress.timer
+    systemctl enable agropipe-a-egress.timer || return
   else
     systemctl disable agropipe-a-egress.timer 2>/dev/null || true
   fi
   if [[ "$timer_active" == "active" ]]; then
-    systemctl start agropipe-a-egress.timer
+    systemctl start agropipe-a-egress.timer || return
   else
     systemctl stop agropipe-a-egress.timer 2>/dev/null || true
   fi
@@ -160,10 +145,12 @@ restore_systemd_state() {
 
 rollback() {
   local directory="$1"
+  shift
   require_root
   [[ "$directory" == "${backup_root}/"* && -d "$directory/files" ]] || {
     echo "rollback target is not a managed backup" >&2; exit 2;
   }
+  rollback_preflight "$directory" "$@"
   systemctl stop agropipe-a-egress.timer 2>/dev/null || true
   restore_table "$directory"
   restore_target_files "$directory"
@@ -185,20 +172,22 @@ install_policy() {
   cleanup() {
     if [[ "$committed" != true ]]; then
       set +e
-      systemctl stop agropipe-a-egress.timer >/dev/null 2>&1
-      restore_table "$backup"
-      restore_target_files "$backup"
-      restore_systemd_state "$backup"
-      echo "INSTALL FAILED; exact owned state restored from $backup" >&2
+      if rollback_preflight "$backup"; then
+        systemctl stop agropipe-a-egress.timer >/dev/null 2>&1
+        if restore_table "$backup" && restore_target_files "$backup" && restore_systemd_state "$backup"; then
+          echo "INSTALL FAILED; owned state restored from $backup with explicit destination metadata" >&2
+        else
+          echo "INSTALL FAILED; rollback incomplete: $backup" >&2
+        fi
+      else
+        echo "INSTALL FAILED; rollback preflight refused; no rollback mutation: $backup" >&2
+      fi
     fi
   }
   trap cleanup EXIT INT TERM
 
-  install -D -o root -g root -m 0755 "${sources[0]}" "${targets[0]}"
-  install -D -o root -g root -m 0755 "${sources[1]}" "${targets[1]}"
-  install -D -o root -g root -m 0644 "${sources[2]}" "${targets[2]}"
-  for index in 3 4 5 6 7; do
-    install -D -o root -g root -m 0644 "${sources[$index]}" "${targets[$index]}"
+  for index in "${!targets[@]}"; do
+    install_target "$index" "${sources[$index]}"
   done
   systemctl daemon-reload
   "$policy_bin" refresh --config "$config_target" --state-dir "$state_dir" \
@@ -217,6 +206,7 @@ install_policy() {
 case "${1:-}" in
   --dry-run) [[ $# -eq 1 ]] || usage; dry_run ;;
   --install) [[ $# -eq 1 ]] || usage; install_policy ;;
-  --rollback) [[ $# -eq 2 ]] || usage; rollback "$2" ;;
+  --rollback-check) [[ $# -eq 2 || $# -eq 5 ]] || usage; require_root; shift; rollback_preflight "$@" ;;
+  --rollback) [[ $# -eq 2 || $# -eq 5 ]] || usage; shift; rollback "$@" ;;
   *) usage ;;
 esac
