@@ -345,20 +345,52 @@ def test_compatibility_versions_rejected():
 
 def test_sqlite_v2_old_binary_refuses_without_downgrade(tmp_path):
     import sqlite3,subprocess,sys
-    store = SQLiteBJobStore(tmp_path/'v2.sqlite')
-    store.initialize()
-    before = store.path.read_bytes()
+    from contextlib import closing
+
+    route_store,client,service,routes,ready,providers = setup(tmp_path)
+    case,job = new_job(tmp_path,client,'old_reader_guard')
+    signed_result = service.handle(client.serialize_job(job))
+    store = service.state_store
+    assert store.get(job.job_id).signed_result == signed_result
+    assert store.read_telemetry(job.job_id)
+    assert [provider.calls for provider in providers] == [1,0]
+
+    def logical_snapshot(path):
+        # Include all schema objects and every persisted row (including BLOB
+        # results/telemetry and the separate route registry/bindings/audit).
+        # Sorted SQL statements ignore row/statement order and WAL placement.
+        with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+            db.execute('BEGIN')
+            return {
+                'user_version': db.execute('PRAGMA user_version').fetchone()[0],
+                'integrity': db.execute('PRAGMA integrity_check').fetchone()[0],
+                'dump': tuple(sorted(db.iterdump())),
+            }
+
+    before = logical_snapshot(store.path)
+    routes_before = logical_snapshot(route_store.path)
+    assert before['user_version'] == 2 and before['integrity'] == 'ok'
+    assert routes_before['integrity'] == 'ok'
+    with closing(sqlite3.connect(store.path.as_uri()+'?mode=ro',uri=True)) as db:
+        assert db.execute('SELECT count(*) FROM jobs').fetchone()[0] == 1
+        assert db.execute('SELECT count(*) FROM attempts').fetchone()[0] == 1
     # M2 preserves schema=2; pre-M2's declared reader schema=1 refuses it.
     code = '''import sys
 from server_boundary.durable_store import SQLiteBJobStore
 SQLiteBJobStore.SCHEMA_VERSION=1
+print('OLD_READER_OPEN_ATTEMPT',flush=True)
 SQLiteBJobStore(sys.argv[1]).initialize()
 '''
-    result = subprocess.run([sys.executable,'-B','-c',code,str(store.path)],capture_output=True)
-    assert result.returncode != 0
-    with sqlite3.connect(store.path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 2
-    assert store.path.read_bytes() == before
+    result = subprocess.run([sys.executable,'-B','-c',code,str(store.path)],
+                            capture_output=True,text=True,timeout=10)
+    assert result.returncode == 1
+    assert result.stdout.strip() == 'OLD_READER_OPEN_ATTEMPT'
+    assert ('ProtocolError: Server B database schema 2 is incompatible with '
+            'runtime schema 1') in result.stderr
+    after = logical_snapshot(store.path)
+    assert after['user_version'] == 2 and after['integrity'] == 'ok'
+    assert after == before
+    assert logical_snapshot(route_store.path) == routes_before
 
 
 def test_runtime_readiness_is_provider_blind(tmp_path):
