@@ -46,6 +46,12 @@ REQUIRED_SOURCE_FILES = frozenset({
     'server_boundary/reasoning_scope_migration.py', 'server_boundary/b_routes.py',
     'state_atomicity.py', 'llm_execution/storage.py', 'deploy/server-b/one_job_guard.py',
 })
+# The v1 historical proof floor stays fixed. New executable deployments also
+# require the issuer and integrated admission boundaries; old signed records
+# are verified as historical evidence, never executed as the new release.
+DEPLOYMENT_V1_BASE_FILES = REQUIRED_SOURCE_FILES
+REQUIRED_SOURCE_FILES |= frozenset({'server_boundary/reasoning_successor.py',
+    'server_boundary/server_b.py', 'server_boundary/bundle.py'})
 
 
 class DeploymentAcceptance(FrozenModel):
@@ -449,3 +455,11 @@ class ReasoningOnlyDriver:
         # the same lock; a racing abandonment sees intent and must HOLD.
         return self._client().run_remote(job, self.case, transport, now=now,
                                         receipt_clock=receipt_clock)
+
+
+    def dispatch_successor(self, issuer, transport, *, now, receipt_clock=None):
+        """Exact completed successor through the existing A transport path."""
+        from .reasoning_successor import launch
+        with launch(self, issuer, now=now) as job:
+            return self._client().run_remote(job, self.case, transport, now=now,
+                                             receipt_clock=receipt_clock)

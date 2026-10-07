@@ -336,6 +336,8 @@ class ServerAClient:
         now: datetime | None = None,
         ttl_seconds: int = 600,
     ) -> RemoteLLMJobV1:
+        from .reasoning_supersession import require_unfenced
+        require_unfenced(case_dir)
         case_dir, bundle = self._bundle_for_request(request, case_dir)
         artifacts = bundle.input_artifacts
         media = bundle.ordered_media
@@ -707,12 +709,19 @@ class ServerAClient:
 
     def run_remote(self, job, case_dir, transport, *, now=None, receipt_clock=None):
         root = Path(case_dir) / 'r08_reasoning_only'
-        if job.stage == StageName.REASONING and (root.exists() or root.is_symlink()):
+        if root.exists() or root.is_symlink():
             if root.is_symlink():raise ProtocolError('symlink RONLY state')
             from state_atomicity import bounded_file_lock
             from .reasoning_supersession import require_unfenced
             with bounded_file_lock(root / '.lock', timeout_seconds=10):
-                require_unfenced(case_dir)
+                if job.stage != StageName.REASONING:
+                    raise ProtocolError('RONLY cannot transport Extraction')
+                from .reasoning_supersession import a_root
+                if a_root(case_dir).exists() or a_root(case_dir).is_symlink():
+                    from .reasoning_successor import admit_transport
+                    admit_transport(self, case_dir, job, now=now or datetime.now(timezone.utc))
+                else:
+                    require_unfenced(case_dir)
                 return self._run_remote_unlocked(job, case_dir, transport, now=now,
                                                  receipt_clock=receipt_clock)
         return self._run_remote_unlocked(job, case_dir, transport, now=now,
@@ -777,7 +786,7 @@ class ServerAClient:
 
     def reconcile_remote(self, job, case_dir, transport, *, now=None):
         root = Path(case_dir) / 'r08_reasoning_only'
-        if job.stage == StageName.REASONING and (root.exists() or root.is_symlink()):
+        if root.exists() or root.is_symlink():
             if root.is_symlink():raise ProtocolError('symlink RONLY state')
             from state_atomicity import bounded_file_lock
             from .reasoning_supersession import require_unfenced
@@ -801,7 +810,7 @@ class ServerAClient:
 
     def cancel_remote(self, job, case_dir, transport, *, now=None):
         root = Path(case_dir) / 'r08_reasoning_only'
-        if job.stage == StageName.REASONING and (root.exists() or root.is_symlink()):
+        if root.exists() or root.is_symlink():
             if root.is_symlink():raise ProtocolError('symlink RONLY state')
             from state_atomicity import bounded_file_lock
             from .reasoning_supersession import require_unfenced

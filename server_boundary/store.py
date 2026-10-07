@@ -186,6 +186,49 @@ class AJobStore:
         fsync_directory(quarantine)
         return len(candidates)
 
+    def publish_successor(self, plan, *, ack, a_keys, b_keys, now, hook=None):
+        """Strict resumable publication; no quarantine, deletion or reset.
+
+        The issuer holds the lineage lock and has already consumed its slot.
+        This method also verifies that the disk consume record names this plan.
+        """
+        from . import reasoning_supersession as sup, reasoning_only as ro
+        from .reasoning_successor import publish, verify_consume, opened
+        consumed = sup._record(sup.a_root(self.case_dir) / 'successor-consume.json')
+        c,a=verify_consume(consumed,a_keys=a_keys,b_keys=b_keys,now=now)
+        if (opened(ack,'ack',b_keys)['consume']!=consumed or Path(a['scope']['case_root'])!=self.case_dir):
+            raise CorrelationError('successor publication lacks exact B agreement')
+        if consumed['material']['plan'] != plan:
+            raise CorrelationError('successor publication outside consumed plan')
+        job = parse_remote_job(plan['job'])
+        if job.stage.value != 'reasoning' or job.attempt_number != 1 or job.ordered_media:
+            raise CorrelationError('only media-free Reasoning successor')
+        directory = self.job_dir(job.job_id)
+        if directory.is_symlink():
+            raise CorrelationError('successor directory symlink')
+        if not directory.exists():
+            directory.mkdir(mode=0o700)
+            fsync_directory(self.root)
+        if hook: hook('job_directory')
+        if {p.name for p in directory.iterdir()} - {'mapping.json','local_request.json','remote_job.json','events'}:
+            raise CorrelationError('unknown successor job state')
+        rows = [('mapping.json',plan['mapping'],'job_mapping'),
+                ('local_request.json',plan['request'],'job_request'),
+                ('remote_job.json',plan['job'],'job_snapshot')]
+        for name,value,point in rows:
+            publish(directory/name, value, hook=hook, label=point)
+            if hook: hook(point)
+        events = directory/'events'
+        if events.is_symlink(): raise CorrelationError('successor events symlink')
+        if not events.exists(): events.mkdir(mode=0o700); fsync_directory(directory)
+        if {p.name for p in events.iterdir()} - {'0001_created.json'}:
+            raise CorrelationError('successor already left CREATED or unknown journal')
+        event=AJobEventV1(sequence=1,job_id=job.job_id,status=RemoteJobStatus.CREATED,occurred_at=job.created_at)
+        publish(events/'0001_created.json',event.model_dump(mode='json'),hook=hook,label='job_event')
+        if hook: hook('job_event')
+        fsync_directory(events); fsync_directory(directory); fsync_directory(self.root)
+        if hook: hook('job_dir_fsync')
+
     def create_or_load(
         self,
         mapping: AJobMappingV1,
@@ -193,6 +236,8 @@ class AJobStore:
         remote_job: RemoteLLMJobV1,
     ) -> tuple[RemoteLLMJobV1, bool]:
         """Create one logical job or return its exact durable snapshot."""
+        from .reasoning_supersession import require_unfenced
+        require_unfenced(self.case_dir)
         lock_target = self.root / ".logical_job_creation"
         with state_lock(lock_target, cases_root=self.root):
             self.recover_initialization_artifacts(mapping.job_id)

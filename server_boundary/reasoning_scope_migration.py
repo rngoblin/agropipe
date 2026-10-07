@@ -65,9 +65,10 @@ def verify_target(target,capability,*,a_keys,source_root=None):
         or d.profile_id!=capability['profile_id'] or d.reasoning_profile_sha256!=capability['profile_sha256']
         or route.execution_profile_id!=d.profile_id or route.for_stage('reasoning').execution_profile_sha256!=d.reasoning_profile_sha256
         or route.release!=d.source_release or route.sha256!=d.route_sha256 or route.compatibility!=d.compatibility
-        or d.source_manifest_sha256!=digest(d.source_files) or not ro.REQUIRED_SOURCE_FILES<=d.source_files.keys()
+        or d.source_manifest_sha256!=digest(d.source_files) or not ro.DEPLOYMENT_V1_BASE_FILES<=d.source_files.keys()
         or d.driver_sha256!=d.source_files['server_boundary/reasoning_only.py']):raise s.Hold('target deployment/capability mismatch')
     if source_root is not None:
+        if not ro.REQUIRED_SOURCE_FILES<=d.source_files.keys():raise s.Hold('current issuer source inventory incomplete')
         root=Path(source_root)
         if root.is_symlink() or root.name!=d.source_release:raise s.Hold('target runtime identity mismatch')
         for name,h in d.source_files.items():
@@ -148,6 +149,30 @@ def validate_views(a,b,*,chain,a_keys,b_keys,partial=False):
     return dict(sequence=seq,scope=scope,previous=previous,pending=None)
 
 
+@contextmanager
+def existing_lineage_lock(path):
+    # This is an existing monotonic lineage, never bootstrap/recreate a lock.
+    if path.is_symlink() or not path.is_file() or path.resolve()!=path.absolute():
+        raise s.Hold('missing/noncanonical lineage lock')
+    fd=os.open(path,os.O_RDWR|os.O_NOFOLLOW)
+    try:
+        identity=os.fstat(fd)
+        if not stat.S_ISREG(identity.st_mode) or stat.S_IMODE(identity.st_mode)!=0o600:
+            raise s.Hold('invalid lineage lock evidence')
+        deadline=time.monotonic()+10
+        while True:
+            try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+            except BlockingIOError:
+                if time.monotonic()>=deadline:raise s.Hold('lineage lock busy')
+                time.sleep(0.025)
+        current=path.lstat()
+        if (current.st_dev,current.st_ino)!=(identity.st_dev,identity.st_ino) or not stat.S_ISREG(current.st_mode):
+            raise s.Hold('lineage lock changed during acquisition')
+        yield
+    finally:
+        fcntl.flock(fd,fcntl.LOCK_UN);os.close(fd)
+
+
 class Store:
     """Operator-only disk transcript. State verifier runs under the lineage lock.
 
@@ -165,36 +190,22 @@ class Store:
 
     @contextmanager
     def _locked(self):
-        # This is an existing monotonic lineage, never bootstrap/recreate a lock.
-        if self.lock.is_symlink() or not self.lock.is_file() or self.lock.resolve()!=self.lock.absolute():
-            raise s.Hold('missing/noncanonical lineage lock')
-        fd=os.open(self.lock,os.O_RDWR|os.O_NOFOLLOW)
-        try:
-            identity=os.fstat(fd)
-            if not stat.S_ISREG(identity.st_mode) or stat.S_IMODE(identity.st_mode)!=0o600:
-                raise s.Hold('invalid lineage lock evidence')
-            deadline=time.monotonic()+10
-            while True:
-                try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);break
-                except BlockingIOError:
-                    if time.monotonic()>=deadline:raise s.Hold('lineage lock busy')
-                    time.sleep(0.025)
-            current=self.lock.lstat()
-            if (current.st_dev,current.st_ino)!=(identity.st_dev,identity.st_ino) or not stat.S_ISREG(current.st_mode):
-                raise s.Hold('lineage lock changed during acquisition')
+        with existing_lineage_lock(self.lock):
             yield
-        finally:
-            fcntl.flock(fd,fcntl.LOCK_UN);os.close(fd)
 
     def _seal(self,kind,now,**fields):
         return ro._seal(dict(schema='agro.r08-scope-migration/v1',kind=kind,signer_key_id=self.key_id,at=ro._time(now).isoformat(),**fields),self.secret,domain=DOMAIN)
 
     def view(self):
+        return self._view()
+
+    def _view(self, *, issuance_records=frozenset()):
         # Parent inventories are explicit: any future consumed-slot marker or
         # unknown state fails closed before reading or writing a migration.
         parent=self.root.parent
         allowed={'begin.json','complete.json','migrations'} if self.role=='A' else {'.lock','fence.json','migrations'}
         mandatory=allowed-{'migrations'}
+        allowed |= issuance_records
         if parent.is_symlink() or not parent.is_dir() or parent.resolve()!=parent.absolute():raise s.Hold('missing/noncanonical lineage boundary')
         actual={p.name for p in parent.iterdir()}
         if not mandatory<=actual or actual-allowed:raise s.Hold('unknown/consumed lineage state')
@@ -329,4 +340,8 @@ def store_b(chain,*,a_keys,b_keys,key_id,secret,current_manifest,source_root,cat
         actual=verify_offline_catalog(catalog,release=scope['release'])
         if actual.model_dump(mode='json')!=current_manifest['material']['route']:
             raise s.Hold('B catalog route/profile mismatch')
-    return Store(role='B',root=s.b_root()/'migrations',lock=s.b_root()/'.lock',chain=chain,a_keys=a_keys,b_keys=b_keys,key_id=key_id,secret=secret,verify_state=check)
+    store=Store(role='B',root=s.b_root()/'migrations',lock=s.b_root()/'.lock',chain=chain,a_keys=a_keys,b_keys=b_keys,key_id=key_id,secret=secret,verify_state=check)
+    # Issuer re-runs the committed production verifier, never an operator callback.
+    store._issuer_b_context=dict(chain=chain,a_keys=a_keys,b_keys=b_keys,key_id=key_id,secret=secret,
+        current_manifest=current_manifest,source_root=source_root,catalog_path=catalog_path,runtime_policy=runtime_policy)
+    return store

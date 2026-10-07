@@ -12,8 +12,10 @@ def digest(value):
 class Closed(RuntimeError): pass
 
 class Scope:
-    def __init__(self,spec,state):
+    def __init__(self,spec,state,*,clock=None,a_keys=None,b_keys=None):
         self.spec=spec;self.state=pathlib.Path(state);self.lock=threading.Lock()
+        self.clock=clock or (lambda:datetime.datetime.now(datetime.timezone.utc))
+        self.a_keys,self.b_keys=a_keys,b_keys
         self.provider_entered=False
         self.local=threading.local()
     @contextmanager
@@ -22,18 +24,40 @@ class Scope:
         if getattr(self.local,'admitted',False):
             yield
             return
-        with b_admission():
+        from server_boundary.reasoning_scope_migration import existing_lineage_lock
+        from server_boundary.reasoning_supersession import b_root
+        boundary=existing_lineage_lock(b_root()/'.lock') if 'successor_complete' in self.spec else b_admission()
+        with boundary:
             self.local.admitted=True
             try:yield
             finally:self.local.admitted=False
     def check_time(self):
-        if datetime.datetime.now(datetime.timezone.utc)>=datetime.datetime.fromisoformat(self.spec['expires_at'].replace('Z','+00:00')):raise Closed('expired one-job window')
+        if self.clock()>=datetime.datetime.fromisoformat(self.spec['expires_at'].replace('Z','+00:00')):raise Closed('expired one-job window')
     def available(self):
         from server_boundary.reasoning_supersession import require_b_unfenced
-        try:require_b_unfenced()
-        except ValueError as exc:raise Closed('lineage admission closed') from exc
+        if 'successor_complete' in self.spec:
+            self.successor()
+            if (self.state.is_symlink() or self.state.resolve()!=self.state.absolute()
+                or not self.state.is_dir() or any(self.state.iterdir())):raise Closed('unknown or consumed successor execution ledger')
+        else:
+            try:require_b_unfenced()
+            except ValueError as exc:raise Closed('lineage admission closed') from exc
         self.check_time()
         if any((self.state/n).exists() for n in ('provider-entry.json','sdk-intent.json','native-terminal.json')):raise Closed('one-job window consumed')
+    def successor(self):
+        from server_boundary.reasoning_successor import verify_b_completion
+        from server_boundary.reasoning_only import _source_root
+        ak=self.a_keys if self.a_keys is not None else {k:bytes.fromhex(v) for k,v in json.loads(os.environ['AGROPIPE_A_HMAC_KEYS']).items()}
+        bk=self.b_keys if self.b_keys is not None else {os.environ['AGROPIPE_B_SIGNING_KEY_ID']:bytes.fromhex(os.environ['AGROPIPE_B_SIGNING_SECRET_HEX'])}
+        self.a_keys,self.b_keys=ak,bk
+        c,a=verify_b_completion(self.spec['successor_complete'],a_keys=ak,b_keys=bk,now=self.clock(),source_root=_source_root())
+        job=c['plan']['job'];scope=a['scope'];spec=self.spec
+        if (spec['job_id']!=job['job_id'] or spec['request_checksum']!=job['request_checksum']
+            or spec['route_binding']!=job['route'] or spec['release']!=scope['release']
+            or spec['profile_sha256']!=scope['profile_sha256'] or spec['b_input_manifest_hash']!=scope['b_input_manifest_hash']
+            or datetime.datetime.fromisoformat(spec['expires_at'].replace('Z','+00:00'))!=datetime.datetime.fromisoformat(a['expires_at'])):
+            raise Closed('operator scope outside complete successor issuance')
+        return c,a
     def publish(self,name,value):
         p=self.state/name
         with p.open('xb') as f:
@@ -42,12 +66,18 @@ class Scope:
         try:os.fsync(fd)
         finally:os.close(fd)
     def job(self,job):
+        if 'successor_complete' in self.spec:
+            c,_=self.successor()
+            if job.model_dump(mode='json',by_alias=True)!=c['plan']['job']:raise Closed('job outside complete issuance')
         s=self.spec
         if (job.job_id!=s['job_id'] or job.request_checksum!=s['request_checksum']
             or job.stage.value!='reasoning' or job.attempt_number!=1 or job.ordered_media
             or job.route.model_dump(mode='json')!=s['route_binding']):raise Closed('outside exact Reasoning job')
         self.available()
     def provider(self,provider,request,inputs):
+        if 'successor_complete' in self.spec:
+            from server_boundary.reasoning_successor import require_b_context
+            require_b_context()
         self.available()
         s=self.spec
         if request.stage.value!='reasoning' or request.attempt_number!=1 or request.ordered_media:raise Closed('only media-free Reasoning attempt 1')
@@ -66,6 +96,10 @@ class Scope:
         with self.admission():
             return self._native_admitted(resource,kwargs,call)
     def _native_admitted(self,resource,kwargs,call):
+        if 'successor_complete' in self.spec:
+            from server_boundary.reasoning_successor import require_b_context
+            require_b_context()
+            self.successor()
         with self.lock:
             self.check_time()
             if not self.provider_entered or digest(kwargs)!=self.spec['payload_sha256']:raise Closed('SDK request outside scope')
@@ -99,6 +133,11 @@ def install(spec,state):
         with scope.admission():
             job,*_=self._open_job(serialized,now=kwargs.get('now'),content=True)
             scope.job(job)
+            if 'successor_complete' in spec:
+                from server_boundary.reasoning_successor import b_request
+                from server_boundary.reasoning_only import _source_root
+                with b_request(job,complete=spec['successor_complete'],a_keys=scope.a_keys,b_keys=scope.b_keys,now=scope.clock(),source_root=_source_root()):
+                    return handle(self,serialized,**kwargs)
             return handle(self,serialized,**kwargs)
     def narrow_execute(self,request,inputs):
         with scope.admission():

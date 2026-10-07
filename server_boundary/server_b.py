@@ -182,12 +182,15 @@ class ServerBService:
         now: datetime | None = None,
         execution_owner: str | None = None,
     ) -> bytes:
+        from .reasoning_successor import require_b_context
+        require_b_context()
         current = now or datetime.now(timezone.utc)
         self.maintenance(now=current)
         self.limits.validate_request_bytes(serialized)
         job, artifact_bytes, media_bytes, envelope = self._open_job(
             serialized, now=now, content=True
         )
+        require_b_context(job)
         replay_disposition = self._begin_replay(envelope, current)
         if replay_disposition != ReplayDisposition.NEW:
             existing = self.state_store.get(job.job_id)
@@ -455,6 +458,10 @@ class ServerBService:
         return record
 
     def reconcile(self, serialized: bytes, *, now: datetime | None = None) -> bytes:
+        from .reasoning_successor import require_b_context
+        import os
+        from .reasoning_supersession import require_b_unfenced
+        if 'AGROPIPE_RONLY_FENCE_ROOT' in os.environ: require_b_unfenced()
         current = now or datetime.now(timezone.utc)
         self.maintenance(now=current)
         self.limits.validate_request_bytes(serialized)
@@ -465,6 +472,10 @@ class ServerBService:
         raise RemoteJobPending(record.state.value)
 
     def cancel_pending(self, serialized: bytes, *, now: datetime | None = None) -> str:
+        from .reasoning_successor import require_b_context
+        import os
+        from .reasoning_supersession import require_b_unfenced
+        if 'AGROPIPE_RONLY_FENCE_ROOT' in os.environ: require_b_unfenced()
         current = now or datetime.now(timezone.utc)
         self.maintenance(now=current)
         self.limits.validate_request_bytes(serialized)
