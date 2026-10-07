@@ -9,7 +9,7 @@ from typing import Literal, get_args
 from pydantic import Field, model_validator
 from .contracts import FrozenModel, HashValue, StageName, RequestId, AttemptId
 from .storage import canonical_json_bytes
-from .usage import CanonicalUsage
+from .usage import CanonicalUsage, ServiceTier
 
 
 def digest(value):
@@ -184,6 +184,8 @@ class Telemetry(FrozenModel):
     provider_response_id: str | None = None
     returned_model: str | None = None
     provider_status: str | None = None
+    requested_service_tier: ServiceTier | None = None
+    actual_service_tier: ServiceTier | None = None
     queue_ms: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     provider_ms: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     validation_ms: float | None = Field(default=None, ge=0, allow_inf_nan=False)

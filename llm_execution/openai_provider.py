@@ -706,6 +706,15 @@ class OpenAIProvider:
         )
 
     def _normalize_response(self, response: Any, image_count: int) -> ProviderResponse:
+        from .usage import safe_service_tier
+        normalized = self._normalize_response_body(response, image_count)
+        # The accepted request omits service_tier; do not fabricate actual=default.
+        return normalized.model_copy(update={
+            'requested_service_tier': None,
+            'actual_service_tier': safe_service_tier(_value(response, 'service_tier')),
+        })
+
+    def _normalize_response_body(self, response: Any, image_count: int) -> ProviderResponse:
         usage = _usage(response)
         metadata = _response_metadata(
             response,

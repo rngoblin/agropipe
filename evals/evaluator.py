@@ -266,7 +266,9 @@ def _attempt_costs(case_dir, request_id, attempts, pricing):
             costs.append(Cost())
         else:
             costs.append(estimate(record.usage, pricing, provider=record.profile.provider,
-                                  model=record.returned_model))
+                                  model=record.returned_model,
+                                  requested_service_tier=record.requested_service_tier,
+                                  actual_service_tier=record.actual_service_tier))
     return aggregate(costs)
 
 

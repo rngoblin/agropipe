@@ -384,3 +384,43 @@ def test_X5_native_R06_roundtrip_signed_binding(tmp_path,monkeypatch):
         assert [len(h.requests) for h in transports]==[2,1]
     finally:
         for h in transports: h.close()
+
+
+@pytest.mark.parametrize('tier,expected', [
+    ('default', '.002048'), ('priority', '.004096'), ('fast', '.004096'),
+    (None, None), ('auto', None), ('flex', None),
+])
+def test_COST_P17_P18_native_tier_to_pricing(tmp_path, monkeypatch, tier, expected):
+    from decimal import Decimal
+    from llm_execution.providers import ProviderResponse
+    from llm_execution.evidence import parse_telemetry
+    from llm_execution.usage import Pricing, estimate
+    body = fixture('openai', 'extraction')
+    if tier is not None:
+        body['service_tier'] = tier
+    body['usage']['input_tokens_details']['cache_write_tokens'] = 40
+    case, request, inputs, adapter, http = setup(tmp_path, monkeypatch, 'openai', body=body)
+    try:
+        rows = []
+        result = LLMExecutor(adapter, telemetry_sink=rows.append).execute(request, case)
+        assert result.status.value == 'success'
+        response = ProviderResponse.model_validate_json(
+            next((case/'llm_attempts').rglob('provider_response.json')).read_bytes())
+        telemetry = parse_telemetry(rows[-1].model_dump_json())
+        assert response.actual_service_tier == telemetry.actual_service_tier == tier
+        assert response.requested_service_tier is None and telemetry.requested_service_tier is None
+        assert len(http.requests) == 1 and 'service_tier' not in http.requests[0]['body']
+        # Synthetic fixture model, with the reviewed rate card applied explicitly.
+        path = ROOT.parents[1]/'config/pricing/openai-gpt-5.6-sol-20261007.json'
+        pricing = Pricing.model_validate_json(path.read_bytes()).model_copy(
+            update={'model': adapter.model_name})
+        cost = estimate(telemetry.usage, pricing, provider='openai', model=adapter.model_name,
+                        requested_service_tier=telemetry.requested_service_tier,
+                        actual_service_tier=telemetry.actual_service_tier,
+                        regional_processing=False)
+        assert cost.amount == (Decimal(expected) if expected else None)
+        assert cost.completeness == ('COMPLETE' if expected else 'PARTIAL')
+        assert telemetry.usage.input_cache_write_tokens == 40
+        assert telemetry.usage.output_reasoning_tokens == 30
+    finally:
+        http.close()

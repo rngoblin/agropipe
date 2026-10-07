@@ -13,6 +13,7 @@ from typing import Any, Protocol, runtime_checkable
 from pydantic import model_validator
 
 from .contracts import ExecutionDisposition, FrozenModel, LLMRequest, TokenUsage
+from .usage import ServiceTier
 
 
 class ProviderStatus(str, Enum):
@@ -35,6 +36,8 @@ class ProviderResponse(FrozenModel):
     error_category: str | None = None
     error_message: str | None = None
     sanitized_response: dict[str, Any] | None = None
+    requested_service_tier: ServiceTier | None = None
+    actual_service_tier: ServiceTier | None = None
 
     @model_validator(mode="after")
     def successful_response_has_text(self):

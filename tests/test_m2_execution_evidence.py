@@ -331,11 +331,12 @@ def test_eval_aggregates_attempts_and_unknown(tmp_path):
     attempts = [SimpleNamespace(attempt_id=result.attempt_id),SimpleNamespace(attempt_id=second_id)]
     pricing = Pricing(snapshot_id='test-v1',provider='openai',model=provider.model_name,currency='USD',
         effective_date='2026-01-01',input_uncached_per_million='1',input_cache_read_per_million='0.1',output_per_million='1')
-    complete = _attempt_costs(case,request.request_id,attempts,pricing)
-    assert complete.amount == Decimal('0.000364')
+    historical = _attempt_costs(case,request.request_id,attempts,pricing)
+    # A v1 flat OpenAI snapshot cannot prove cache-write/tier/regional prices.
+    assert historical.amount is None and historical.completeness == 'PARTIAL'
     (second_dir/'telemetry.json').write_text(second.model_copy(update={'usage':None}).model_dump_json())
     partial = _attempt_costs(case,request.request_id,attempts,pricing)
-    assert partial.amount is None and partial.known_subtotal == Decimal('0.000182')
+    assert partial.amount is None and partial.known_subtotal == 0
     assert partial.completeness == 'PARTIAL'
 
 
