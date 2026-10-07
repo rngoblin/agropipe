@@ -43,6 +43,7 @@ REQUIRED_SOURCE_FILES = frozenset({
     'server_boundary/store.py', 'server_boundary/routes.py',
     'server_boundary/route_contracts.py', 'llm_execution/stages.py',
     'server_boundary/reasoning_supersession.py', 'server_boundary/reasoning_lifecycle.py',
+    'server_boundary/reasoning_scope_migration.py', 'server_boundary/b_routes.py',
     'state_atomicity.py', 'llm_execution/storage.py', 'deploy/server-b/one_job_guard.py',
 })
 

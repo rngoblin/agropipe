@@ -141,3 +141,35 @@ def main(argv=None):
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+def verify_offline_catalog(path, *, release):
+    """One isolated OpenAI route profile proof; no credentials or SDK client."""
+    import json
+    import importlib.metadata
+    from pathlib import Path
+    from llm_execution.openai_provider import OpenAIProvider, OpenAIProviderConfig, StageGeneration, OPENAI_SDK_VERSION
+    path = Path(path)
+    if not path.is_absolute() or path.is_symlink() or path.stat().st_mode & 0o022 or path.stat().st_size > 262144:
+        raise ValueError('offline route catalog path unsafe')
+    raw = json.loads(path.read_bytes())
+    if set(raw) != {'schema', 'routes'} or raw['schema'] != 'agro.b-route-catalog/v1.0' or len(raw['routes']) != 1:
+        raise ValueError('offline isolated catalog required')
+    row = raw['routes'][0]
+    if (set(row) != {'route','adapter','sdk_version','credential_env','config'} or row['adapter'] != 'openai'
+            or row['sdk_version'] != OPENAI_SDK_VERSION or row['credential_env'] != 'OPENAI_API_KEY'
+            or importlib.metadata.version('openai') != OPENAI_SDK_VERSION or 'api_key' in row['config']):
+        raise ValueError('offline route adapter/config drift')
+    config = dict(row['config'])
+    if config.get('max_concurrent_calls') != 1 or config.get('sdk_margin_seconds') != 10:
+        raise ValueError('offline route isolation invalid')
+    if set(config.get('stage_generation', {})) != {'extraction','reasoning'}:
+        raise ValueError('offline route stages missing')
+    config['stage_generation'] = {k:StageGeneration(**v) for k,v in config['stage_generation'].items()}
+    route = ExecutionRoute.model_validate(row['route'])
+    provider = OpenAIProvider(OpenAIProviderConfig(api_key=None, **config))
+    actual = describe_route(route.route_id, route.execution_profile_id, provider,
+        profile_examples({v.stage.value:v.generation for v in route.stages}), release=release)
+    if actual != route or provider.calls != 0 or provider._client is not None:
+        raise ValueError('offline actual ExecutionProfile drift')
+    return actual
