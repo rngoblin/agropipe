@@ -183,6 +183,7 @@ def record_outbound_derivatives(case_dir: Path | str, request: Any, bundle: Any)
         if not isinstance(current, dict) or current.get("schema") != MEDIA_PROVENANCE_SCHEMA:
             raise RuntimeError("media provenance manifest is corrupt")
         items = list(current.get("items") or [])
+        changed = False
         for item in items:
             if item.get("kind") != "photo":
                 continue
@@ -204,12 +205,13 @@ def record_outbound_derivatives(case_dir: Path | str, request: Any, bundle: Any)
             }
             outbound_rows = list(item.get("outbound_derivatives") or [])
             if derivative not in outbound_rows:
+                changed = True
                 outbound_rows.append(derivative)
                 outbound_rows.sort(key=lambda row: (row["bundle_sha256"], row["sanitized_sha256"]))
                 item["outbound_derivatives"] = outbound_rows
-        return {**current, "updated_at": _now(), "items": items}
+        return {**current, "updated_at": _now(), "items": items} if changed else current
 
-    atomic_update_json(path, update, default={})
+    atomic_update_json(path, update, default={}, skip_unchanged=True)
 
 
 def load_media_provenance(case_dir: Path | str) -> dict[str, Any]:
