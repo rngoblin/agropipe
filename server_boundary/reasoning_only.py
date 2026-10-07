@@ -413,7 +413,7 @@ class ReasoningOnlyDriver:
             self._checkpoint('after_prepared')
             return job
 
-    def dispatch(self, transport, *, now):
+    def dispatch(self, transport, *, now, receipt_clock=None):
         """One transport submission, never automatic retry or reconciliation."""
         self._route()
         with bounded_file_lock(self.root / '.lock', timeout_seconds=10):
@@ -436,4 +436,5 @@ class ReasoningOnlyDriver:
             write_json_exclusive(intent, _seal(dict(schema_id='agro.r08-reasoning-only-intent/v1',
                 binding_sha256=expected['sha256'], job_id=job.job_id, at=now.isoformat()), self.secret))
             self._checkpoint('after_intent')
-            return self._client().run_remote(job, self.case, transport, now=now)
+            return self._client().run_remote(job, self.case, transport, now=now,
+                                            receipt_clock=receipt_clock)

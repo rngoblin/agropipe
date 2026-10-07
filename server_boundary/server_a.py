@@ -5,7 +5,7 @@ import copy
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Mapping, Protocol
+from typing import Callable, Mapping, Protocol
 
 from pydantic import ValidationError
 
@@ -712,7 +712,13 @@ class ServerAClient:
         transport: ByteTransport,
         *,
         now: datetime | None = None,
+        receipt_clock: Callable[[], datetime] | None = None,
     ) -> Path | None:
+        """Use ``now`` for dispatch; sample receipt time after transport returns.
+
+        Tests may inject a receipt clock independently of the dispatch clock.
+        A fixed dispatch timestamp must never validate a later result envelope.
+        """
         store = AJobStore(case_dir)
         mapping = store.load_mapping(job.job_id)
         request, persisted_job = self._verify_durable_media_binding(store, mapping)
@@ -749,9 +755,12 @@ class ServerAClient:
         except Exception:
             store.append_event(job.job_id, RemoteJobStatus.UNKNOWN_AMBIGUOUS, now=now)
             raise
-        store.append_event(job.job_id, RemoteJobStatus.ACCEPTED_BY_B, now=now)
-        store.append_event(job.job_id, RemoteJobStatus.RUNNING, now=now)
-        return self.accept_result(response, case_dir, now=now)
+        received_at = receipt_clock() if receipt_clock is not None else datetime.now(timezone.utc)
+        if received_at.tzinfo is None or received_at.utcoffset() is None:
+            raise ValueError("timezone-aware receipt time required")
+        store.append_event(job.job_id, RemoteJobStatus.ACCEPTED_BY_B, now=received_at)
+        store.append_event(job.job_id, RemoteJobStatus.RUNNING, now=received_at)
+        return self.accept_result(response, case_dir, now=received_at)
 
     def reconcile_remote(
         self,
