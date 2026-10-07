@@ -42,6 +42,8 @@ REQUIRED_SOURCE_FILES = frozenset({
     'server_boundary/reasoning_only.py', 'server_boundary/server_a.py',
     'server_boundary/store.py', 'server_boundary/routes.py',
     'server_boundary/route_contracts.py', 'llm_execution/stages.py',
+    'server_boundary/reasoning_supersession.py', 'server_boundary/reasoning_lifecycle.py',
+    'state_atomicity.py', 'llm_execution/storage.py', 'deploy/server-b/one_job_guard.py',
 })
 
 
@@ -303,6 +305,8 @@ class ReasoningOnlyDriver:
         """Explicit issuance only. In R08-RONLY this is exercised in scratch only."""
         self._route()
         with bounded_file_lock(self.root / '.lock', timeout_seconds=10):
+            from .reasoning_supersession import require_unfenced
+            require_unfenced(self.case)
             if not (self.root / 'authorization.json').exists() and any(
                     p.name != '.lock' for p in self.root.iterdir()):
                 raise ReasoningOnlyError('orphan RONLY state cannot issue a new authorization')
@@ -372,6 +376,8 @@ class ReasoningOnlyDriver:
     def prepare(self, *, now):
         self._route()
         with bounded_file_lock(self.root / '.lock', timeout_seconds=10):
+            from .reasoning_supersession import require_unfenced
+            require_unfenced(self.case)
             record = _read(self.root / 'authorization.json')
             auth = self._validate(record, now=now)
             pointer = self.root / 'prepared.json'
@@ -417,6 +423,8 @@ class ReasoningOnlyDriver:
         """One transport submission, never automatic retry or reconciliation."""
         self._route()
         with bounded_file_lock(self.root / '.lock', timeout_seconds=10):
+            from .reasoning_supersession import require_unfenced
+            require_unfenced(self.case)
             intent = self.root / 'dispatch-intent.json'
             if intent.exists():
                 raise DispatchConsumed('dispatch permission already consumed; no resend')
@@ -436,5 +444,7 @@ class ReasoningOnlyDriver:
             write_json_exclusive(intent, _seal(dict(schema_id='agro.r08-reasoning-only-intent/v1',
                 binding_sha256=expected['sha256'], job_id=job.job_id, at=now.isoformat()), self.secret))
             self._checkpoint('after_intent')
-            return self._client().run_remote(job, self.case, transport, now=now,
-                                            receipt_clock=receipt_clock)
+        # Intent is durable before releasing the lock. Generic transport takes
+        # the same lock; a racing abandonment sees intent and must HOLD.
+        return self._client().run_remote(job, self.case, transport, now=now,
+                                        receipt_clock=receipt_clock)

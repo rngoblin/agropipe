@@ -4,6 +4,7 @@ No provider settings change. No new wire/authorization protocol. Durable guards
 consume permission before native SDK access; restart never resets them.
 """
 import json, os, pathlib, hashlib, threading, datetime, socket, ipaddress
+from contextlib import contextmanager
 
 def digest(value):
     return hashlib.sha256(json.dumps(value,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
@@ -14,9 +15,23 @@ class Scope:
     def __init__(self,spec,state):
         self.spec=spec;self.state=pathlib.Path(state);self.lock=threading.Lock()
         self.provider_entered=False
+        self.local=threading.local()
+    @contextmanager
+    def admission(self):
+        from server_boundary.reasoning_supersession import b_admission
+        if getattr(self.local,'admitted',False):
+            yield
+            return
+        with b_admission():
+            self.local.admitted=True
+            try:yield
+            finally:self.local.admitted=False
     def check_time(self):
         if datetime.datetime.now(datetime.timezone.utc)>=datetime.datetime.fromisoformat(self.spec['expires_at'].replace('Z','+00:00')):raise Closed('expired one-job window')
     def available(self):
+        from server_boundary.reasoning_supersession import require_b_unfenced
+        try:require_b_unfenced()
+        except ValueError as exc:raise Closed('lineage admission closed') from exc
         self.check_time()
         if any((self.state/n).exists() for n in ('provider-entry.json','sdk-intent.json','native-terminal.json')):raise Closed('one-job window consumed')
     def publish(self,name,value):
@@ -48,6 +63,9 @@ class Scope:
         self.publish('provider-entry.json',{'job_id':s['job_id'],'at':datetime.datetime.now(datetime.timezone.utc).isoformat()})
         self.provider_entered=True
     def native(self,resource,kwargs,call):
+        with self.admission():
+            return self._native_admitted(resource,kwargs,call)
+    def _native_admitted(self,resource,kwargs,call):
         with self.lock:
             self.check_time()
             if not self.provider_entered or digest(kwargs)!=self.spec['payload_sha256']:raise Closed('SDK request outside scope')
@@ -78,12 +96,14 @@ def install(spec,state):
     handle,execute,client_for_request,post=ServerBService.handle,OpenAIProvider.execute,OpenAIProvider._client_for_request,BoundaryRequestHandler.do_POST
     def no(*a,**k):raise Closed('unrelated dispatch forbidden')
     def narrow_handle(self,serialized,**kwargs):
-        job,*_=self._open_job(serialized,now=kwargs.get('now'),content=True)
-        scope.job(job)
-        return handle(self,serialized,**kwargs)
+        with scope.admission():
+            job,*_=self._open_job(serialized,now=kwargs.get('now'),content=True)
+            scope.job(job)
+            return handle(self,serialized,**kwargs)
     def narrow_execute(self,request,inputs):
-        with scope.lock:scope.provider(self,request,inputs)
-        return execute(self,request,inputs)
+        with scope.admission():
+            with scope.lock:scope.provider(self,request,inputs)
+            return execute(self,request,inputs)
     def narrow_client(self, timeout_seconds):
         # Native SDK imports occur only inside the authorized provider execution.
         client = client_for_request(self, timeout_seconds)
@@ -95,7 +115,7 @@ def install(spec,state):
         try:
             if self.path!='/v1/jobs/execute':raise Closed('only execute path')
             scope.available()
-        except Closed:
+        except (Closed, ValueError):
             self.close_connection=True;self._send_json(503,{'error':'one_job_guard_closed'});return
         return post(self)
     ServerBService.handle=narrow_handle

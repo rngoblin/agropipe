@@ -102,6 +102,8 @@ def test_lazy_sdk_interception_still_consumes_once_across_clients(tmp_path,monke
     # Register global hooks for restoration; native SDK itself is never imported.
     for cls,names in [(OpenAIProvider,['execute','_client_for_request']),(AnthropicProvider,['execute']),(ServerBService,['handle','reconcile','cancel_pending']),(BoundaryRequestHandler,['do_POST'])]:
         for name in names:monkeypatch.setattr(cls,name,getattr(cls,name))
+    fence_root=tmp_path/'lineage';fence_root.mkdir()
+    monkeypatch.setenv('AGROPIPE_RONLY_FENCE_ROOT',str(fence_root))
     calls=[];payload={'model':'synthetic'}
     def create(**kwargs):
         calls.append(kwargs)
