@@ -1,5 +1,9 @@
 """Explicit append-only scope resolution. No authorization, slot or dispatch API."""
 from datetime import datetime
+from contextlib import contextmanager
+import fcntl
+import stat
+import time
 from pathlib import Path
 import os
 from . import reasoning_supersession as s
@@ -91,6 +95,8 @@ def _open(record,kind,keys):
 def _proposal(record,chain,a_keys,b_keys):
     root=verify_chain(chain,a_keys=a_keys,b_keys=b_keys)
     p=_open(record,'proposal',a_keys)
+    if datetime.fromisoformat(p['at'])<datetime.fromisoformat(chain['complete']['material']['at']):
+        raise s.Hold('migration precedes root completion')
     if (set(p)!={'schema','kind','signer_key_id','at','operator','action_id','sequence','chain_sha256','previous_scope_sha256','previous_resolution_sha256','capability','target','scope','slot_unconsumed'}
         or not isinstance(p['sequence'],int) or isinstance(p['sequence'],bool) or p['sequence']<1
         or not p['operator'].strip() or not p['action_id'].strip() or p['slot_unconsumed'] is not True
@@ -157,6 +163,29 @@ class Store:
         if keys.get(key_id)!=secret or len(secret)<32:raise s.Hold('role signer mismatch')
         verify_chain(chain,a_keys=a_keys,b_keys=b_keys)
 
+    @contextmanager
+    def _locked(self):
+        # This is an existing monotonic lineage, never bootstrap/recreate a lock.
+        if self.lock.is_symlink() or not self.lock.is_file() or self.lock.resolve()!=self.lock.absolute():
+            raise s.Hold('missing/noncanonical lineage lock')
+        fd=os.open(self.lock,os.O_RDWR|os.O_NOFOLLOW)
+        try:
+            identity=os.fstat(fd)
+            if not stat.S_ISREG(identity.st_mode) or stat.S_IMODE(identity.st_mode)!=0o600:
+                raise s.Hold('invalid lineage lock evidence')
+            deadline=time.monotonic()+10
+            while True:
+                try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+                except BlockingIOError:
+                    if time.monotonic()>=deadline:raise s.Hold('lineage lock busy')
+                    time.sleep(0.025)
+            current=self.lock.lstat()
+            if (current.st_dev,current.st_ino)!=(identity.st_dev,identity.st_ino) or not stat.S_ISREG(current.st_mode):
+                raise s.Hold('lineage lock changed during acquisition')
+            yield
+        finally:
+            fcntl.flock(fd,fcntl.LOCK_UN);os.close(fd)
+
     def _seal(self,kind,now,**fields):
         return ro._seal(dict(schema='agro.r08-scope-migration/v1',kind=kind,signer_key_id=self.key_id,at=ro._time(now).isoformat(),**fields),self.secret,domain=DOMAIN)
 
@@ -166,14 +195,15 @@ class Store:
         parent=self.root.parent
         allowed={'begin.json','complete.json','migrations'} if self.role=='A' else {'.lock','fence.json','migrations'}
         mandatory=allowed-{'migrations'}
-        if parent.is_symlink() or not parent.is_dir():raise s.Hold('missing lineage boundary')
+        if parent.is_symlink() or not parent.is_dir() or parent.resolve()!=parent.absolute():raise s.Hold('missing/noncanonical lineage boundary')
         actual={p.name for p in parent.iterdir()}
         if not mandatory<=actual or actual-allowed:raise s.Hold('unknown/consumed lineage state')
         originals={'begin.json':'begin','complete.json':'complete'} if self.role=='A' else {'fence.json':'fence'}
         for n,k in originals.items():
             if s._record(parent/n)!=self.chain[k]:raise s.Hold('root chain disk drift')
+        if self.root.is_symlink():raise s.Hold('invalid migration symlink')
         if not self.root.exists():return {}
-        if self.root.is_symlink() or not self.root.is_dir():raise s.Hold('invalid migration directory')
+        if not self.root.is_dir():raise s.Hold('invalid migration directory')
         if not any(self.root.iterdir()):raise s.Hold('partial empty migration directory')
         out={}
         for p in self.root.iterdir():
@@ -182,13 +212,15 @@ class Store:
         return out
 
     def _times(self,view,now):
+        if ro._time(now)<datetime.fromisoformat(self.chain['complete']['material']['at']):
+            raise s.Hold('clock precedes immutable root completion')
         for record in view.values():
             if ro._time(datetime.fromisoformat(record['material']['at']))>ro._time(now):
                 raise s.Hold('future migration record')
 
     def observe(self,*,nonce,now,target=None):
         if not isinstance(nonce,str) or len(nonce)<32:raise s.Hold('fresh challenge required')
-        with bounded_file_lock(self.lock,timeout_seconds=10):
+        with self._locked():
             view=self.view();self._times(view,now);self.verify_state(target)
             return self._seal('observation',now,nonce=nonce,role=self.role,chain_sha256=verify_chain(self.chain,a_keys=self.a_keys,b_keys=self.b_keys)['chain_sha256'],view=view,slot_unconsumed=True)
 
@@ -202,7 +234,7 @@ class Store:
         return o['view']
 
     def advance(self,*,observation,nonce,now,action=None,target=None,operator=None,hook=None):
-        with bounded_file_lock(self.lock,timeout_seconds=10):
+        with self._locked():
             local=self.view();self._times(local,now);remote=self._remote(observation,nonce,now)
             a,b=(local,remote) if self.role=='A' else (remote,local)
             state=validate_views(a,b,chain=self.chain,a_keys=self.a_keys,b_keys=self.b_keys,partial=True)
@@ -246,7 +278,7 @@ class Store:
             return record
 
     def resolve(self,*,observation,nonce,now):
-        with bounded_file_lock(self.lock,timeout_seconds=10):
+        with self._locked():
             local=self.view();self._times(local,now);remote=self._remote(observation,nonce,now)
             a,b=(local,remote) if self.role=='A' else (remote,local)
             state=validate_views(a,b,chain=self.chain,a_keys=self.a_keys,b_keys=self.b_keys)
@@ -264,6 +296,9 @@ def store_a(driver,chain,*,now):
     def check(target):
         if {p.name for p in driver.root.iterdir()}!={'authorization.json','prepared.json','.lock','supersession'}:
             raise s.Hold('A slot consumed or unknown issuance/dispatch state')
+        jobs=driver.case/'remote_jobs'
+        if {p.name for p in jobs.iterdir() if p.name.startswith('job_')}!={cap['historical_job_id'],plan['old']['job_id']} or (driver.case/'reasoning.json').exists():
+            raise s.Hold('unknown additional job/result state')
         if s.snapshot(driver.case,exclude=s.a_root(driver.case))!=plan['a_files']:raise s.Hold('immutable case/slot evidence drift')
         op=Path(plan['a_operator_state'])
         if {p.name for p in op.iterdir()}!=set(plan['a_operator_files']) or s.snapshot(op)!=plan['a_operator_files']:

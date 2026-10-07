@@ -233,3 +233,29 @@ def test_offline_B_profile_proof_needs_no_credentials_or_client(tmp_path,monkeyp
     with pytest.raises(ValueError):verify_offline_catalog(path,release='f'*40)
     monkeypatch.setattr(importlib.metadata,'version',lambda n:'wrong')
     with pytest.raises(ValueError):verify_offline_catalog(path,release=route.release)
+
+@pytest.mark.parametrize('role',['A','B'])
+def test_dangling_migration_symlink_is_unknown_state_hold(migration,tmp_path,role):
+    x=migration;store=x.a if role=='A' else x.b
+    store.root.symlink_to(tmp_path/'missing-transcript',target_is_directory=True)
+    with pytest.raises(ValueError):store.observe(nonce=x.nonce,now=x.c.now,target=x.target)
+
+@pytest.mark.parametrize('role',['A','B'])
+def test_observation_cannot_precede_immutable_complete_chain(migration,role):
+    x=migration;store=x.a if role=='A' else x.b
+    with pytest.raises(ValueError):store.observe(nonce=x.nonce,now=x.c.now-timedelta(seconds=1),target=x.target)
+
+@pytest.mark.parametrize('name',['remote_jobs/job_unknown','reasoning.json'])
+def test_empty_unknown_job_or_result_is_not_empty_slot(migration,name):
+    x=migration;(x.c.e.case/name).mkdir()
+    with pytest.raises(ValueError):x.step('A')
+    assert not x.a.root.exists()
+
+@pytest.mark.parametrize('role',['A','B'])
+@pytest.mark.parametrize('kind',['missing','symlink'])
+def test_lineage_lock_is_existing_evidence_never_recreated(migration,tmp_path,role,kind):
+    x=migration;store=x.a if role=='A' else x.b;store.lock.unlink()
+    if kind=='symlink':
+        target=tmp_path/'wrong-lock';target.touch();store.lock.symlink_to(target)
+    with pytest.raises(ValueError):store.observe(nonce=x.nonce,now=x.c.now,target=x.target)
+    if kind=='missing':assert not store.lock.exists()
