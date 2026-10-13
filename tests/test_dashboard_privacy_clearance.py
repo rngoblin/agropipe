@@ -126,7 +126,7 @@ def _reasoning_case(cases: Path, name: str = "test_reasoning") -> Path:
             target: (FIXTURES / source).read_bytes()
             for source, target in (
                 ("extraction_kukuruza_zerno.json", "extraction.json"),
-                ("score_kukuruza_zerno.json", "score.json"),
+                ("r09/score_kukuruza_zerno.json", "score.json"),
                 ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
             )
         },

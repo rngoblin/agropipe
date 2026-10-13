@@ -56,7 +56,7 @@ def test_frame_must_belong_to_materialized_media_manifest(tmp_path):
 
 def _reasoning_inputs():
     reasoning = json.loads((FIXTURES / "reasoning_kukuruza_zerno.json").read_text())
-    score = json.loads((FIXTURES / "score_kukuruza_zerno.json").read_text())
+    score = json.loads((FIXTURES / "r09/score_kukuruza_zerno.json").read_text())
     extraction = json.loads((FIXTURES / "extraction_kukuruza_zerno.json").read_text())
     cropcalc = json.loads((FIXTURES / "cropcalc_kukuruza_zerno.json").read_text())
     return reasoning, score, extraction, cropcalc

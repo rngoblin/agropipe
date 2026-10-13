@@ -35,7 +35,7 @@ from artifact_contracts import (  # noqa: E402
 from i18n.loader import load_lang
 from survey_timing import survey_timing_from_mapping
 from gaps import ladder
-from version_rows import lead_established
+from diagnostic_presentation import diagnostic_status, diagnostic_footer
 from state_atomicity import (
     AtomicWriteConflict,
     atomic_append_text,
@@ -292,22 +292,9 @@ def _canonical_survey_timing(case_dir: Path, applicability: dict):
     return geo_timing
 
 
-def build_footer(objects, applicability_level, t):
-    clauses = [t["footer_no_visit"]]
-    # «вид определён» – то же правило 4, что у карточки заключения и листа
-    # решения (version_rows.py), а не свой порог «ведущая >= 50»: иначе футер
-    # и карточка одного документа расходились (TAILS.md, AUDIT.md В2)
-    established = [o for o in objects if o.get("versions") and lead_established(o["versions"])]
-    if not established:
-        clauses.append(t["footer_species_none"])
-    elif len(established) == len(objects):
-        clauses.append(t["footer_species_all"])
-    else:
-        clauses.append(t["footer_species_partial"])
-    if applicability_level != "актуально":
-        clauses.append(t["footer_conditional"])
-        clauses.append(t["footer_not_a_basis"])
-    return " · ".join(clauses)
+def build_footer(objects, applicability_level, t, *, reasoning=None, extraction=None, score=None):
+    status = diagnostic_status(reasoning or {"objects": objects}, extraction, score)
+    return diagnostic_footer(status, applicability_level, t)
 
 
 def read_presenter(case_dir):
@@ -347,7 +334,7 @@ def build_confidence_table(rows, t):
     return out
 
 
-def build_confidence_ladder(evidence_flags, t):
+def build_confidence_ladder(evidence_flags, t, *, score=None):
     """gaps.py.ladder() – флаг/трудозатраты/прирост/итог, языконезависимо.
     Здесь только перевод в отображаемые строки: имя признака – та же
     таблица score_criterion, что уже используют заголовки confidence_table
@@ -356,7 +343,7 @@ def build_confidence_ladder(evidence_flags, t):
     закрывает неопределённость» – аддитивно, само поле gaps (лид и items
     второго прохода) не заменяет, пока это отдельное решение не принято."""
     out = []
-    for s in ladder(evidence_flags):
+    for s in ladder(evidence_flags, score=score):
         out.append({
             "flag": s["flag"],
             "name": t["score_criterion"].get(s["flag"], s["flag"]),
@@ -568,9 +555,10 @@ def build(reasoning, score, case_dir, lang="ru"):
         "checked_absent": extraction.get("checked_absent", []) if lang == "ru" else [],
         "not_checked": extraction.get("not_checked", []) if lang == "ru" else [],
         "photos": photos,
-        "footer": build_footer(reasoning.get("objects", []), appl["level"], t),
+        "footer": build_footer(reasoning.get("objects", []), appl["level"], t,
+                               reasoning=reasoning, extraction=extraction, score=score),
         "confidence_table": build_confidence_table(conf["rows"], t),
-        "confidence_ladder": build_confidence_ladder(extraction.get("evidence_flags", {}), t),
+        "confidence_ladder": build_confidence_ladder(extraction.get("evidence_flags", {}), t, score=score),
     }
 
 

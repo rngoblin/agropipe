@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from artifact_contracts import load_extraction
+from diagnostic_evidence import flags_from_score
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "reasoning"))
 from SCORE import WEIGHTS, PARTIAL_ALLOWED, confidence  # noqa: E402
@@ -59,7 +60,7 @@ def _full_value(flag: str):
     return True
 
 
-def ladder(evidence_flags: dict) -> list[dict]:
+def ladder(evidence_flags: dict, *, score: dict | None = None) -> list[dict]:
     """До четырёх ступеней – какой признак закрыть, каким действием, на
     сколько вырастет итоговый балл – отсортированных по отношению веса
     признака к стоимости его закрытия, не по одному весу (задача 1: дата
@@ -79,6 +80,7 @@ def ladder(evidence_flags: dict) -> list[dict]:
     только свой вес 6, но и раскрывает то, что уже было накоплено под
     потолком, – реальный прирост честно больше номинального веса, и это
     и должно определять порядок, иначе первые ступени лестницы – пустышки."""
+    evidence_flags = flags_from_score(evidence_flags, score)
     current = confidence(evidence_flags)
     got_by_flag = {r["flag"]: r["got"] for r in current["rows"]}
     baseline = current["score"]

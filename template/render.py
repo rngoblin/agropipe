@@ -75,6 +75,8 @@ from state_atomicity import (  # noqa: E402
     case_operation_lock,
 )
 from version_rows import lead_established  # noqa: E402
+from artifact_contracts import load_extraction, load_score  # noqa: E402
+from diagnostic_presentation import diagnostic_status, diagnostic_footer  # noqa: E402
 
 HERE = Path(__file__).parent
 TARGET_PAGES = 6    # к чему стремимся – поднято с 3 после блока D (TASK_v3_1_close_executor_deploy.md),
@@ -294,11 +296,35 @@ def _colophon_footer(footer: str) -> str:
     return (rest[:1].lower() + rest[1:]) if rest else rest
 
 
-def _canonical_report_view(data: dict, t: dict) -> dict:
+def _presentation_context(data: dict, case_path: str, t: dict):
+    """Optional validated evidence; legacy/missing artifacts fail conservatively.
+
+    Adapt only a copy used for rendering, including archived footer text and v1.
+    The persisted case and the accepted REASONING remain untouched.
+    """
+    case_dir = Path(case_path).resolve().parent
+    artifacts = []
+    for name, loader in (("extraction.json", load_extraction), ("score.json", load_score)):
+        try:
+            artifacts.append(loader(case_dir / name))
+        except (OSError, ValueError):
+            artifacts.append(None)
+    status = diagnostic_status(data, *artifacts)
+    data = dict(data)
+    verdict = dict(data.get("verdict", {}))
+    label = t[status.label_key]
+    original = verdict.get("diagnosis", "")
+    verdict["diagnosis"] = original if original.startswith(label) else f"{label}. {original}"
+    data["verdict"] = verdict
+    data["footer"] = diagnostic_footer(status, verdict.get("applicability", {}).get("level", ""), t)
+    return data, status
+
+
+def _canonical_report_view(data: dict, t: dict, status=None) -> dict:
     """Build presentation-only values for the canonical v2 report.
 
-    The view is derived exclusively from validated ``case.json`` data and
-    localization constants.  It must not add diagnostic facts or mutate the
+    The view uses validated ``case.json``, optional validated evidence status,
+    and localization constants.  It must not add diagnostic facts or mutate the
     authoritative case payload.
     """
     objects = data.get("objects") or []
@@ -307,9 +333,8 @@ def _canonical_report_view(data: dict, t: dict) -> dict:
         "name": data.get("verdict", {}).get("diagnosis") or t["diagnosis"],
         "p": None,
     }
-    # AUDIT.md, К1. None – объектов нет, карточка ведёт себя как раньше
-    # (verdict.diagnosis без процента); False – ведущая не выделяется.
-    established = _lead_established(versions) if versions else None
+    status = status or diagnostic_status(data)
+    established = status.established
 
     window = (data.get("verdict", {}).get("window") or "").strip()
     deadline_title, separator, deadline_reason = window.partition(".")
@@ -377,8 +402,9 @@ def _canonical_report_view(data: dict, t: dict) -> dict:
     return {
         "lead": lead,
         "established": established,
+        "diagnostic_label": t[status.label_key],
         "lead_note": (objects[0].get("note") or "").strip() if objects else "",
-        "objects_established": [_lead_established(o.get("versions", [])) for o in objects],
+        "objects_established": [status.established for o in objects],
         "alternatives": versions[1:],
         "confidence_band_short": confidence_band.split(".", 1)[0],
         "confidence_note": confidence_note,
@@ -409,6 +435,7 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
     t = load_lang(lang)
     base_data = _with_constant_executor(base_data, t, case_path)
+    base_data, diagnostic = _presentation_context(base_data, case_path, t)
     # BRIEF_v3_2_clean_service_text.md: весь бриф скопирован на v2 –
     # "Песочница и zakluchenie_v1.html.j2 не трогаются" означает не только
     # файл шаблона, но и его вывод (приёмка требует байт-в-байт прежний
@@ -420,7 +447,7 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
         base_data["page_footer"] = _page_footer_line(base_data)
         base_data["colophon_footer"] = _colophon_footer(base_data.get("footer", ""))
         base_data["technology"] = _collapse_technology(base_data.get("technology", []))
-        base_data["view"] = _canonical_report_view(base_data, t)
+        base_data["view"] = _canonical_report_view(base_data, t, diagnostic)
 
     # Общее правило (AUDIT3_adversarial.md, п.8.2): ни одно значение не выводится
     # сырым. None не должен утекать в вёрстку ни строкой "None" (test_02, реальный
@@ -588,14 +615,13 @@ def _check_src_values(case_label: str, objects: list) -> None:
 
 
 def _lead_established(versions: list) -> bool:
-    """Правило 4 CLAUDE.md для листа решения (_object_summary) и полного
-    заключения (_canonical_report_view), AUDIT.md К1 и В2. Расчёт – в
-    version_rows.py, общем с CHECK_REASONING.py и нормализатором."""
+    """Compatibility adapter: hypothesis weights cannot confirm a cause."""
     return lead_established(versions)
 
 
-def _object_summary(objects: list) -> list:
-    """Ведущая версия на объект + пометка «не установлен» (_lead_established)."""
+def _object_summary(objects: list, status=None) -> list:
+    """Leading hypotheses with the shared conservative confirmation status."""
+    status = status or diagnostic_status({"objects": objects})
     out = []
     for o in objects:
         vs = o.get("versions", [])
@@ -605,7 +631,7 @@ def _object_summary(objects: list) -> list:
             continue
         lead = vs[0]
         out.append({"label": o.get("label", ""), "name": lead.get("name", ""),
-                    "p": lead.get("p", 0), "established": _lead_established(vs),
+                    "p": lead.get("p", 0), "established": status.established,
                     "src": lead.get("src")})
     return out
 
@@ -655,6 +681,7 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
     # так же напрямую, как раньше это делал render(); блок B1 правил только
     # render(), сюда не дотянулся. Та же подстановка константы.
     base_data = _with_constant_executor(base_data, t, case_path)
+    base_data, diagnostic = _presentation_context(base_data, case_path, t)
     # см. render() выше – тот же слой чистки, тот же вход (case.json), та же
     # гварда: TEMPLATE_VERSION=v1 обязан остаться прежним вывод целиком,
     # включая лист решения (list.html.j2 не версийный сам по себе, но
@@ -678,7 +705,7 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
             "crop": _lookup(crop_rows, "Культура") or _lookup(crop_rows, "Crop") or t["crop_not_identified"],
             "phase": _lookup(crop_rows, "Фаза") or _lookup(crop_rows, "Growth stage"),
         },
-        "objects_summary": _object_summary(base_data.get("objects", [])),
+        "objects_summary": _object_summary(base_data.get("objects", []), diagnostic),
         # action_main – полное предложение verdict.action; survey_items – голые
         # именные группы из survey[].what (дословно, без пересказа – то же, что
         # в полном заключении). Раньше шли одним <ul>, и предложение обрывалось

@@ -24,6 +24,7 @@ from artifact_contracts import (  # noqa: E402
 from crop_domain import refbook_attached  # noqa: E402
 from survey_timing import survey_timing_from_mapping  # noqa: E402
 from state_atomicity import atomic_write_json  # noqa: E402
+from diagnostic_evidence import effective_flags, resolved_flags  # noqa: E402
 
 # ---------------------------------------------------------------- достоверность
 
@@ -100,13 +101,7 @@ def confidence(flags: dict, geo: dict | None = None) -> dict:
     уходит во второй проход, так различие видят и модель, и документ.
     Без geo.json (старые кейсы, вызов без case_dir) – берётся то, что
     прислал первый проход, поведение как раньше."""
-    flags = dict(flags)
-    if geo is not None:
-        flags["geo_present"] = geo.get("precision") in GEO_PRESENT_PRECISIONS
-        # 18.09.2026, решение владельца: «дата съёмки известна» – по дате,
-        # разрешённой кодом (geo.resolve_date: EXIF > анкета > текст), а не
-        # по флагу модели. Без geo.json (старые кейсы) – флаг модели, как был.
-        flags["survey_date_known"] = survey_timing_from_mapping(geo).date_survey is not None
+    flags = resolved_flags(flags, geo)
 
     rows, total = [], 0
     for flag, (weight, name) in WEIGHTS.items():
@@ -221,7 +216,7 @@ def score(extraction: dict, case_dir: Path | None = None) -> dict:
     crop_value = extraction.get("identification", {}).get("crop", {}).get("value")
     result = {
         "schema": SCORE_SCHEMA,
-        "confidence": confidence(extraction.get("evidence_flags", {}), geo),
+        "confidence": confidence(effective_flags(extraction), geo),
         "applicability": applicability(extraction, geo),
         # Признак ставится всегда, а не только когда справочника нет: иначе
         # «поля нет» означало бы разом и «старый артефакт», и «справочник

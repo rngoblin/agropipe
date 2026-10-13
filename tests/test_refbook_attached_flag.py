@@ -19,7 +19,8 @@
   * `False` – не подключён;
   * поле отсутствует – неизвестно, это старые артефакты. `SCORE.py` ставит
     признак всегда, поэтому щель остаётся только у файлов, которые конвейер
-    больше не порождает, и на них поведение проверки прежнее.
+    больше не порождает. R09 сохраняет чтение, но неизвестный источник
+    больше не разрешает новое утверждение со ссылкой на справочник.
 """
 from __future__ import annotations
 
@@ -179,16 +180,13 @@ def test_check_reasoning_allows_src_refbook_when_a_refbook_is_attached():
     assert not any("справочник" in message.lower() for message in bad)
 
 
-def test_check_reasoning_keeps_old_behaviour_for_a_legacy_score():
-    """Признак неизвестен – проверка ведёт себя как до правки.
-
-    Отказывать по отсутствию поля нельзя: это отвергло бы все артефакты,
-    собранные до пакета 0, включая эталоны.
-    """
+def test_legacy_score_remains_readable_but_cannot_authorize_a_source_claim():
+    """R09 separates structural backward compatibility from new admission."""
     score = dict(score_mod.score(_extraction("пшеница озимая", "Triticum aestivum")))
     del score["refbook_attached"]
+    assert validate_score(score)
     bad = check_reasoning(_reasoning_with_src("refbook"), score)
-    assert not any("справочник" in message.lower() for message in bad)
+    assert any("справочник" in message.lower() for message in bad)
 
 
 def test_check_reasoning_without_a_score_does_not_crash():

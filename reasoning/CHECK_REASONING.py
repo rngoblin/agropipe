@@ -160,13 +160,11 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
         extraction = validate_extraction(extraction)
     if cropcalc is not None:
         cropcalc = validate_cropcalc(cropcalc)
-    bad: list[str] = []
-    # Три состояния признака: True, False, отсутствует. Отказ вызывает только
-    # явное False – отсутствие означает «неизвестно» (артефакт собран до
-    # пакета 0), и на нём проверка ведёт себя как прежде.
-    refbook_not_attached = (
-        score is not None and score.get("refbook_attached") is False
-    )
+    from diagnostic_policy import recommendation_issues
+    bad: list[str] = recommendation_issues(reasoning, score, extraction)
+    # R09: old artifacts still load, but unknown provenance cannot authorize a
+    # new source claim. Presence of a file is not verification of its contents.
+    refbook_not_attached = (score or {}).get("refbook_attached") is not True
     blob = json.dumps(reasoning, ensure_ascii=False).lower()
 
     for w, pattern in HEDGE_PATTERNS:
@@ -307,11 +305,11 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
             # культуры в пакет второго прохода не попадал, значит прочитать
             # его модель физически не могла. src: "refbook" в таком ответе –
             # неверно названный источник: содержание пришло из памяти.
-            # Признак неизвестен (старый score.json без поля) – поведение
-            # прежнее, иначе отказ накрыл бы все артефакты до этой правки.
+            # R09: неизвестный признак тоже не подтверждает подключение.
+            # Структурные загрузчики исторических артефактов не меняются.
             elif v.get("src") == "refbook" and refbook_not_attached:
                 bad.append(f"{o.get('label')} / {v['name']}: src «refbook», но справочник "
-                            f"культуры в пакет не подавался (score.refbook_attached: false)")
+                            f"культуры не подтверждён как вход (score.refbook_attached не true)")
 
     diag = reasoning.get("verdict", {}).get("diagnosis", "").lower()
     if leading_weak and "не установлен" not in diag:

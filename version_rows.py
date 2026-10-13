@@ -1,20 +1,8 @@
 #!/usr/bin/env python3
-"""Ряд диагностических версий: правило 4 CLAUDE.md в одном месте.
+"""Hypothesis ordering and rank separation; weights never confirm a cause.
 
-- «не определено» – всегда последняя строка ряда, при любом весе;
-- сортировка по убыванию – только среди настоящих версий;
-- ведущая версия и разрыв V1/V2 считаются без строки «не определено»;
-- ведущая ниже 50 % или вес «не определено» не меньше веса ведущей –
-  диагноз не установлен;
-- разрыв V1/V2 меньше 15 п.п. – основная версия не выделяется.
-
-Пользуются: reasoning/CHECK_REASONING.py (проверка JSON второго прохода),
-llm_execution/normalization.py (канонический порядок ответа модели),
-template/render.py (лист решения и полное заключение), build_case.py
-(фраза футера «вид определён»). AUDIT.md, В2.
-
-Проверки template/CHECK_lead_version.py и tests/test_undetermined_row.py
-держат порог у себя намеренно: ожидание не должно ломаться вместе с кодом.
+Existing 50 / 15 thresholds only describe whether a leading hypothesis is
+separable. Client diagnostic status lives in diagnostic_presentation.py.
 """
 from __future__ import annotations
 
@@ -54,7 +42,7 @@ def real_gap(rows: Sequence[Mapping[str, Any]]) -> int | None:
 
 
 def lead_is_weak(rows: Sequence[Mapping[str, Any]]) -> bool:
-    """Диагноз не установлен независимо от разрыва."""
+    """Весов недостаточно для выделения ведущей гипотезы."""
     real, undetermined = split_rows(rows)
     if not real:
         return True
@@ -62,9 +50,17 @@ def lead_is_weak(rows: Sequence[Mapping[str, Any]]) -> bool:
     return lead < LEAD_MIN_P or sum(row["p"] for row in undetermined) >= lead
 
 
-def lead_established(rows: Sequence[Mapping[str, Any]]) -> bool:
+def lead_is_distinct(rows: Sequence[Mapping[str, Any]]) -> bool:
     """Ведущую версию можно выделить как основную."""
     if lead_is_weak(rows):
         return False
     gap = real_gap(rows)
     return gap is None or gap >= GAP_MIN_PP
+
+
+def lead_established(rows: Sequence[Mapping[str, Any]]) -> bool:
+    """Legacy API: weights alone cannot establish a diagnosis.
+
+    Use lead_is_distinct for ranking, diagnostic_status for client presentation.
+    """
+    return False

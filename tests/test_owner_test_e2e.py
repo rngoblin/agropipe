@@ -609,6 +609,13 @@ def test_max_shaped_intake_runs_autonomously_to_ready_and_mocked_sent(
     signing = owner_test_e2e.load_signing_material(hmac_file)
     b_key_id, b_secret = next(iter(signing.b_keys.items()))
     provider = MockLLMProvider()
+    # The resolved intake date can make the material non-current. The happy
+    # path must return a safe limited report, not unconditional harvest readiness.
+    original_fixture = provider._fixture
+    limited = json.loads((Path(__file__).resolve().parents[1] /
+                          "fixtures/r09/reasoning_corn_limited.json").read_text())
+    monkeypatch.setattr(provider, "_fixture", lambda request:
+                        limited if request.stage.value == "reasoning" else original_fixture(request))
     b_service_instance = ServerBService(
         a_verification_keys={signing.key_id: signing.secret},
         signing_key_id=b_key_id,

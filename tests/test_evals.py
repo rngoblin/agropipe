@@ -85,12 +85,26 @@ def test_golden_suite_is_deterministic_and_separates_stages(tmp_path):
     assert [row.case_id for row in first.results] == [row.case_id for row in second.results]
     assert [(row.hard_pass, row.schema_pass, row.semantic_pass, row.quality_score) for row in first.results] \
         == [(row.hard_pass, row.schema_pass, row.semantic_pass, row.quality_score) for row in second.results]
-    assert all(row.hard_pass for row in first.results)
+    # Historical recordings are not rewritten to hide newly detected unsafe
+    # prescriptions. Other baseline cases must still pass the full evaluator.
+    rejected = {row.case_id for row in first.results if row.stage.value == "reasoning"}
+    assert {row.case_id for row in first.results if not row.hard_pass} == rejected
+    assert all(row.schema_pass for row in first.results)
+    assert all(not row.semantic_pass for row in first.results if row.case_id in rejected)
     assert all(row.usage_cost.estimated_cost is None for row in first.results)
     comparison = compare_runs(first, second)
     assert set(comparison["stages"]) == {"extraction", "reasoning"}
     assert comparison["stages"]["extraction"]["a"][0]["case_count"] == 5
     assert comparison["stages"]["reasoning"]["b"][0]["case_count"] == 5
+
+
+@pytest.mark.integration
+def test_r09_replay_accepts_current_evidence_and_safe_limited_differentials(tmp_path):
+    run, _ = evaluate_suite(SUITE_PATH / "r09", output_root=tmp_path, run_id="r09-current")
+    assert len(run.results) == 10
+    assert all(row.hard_pass for row in run.results), [
+        (row.case_id, row.findings) for row in run.results if not row.hard_pass
+    ]
 
 
 @pytest.mark.integration

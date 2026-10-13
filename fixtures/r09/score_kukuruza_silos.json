@@ -1,0 +1,127 @@
+{
+  "schema": "agro.score/v1.0",
+  "confidence": {
+    "score": 61,
+    "band": "С оговорками",
+    "rows": [
+      {
+        "flag": "photos_present",
+        "name": "Приложены фото или видео",
+        "weight": 6,
+        "got": 6,
+        "basis": "да"
+      },
+      {
+        "flag": "angles_count",
+        "name": "Три и более ракурса",
+        "weight": 8,
+        "got": 8,
+        "basis": "6 ракурса"
+      },
+      {
+        "flag": "closeup_of_affected_organ",
+        "name": "Крупный план поражённого органа",
+        "weight": 10,
+        "got": 10,
+        "basis": "да"
+      },
+      {
+        "flag": "overview_for_distribution",
+        "name": "Общий план для оценки распространения",
+        "weight": 8,
+        "got": 4,
+        "basis": "частично"
+      },
+      {
+        "flag": "comment_present",
+        "name": "Голосовой или текстовый комментарий",
+        "weight": 10,
+        "got": 5,
+        "basis": "частично"
+      },
+      {
+        "flag": "crop_identified",
+        "name": "Культура определена",
+        "weight": 6,
+        "got": 6,
+        "basis": "да"
+      },
+      {
+        "flag": "phase_identified",
+        "name": "Фаза развития определена",
+        "weight": 6,
+        "got": 6,
+        "basis": "да"
+      },
+      {
+        "flag": "geo_present",
+        "name": "Геопривязка материалов",
+        "weight": 8,
+        "got": 0,
+        "basis": "нет"
+      },
+      {
+        "flag": "farm_field_identified",
+        "name": "Хозяйство и поле идентифицированы",
+        "weight": 6,
+        "got": 0,
+        "basis": "нет"
+      },
+      {
+        "flag": "survey_date_known",
+        "name": "Дата съёмки известна",
+        "weight": 4,
+        "got": 4,
+        "basis": "да"
+      },
+      {
+        "flag": "counts_provided",
+        "name": "Результаты учёта численности",
+        "weight": 12,
+        "got": 12,
+        "basis": "да"
+      },
+      {
+        "flag": "field_history_provided",
+        "name": "История поля: предшественник, обработки",
+        "weight": 8,
+        "got": 0,
+        "basis": "нет"
+      },
+      {
+        "flag": "underside_examined",
+        "name": "Осмотр тыльной стороны органа",
+        "weight": 4,
+        "got": 0,
+        "basis": "нет"
+      },
+      {
+        "flag": "lab_confirmation",
+        "name": "Лабораторное подтверждение",
+        "weight": 4,
+        "got": 0,
+        "basis": "нет"
+      }
+    ],
+    "conditional_only": false,
+    "caps": []
+  },
+  "applicability": {
+    "level": "актуально",
+    "lag_days": 0,
+    "mobile": false,
+    "note": "материалу 0 сут., выводы применимы",
+    "timing_schema": "agro.survey_timing/v1.1",
+    "date_survey": null,
+    "date_survey_source": null,
+    "date_survey_claimed": null,
+    "date_mismatch": false,
+    "date_spread_days": 0
+  },
+  "refbook_attached": true,
+  "region_number": null,
+  "provenance": {
+    "producer": "reasoning/SCORE.py",
+    "method": "deterministic_weights_v1"
+  }
+}

@@ -116,7 +116,8 @@ def check(
     case_dir = Path(path).resolve().parent
     d = load_extraction(path)
     blob = json.dumps(d, ensure_ascii=False).lower()
-    bad: list[str] = []
+    from diagnostic_evidence import evidence_issues
+    bad: list[str] = evidence_issues(d)
 
     if _is_vacuous(d):
         bad.append("вход пуст: ни один evidence_flags не включён, ни одно значение "
@@ -176,7 +177,7 @@ def check(
     # РАЗЛОМ – единственный кадр, который вообще видит спелость (молочная линия,
     # чёрный слой и т.п.). Если он снят, а признак_спелости не заведён ни одним
     # наблюдением, значит главный кадр не использован (RUNBOOK.md, шаг 3, п.6)
-    has_razlom = any(f.get("slot") == "РАЗЛОМ" for f in d.get("frames", []))
+    has_razlom = any(f.get("slot") == "РАЗЛОМ" and f.get("usable") for f in d.get("frames", []))
     has_ripeness = any(o.get("morphotype") == "признак_спелости"
                         for o in d.get("observations", []))
     if has_razlom and not has_ripeness:

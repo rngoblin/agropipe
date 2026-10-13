@@ -141,7 +141,7 @@ def _reasoning_case(tmp_path: Path, name: str = "synthetic_reasoning") -> Path:
     case_dir.mkdir(parents=True)
     mapping = {
         "extraction_kukuruza_zerno.json": "extraction.json",
-        "score_kukuruza_zerno.json": "score.json",
+        "r09/score_kukuruza_zerno.json": "score.json",
         "cropcalc_kukuruza_zerno.json": "cropcalc.json",
     }
     for source, target in mapping.items():

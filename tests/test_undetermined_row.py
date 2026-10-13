@@ -176,4 +176,6 @@ def test_normalizer_sorts_real_versions_and_moves_undetermined_to_end():
     ([("Версия A", 45), ("Версия B", 20), (UNDETERMINED, 35)], False),
 ])
 def test_lead_established_ignores_undetermined_row(rows, expected):
-    assert render._lead_established(_versions(rows)) is expected
+    from version_rows import lead_is_distinct
+    assert lead_is_distinct(_versions(rows)) is expected
+    assert render._lead_established(_versions(rows)) is False

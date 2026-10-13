@@ -337,3 +337,8 @@ canonical_context_basis: дистанционный разбор, без вые�
 full_report_note_1: "Полное заключение на"
 full_report_note_2_line1: "стр. прилагается отдельным файлом,"
 full_report_note_2_line2: "лист без него не выпускается."
+
+# R09.1: evidence sufficiency is not hypothesis probability.
+diagnostic_insufficient: Недостаточно данных. Диагноз не установлен
+diagnostic_limited: Ограниченное заключение. Диагноз не установлен
+diagnostic_hypothesis: Ведущая гипотеза. Диагноз не подтверждён

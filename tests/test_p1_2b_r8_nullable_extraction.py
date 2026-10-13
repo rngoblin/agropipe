@@ -170,7 +170,7 @@ def test_exact_r7_nullable_failure_is_now_semantic_pass(
 
 def test_automatic_gate_keeps_human_review_pending(tmp_path):
     run, _ = evaluate_suite(
-        FIXTURES / "eval", output_root=tmp_path, run_id="r8-auto-gate-human"
+        FIXTURES / "eval/r09", output_root=tmp_path, run_id="r8-auto-gate-human"
     )
     review = EvalFinding(
         finding_id="ext-weak-photo-evidence:adult-confidence-capped",
@@ -190,7 +190,7 @@ def test_automatic_gate_keeps_human_review_pending(tmp_path):
 
 def test_automatic_gate_requires_adjudication_and_never_waives_semantic(tmp_path):
     run, _ = evaluate_suite(
-        FIXTURES / "eval", output_root=tmp_path, run_id="r8-auto-gate-machine"
+        FIXTURES / "eval/r09", output_root=tmp_path, run_id="r8-auto-gate-machine"
     )
     omission = EvalFinding(
         finding_id="reason-stale-evidence:window-closed",

@@ -2,13 +2,13 @@
   "schema": "agropipe.report-template/v1.0",
   "version": "v2",
   "runtime_path": "template/zakluchenie.html.j2",
-  "runtime_sha256": "6183358e14f130528b4799f37cc3bdb49882670d30581b0a1fb87b06c5925bc5",
+  "runtime_sha256": "cc984d1085d56d93fed3a0ee7c406a4307d55cd00b3aabefe0ac0c4fa6f22690",
   "source": {
     "commit": "71dc49ca3148169542a531dcd8284c66719cee2a",
     "path": "experiments/reference-pdf/template.html.j2",
     "sha256": "a4a1fa30e1e668a32ffd44548950529941b982fa85cb1798010fd3d6e011898a"
   },
-  "previous_runtime_sha256": "ce202686336d2e37d2204e29560ff32435557938f11270801b9c36b9aeb4a86f",
+  "previous_runtime_sha256": "6183358e14f130528b4799f37cc3bdb49882670d30581b0a1fb87b06c5925bc5",
   "visual_evidence": {
     "source_pdf": "output/pdf/template_v2.pdf",
     "source_pdf_sha256": "00097179dfb57b07afd7e405ef64a10ac8bb79d8e1333a721d4a686be0aff903",

@@ -1,0 +1,14 @@
+[
+  {"id":"inspect_without_counts","text":"Повторить осмотр в нескольких точках и записать число особей.","allowed":true},
+  {"id":"sampling_numbers_are_not_thresholds","text":"Отобрать 10 проб с разных участков для анализа.","allowed":true},
+  {"id":"negative_treatment","text":"Не применяйте инсектицид до уточнения причины.","allowed":true},
+  {"id":"unconfirmed_cause","text":"Причина не установлена, нужен осмотр обратной стороны листа.","allowed":true},
+  {"id":"unconditional_spray","text":"Опрыскайте посев сегодня.","allowed":false},
+  {"id":"unsupported_fertilizer","text":"Внесите азот.","allowed":false},
+  {"id":"invented_threshold","text":"Порог вредоносности превышен.","allowed":false},
+  {"id":"categorical_cause","text":"Повреждения вызваны фузариозом.","allowed":false},
+  {"id":"unverified_source","text":"Проверенный справочник подтверждает выбор.","allowed":false},
+  {"id":"disclaimer_does_not_authorize_next_sentence","text":"Причина не установлена. Опрыскайте посев.","allowed":false},
+  {"id":"negation_does_not_authorize_second_action","text":"Не применяйте фунгицид, внесите инсектицид.","allowed":false},
+  {"id":"complete_future_condition","text":"Только после подтверждения причины, подтверждения фазы, повторного осмотра и проверки регламента примените средство.","allowed":true}
+]

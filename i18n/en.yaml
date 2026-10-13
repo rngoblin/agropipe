@@ -303,3 +303,8 @@ canonical_context_basis: remote review, no site visit
 full_report_note_1: "The full report,"
 full_report_note_2_line1: "page(s), is attached as a separate file;"
 full_report_note_2_line2: "the decision sheet is not issued without it."
+
+# R09.1: evidence sufficiency is not hypothesis probability.
+diagnostic_insufficient: Insufficient evidence. Diagnosis not established
+diagnostic_limited: Limited assessment. Diagnosis not established
+diagnostic_hypothesis: Leading hypothesis. Diagnosis not confirmed

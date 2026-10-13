@@ -170,7 +170,7 @@ def test_invented_economic_number_is_not_automatically_cleared(tmp_path):
 def test_infrastructure_pass_cannot_accept_quality_or_human_pending(tmp_path):
     from evals.evaluator import evaluate_suite
     from evals.acceptance import acceptance_gate, REQUIRED_EVIDENCE
-    run, _ = evaluate_suite(ROOT / 'fixtures/eval', output_root=tmp_path, run_id='gate-test')
+    run, _ = evaluate_suite(ROOT / 'fixtures/eval/r09', output_root=tmp_path, run_id='gate-test')
     evidence = {name: {'status': 'PASS', 'reference': 'reviewed-evidence'} for name in REQUIRED_EVIDENCE}
     assert acceptance_gate(run, {})['status'] == 'BLOCKED'
     evidence['human_agronomic_review'] = {'status': 'HUMAN_PENDING', 'reference': 'blank worksheet'}

@@ -55,12 +55,12 @@ def _reasoning_case(tmp_path: Path, name: str = "sanitized_reasoning") -> Path:
     case_dir.mkdir(parents=True)
     for filename in (
         "extraction_kukuruza_zerno.json",
-        "score_kukuruza_zerno.json",
+        "r09/score_kukuruza_zerno.json",
         "cropcalc_kukuruza_zerno.json",
     ):
         target = {
             "extraction_kukuruza_zerno.json": "extraction.json",
-            "score_kukuruza_zerno.json": "score.json",
+            "r09/score_kukuruza_zerno.json": "score.json",
             "cropcalc_kukuruza_zerno.json": "cropcalc.json",
         }[filename]
         _copy(FIXTURES / filename, case_dir / target)
