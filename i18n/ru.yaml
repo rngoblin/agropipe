@@ -342,3 +342,16 @@ full_report_note_2_line2: "лист без него не выпускается.
 diagnostic_insufficient: Недостаточно данных. Диагноз не установлен
 diagnostic_limited: Ограниченное заключение. Диагноз не установлен
 diagnostic_hypothesis: Ведущая гипотеза. Диагноз не подтверждён
+
+# R10-H4B: одностраничный клиентский отчёт (template/report.html.j2).
+report_doc_title: Диагностическое заключение
+report_case_label: Кейс №
+report_survey_date_label: Дата обследования
+report_date_unknown: не установлена
+report_conclusion_title: Основной вывод
+report_actions_title: Что делать
+report_protection_title: Препараты и схема защиты
+report_protection_none: "Обработка не назначена: подтверждённых вариантов применения нет."
+report_protection_unverified: "Схема защиты не выпускается до сверки действующего регламента. Действующее вещество без подтверждённого регламента назначением не является."
+report_limitations_title: Ограничения
+report_confidence_band: Полнота материалов

@@ -41,6 +41,11 @@ PUBLICATION_SCHEMA = "agro.publication/v1.0"
 WORKFLOW_SCHEMA = "agro.workflow-marker/v1.0"
 MUTATION_SCHEMA = "agro.case-mutation/v1.0"
 PUBLICATION_FILENAME = "publication.json"
+# R10-H4B: клиенту уходит одностраничный отчёт (report_pdf). Публикации,
+# выпущенные до H4B, этой роли не имеют – для них клиентским артефактом
+# остаётся zakluchenie_pdf, миграция не требуется.
+CLIENT_PUBLICATION_ROLE = "report_pdf"
+LEGACY_CLIENT_PUBLICATION_ROLE = "zakluchenie_pdf"
 BUILD_INPUT_MANIFEST_FILENAME = "build_input_manifest.json"
 APPROVAL_HISTORY_DIRNAME = "approval_history"
 DELIVERY_HISTORY_DIRNAME = "delivery_history"
@@ -442,6 +447,11 @@ def publication_payload(
         rows.append({"role": role, "filename": immutable.name, "sha256": sha256_file(immutable)})
     if not {"zakluchenie_pdf", "list_pdf"}.issubset(roles):
         raise AtomicValidationError("publication requires zakluchenie_pdf and list_pdf")
+    # R10-H4B: новая публикация обязана нести ровно один клиентский артефакт –
+    # одностраничный отчёт. Полное заключение и лист остаются внутренними
+    # доказательствами и клиенту не отправляются.
+    if CLIENT_PUBLICATION_ROLE not in roles:
+        raise AtomicValidationError(f"publication requires {CLIENT_PUBLICATION_ROLE}")
     case_hash = sha256_file(case_path)
     build_manifest_hash = None
     build_manifest_path = case_dir / BUILD_INPUT_MANIFEST_FILENAME
@@ -628,9 +638,15 @@ def current_case_binding(case_dir: Path) -> dict[str, str]:
     load_case(case_path)
     publication = load_publication(case_dir)
     if publication is not None:
-        pdf_rows = [row for row in publication["artifacts"] if row["role"] == "zakluchenie_pdf"]
+        # R10-H4B: клиенту уходит одностраничный отчёт. Старые публикации роли
+        # report_pdf не содержат – для них клиентским артефактом остаётся
+        # прежнее заключение, иначе их нельзя было бы ни одобрить, ни сверить.
+        client_role = CLIENT_PUBLICATION_ROLE if any(
+            row["role"] == CLIENT_PUBLICATION_ROLE for row in publication["artifacts"]
+        ) else LEGACY_CLIENT_PUBLICATION_ROLE
+        pdf_rows = [row for row in publication["artifacts"] if row["role"] == client_role]
         if len(pdf_rows) != 1:
-            raise ArtifactContractError("publication must contain exactly one zakluchenie_pdf")
+            raise ArtifactContractError(f"publication must contain exactly one {client_role}")
         pdf = pdf_rows[0]
         revision = publication["revision"]
         case_hash = publication["case_sha256"]

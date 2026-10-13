@@ -682,6 +682,10 @@ def case_detail(case_id: str) -> dict | None:
         legacy_lst = _list_pdf_path(case_dir)
         zakl = {"filename": legacy_zakl.name, "sha256": None} if legacy_zakl else None
         lst = {"filename": legacy_lst.name, "sha256": None} if legacy_lst else None
+    # R10-H4B: одобрение и отправка привязаны к клиентскому артефакту
+    # (case_state.current_case_binding). У публикаций до H4B роли report_pdf
+    # нет – там клиентским остаётся прежнее заключение.
+    client_pdf = artifact_by_role.get(case_state.CLIENT_PUBLICATION_ROLE) or zakl
     attempts = _read_json(case_dir / "delivery_attempts.json")
     try:
         outcome_data = outcome.load_outcome(case_dir)
@@ -745,6 +749,7 @@ def case_detail(case_id: str) -> dict | None:
         "artifact_names": [n for n in ARTIFACT_FILES if (case_dir / n).is_file()],
         "zakluchenie_pdf": zakl,
         "list_pdf": lst,
+        "client_pdf": client_pdf,
         "publication": publication,
         "publication_error": publication_error,
         "observation": observation,

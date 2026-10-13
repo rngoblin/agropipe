@@ -379,10 +379,12 @@ def test_scoped_owner_clearance_satisfies_lifecycle_only_for_owner_bound_test(
     decision = case / "decision.pdf"
     conclusion.write_bytes(b"%PDF-1.4\nconclusion\n")
     decision.write_bytes(b"%PDF-1.4\ndecision\n")
+    report = case / "report.pdf"
+    report.write_bytes(b"%PDF-1.4\nreport\n")
     case_state.write_publication_manifest(
         case,
         case / "case.json",
-        [("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
+        [("report_pdf", report), ("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
     )
 
     owner_lifecycle = derive_case_lifecycle(case)

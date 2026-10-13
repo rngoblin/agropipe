@@ -120,11 +120,13 @@ def _published_case(cases: Path, name: str = "case_001") -> Path:
     conclusion = case_dir / f"{name}_zakluchenie.pdf"
     decision = case_dir / f"{name}_list.pdf"
     atomic_write_bytes(conclusion, b"%PDF-1.4\nconclusion\n")
+    report = case_dir / f"{name}_otchet.pdf"
     atomic_write_bytes(decision, b"%PDF-1.4\nlist\n")
+    atomic_write_bytes(report, b"%PDF-1.4\nreport\n")
     case_state.write_publication_manifest(
         case_dir,
         case_dir / "case.json",
-        [("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
+        [("report_pdf", report), ("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
     )
     return case_dir
 

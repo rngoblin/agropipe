@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="{{ report_lang }}">
+<head>
+<meta charset="utf-8">
+<title>{{ t.report_doc_title }} · {{ meta.title }}</title>
+<style>
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Regular.woff') format('woff'); font-weight:400; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-Medium.woff') format('woff'); font-weight:500; }
+@font-face { font-family:'Plex'; src:url('fonts/IBMPlexSans-SemiBold.woff') format('woff'); font-weight:600; }
+
+:root{ --ink:#222625; --ink2:#535b57; --ink3:#626a66; --accent:#244f46; --rule:#d8deda; }
+
+@page { size:A4 portrait; margin:13mm 16mm 12mm; }
+*{ box-sizing:border-box; margin:0; padding:0; }
+/* один рычаг масштаба на весь текст – render.py уменьшает его, если отчёт
+   не влезает в одну страницу (та же схема, что у list.html.j2) */
+html{ font-size:{{ base_font_pt | default(10.2) }}pt; }
+body{ font-family:'Plex'; font-size:1rem; line-height:1.38; color:var(--ink); -weasy-hyphens:none; }
+
+header, section, figure, .action{ break-inside:avoid; }
+.brand-row{ display:flex; align-items:center; justify-content:space-between; }
+.brand{ font-size:2.06rem; font-weight:600; line-height:1; letter-spacing:.12em; color:var(--accent); }
+.executor{ font-size:0.78rem; letter-spacing:.06em; text-transform:uppercase; color:var(--ink3); }
+h1{ font-size:1.67rem; line-height:1.15; font-weight:500; margin:3.2mm 0 3mm; }
+.meta{ font-size:0.9rem; line-height:1.25; color:var(--ink2); }
+.meta b{ font-weight:500; color:var(--ink); }
+
+.photos{ display:flex; gap:3mm; margin-top:4mm; margin-bottom:4mm; }
+figure{ margin:0; flex:1 1 0; min-width:0; }
+figure img{ display:block; width:100%; height:{{ photo_h_mm | default(56.3) }}mm; object-fit:contain; }
+/* без overflow:hidden – подпись кадра не обрезается молча; если страница от
+   этого не влезает, рендер ужимает кегль и кадр, а затем падает (render.py) */
+figcaption{ margin-top:1.3mm; font-size:0.82rem; line-height:1.14; color:var(--ink2); }
+
+.eyebrow{ margin:0 0 1.6mm; font-size:0.81rem; font-weight:500; letter-spacing:.08em;
+          text-transform:uppercase; color:var(--ink3); }
+h2{ margin:0 0 2mm; font-size:1.27rem; line-height:1.2; font-weight:600; }
+.conclusion h2{ font-size:1.67rem; color:var(--accent); }
+.conclusion p{ font-size:1.03rem; line-height:1.42; }
+
+.actions{ margin-top:4mm; }
+.action{ display:flex; padding:2.2mm 0; border-top:.5pt solid var(--rule); }
+.step{ width:9mm; flex-shrink:0; color:var(--accent); font-size:1.18rem; font-weight:500; line-height:1.2; }
+.action-content{ flex:1; }
+h3{ margin:0 0 .8mm; font-size:1rem; line-height:1.2; font-weight:600; }
+.action p{ font-size:0.95rem; line-height:1.34; color:var(--ink2); }
+
+.protection{ margin-top:2.5mm; padding-top:2.5mm; border-top:.5pt solid var(--rule); }
+.protection h2{ font-size:1.27rem; }
+.protection p{ font-size:0.95rem; line-height:1.34; font-weight:500; color:var(--accent); }
+
+.limitations{ margin-top:3mm; padding-top:3mm; border-top:1pt solid var(--accent); }
+.limitations h2{ font-size:0.98rem; margin-bottom:1mm; }
+.limitations p{ font-size:0.9rem; line-height:1.35; color:var(--ink2); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand-row">
+    <div class="brand">AGROSCAN</div>
+    <div class="executor">{{ t.executor_name }}</div>
+  </div>
+  <h1>{{ t.report_doc_title }}</h1>
+  <div class="meta">
+    <b>{{ view.crop }}</b>
+    {%- if view.case_id %} · {{ t.report_case_label }} {{ view.case_id }}{% endif %}
+    · {{ t.report_survey_date_label }}: {{ view.date_survey }}
+  </div>
+</header>
+
+<section class="photos">
+  {%- for photo in view.photos %}
+  <figure>
+    <img src="{{ photo.src }}" alt="{{ photo.id or loop.index }}">
+    <figcaption>{% if photo.id %}{{ photo.id }}{% if photo.cap %} · {% endif %}{% endif %}{{ photo.cap }}</figcaption>
+  </figure>
+  {%- endfor %}
+</section>
+
+<section class="conclusion">
+  <div class="eyebrow">{{ t.report_conclusion_title }}</div>
+  <h2>{{ view.status_label }}</h2>
+  <p>{{ view.conclusion }}</p>
+</section>
+
+{%- if view.actions %}
+<section class="actions">
+  <h2>{{ t.report_actions_title }}</h2>
+  {%- for action in view.actions %}
+  <div class="action">
+    <div class="step">{{ "%02d" | format(loop.index) }}</div>
+    <div class="action-content">
+      <h3>{{ action.what }}</h3>
+      {%- if action.how %}<p>{{ action.how }}</p>{% endif %}
+    </div>
+  </div>
+  {%- endfor %}
+</section>
+{%- endif %}
+
+<section class="protection">
+  <h2>{{ t.report_protection_title }}</h2>
+  <p>{{ view.protection.text }}</p>
+</section>
+
+<section class="limitations">
+  <h2>{{ t.report_limitations_title }}</h2>
+  {%- for line in view.limitations %}
+  <p>{{ line }}</p>
+  {%- endfor %}
+</section>
+
+</body>
+</html>

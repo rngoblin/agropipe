@@ -52,11 +52,13 @@ def _published_case(
     conclusion = case_dir / f"{name}_zakluchenie.pdf"
     decision = case_dir / f"{name}_list.pdf"
     atomic_write_bytes(conclusion, b"%PDF-1.4\nowner-bound conclusion\n")
+    report = case_dir / f"{name}_otchet.pdf"
     atomic_write_bytes(decision, b"%PDF-1.4\nowner-bound list\n")
+    atomic_write_bytes(report, b"%PDF-1.4\nowner-bound report\n")
     case_state.write_publication_manifest(
         case_dir,
         case_dir / "case.json",
-        [("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
+        [("report_pdf", report), ("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
     )
     atomic_write_json(
         case_dir / case_state.OPERATOR_METADATA_FILENAME,
@@ -176,6 +178,7 @@ def test_one_owner_action_rejects_client_wrong_owner_and_stale_pdf(tmp_path, mon
         stale_case,
         stale_case / "case.json",
         [
+            ("report_pdf", stale_case / f"{stale_case.name}_otchet.pdf"),
             ("zakluchenie_pdf", source),
             ("list_pdf", stale_case / f"{stale_case.name}_list.pdf"),
         ],
@@ -301,6 +304,7 @@ def test_stale_publication_blocks_test_send(tmp_path, monkeypatch):
         case_dir,
         case_dir / "case.json",
         [
+            ("report_pdf", case_dir / f"{case_dir.name}_otchet.pdf"),
             ("zakluchenie_pdf", source),
             ("list_pdf", case_dir / f"{case_dir.name}_list.pdf"),
         ],

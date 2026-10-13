@@ -308,3 +308,16 @@ full_report_note_2_line2: "the decision sheet is not issued without it."
 diagnostic_insufficient: Insufficient evidence. Diagnosis not established
 diagnostic_limited: Limited assessment. Diagnosis not established
 diagnostic_hypothesis: Leading hypothesis. Diagnosis not confirmed
+
+# R10-H4B: one-page client report (template/report.html.j2).
+report_doc_title: Diagnostic report
+report_case_label: "Case no."
+report_survey_date_label: Survey date
+report_date_unknown: not established
+report_conclusion_title: Key finding
+report_actions_title: What to do
+report_protection_title: Products and protection plan
+report_protection_none: "No treatment is prescribed: no confirmed application options."
+report_protection_unverified: "A protection plan is not issued until the applicable regulation is verified. An active ingredient without a confirmed regulation is not a prescription."
+report_limitations_title: Limitations
+report_confidence_band: Material completeness

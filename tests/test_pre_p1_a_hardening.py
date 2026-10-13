@@ -34,12 +34,15 @@ def _published_client_case(tmp_path: Path, name: str = "probe") -> tuple[Path, P
     atomic_write_json(case_dir / "case.json", payload)
     source_pdf = case_dir / f"{name}_zakluchenie.pdf"
     source_list = case_dir / f"{name}_list.pdf"
+    source_report = case_dir / f"{name}_otchet.pdf"
     atomic_write_bytes(source_pdf, b"%PDF-1.4\napproved-a\n")
     atomic_write_bytes(source_list, b"%PDF-1.4\nlist-a\n")
+    atomic_write_bytes(source_report, b"%PDF-1.4\nreport-a\n")
     case_state.write_publication_manifest(
         case_dir,
         case_dir / "case.json",
-        [("zakluchenie_pdf", source_pdf), ("list_pdf", source_list)],
+        [("report_pdf", source_report), ("zakluchenie_pdf", source_pdf),
+         ("list_pdf", source_list)],
     )
     atomic_write_json(case_dir / "operator_metadata.json", {
         "schema": case_state.OPERATOR_METADATA_SCHEMA,
@@ -324,12 +327,15 @@ def test_approval_supersession_preserves_history_and_never_inherits(tmp_path):
     assert duplicate["approval_id"] == first["approval_id"]
     source_pdf = case_dir / "rev2_zakluchenie.pdf"
     source_list = case_dir / "rev2_list.pdf"
+    source_report = case_dir / "rev2_otchet.pdf"
     atomic_write_bytes(source_pdf, b"%PDF-1.4\napproved-b\n")
     atomic_write_bytes(source_list, b"%PDF-1.4\nlist-b\n")
+    atomic_write_bytes(source_report, b"%PDF-1.4\nreport-b\n")
     second_publication = case_state.write_publication_manifest(
         case_dir,
         case_dir / "case.json",
-        [("zakluchenie_pdf", source_pdf), ("list_pdf", source_list)],
+        [("report_pdf", source_report), ("zakluchenie_pdf", source_pdf),
+         ("list_pdf", source_list)],
     )
 
     assert not (case_dir / "APPROVED").exists()
@@ -360,14 +366,16 @@ def test_delivery_uses_immutable_approved_bytes_after_source_render_changes(
 ):
     cases, case_dir = _published_client_case(tmp_path)
     approval = _approve_and_request(case_dir)
-    source = case_dir / f"{case_dir.name}_zakluchenie.pdf"
+    # клиентский артефакт публикации – одностраничный отчёт (R10-H4B):
+    # переписываем именно его исходник, доставка обязана отдать снимок
+    source = case_dir / f"{case_dir.name}_otchet.pdf"
     atomic_write_bytes(source, b"%PDF-1.4\nnew-current-render\n")
     api = FaultMAX()
 
     _run_delivery(cases, api, monkeypatch)
 
     assert api.uploads == [(case_dir / approval["artifact"]).read_bytes()]
-    assert b"approved-a" in api.uploads[0]
+    assert b"report-a" in api.uploads[0]
     sent = case_state.load_workflow_marker(case_dir / "SENT", "sent")
     assert sent["artifact_sha256"] == approval["artifact_sha256"]
 
@@ -379,8 +387,10 @@ def test_publication_commit_during_send_cannot_replace_approved_bytes(
     approval = _approve_and_request(case_dir)
     replacement_pdf = case_dir / "racing_zakluchenie.pdf"
     replacement_list = case_dir / "racing_list.pdf"
+    replacement_report = case_dir / "racing_otchet.pdf"
     atomic_write_bytes(replacement_pdf, b"%PDF-1.4\nracing-b\n")
     atomic_write_bytes(replacement_list, b"%PDF-1.4\nracing-list-b\n")
+    atomic_write_bytes(replacement_report, b"%PDF-1.4\nracing-report-b\n")
 
     class RacingMAX(FaultMAX):
         async def upload_file(self, path):
@@ -389,6 +399,7 @@ def test_publication_commit_during_send_cannot_replace_approved_bytes(
                     case_dir,
                     case_dir / "case.json",
                     [
+                        ("report_pdf", replacement_report),
                         ("zakluchenie_pdf", replacement_pdf),
                         ("list_pdf", replacement_list),
                     ],
@@ -403,7 +414,7 @@ def test_publication_commit_during_send_cannot_replace_approved_bytes(
     assert "publication_error" in vars(api)
     assert "SENDING exists" in str(api.publication_error)
     assert api.uploads == [(case_dir / approval["artifact"]).read_bytes()]
-    assert b"approved-a" in api.uploads[0]
+    assert b"report-a" in api.uploads[0]
     assert (case_dir / "SENT").is_file()
 
 
@@ -434,8 +445,16 @@ def test_concurrent_render_publications_never_commit_a_hybrid(tmp_path, monkeypa
         atomic_write_text(path.with_suffix(".html"), "list-" + token.decode())
         return 1
 
+    def fake_report(src, out, lang="ru"):
+        path = Path(out)
+        token = tokens[path.parent]
+        atomic_write_bytes(path, b"%PDF-1.4\nreport-" + token)
+        atomic_write_text(path.with_suffix(".html"), "report-" + token.decode())
+        return 1
+
     monkeypatch.setattr(renderer, "render", fake_render)
     monkeypatch.setattr(renderer, "render_list", fake_list)
+    monkeypatch.setattr(renderer, "render_report", fake_report)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(
             lambda _: renderer.render_publication(str(case_dir / "case.json"), case_dir),
@@ -450,7 +469,8 @@ def test_concurrent_render_publications_never_commit_a_hybrid(tmp_path, monkeypa
     }
     full_token = artifacts["zakluchenie_pdf"].split(b"full-", 1)[1]
     list_token = artifacts["list_pdf"].split(b"list-", 1)[1]
-    assert full_token == list_token
+    report_token = artifacts["report_pdf"].split(b"report-", 1)[1]
+    assert full_token == list_token == report_token
     assert not (case_dir / case_state.MUTATION_FILENAME).exists()
     assert not list(case_dir.glob(".render_*"))
 

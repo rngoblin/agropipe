@@ -31,6 +31,7 @@ def _case(tmp_path: Path) -> Path:
     )
     atomic_write_bytes(case_dir / "probe_zakluchenie.pdf", b"%PDF-1.4\ncomplete\n")
     atomic_write_bytes(case_dir / "probe_list.pdf", b"%PDF-1.4\nlist\n")
+    atomic_write_bytes(case_dir / "probe_otchet.pdf", b"%PDF-1.4\nreport\n")
     atomic_write_json(case_dir / "operator_metadata.json", {
         "schema": case_state.OPERATOR_METADATA_SCHEMA,
         "classification": "client",
@@ -54,6 +55,7 @@ def test_publication_is_commit_boundary_and_approval_binds_exact_revision(tmp_pa
         case_dir,
         case_dir / "case.json",
         [
+            ("report_pdf", case_dir / "probe_otchet.pdf"),
             ("zakluchenie_pdf", case_dir / "probe_zakluchenie.pdf"),
             ("list_pdf", case_dir / "probe_list.pdf"),
         ],
@@ -70,6 +72,7 @@ def test_delivery_attempt_is_bound_to_approval_and_publication(tmp_path):
         case_dir,
         case_dir / "case.json",
         [
+            ("report_pdf", case_dir / "probe_otchet.pdf"),
             ("zakluchenie_pdf", case_dir / "probe_zakluchenie.pdf"),
             ("list_pdf", case_dir / "probe_list.pdf"),
         ],
@@ -90,6 +93,7 @@ def test_changed_pdf_invalidates_publication_approval_and_delivery(tmp_path):
         case_dir,
         case_dir / "case.json",
         [
+            ("report_pdf", case_dir / "probe_otchet.pdf"),
             ("zakluchenie_pdf", case_dir / "probe_zakluchenie.pdf"),
             ("list_pdf", case_dir / "probe_list.pdf"),
         ],
@@ -152,6 +156,7 @@ def test_same_marker_cannot_be_created_for_two_concurrent_attempts(tmp_path):
         case_dir,
         case_dir / "case.json",
         [
+            ("report_pdf", case_dir / "probe_otchet.pdf"),
             ("zakluchenie_pdf", case_dir / "probe_zakluchenie.pdf"),
             ("list_pdf", case_dir / "probe_list.pdf"),
         ],

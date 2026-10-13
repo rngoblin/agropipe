@@ -77,6 +77,7 @@ from state_atomicity import (  # noqa: E402
 from version_rows import lead_established  # noqa: E402
 from artifact_contracts import load_extraction, load_score  # noqa: E402
 from diagnostic_presentation import diagnostic_status, diagnostic_footer  # noqa: E402
+from report_view import ReportDataError, build_report_view  # noqa: E402
 
 HERE = Path(__file__).parent
 TARGET_PAGES = 6    # к чему стремимся – поднято с 3 после блока D (TASK_v3_1_close_executor_deploy.md),
@@ -580,6 +581,8 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
 
 # ---------------------------------------------------------------- лист решения
 
+CLIENT_REPORT_SUFFIX = "otchet"   # <слаг>_otchet.pdf – то, что получает клиент
+
 LIST_BASE_FONT_PT = 9.2
 LIST_MIN_FONT_PT = 7.6   # ниже уже нечитаемо на телефоне – не занижать в обход правила
 
@@ -743,6 +746,75 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
     return pages
 
 
+# ------------------------------------------- одностраничный клиентский отчёт
+
+REPORT_BASE_FONT_PT = 10.2
+REPORT_MIN_FONT_PT = 8.6   # ниже клиент читать не станет – не занижать ради страницы
+REPORT_PHOTO_BASE_MM = 56.3
+REPORT_PHOTO_MIN_MM = 38.0
+REPORT_PHOTO_STEP_MM = 3.0
+
+
+def render_report(case_path: str, out_pdf: str, lang: str = "ru") -> int:
+    """Клиентский отчёт: ровно одна страница A4 или явный отказ.
+
+    R10-H4B. Содержание даёт `report_view.build_report_view` – дословные строки
+    кейса и локализованные константы, без новых диагностических утверждений.
+    Если страница не собирается при минимальном кегле и минимальной высоте
+    кадра, рендер падает: усекать наблюдения и ограничения ради объёма нельзя
+    (CLAUDE.md, правило 10), а молча отдать клиенту две страницы – тем более.
+    """
+    base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
+    _validate_case(base_data, case_path)
+    _check_src_values(case_path, base_data.get("objects", []))
+    base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
+    t = load_lang(lang)
+    base_data = _with_constant_executor(base_data, t, case_path)
+    # статус и консервативный футер берём тем же общим адаптером, что полное
+    # заключение и лист; сам verdict.diagnosis остаётся исходным – префикс
+    # статуса на этой странице стоит отдельным заголовком
+    adapted, diagnostic = _presentation_context(base_data, case_path, t)
+    view = build_report_view(base_data, diagnostic, adapted.get("footer", ""), t)
+
+    env = Environment(loader=FileSystemLoader(HERE), autoescape=True,
+                      undefined=StrictUndefined,
+                      finalize=lambda v: "–" if v is None else v)
+    template = env.get_template("report.html.j2")
+    context = {"t": t, "meta": base_data.get("meta", {}), "view": view,
+               "report_lang": "ru" if lang == "ru" else "en"}
+
+    def attempt(font_pt: float, photo_mm: float):
+        html = template.render(**context, base_font_pt=font_pt, photo_h_mm=photo_mm)
+        doc = HTML(string=html, base_url=str(HERE)).render()
+        return html, doc
+
+    font, photo_mm = REPORT_BASE_FONT_PT, REPORT_PHOTO_BASE_MM
+    html, doc = attempt(font, photo_mm)
+    pages = len(doc.pages)
+    # сначала ужимается кадр: читаемость текста дороже размера фотографии
+    while pages > 1 and photo_mm > REPORT_PHOTO_MIN_MM:
+        photo_mm = round(photo_mm - REPORT_PHOTO_STEP_MM, 1)
+        html, doc = attempt(font, photo_mm)
+        pages = len(doc.pages)
+    while pages > 1 and font > REPORT_MIN_FONT_PT:
+        font = round(font - FONT_STEP, 1)
+        html, doc = attempt(font, photo_mm)
+        pages = len(doc.pages)
+
+    if pages != 1:
+        raise ReportDataError(
+            f"клиентский отчёт {pages} стр. при кегле {font}pt и кадре {photo_mm}мм – "
+            f"сокращать формулировки в reasoning.json, усекать наблюдения и "
+            f"ограничения ради одной страницы нельзя"
+        )
+
+    _publish_rendered(html, doc, out_pdf)
+    note = "" if font == REPORT_BASE_FONT_PT and photo_mm == REPORT_PHOTO_BASE_MM else \
+        f" (кегль {font}pt, кадр {photo_mm}мм)"
+    print(f"OK: клиентский отчёт 1 стр.{note} -> {out_pdf}")
+    return pages
+
+
 # ---------------------------------------------------------------- скрининг
 
 SCREENING_BASE_FONT_PT = 9.8
@@ -806,8 +878,11 @@ def render_publication(src: str, out_dir: Path) -> tuple[int, int]:
     if not publish_case:
         zakl_pdf = out_dir / f"{slug}_zakluchenie.pdf"
         list_pdf = out_dir / f"{slug}_list.pdf"
+        report_pdf = out_dir / f"{slug}_{CLIENT_REPORT_SUFFIX}.pdf"
         full_pages = render(src, str(zakl_pdf))
-        return full_pages, render_list(src, str(list_pdf), full_pages)
+        list_pages = render_list(src, str(list_pdf), full_pages)
+        render_report(src, str(report_pdf))
+        return full_pages, list_pages
 
     with case_operation_lock(case_dir):
         begin_case_mutation(case_dir, "render_publication")
@@ -815,14 +890,21 @@ def render_publication(src: str, out_dir: Path) -> tuple[int, int]:
         staging.mkdir(mode=0o700)
         zakl_pdf = staging / f"{slug}_zakluchenie.pdf"
         list_pdf = staging / f"{slug}_list.pdf"
+        report_pdf = staging / f"{slug}_{CLIENT_REPORT_SUFFIX}.pdf"
         try:
             full_pages = render(src, str(zakl_pdf))
             list_pages = render_list(src, str(list_pdf), full_pages)
+            # R10-H4B: клиентский артефакт публикации – одностраничный отчёт.
+            # Он рендерится последним и падает сам, если страница не собралась;
+            # манифест в этом случае не пишется вовсе (требование 8 задачи).
+            render_report(src, str(report_pdf))
             if list_pages <= 1:
                 _write_publication_manifest_locked(
                     case_dir,
                     case_path,
                     [
+                        ("report_pdf", report_pdf),
+                        ("report_html", report_pdf.with_suffix(".html")),
                         ("zakluchenie_pdf", zakl_pdf),
                         ("zakluchenie_html", zakl_pdf.with_suffix(".html")),
                         ("list_pdf", list_pdf),

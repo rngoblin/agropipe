@@ -35,16 +35,19 @@ def normalized(text):
     return re.sub(r"\s+", " ", text.replace("\u00ad", "")).casefold()
 
 
-def render_pair(case_path, full, brief, lang="ru", version="v2"):
+def render_pair(case_path, full, brief, lang="ru", version="v2", report=None):
     # Native font/WeasyPrint state is process-local; never accumulate renders
     # across unrelated scenarios inside the long-running pytest interpreter.
     script = """import sys
-from template.render import render, render_list
+from template.render import render, render_list, render_report
 pages = render(sys.argv[1], sys.argv[2], sys.argv[4])
 brief_pages = render_list(sys.argv[1], sys.argv[3], pages, sys.argv[4])
+if len(sys.argv) > 5 and sys.argv[5]:
+    render_report(sys.argv[1], sys.argv[5], sys.argv[4])
 print(f'{pages},{brief_pages}')
 """
-    result = subprocess.run([sys.executable, "-c", script, str(case_path), str(full), str(brief), lang],
+    result = subprocess.run([sys.executable, "-c", script, str(case_path), str(full), str(brief), lang,
+                             str(report) if report else ""],
                             env={**os.environ, "TEMPLATE_VERSION": version},
                             capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -208,9 +211,11 @@ def test_dashboard_html_and_exact_pdf_delivery(dashboard_env):
     case_dir.mkdir()
     case, *_ = gap_case(case_dir)
     full, brief = case_dir / "probe_zakluchenie.pdf", case_dir / "probe_list.pdf"
-    render_pair(case_dir / "case.json", full, brief)
+    report = case_dir / "probe_otchet.pdf"
+    render_pair(case_dir / "case.json", full, brief, report=report)
     write_publication_manifest(case_dir, case_dir / "case.json",
-                               [("zakluchenie_pdf", full), ("list_pdf", brief)])
+                               [("report_pdf", report),
+                                ("zakluchenie_pdf", full), ("list_pdf", brief)])
     publication = load_publication(case_dir)
     client = dashboard_env["client"]
     _login(client)
@@ -229,5 +234,6 @@ def test_dashboard_html_and_exact_pdf_delivery(dashboard_env):
         response = client.get(f"/cases/{case_dir.name}/artifact/{artifact['filename']}"
                               f"?revision={publication['revision']}")
         assert response.status_code == 200
-        source = full if artifact["role"] == "zakluchenie_pdf" else brief
+        source = {"zakluchenie_pdf": full, "list_pdf": brief,
+                  "report_pdf": report}[artifact["role"]]
         assert response.content == source.read_bytes()
