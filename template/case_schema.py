@@ -300,7 +300,9 @@ class FieldCondition(Strict):
     scope: str
     mode: Optional[str] = None
     basis_codes: list[str] = []
-    deviation_refs: list[str] = []
+    # R10-H5-D1: ссылки на наблюдения, а не на доказанные отклонения –
+    # признака полярности наблюдения в контракте нет (field_condition.py).
+    observation_refs: list[str] = []
     conflict_refs: list[str] = []
 
 

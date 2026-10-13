@@ -50,21 +50,42 @@ def _score() -> dict:
 
 # --------------------------------------------------------- состояние посева
 
-def test_deviations_detected_lists_the_observations_it_rests_on():
-    extraction = _extraction()
-    condition = fc.field_condition(extraction, _score())
-    assert condition["status"] == fc.DEVIATIONS_DETECTED
-    assert condition["deviation_refs"]
+def test_observations_are_preserved_but_are_not_deviation_evidence():
+    """R10-H5-D1, случаи B и D: наблюдение может описывать и отклонение, и норму.
+    Признака полярности в контракте нет, поэтому сам факт наличия наблюдений
+    отклонением не делает – ссылки сохраняются, статус остаётся недостаточным."""
+    condition = fc.field_condition(_extraction(), _score())
+    assert condition["status"] == fc.INSUFFICIENT_EVIDENCE
+    assert condition["observation_refs"], "ссылки на наблюдения обязаны сохраняться"
+    assert fc.DEVIATION_CONTRACT_MISSING in condition["basis_codes"]
     assert condition["scope"] == fc.SCOPE_SELECTED_FRAMES
 
 
+def test_normal_looking_observation_never_becomes_a_deviation():
+    """Случай D: наблюдение морфотипа, который прямо объявлен не вредным объектом."""
+    extraction = _extraction()
+    for observation in extraction["observations"]:
+        observation["morphotype"] = "признак_спелости"
+    condition = fc.field_condition(extraction, _score())
+    assert condition["status"] != fc.DEVIATIONS_DETECTED
+
+
 def test_insufficient_evidence_when_nothing_usable_was_recorded():
+    """Случай A: наблюдений нет вовсе."""
     condition = fc.field_condition(_extraction(observations=[], frames=[]), _score())
     assert condition["status"] == fc.INSUFFICIENT_EVIDENCE
-    assert "observation_only_mode" in condition["basis_codes"]
+    assert fc.NO_USABLE_OBSERVATIONS in condition["basis_codes"]
+    assert condition["observation_refs"] == []
 
 
-def test_usable_frames_without_observations_are_not_health(tmp_path=None):
+def test_deviation_status_is_declared_but_unreachable_without_a_contract():
+    """Случай C: контракт не несёт признака отклонения, поэтому статус не выдаётся."""
+    assert fc.DEVIATIONS_DETECTED in fc.STATUSES
+    for payload in (None, _extraction(), _extraction(observations=[], frames=[])):
+        assert fc.field_condition(payload, _score())["status"] != fc.DEVIATIONS_DETECTED
+
+
+def test_usable_frames_without_observations_are_not_health():
     """R10-H5-B.1: пустые наблюдения при пригодных кадрах и известной культуре
     не дают права сказать «отклонений нет» – это отсутствие данных."""
     extraction = _extraction(observations=[])
@@ -72,7 +93,7 @@ def test_usable_frames_without_observations_are_not_health(tmp_path=None):
         frame["contains"] = []
     condition = fc.field_condition(extraction, _score())
     assert condition["status"] == fc.INSUFFICIENT_EVIDENCE
-    assert condition["deviation_refs"] == []
+    assert condition["observation_refs"] == []
     # граница осмотра стоит всегда и не зависит от статуса
     assert condition["scope"] == fc.SCOPE_SELECTED_FRAMES
 
@@ -89,7 +110,7 @@ def test_no_deviations_status_is_declared_but_never_returned():
 def test_missing_extraction_is_insufficient_evidence_not_health():
     condition = fc.field_condition(None, None)
     assert condition["status"] == fc.INSUFFICIENT_EVIDENCE
-    assert "missing_extraction" in condition["basis_codes"]
+    assert fc.MISSING_EXTRACTION in condition["basis_codes"]
 
 
 def test_confirmed_status_is_declared_but_never_returned():
@@ -244,7 +265,8 @@ def test_case_assembly_carries_the_new_nodes(tmp_path):
                            agronomy=[_item(domain="управление_посевом")])
     data = build_case.build(reasoning, _score(), case_dir)
 
-    assert data["field_condition"]["status"] == fc.DEVIATIONS_DETECTED
+    assert data["field_condition"]["status"] == fc.INSUFFICIENT_EVIDENCE
+    assert data["field_condition"]["observation_refs"]
     assert data["field_ref"] == {"value": "поле 12", "source": "intake",
                                  "provenance": "declared_by_sender_server_a"}
     assert data["plant_health"] and data["nutrition"] and data["agronomy"]
