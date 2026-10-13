@@ -266,6 +266,56 @@ class Outcome(Strict):
     ] = None
 
 
+class PlantHealthRow(Strict):
+    """Состояние компонента растения (R10-H5-B). Числового индекса нет."""
+
+    component: str
+    status: str
+    refs: list[str] = []
+    uncertainty: str = ""
+    missing: str = ""
+
+
+class AgronomicRow(Strict):
+    """Строка домена питания или управления посевом (R10-H5-B)."""
+
+    domain: str
+    objective: str = ""
+    action: str = ""
+    evidence_refs: list[str] = []
+    timing: str = ""
+    prerequisites: str = ""
+    limitations: str = ""
+    status: str
+    src: Optional[str] = None
+
+
+class FieldCondition(Strict):
+    """Состояние посева. Считает код (field_condition.py), не модель.
+
+    `scope` всегда говорит, что осмотрены отобранные кадры, а не поле целиком.
+    """
+
+    status: str
+    scope: str
+    mode: Optional[str] = None
+    basis_codes: list[str] = []
+    deviation_refs: list[str] = []
+    conflict_refs: list[str] = []
+
+
+class FieldRef(Strict):
+    """Заявленный отправителем идентификатор поля (решение владельца B2).
+
+    Живёт только на стороне А: приходит из `intake.md`, ни в `extraction`,
+    ни в `reasoning` не попадает и модели не показывается.
+    """
+
+    value: str
+    source: str
+    provenance: str
+
+
 class Case(Strict):
     meta: Meta
     verdict: Verdict
@@ -295,3 +345,10 @@ class Case(Strict):
     photos: list[Photo] = []
     footer: str = ""
     omitted_sections: list[str] = []
+    # R10-H5-B. Необязательны: кейсы, собранные до этого пакета, читаются
+    # без миграции и рендерятся прежним путём.
+    field_condition: Optional[FieldCondition] = None
+    field_ref: Optional[FieldRef] = None
+    plant_health: list[PlantHealthRow] = []
+    nutrition: list[AgronomicRow] = []
+    agronomy: list[AgronomicRow] = []

@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from crop_domain import refbook_review_state  # noqa: E402
 from version_rows import GAP_MIN_PP, is_undetermined, lead_is_weak, real_gap, split_rows  # noqa: E402
 from artifact_contracts import (  # noqa: E402
     ArtifactContractError,
@@ -420,6 +421,92 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
                         bad.append(f"{o.get('label')} / {v.get('name')}: refs ссылается на "
                                    f"несуществующее {ref}")
 
+    bad.extend(_v5_sections(reasoning, score, extraction))
+    return bad
+
+
+# ---------------------------------------------------- R10-H5-B, вопросы 2 и 3
+
+# Числового индекса здоровья нет: процент и дробная оценка вида 7/10 в полях
+# состояния компонента – попытка превратить качественное наблюдение в балл.
+HEALTH_SCORE = re.compile(r"%|\b\d+\s*/\s*10\b|\b\d+\s*из\s*10\b")
+V5_DOMAIN_BY_SECTION = {"nutrition": "питание", "agronomy": "управление_посевом"}
+
+
+def _v5_sections(reasoning: dict, score: dict | None, extraction: dict | None) -> list[str]:
+    """Состояние компонентов растения и домены питания/управления посевом.
+
+    Проверяется то, что схема выразить не может: ссылки на существующие
+    наблюдения, согласованность статуса с содержанием строки и право
+    ссылаться на справочник. Запреты R09 на свободный текст сюда уже
+    действуют сами – `diagnostic_policy._strings` обходит reasoning целиком,
+    включая новые секции.
+    """
+    bad: list[str] = []
+    ids = {o["id"] for o in (extraction or {}).get("observations", [])}
+    known_refs = extraction is not None
+    # R10-H5-B.1: приложенный справочник не является проверенным источником.
+    # Содержание заполняет владелец, значения помечены памятью, открытые
+    # пункты лежат в самом файле. Положительной записи о проверке в контракте
+    # нет, поэтому право ссылаться на справочник как на источник питания и
+    # управления посевом не возникает ни при каком состоянии.
+    crop = ((extraction or {}).get("identification", {}).get("crop") or {}).get("value")
+    review_state = refbook_review_state(crop)
+
+    for i, row in enumerate(reasoning.get("plant_health", [])):
+        path = f"plant_health[{i}]"
+        refs = row.get("refs") or []
+        if known_refs:
+            for ref in refs:
+                if ref not in ids:
+                    bad.append(f"{path}.refs ссылается на несуществующее {ref}")
+        status = row.get("status")
+        if status == "DEVIATION_OBSERVED" and not refs:
+            bad.append(f"{path}: отклонение требует ссылки на наблюдение")
+        if status == "NOT_ASSESSED":
+            if refs:
+                bad.append(f"{path}: неоценённый компонент не ссылается на наблюдения")
+            if not (row.get("missing") or "").strip():
+                bad.append(f"{path}.missing: нужно назвать, чего не хватило для оценки")
+        if status == "NO_DEVIATION_OBSERVED" and not (row.get("uncertainty") or "").strip():
+            # Отсутствие замеченного отклонения не доказывает здоровья: граница
+            # осмотра обязана быть названа в той же строке.
+            bad.append(f"{path}.uncertainty: нужна граница осмотра, а не пустое поле")
+        for key in ("uncertainty", "missing"):
+            if HEALTH_SCORE.search(row.get(key) or ""):
+                bad.append(f"{path}.{key}: числовой индекс здоровья не выводится")
+
+    components = [row.get("component") for row in reasoning.get("plant_health", [])]
+    duplicates = sorted({c for c in components if components.count(c) > 1 and c})
+    if duplicates:
+        bad.append("plant_health: компонент повторяется – " + ", ".join(duplicates))
+
+    for section, domain in V5_DOMAIN_BY_SECTION.items():
+        for i, row in enumerate(reasoning.get(section, [])):
+            path = f"{section}[{i}]"
+            if row.get("domain") != domain:
+                bad.append(f"{path}.domain: ожидался «{domain}»")
+            if known_refs:
+                for ref in row.get("evidence_refs") or []:
+                    if ref not in ids:
+                        bad.append(f"{path}.evidence_refs ссылается на несуществующее {ref}")
+            status = row.get("status")
+            if status == "CONDITIONAL" and not (row.get("prerequisites") or "").strip():
+                bad.append(f"{path}.prerequisites: условная рекомендация без условий")
+            if status == "INSUFFICIENT_EVIDENCE" and not (
+                (row.get("prerequisites") or "").strip() or (row.get("limitations") or "").strip()
+            ):
+                bad.append(f"{path}: нужно назвать недостающие входные данные")
+            if status == "INVESTIGATE" and not (row.get("objective") or "").strip():
+                bad.append(f"{path}.objective: нужно назвать вопрос, который закрывается")
+            if row.get("src") == "refbook":
+                reason = {
+                    "not_attached": "справочник не приложен",
+                    "open_review_items": "в справочнике есть открытые пункты проверки",
+                    "no_review_record": "записи о проверке справочника нет",
+                }[review_state]
+                bad.append(f"{path}.src: {reason}; приложенный справочник не даёт права "
+                           f"усиливать рекомендацию, источник остаётся памятью")
     return bad
 
 

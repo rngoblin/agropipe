@@ -864,6 +864,63 @@ class SurveyRecommendation(StrictModel):
     check: StrictBool
 
 
+class PlantHealthComponent(StrictModel):
+    """Состояние одного компонента растения – вопрос 2 продукта (R10-H5-B).
+
+    Перечень компонентов закрыт, статусы закрыты. `CONFIRMED_PROBLEM` в списке
+    намеренно отсутствует: решение владельца B1 – подтверждённые диагнозы не
+    вводятся, пока в контракте нет привязанного к источнику подтверждения
+    причины (то же основание, что держит `established = false` в R09.1).
+    Статус, которого нет в схеме, модель не может выдать ни при каком промпте.
+
+    Числового индекса здоровья нет и не предусмотрено: качественное наблюдение
+    не превращается в балл без проверенной методики.
+    """
+
+    component: Literal[
+        "лист",
+        "корневая_система",
+        "рост_и_развитие",
+        "выровненность_посева",
+        "фитосанитарное_состояние",
+    ]
+    status: Literal["NO_DEVIATION_OBSERVED", "DEVIATION_OBSERVED", "NOT_ASSESSED"]
+    refs: list[ObservationRef]
+    uncertainty: StrictStr
+    missing: StrictStr
+
+
+class AgronomicRecommendation(StrictModel):
+    """Строка домена питания или управления посевом (R10-H5-B).
+
+    Домены разделены физически: защита живёт в `protection` со своими
+    правилами R09, диагностика – в `survey`, здесь только питание и
+    управление посевом.
+
+    `ACTIONABLE` в перечне намеренно отсутствует. Безусловное назначение
+    требует проверенных знаний по культуре, фазе, сроку и условиям, а
+    раздела питания в справочниках пока нет вовсе (`refbook/*.yaml`).
+    Выдавать его из памяти модели запрещено, поэтому статуса, которым это
+    можно было бы сделать, в контракте нет. Он появится вместе с проверенным
+    профилем культуры, отдельным пакетом.
+    """
+
+    domain: Literal["питание", "управление_посевом"]
+    objective: StrictStr
+    action: StrictStr
+    evidence_refs: list[ObservationRef]
+    timing: StrictStr
+    prerequisites: StrictStr
+    limitations: StrictStr
+    status: Literal[
+        "CONDITIONAL",
+        "INVESTIGATE",
+        "NOT_RECOMMENDED",
+        "INSUFFICIENT_EVIDENCE",
+    ]
+    src: Literal["refbook", "memory"]
+
+
 class ProtectionRecommendation(StrictModel):
     ai: Annotated[StrictStr, Field(min_length=1)] | None
     cls: Annotated[StrictStr, Field(min_length=1)] | None
@@ -954,6 +1011,15 @@ class ReasoningV2(StrictModel):
     yield_potential: ReasoningYieldPotential | None = None
     vegetation: ReasoningVegetation | None = None
     harvest_readiness: HarvestReadiness | None = None
+    # R10-H5-B, вопросы 2 и 3 продукта. Списки, а не отдельные узлы: пустой
+    # список – законное состояние «оценить нечем». Значения по умолчанию
+    # делают старые reasoning.json читаемыми без миграции; на стороне
+    # провайдера schema-конвертер всё равно переводит поля в required
+    # (llm_execution/openai_provider._schema_node), поэтому новый ответ обязан
+    # их содержать, пусть и пустыми.
+    plant_health: list[PlantHealthComponent] = Field(default_factory=list)
+    nutrition: list[AgronomicRecommendation] = Field(default_factory=list)
+    agronomy: list[AgronomicRecommendation] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def no_treatment_marker_is_unambiguous(self):

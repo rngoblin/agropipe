@@ -144,3 +144,35 @@ def refbook_attached(crop_value: object, refbook_dir: Path | str | None = None) 
         return False
     directory = Path(refbook_dir) if refbook_dir is not None else REFBOOK_DIR
     return (directory / filename).is_file()
+
+
+# Приложен и проверен – разные вещи (R10-H5-B.1). `refbook_attached` отвечает
+# только на вопрос «файл есть». Права усиливать рекомендацию наличие файла не
+# даёт: содержание справочников заполняет владелец, значения помечены
+# `src: memory`, а открытые пункты лежат в самом файле, в `needs_review`.
+#
+# Положительной записи о проверке в контракте нет, и выдумывать её здесь
+# нельзя. Поэтому состояние «проверен» не возвращается никогда: пустой
+# `needs_review` означает отсутствие открытых замечаний, а не выполненную
+# проверку. Когда появится проверяемая запись о review, она подключается
+# здесь, в одном месте, и только тогда появится четвёртое состояние.
+REVIEW_NOT_ATTACHED = "not_attached"
+REVIEW_OPEN_ITEMS = "open_review_items"
+REVIEW_NO_RECORD = "no_review_record"
+
+
+def refbook_review_state(crop_value: object, refbook_dir: Path | str | None = None) -> str:
+    """Состояние проверки справочника культуры. «Проверен» не возвращается."""
+    if not refbook_attached(crop_value, refbook_dir):
+        return REVIEW_NOT_ATTACHED
+    directory = Path(refbook_dir) if refbook_dir is not None else REFBOOK_DIR
+    path = directory / refbook_filename(crop_value)
+    try:
+        import yaml
+
+        payload = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except Exception:
+        return REVIEW_NO_RECORD
+    if payload.get("needs_review"):
+        return REVIEW_OPEN_ITEMS
+    return REVIEW_NO_RECORD

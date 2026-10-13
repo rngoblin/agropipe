@@ -36,6 +36,7 @@ from i18n.loader import load_lang
 from survey_timing import survey_timing_from_mapping
 from gaps import ladder
 from diagnostic_presentation import diagnostic_status, diagnostic_footer
+from field_condition import field_condition
 from state_atomicity import (
     AtomicWriteConflict,
     atomic_append_text,
@@ -311,6 +312,31 @@ def read_presenter(case_dir):
     return ""
 
 
+# Решение владельца B2: номер поля можно показать в документе, но он остаётся
+# на стороне А. EXTRACTION обязан держать field пустым (EXTRACTION_2.0.md,
+# правило 0), поэтому источник здесь ровно один – анкета приёма, и
+# происхождение проставляется явно, а не угадывается потребителем.
+_FIELD_NOT_STATED = {"", "не заявлено", "не заявлен", "не заявлена", "-", "–"}
+
+
+def read_field_ref(case_dir):
+    intake_path = Path(case_dir) / "intake.md"
+    if not intake_path.is_file():
+        return None
+    for line in intake_path.read_text(encoding="utf-8").splitlines():
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        if key.strip() != "поле":
+            continue
+        value = value.strip()
+        if value.casefold() in _FIELD_NOT_STATED:
+            return None
+        return {"value": value, "source": "intake",
+                "provenance": "declared_by_sender_server_a"}
+    return None
+
+
 _ANGLES_RE = re.compile(r"^(\d+) ракурса(, нужно 3)?$")
 
 
@@ -559,6 +585,15 @@ def build(reasoning, score, case_dir, lang="ru"):
                                reasoning=reasoning, extraction=extraction, score=score),
         "confidence_table": build_confidence_table(conf["rows"], t),
         "confidence_ladder": build_confidence_ladder(extraction.get("evidence_flags", {}), t, score=score),
+        # R10-H5-B. Статус посева считает код, а не модель: произвольной строке
+        # второго прохода здесь доверять нельзя (то же правило, что и для
+        # достоверности). Остальные три узла – сквозной перенос проверенного
+        # второго прохода, без интерпретации.
+        "field_condition": field_condition(extraction, score, reasoning),
+        "field_ref": read_field_ref(case_dir),
+        "plant_health": reasoning.get("plant_health", []),
+        "nutrition": reasoning.get("nutrition", []),
+        "agronomy": reasoning.get("agronomy", []),
     }
 
 
