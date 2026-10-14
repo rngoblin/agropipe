@@ -300,9 +300,15 @@ class FieldCondition(Strict):
     scope: str
     mode: Optional[str] = None
     basis_codes: list[str] = []
-    # R10-H5-D1: ссылки на наблюдения, а не на доказанные отклонения –
-    # признака полярности наблюдения в контракте нет (field_condition.py).
     observation_refs: list[str] = []
+    # R10-H5-E: отклонения, отмеченные первым проходом и ничем не оспоренные,
+    # с разделённым происхождением – увидено в кадре против заявленного
+    # хозяйством. `contradicted_refs` – противоположные прочтения одного
+    # локуса: видимы, но ни одна сторона не выигрывает (field_condition.py).
+    deviation_refs: list[str] = []
+    observed_deviation_refs: list[str] = []
+    reported_deviation_refs: list[str] = []
+    contradicted_refs: list[str] = []
     conflict_refs: list[str] = []
 
 

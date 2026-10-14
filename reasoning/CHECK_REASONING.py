@@ -11,6 +11,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from crop_domain import refbook_review_state  # noqa: E402
+from diagnostic_evidence import (  # noqa: E402
+    contradicted_loci,
+    polarity,
+    usable_observations,
+)
+from plant_components import supports  # noqa: E402
 from version_rows import GAP_MIN_PP, is_undetermined, lead_is_weak, real_gap, split_rows  # noqa: E402
 from artifact_contracts import (  # noqa: E402
     ArtifactContractError,
@@ -443,8 +449,18 @@ def _v5_sections(reasoning: dict, score: dict | None, extraction: dict | None) -
     включая новые секции.
     """
     bad: list[str] = []
-    ids = {o["id"] for o in (extraction or {}).get("observations", [])}
+    observations = (extraction or {}).get("observations", [])
+    ids = {o["id"] for o in observations}
     known_refs = extraction is not None
+    # R10-H5-E. Второй проход кадров не видит, поэтому полярность он не
+    # объявляет, а наследует: статус компонента обязан опираться на отметку
+    # первого прохода и на заявленный им локус. Правила включаются только для
+    # артефактов, которые эти поля несут – прежние читаются по правилам H5-B.
+    by_id = {o["id"]: o for o in observations if o.get("id")}
+    locus_declared = any("locus" in o for o in observations)
+    polarity_declared = any("polarity" in o for o in observations)
+    usable_ids = {o["id"] for o in usable_observations(extraction or {})}
+    contradicted = set(contradicted_loci(extraction or {}))
     # R10-H5-B.1: приложенный справочник не является проверенным источником.
     # Содержание заполняет владелец, значения помечены памятью, открытые
     # пункты лежат в самом файле. Положительной записи о проверке в контракте
@@ -461,13 +477,53 @@ def _v5_sections(reasoning: dict, score: dict | None, extraction: dict | None) -
                 if ref not in ids:
                     bad.append(f"{path}.refs ссылается на несуществующее {ref}")
         status = row.get("status")
+        component = row.get("component")
         if status == "DEVIATION_OBSERVED" and not refs:
             bad.append(f"{path}: отклонение требует ссылки на наблюдение")
-        if status == "NOT_ASSESSED":
-            if refs:
-                bad.append(f"{path}: неоценённый компонент не ссылается на наблюдения")
-            if not (row.get("missing") or "").strip():
-                bad.append(f"{path}.missing: нужно назвать, чего не хватило для оценки")
+        if status == "NOT_ASSESSED" and not (row.get("missing") or "").strip():
+            # Решение владельца: ссылаться можно, объяснить обязательно.
+            bad.append(f"{path}.missing: нужно назвать, чего не хватило для оценки")
+
+        # Принадлежность компоненту: заявленный первым проходом локус должен
+        # по детерминированной таблице допускать этот компонент. Отсутствующий
+        # локус не допускает ни одного – «масштаб не заявлен» это дыра.
+        if known_refs and locus_declared:
+            for ref in refs:
+                observation = by_id.get(ref)
+                if observation is None:
+                    continue
+                locus = observation.get("locus")
+                if not supports(component, locus):
+                    bad.append(f"{path}.refs: {ref} заявляет локус {locus!r}, который "
+                                f"не поддерживает компонент «{component}»")
+
+        if known_refs and polarity_declared:
+            marked = {ref: polarity(by_id[ref]).get("value")
+                      for ref in refs if ref in by_id and ref in usable_ids
+                      and supports(component, by_id[ref].get("locus"))}
+            standing = [ref for ref, value in marked.items()
+                        if value == "отклонение" and ref not in contradicted]
+            norms = [ref for ref, value in marked.items()
+                     if value == "норма" and ref not in contradicted]
+            claimed_deviation = [ref for ref in refs
+                                 if polarity(by_id.get(ref, {})).get("value") == "отклонение"]
+            if status == "DEVIATION_OBSERVED" and not standing:
+                bad.append(f"{path}: ни одно пригодное наблюдение компонента не отмечено "
+                            f"отклонением первым проходом")
+            if status == "NO_DEVIATION_OBSERVED":
+                if not norms:
+                    bad.append(f"{path}: «отклонений не замечено» требует ссылки на "
+                                f"пригодное наблюдение осмотренной нормы, молчания "
+                                f"недостаточно")
+                if claimed_deviation:
+                    bad.append(f"{path}: отклонение в наблюдении "
+                                f"{', '.join(sorted(claimed_deviation))} запрещает статус "
+                                f"«отклонений не замечено»")
+            if status == "NOT_ASSESSED" and standing:
+                bad.append(f"{path}: стоящее отклонение "
+                            f"{', '.join(sorted(standing))} не понижается до "
+                            f"«не оценивалось»")
+
         if status == "NO_DEVIATION_OBSERVED" and not (row.get("uncertainty") or "").strip():
             # Отсутствие замеченного отклонения не доказывает здоровья: граница
             # осмотра обязана быть названа в той же строке.

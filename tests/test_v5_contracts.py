@@ -142,8 +142,9 @@ def test_plant_health_schema_rejects_an_unknown_component():
 
 @pytest.mark.parametrize("row, fragment", [
     (_health(refs=[]), "отклонение требует ссылки"),
-    (_health(status="NOT_ASSESSED", refs=["obs_01"], missing="нет кадра"),
-     "не ссылается на наблюдения"),
+    # R10-H5-E, решение владельца: неоценённый компонент вправе ссылаться на
+    # наблюдения, но ссылка не освобождает от объяснения, чего не хватило.
+    (_health(status="NOT_ASSESSED", refs=["obs_01"], missing="   "), "чего не хватило"),
     (_health(status="NOT_ASSESSED", refs=[], missing=""), "чего не хватило"),
     (_health(status="NO_DEVIATION_OBSERVED", refs=[], uncertainty=""), "граница осмотра"),
     (_health(uncertainty="состояние 8 из 10"), "числовой индекс"),

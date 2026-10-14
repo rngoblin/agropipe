@@ -271,6 +271,57 @@ class ObservationCount(StrictModel):
     note: StrictStr
 
 
+# R10-H5-E. Анатомический масштаб осмотренного объекта – машинный ключ рядом с
+# прозой `location`, ровно как `counts[].metric` рядом с `what`. Первый проход
+# заявляет, что осмотрел, а не к какому разделу документа это относится:
+# перевод локуса в компоненты растения – детерминированная таблица
+# `plant_components.COMPONENTS_BY_LOCUS`, а не знание модели.
+OBSERVATION_LOCI = (
+    "лист",
+    "стебель",
+    "корень",
+    "генеративный_орган",
+    "растение_целиком",
+    "рядок_массив",
+    "объект_на_растении",
+    "почва_поверхность",
+)
+# Полярность: видимое отличие признака, не причина и не состояние массива.
+POLARITY_VALUES = ("отклонение", "норма", "неоднозначно")
+# Вид сравнения объявляется структурно, поэтому «отклонение от нормы» не
+# является обоснованием: поле сравнения обязано сказать, с чем и в чём отличие.
+COMPARISON_KINDS = (
+    "ожидаемый_вид",
+    "соседние_объекты_в_кадре",
+    "другая_часть_того_же_объекта",
+    "сравнение_невозможно",
+)
+# Перечень компонентов растения – единственный источник и для контракта второго
+# прохода, и для таблицы соответствия (`plant_components`).
+PLANT_HEALTH_COMPONENTS = (
+    "лист",
+    "корневая_система",
+    "рост_и_развитие",
+    "выровненность_посева",
+    "фитосанитарное_состояние",
+)
+
+
+class ObservationPolarity(StrictModel):
+    """Отличается ли увиденное от того, как этот признак выглядит без отличия.
+
+    Не причина, не патология, не физиологическое расстройство, не тяжесть, не
+    площадь и не состояние массива. `feature` называет видимый признак,
+    `comparison` – с чем сравнено и в чём отличие; числовой оценки полярности
+    в контракте нет и не предусмотрено.
+    """
+
+    value: Literal[*POLARITY_VALUES]
+    feature: StrictStr
+    comparison_kind: Literal[*COMPARISON_KINDS]
+    comparison: StrictStr
+
+
 class Observation(StrictModel):
     id: ObservationRef
     morphotype: Literal[
@@ -309,6 +360,16 @@ class Observation(StrictModel):
     confidence: ConfidenceValue
     source: Source
     note: StrictStr
+    # R10-H5-E. Все три поля нулевые по умолчанию: артефакты до этого пакета
+    # читаются без миграции, а выдумывать за них локус нельзя (правило 7).
+    # Конвертер схемы провайдера всё равно переводит свойства в required
+    # (llm_execution/openai_provider._schema_node), поэтому новый ответ обязан
+    # их содержать, пусть и null.
+    locus: Literal[*OBSERVATION_LOCI] | None = None
+    # Заявление первого прохода, что запись об уже описанном объекте и признаке.
+    # Пусто в обычном случае – одна запись на локус.
+    same_locus_as: ObservationRef | None = None
+    polarity: ObservationPolarity | None = None
 
 
 class CheckedAbsent(StrictModel):
@@ -877,13 +938,7 @@ class PlantHealthComponent(StrictModel):
     не превращается в балл без проверенной методики.
     """
 
-    component: Literal[
-        "лист",
-        "корневая_система",
-        "рост_и_развитие",
-        "выровненность_посева",
-        "фитосанитарное_состояние",
-    ]
+    component: Literal[*PLANT_HEALTH_COMPONENTS]
     status: Literal["NO_DEVIATION_OBSERVED", "DEVIATION_OBSERVED", "NOT_ASSESSED"]
     refs: list[ObservationRef]
     uncertainty: StrictStr
