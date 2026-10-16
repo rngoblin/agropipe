@@ -355,3 +355,30 @@ report_protection_none: "Обработка не назначена: подтв�
 report_protection_unverified: "Схема защиты не выпускается до сверки действующего регламента. Действующее вещество без подтверждённого регламента назначением не является."
 report_limitations_title: Ограничения
 report_confidence_band: Полнота материалов
+
+# R10-H5-D: разделы V5 клиентского отчёта.
+report_field_condition_title: Состояние посева
+report_field_condition_insufficient: Данных недостаточно для вывода о посеве
+report_field_condition_deviations: На осмотренных кадрах видны отличия
+report_field_condition_none: Отличий на осмотренных кадрах не замечено
+report_field_condition_confirmed: Проблема подтверждена
+report_scope_selected_frames: "Осмотрены отобранные кадры, не поле целиком"
+report_component_leaf: Лист
+report_component_root: Корневая система
+report_component_growth: Рост и развитие
+report_component_uniformity: Выровненность посева
+report_component_phyto: Фитосанитарное состояние
+report_component_deviation: отличие замечено
+report_component_clear: отличий не замечено
+report_component_not_assessed: не оценивалось
+report_observations_title: Что видно на кадрах
+report_hypotheses_title: Рабочие версии
+report_hypotheses_note: "Версии перечислены без вероятностей: диагноз не установлен."
+report_nutrition_title: Питание
+report_agronomy_title: Управление посевом
+report_domain_conditional: "условно, при выполнении предпосылок"
+report_domain_investigate: сначала уточнить
+report_domain_not_recommended: не рекомендуется
+report_domain_insufficient: данных недостаточно
+report_overwintering_title: Перезимовка и ограничения оценки
+report_overwintering_not_assessed: "Потенциал перезимовки не оценивается: проверенной методики и профиля культуры в конвейере нет."

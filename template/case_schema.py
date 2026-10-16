@@ -152,6 +152,10 @@ class Version(Strict):
     contra: str = ""
     distinguish: str = ""
     hold_reason: str = ""
+    # R10-KNOWLEDGE-P1: ссылки на проверенные записи знания переносятся вместе
+    # с версией. Шаблон их не читает: на клиентской странице источник знания
+    # показан состоянием, а не идентификатором записи.
+    knowledge_refs: list[dict] = []
     refs: list[str] = []
 
 
@@ -288,6 +292,8 @@ class AgronomicRow(Strict):
     limitations: str = ""
     status: str
     src: Optional[str] = None
+    # R10-KNOWLEDGE-P1, та же причина, что у версии объекта.
+    knowledge_refs: list[dict] = []
 
 
 class FieldCondition(Strict):

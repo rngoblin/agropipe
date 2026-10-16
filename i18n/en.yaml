@@ -321,3 +321,30 @@ report_protection_none: "No treatment is prescribed: no confirmed application op
 report_protection_unverified: "A protection plan is not issued until the applicable regulation is verified. An active ingredient without a confirmed regulation is not a prescription."
 report_limitations_title: Limitations
 report_confidence_band: Material completeness
+
+# R10-H5-D: разделы V5 клиентского отчёта.
+report_field_condition_title: Field condition
+report_field_condition_insufficient: Evidence is insufficient for a field-level conclusion
+report_field_condition_deviations: Differences are visible on the reviewed frames
+report_field_condition_none: No differences were noticed on the reviewed frames
+report_field_condition_confirmed: Problem confirmed
+report_scope_selected_frames: "The reviewed frames were examined, not the whole field"
+report_component_leaf: Leaf
+report_component_root: Root system
+report_component_growth: Growth and development
+report_component_uniformity: Stand uniformity
+report_component_phyto: Phytosanitary condition
+report_component_deviation: difference observed
+report_component_clear: no difference observed
+report_component_not_assessed: not assessed
+report_observations_title: What the frames show
+report_hypotheses_title: Working versions
+report_hypotheses_note: "Versions are listed without probabilities: the diagnosis is not established."
+report_nutrition_title: Nutrition
+report_agronomy_title: Crop management
+report_domain_conditional: "conditional, once the prerequisites are met"
+report_domain_investigate: clarify first
+report_domain_not_recommended: not recommended
+report_domain_insufficient: evidence is insufficient
+report_overwintering_title: Overwintering and assessment limits
+report_overwintering_not_assessed: "Overwintering potential is not assessed: the pipeline has neither a verified method nor a crop profile."

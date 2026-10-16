@@ -247,3 +247,141 @@ def test_binding_prefers_the_client_report_and_still_reads_legacy(tmp_path):
     legacy_binding = case_state.current_case_binding(case_dir)
     zakl_row = next(row for row in legacy_rows if row["role"] == "zakluchenie_pdf")
     assert legacy_binding["artifact"] == zakl_row["filename"]
+
+
+# ------------------------------------------------- разделы V5 (R10-H5-D)
+
+
+def _flat(pdf: Path) -> str:
+    """Текст страницы без переносов: вёрстка рвёт фразы по колонкам."""
+    return " ".join(_text(pdf).split())
+
+def _v5_nodes(**overrides) -> dict:
+    """Узлы V5 в том виде, в каком их кладёт build_case."""
+    nodes = {
+        "field_condition": {
+            "status": "INSUFFICIENT_EVIDENCE", "scope": "selected_frames",
+            "mode": "LIMITED", "basis_codes": ["deviation_evidence_contract_missing"],
+            "observation_refs": ["obs_01"], "deviation_refs": [],
+            "observed_deviation_refs": [], "reported_deviation_refs": [],
+            "contradicted_refs": [], "conflict_refs": [],
+        },
+        "plant_health": [
+            {"component": "лист", "status": "DEVIATION_OBSERVED", "refs": ["obs_01"],
+             "uncertainty": "осмотрены обращённые к камере стороны листьев", "missing": ""},
+            {"component": "рост_и_развитие", "status": "NOT_ASSESSED", "refs": [],
+             "uncertainty": "", "missing": "густота стояния не считалась"},
+        ],
+        "nutrition": [
+            {"domain": "питание", "objective": "уточнить обеспеченность азотом",
+             "action": "отобрать почвенные пробы", "evidence_refs": ["obs_01"],
+             "timing": "до ухода в зиму", "prerequisites": "",
+             "limitations": "данных об обеспеченности нет",
+             "status": "INVESTIGATE", "src": "memory", "knowledge_refs": []},
+        ],
+        "agronomy": [
+            {"domain": "управление_посевом", "objective": "оценить изреженные полосы",
+             "action": "пройти вдоль полосы и раскопать рядок", "evidence_refs": [],
+             "timing": "", "prerequisites": "", "limitations": "ширина полос не измерялась",
+             "status": "NOT_RECOMMENDED", "src": "memory", "knowledge_refs": []},
+        ],
+    }
+    nodes.update(overrides)
+    return nodes
+
+
+def test_v5_sections_reach_the_client_page_on_one_sheet(tmp_path):
+    """Шесть разделов V5 на той же единственной странице A4."""
+    case_path = _case(tmp_path, **_v5_nodes())
+    out = tmp_path / "report.pdf"
+    assert _render(case_path, out) == 1
+    assert len(PdfReader(out).pages) == 1
+
+    text = _flat(out)
+    for heading in ("Состояние посева", "Что видно на кадрах", "Рабочие версии",
+                    "Питание", "Управление посевом", "Перезимовка и ограничения оценки"):
+        assert heading in text, heading
+    assert "Данных недостаточно для вывода о посеве" in text
+    assert "Осмотрены отобранные кадры, не поле целиком" in text
+
+
+def test_version_weights_never_reach_the_client_page(tmp_path):
+    """R09.1 и R10-H5-D1: вес версии не вероятность диагноза и клиенту не выносится."""
+    case_path = _case(tmp_path, **_v5_nodes())
+    out = tmp_path / "report.pdf"
+    _render(case_path, out)
+    text = _flat(out)
+
+    data = json.loads(case_path.read_text(encoding="utf-8"))
+    weights = [str(v["p"]) for obj in data.get("objects", []) for v in obj.get("versions", [])]
+    assert weights, "фикстура обязана нести веса версий, иначе проверка пустая"
+    assert "%" not in text
+    for obj in data.get("objects", []):
+        lead = obj["versions"][0]["name"]
+        assert lead in text or obj.get("label", "") in text
+
+
+def test_legacy_case_without_v5_domains_keeps_the_actions_block(tmp_path):
+    """Обратная совместимость: кейс без питания и управления рисуется как прежде."""
+    case_path = _case(tmp_path)
+    data = json.loads(case_path.read_text(encoding="utf-8"))
+    assert not data.get("nutrition") and not data.get("agronomy")
+    out = tmp_path / "report.pdf"
+    _render(case_path, out)
+    text = _flat(out)
+    assert "Что делать" in text
+    assert "Управление посевом" not in text
+
+
+def test_domain_rows_replace_the_generic_actions_block(tmp_path):
+    case_path = _case(tmp_path, **_v5_nodes())
+    out = tmp_path / "report.pdf"
+    _render(case_path, out)
+    text = _flat(out)
+    assert "Что делать" not in text
+    assert "уточнить обеспеченность азотом" in text
+
+
+def test_component_note_explains_only_what_was_not_assessed(tmp_path):
+    """Граница осмотра сказана один раз строкой области, а не у каждого компонента."""
+    case_path = _case(tmp_path, **_v5_nodes())
+    out = tmp_path / "report.pdf"
+    _render(case_path, out)
+    text = _flat(out)
+    assert "густота стояния не считалась" in text
+    assert "осмотрены обращённые к камере стороны листьев" not in text.lower()
+
+
+def test_unknown_field_condition_status_is_not_printed_as_a_machine_code(tmp_path):
+    nodes = _v5_nodes()
+    nodes["field_condition"] = {**nodes["field_condition"], "status": "SOME_NEW_STATE"}
+    case_path = _case(tmp_path, **nodes)
+    out = tmp_path / "report.pdf"
+    _render(case_path, out)
+    text = _flat(out)
+    assert "SOME_NEW_STATE" not in text
+    assert "Лист" in text
+
+
+def test_overwintering_section_says_it_is_not_assessed(tmp_path):
+    """Перезимовка не считается, и страница говорит это прямо, без выдуманных баллов."""
+    case_path = _case(tmp_path, **_v5_nodes())
+    out = tmp_path / "report.pdf"
+    _render(case_path, out)
+    text = _flat(out)
+    assert "Потенциал перезимовки не оценивается" in text
+    data = json.loads(case_path.read_text(encoding="utf-8"))
+    if (data.get("vegetation") or {}).get("status") == "протокол":
+        assert (data["vegetation"].get("note") or "")[:40] in text
+
+
+def test_report_strings_exist_in_both_languages():
+    from i18n.loader import load_lang
+
+    ru, en = load_lang("ru"), load_lang("en")
+    assert set(ru) == set(en)
+    for key in ("report_field_condition_title", "report_observations_title",
+                "report_hypotheses_title", "report_nutrition_title",
+                "report_agronomy_title", "report_overwintering_title",
+                "report_overwintering_not_assessed", "report_scope_selected_frames"):
+        assert ru[key].strip() and en[key].strip(), key

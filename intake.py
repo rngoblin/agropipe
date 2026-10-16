@@ -1404,6 +1404,10 @@ def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: in
     seeding_rate = _field_value(fields, "норма высева")
     harvest_target = _field_value(fields, "цель уборки")
     counts = _field_value(fields, "подсчёты")
+    # R10-V5: вносимые удобрения, обработка семян и цель обследования.
+    fertilizers = _field_value(fields, "удобрения")
+    seed_treatment = _field_value(fields, "обработка семян")
+    survey_purpose = _field_value(fields, "цель обследования")
     lines = [
         f"съёмка:        {survey_date}" if survey_date else "съёмка:        не заявлена",
         f"обращение:     {datetime.now().strftime('%d.%m.%Y')}",
@@ -1417,6 +1421,9 @@ def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: in
         f"площадь:       {area}" if area else "площадь:       не заявлена",
         f"дата сева:     {sowing_date}" if sowing_date else "дата сева:     не заявлена",
         f"предшественник: {predecessor}" if predecessor else "предшественник: не заявлен",
+        f"удобрения:     {fertilizers}" if fertilizers else "удобрения:     не заявлены",
+        f"обработка семян: {seed_treatment}" if seed_treatment else "обработка семян: не заявлена",
+        f"цель обследования: {survey_purpose}" if survey_purpose else "цель обследования: не заявлена",
         f"обработки сезона: {treatments}" if treatments else "обработки сезона: не заявлены",
         f"норма высева:  {seeding_rate}" if seeding_rate else "норма высева:  не заявлена",
         f"цель уборки:   {harvest_target}" if harvest_target else "цель уборки:   не заявлена",

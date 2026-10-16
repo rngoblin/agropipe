@@ -441,3 +441,42 @@ def test_intake_ui_exposes_new_case_and_completion_actions():
         "text": "Материалы загружены",
         "payload": bot.SUBMIT_PAYLOAD,
     }
+
+
+# ------------------------------------- R10-V5: поля, которых не хватало
+
+def test_fertilizer_seed_treatment_and_purpose_reach_intake_md():
+    """Удобрения, обработка семян и цель обследования больше не теряются.
+
+    До этого отдельных полей не было: сведения попадали в документ только если
+    хозяйство само написало их в комментарии, и первый проход их не видел
+    строкой анкеты."""
+    answer = ("культура: озимая пшеница\n"
+              "удобрения: аммофос при севе\n"
+              "обработка семян: протравитель по паспорту партии\n"
+              "цель обследования: понять причину осветления")
+    fields, _rest = intake.parse_fields_reply(answer)
+    meta = {"user_id": 1, "fields": fields, "event_type": "обращение"}
+
+    text = intake._render_intake_md(meta, exif_present=False, photos_n=3,
+                                     voice_n=0, comment_text="")
+
+    assert "удобрения:     аммофос при севе" in text
+    assert "обработка семян: протравитель по паспорту партии" in text
+    assert "цель обследования: понять причину осветления" in text
+
+
+def test_missing_new_fields_are_explicitly_undeclared():
+    meta = {"user_id": 1, "fields": intake.parse_fields_reply("культура: кукуруза")[0],
+            "event_type": "обращение"}
+    text = intake._render_intake_md(meta, exif_present=False, photos_n=3,
+                                     voice_n=0, comment_text="")
+    assert "удобрения:     не заявлены" in text
+    assert "обработка семян: не заявлена" in text
+    assert "цель обследования: не заявлена" in text
+
+
+def test_new_fields_are_offered_in_the_questionnaire():
+    prompt = intake.build_fields_prompt()
+    for field in ("удобрения", "обработка семян", "цель обследования"):
+        assert field in prompt, field
