@@ -26,8 +26,10 @@ from pydantic import ValidationError
 import field_condition as fc
 import plant_components as pc
 from artifact_contracts import (
+    COMPARISON_KINDS,
     OBSERVATION_LOCI,
     PLANT_HEALTH_COMPONENTS,
+    POLARITY_VALUES,
     ArtifactContractError,
     load_extraction,
     validate_extraction,
@@ -576,6 +578,70 @@ def test_contradicted_evidence_forces_not_assessed():
     rescued = _health(status="NOT_ASSESSED", refs=refs,
                       missing="прочтение среза противоречиво, нужен повторный кадр")
     assert not any(i.startswith("plant_health[") for i in _check([rescued], marked))
+
+
+# ------------------------------------------- промпты против контракта (E7)
+
+EXTRACTION_PROMPT = ROOT / "extraction/EXTRACTION_2.0.md"
+REASONING_PROMPT = ROOT / "reasoning/REASONING_2.0.md"
+
+
+def _enumeration(heading: str) -> str:
+    """Абзац-перечисление вида «`a` · `b` · `c`» из нужного раздела промпта.
+
+    Проверять вхождение значения в файл целиком недостаточно: значение может
+    упоминаться в пояснении рядом, а из самого перечня выпасть. Поймано на
+    намеренной поломке: `почва_поверхность` исчез из списка и остался в тексте.
+    """
+    text = EXTRACTION_PROMPT.read_text(encoding="utf-8")
+    start = text.index(heading) + len(heading)
+    end = text.find("\n###", start)
+    section = text[start:end if end != -1 else None]
+    listing = [block for block in section.split("\n\n") if " · " in block]
+    assert listing, f"в разделе {heading} нет перечисления"
+    return listing[0]
+
+
+@pytest.mark.parametrize("value", OBSERVATION_LOCI)
+def test_extraction_prompt_enumerates_every_locus(value):
+    """Словарь локусов в промпте и в контракте – один и тот же. Промпт, который
+    не называет значение, заставляет первый проход его выдумывать, а промпт,
+    называющий лишнее, валит ответ на схеме."""
+    assert f"`{value}`" in _enumeration("### Локус")
+
+
+@pytest.mark.parametrize("value", COMPARISON_KINDS)
+def test_extraction_prompt_enumerates_every_comparison_kind(value):
+    assert f"`{value}`" in _enumeration("### Обоснование: два поля, не одно")
+
+
+@pytest.mark.parametrize("value", POLARITY_VALUES)
+def test_extraction_prompt_tabulates_every_polarity_value(value):
+    text = EXTRACTION_PROMPT.read_text(encoding="utf-8")
+    start = text.index("### Полярность")
+    table = text[start:text.index("###", start + 1)]
+    assert f"| `{value}` |" in table
+
+
+@pytest.mark.parametrize("field", ["locus", "same_locus_as", "polarity",
+                                    "comparison_kind", "feature", "comparison"])
+def test_extraction_prompt_names_every_new_field(field):
+    assert field in EXTRACTION_PROMPT.read_text(encoding="utf-8")
+
+
+def test_reasoning_prompt_describes_the_inherited_polarity():
+    """Второй проход обязан знать, что полярность приходит из первого прохода и
+    не пересматривается, иначе §7.1 снова начнёт учить отменённым правилам."""
+    text = REASONING_PROMPT.read_text(encoding="utf-8")
+    for fragment in ("polarity", "locus", "same_locus_as", "не пересматрива"):
+        assert fragment in text
+
+
+def test_reasoning_prompt_no_longer_requires_empty_refs_for_not_assessed():
+    """Решение владельца 1 отменило прежнее правило. Промпт не должен его
+    сохранять: он учил бы тому, что код теперь отвергает."""
+    text = REASONING_PROMPT.read_text(encoding="utf-8")
+    assert "`refs` пуст" not in text
 
 
 def test_legacy_reasoning_rules_are_unchanged_without_polarity():
