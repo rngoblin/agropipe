@@ -49,10 +49,16 @@ EXTRACTION_FIXTURES = (
     "extraction_kukuruza_silos.json",
     "extraction_nut_saratov.json",
 )
-# Схема второго прохода этим пакетом не меняется: все правила согласованности
-# живут в CHECK_REASONING. Дайджест снят на базовой линии 3bde9ba до правок.
+# Пин схемы второго прохода. Пакет R10-H5-E её не менял (все правила
+# согласованности живут в CHECK_REASONING), а R10-KNOWLEDGE-P1 изменил
+# намеренно: в `Hypothesis` и `AgronomicRecommendation` добавлено
+# необязательное поле `knowledge_refs`, плюс узел `KnowledgeRef` в `$defs`.
+# Пин остаётся, чтобы следующее изменение схемы снова было решением, а не
+# побочным эффектом; при изменении обновлять вместе с причиной.
+#   3bde9ba (до H5-E):      sha256:e31b3d5729a94abe…
+#   c414a3b (после H5-E7):  sha256:e31b3d5729a94abe… – тот же
 REASONING_SCHEMA_SHA256 = (
-    "sha256:e31b3d5729a94abeace2e2f9bf50848c15ed3e827abd5de9ce1549c7ce813543"
+    "sha256:13422da772cf2d42ddead87aba32d8a07682f3f22bbaa07c190c5ec41a1ec4db"
 )
 
 
@@ -215,7 +221,7 @@ def test_provider_extraction_schema_requires_the_new_fields():
         "отклонение", "норма", "неоднозначно"]
 
 
-def test_provider_reasoning_schema_is_untouched():
+def test_provider_reasoning_schema_matches_the_pin():
     assert digest(structured_output_schema("reasoning")) == REASONING_SCHEMA_SHA256
 
 

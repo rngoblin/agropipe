@@ -174,10 +174,18 @@ def test_check_reasoning_allows_src_memory_when_no_refbook_is_attached():
     assert not any("справочник" in message.lower() for message in bad)
 
 
-def test_check_reasoning_allows_src_refbook_when_a_refbook_is_attached():
+def test_attached_refbook_flag_alone_no_longer_authorizes_src_refbook():
+    """R10-KNOWLEDGE-P1: флаг «справочник был входом» перестал быть допуском.
+
+    Прежний блокер при поднятом флаге молчит, как и раньше, – он проверял
+    только то, что файл вообще доехал до второго прохода. Но допуск теперь
+    даёт названная и проверенная запись знания, поэтому строка без
+    `knowledge_refs` отвергается с новой, своей причиной.
+    """
     score = dict(score_mod.score(_extraction("кукуруза на зерно")))
     bad = check_reasoning(_reasoning_with_src("refbook"), score)
-    assert not any("справочник" in message.lower() for message in bad)
+    assert not any("не подтверждён как вход" in message for message in bad)
+    assert any("записи знания не названы" in message for message in bad)
 
 
 def test_legacy_score_remains_readable_but_cannot_authorize_a_source_claim():

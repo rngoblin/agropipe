@@ -16,6 +16,7 @@ from diagnostic_evidence import (  # noqa: E402
     polarity,
     usable_observations,
 )
+from knowledge_review import item_state, knowledge_set_for_crop  # noqa: E402
 from plant_components import supports  # noqa: E402
 from version_rows import GAP_MIN_PP, is_undetermined, lead_is_weak, real_gap, split_rows  # noqa: E402
 from artifact_contracts import (  # noqa: E402
@@ -172,6 +173,10 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
     # R09: old artifacts still load, but unknown provenance cannot authorize a
     # new source claim. Presence of a file is not verification of its contents.
     refbook_not_attached = (score or {}).get("refbook_attached") is not True
+    # R10-KNOWLEDGE-P1: культура кейса нужна, чтобы ссылка на знание проверялась
+    # на совпадение набора – кукурузная запись не подтверждает утверждение о
+    # подсолнечнике.
+    crop = ((extraction or {}).get("identification", {}).get("crop") or {}).get("value")
     blob = json.dumps(reasoning, ensure_ascii=False).lower()
 
     for w, pattern in HEDGE_PATTERNS:
@@ -317,6 +322,9 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
             elif v.get("src") == "refbook" and refbook_not_attached:
                 bad.append(f"{o.get('label')} / {v['name']}: src «refbook», но справочник "
                             f"культуры не подтверждён как вход (score.refbook_attached не true)")
+            bad.extend(_knowledge_admission(
+                f"{o.get('label')} / {v['name']}", v, crop, "diagnostic_reasoning",
+                require_named=not refbook_not_attached))
 
     diag = reasoning.get("verdict", {}).get("diagnosis", "").lower()
     if leading_weak and "не установлен" not in diag:
@@ -437,6 +445,66 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
 # состояния компонента – попытка превратить качественное наблюдение в балл.
 HEALTH_SCORE = re.compile(r"%|\b\d+\s*/\s*10\b|\b\d+\s*из\s*10\b")
 V5_DOMAIN_BY_SECTION = {"nutrition": "питание", "agronomy": "управление_посевом"}
+# Какое использование знания требуется разделу (R10-KNOWLEDGE-P1).
+V5_USE_BY_SECTION = {"nutrition": "nutrition_recommendation",
+                      "agronomy": "crop_management_recommendation"}
+
+
+REFBOOK_STATE_REASON = {
+    "not_attached": "справочник не приложен",
+    "open_review_items": "в справочнике есть открытые пункты проверки",
+    "no_review_record": "записи о проверке справочника нет",
+}
+
+
+def _knowledge_admission(path: str, row: dict, crop: object, use: str, *,
+                          require_named: bool = True) -> list[str]:
+    """R10-KNOWLEDGE-P1: право строки опереться на справочник.
+
+    `src: refbook` допускается только тогда, когда строка **назвала** записи
+    знания и каждая из них проверена для этого использования и принадлежит
+    набору культуры кейса. Без названной записи разрешение недетерминировано,
+    поэтому отказ остаётся прежним, с прежней причиной – наличие файла
+    справочника допуском не было и не стало.
+
+    `src: memory` ссылок не несёт: память не маскируется под проверенный
+    источник.
+    """
+    bad: list[str] = []
+    refs = row.get("knowledge_refs") or []
+    source = row.get("src")
+
+    if source != "refbook":
+        if refs:
+            bad.append(f"{path}.knowledge_refs: ссылки на проверенные записи "
+                        f"допустимы только при src «refbook» (получено {source!r})")
+        return bad
+
+    expected = knowledge_set_for_crop(crop)
+    if not refs:
+        if not require_named:
+            # Прежнее правило уже отказало (справочник не был входом второго
+            # прохода), и второе сообщение о том же – шум, а не проверка.
+            return bad
+        reason = (REFBOOK_STATE_REASON[refbook_review_state(crop)] if crop
+                   else "культура кейса проверке не передана")
+        bad.append(f"{path}.src: {reason}; записи знания не названы в "
+                    f"knowledge_refs, источник остаётся памятью")
+        return bad
+
+    for ref in refs:
+        knowledge_set, item_id = ref.get("knowledge_set"), ref.get("item_id")
+        if expected is not None and knowledge_set != expected:
+            bad.append(f"{path}.knowledge_refs: «{knowledge_set}» не набор культуры "
+                        f"кейса ({expected}), запись чужой культуры не подтверждает "
+                        f"утверждение")
+            continue
+        state = item_state(knowledge_set, item_id, use)
+        if not state.verified:
+            bad.append(f"{path}.knowledge_refs: «{item_id}» не проверено для "
+                        f"«{use}» – {state.state}: {state.reason}; источник "
+                        f"остаётся памятью")
+    return bad
 
 
 def _v5_sections(reasoning: dict, score: dict | None, extraction: dict | None) -> list[str]:
@@ -555,14 +623,16 @@ def _v5_sections(reasoning: dict, score: dict | None, extraction: dict | None) -
                 bad.append(f"{path}: нужно назвать недостающие входные данные")
             if status == "INVESTIGATE" and not (row.get("objective") or "").strip():
                 bad.append(f"{path}.objective: нужно назвать вопрос, который закрывается")
-            if row.get("src") == "refbook":
-                reason = {
-                    "not_attached": "справочник не приложен",
-                    "open_review_items": "в справочнике есть открытые пункты проверки",
-                    "no_review_record": "записи о проверке справочника нет",
-                }[review_state]
+            # R10-KNOWLEDGE-P1: право опереться на справочник даёт не файл, а
+            # проверенная запись, названная строкой. Без названной записи
+            # отказ прежний и с прежней причиной (`review_state`), иначе
+            # «приложен» снова начало бы значить «проверен».
+            if row.get("src") == "refbook" and not (row.get("knowledge_refs") or []):
+                reason = REFBOOK_STATE_REASON[review_state]
                 bad.append(f"{path}.src: {reason}; приложенный справочник не даёт права "
                            f"усиливать рекомендацию, источник остаётся памятью")
+            else:
+                bad.extend(_knowledge_admission(path, row, crop, V5_USE_BY_SECTION[section]))
     return bad
 
 

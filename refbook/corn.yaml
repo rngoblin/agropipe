@@ -9,18 +9,22 @@ harvest_targets: [зерно, силос]
 
 maturity_groups:
   раннеспелая:
+    item_id: corn-maturity-early
     gdd_min: 1700
     gdd_max: 1900
     src: memory
   среднеранняя:
+    item_id: corn-maturity-mid-early
     gdd_min: 1900
     gdd_max: 2100
     src: memory
   среднеспелая:
+    item_id: corn-maturity-mid
     gdd_min: 2100
     gdd_max: 2300
     src: memory
   позднеспелая:
+    item_id: corn-maturity-late
     gdd_min: 2300
     gdd_max: 2600
     src: memory
@@ -35,6 +39,7 @@ regional_policy: >
 
 phases:
   - bbch: "65-69"
+    item_id: corn-phase-flowering
     name: выметывание метёлки, цветение, шелкование початка
     observable_in: [РАСТЕНИЕ, ВПЛОТНУЮ]
     means: к готовности к уборке отношения не имеет, точка отсчёта налива
@@ -42,6 +47,7 @@ phases:
     hint_class: A
     src: memory
   - bbch: "75-79"
+    item_id: corn-phase-milk
     name: молочная спелость, на срезе зерна молочной линии нет, эндосперм молочный по всей толщине
     observable_in: [РАЗЛОМ]
     means: налив в начале, для силоса рано
@@ -49,6 +55,7 @@ phases:
     hint_class: C
     src: memory
   - bbch: "83-85"
+    item_id: corn-phase-milk-wax
     name: молочно-восковая спелость, молочная линия на середине или на двух третях зерновки от верхушки
     observable_in: [РАЗЛОМ]
     means: окно силосования – сухое вещество зелёной массы растения около 30-35 %
@@ -56,6 +63,7 @@ phases:
     hint_class: C
     src: memory
   - bbch: "87-89"
+    item_id: corn-phase-wax-full
     name: восковая и полная спелость, чёрный слой у основания зерновки сформирован
     observable_in: [РАЗЛОМ]
     means: физиологическая спелость, налив закончен, дальше только полевая досушка зерна
@@ -65,10 +73,12 @@ phases:
 
 thresholds:
   - target: силос
+    item_id: corn-threshold-silage
     condition: молочная линия на середине или на двух третях зерновки
     means: оптимальное окно силосования, сухое вещество зелёной массы 30-35 %
     src: memory
   - target: зерно
+    item_id: corn-threshold-grain
     condition: чёрный слой у основания зерновки сформирован полностью
     means: физиологическая спелость, налив закончен, обработка десикантом или полевая досушка
     src: memory
@@ -76,30 +86,35 @@ thresholds:
 yield_components:
   required: [густота, рядов_зерна, зёрен_в_ряду, масса_1000]
   typical_tkw_g:
+    item_id: corn-tkw-corridor
     min: 250
     max: 350
     src: memory
 
 quality_params:
   - param: влажность зерна
+    item_id: corn-quality-grain-moisture
     how: влагомер на месте либо лабораторная проба
     samples: 5 точек по участку
     term: минуты либо 1 день
     decides: срок уборки на зерно, необходимость сушки
     src: memory
   - param: сухое вещество зелёной массы
+    item_id: corn-quality-dry-matter
     how: лабораторная проба измельчённой массы початков и стебля
     samples: 3 пробы с участка
     term: 1-2 дня
     decides: точный момент начала силосования
     src: memory
   - param: крахмал в зерне
+    item_id: corn-quality-starch
     how: лабораторный анализ пробы зерна
     samples: 1 объединённая проба
     term: 2-3 дня
     decides: энергетическая ценность зерна и силоса
     src: memory
   - param: переваримость сухого вещества
+    item_id: corn-quality-digestibility
     how: лабораторный анализ
     samples: 1 объединённая проба
     term: 3-5 дней
@@ -108,12 +123,14 @@ quality_params:
 
 pests:
   - name: Ostrinia nubilalis
+    item_id: corn-pest-stem-borer
     ru: кукурузный (стеблевой) мотылёк
     egg_laying: групповая, на нижней стороне листа
     host: true
     preferred_phase: "31-69"
     src: memory
   - name: Helicoverpa armigera
+    item_id: corn-pest-cotton-bollworm
     ru: хлопковая совка
     egg_laying: одиночная
     host: true
