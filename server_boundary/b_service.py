@@ -819,7 +819,7 @@ def _runtime_readiness(config: RuntimeConfig, state_store: SQLiteBJobStore) -> d
     }
 
 
-def _routed_readiness(config, state_store, routes):
+def _routed_readiness(config, state_store, routes, case_budget=None):
     base = _runtime_readiness(config,state_store)
     if not routes:
         return base
@@ -830,10 +830,14 @@ def _routed_readiness(config, state_store, routes):
                                          database_schema=state_store.SCHEMA_VERSION)
         except (ValueError, RuntimeError):
             statuses[key] = {'available':False,'compatible':False}
-    return {key:base[key] for key in ('ok','database','directories','free_bytes')} | {
+    result = {key:base[key] for key in ('ok','database','directories','free_bytes')} | {
         'routes':statuses,
         'provider_timeout_seconds':config.limits.max_provider_timeout_seconds,
         'execution_timeout_seconds':config.limits.execution_timeout_seconds}
+    if case_budget is not None:
+        result['first_case_budget'] = case_budget.readiness()
+        result['ok'] = result['ok'] and result['first_case_budget']['ready']
+    return result
 
 
 def _metadata_log(row: dict) -> None:
@@ -882,9 +886,21 @@ def main(argv: list[str] | None = None) -> int:
                     raise RuntimeError('routed runtime database schema incompatible')
         from .b_routes import load_catalog
         routes = load_catalog(route_catalog,release=config.expected_release_sha)
+    case_budget = None
+    budget_path = os.environ.get('AGROPIPE_R10_BUDGET_DB')
+    from .first_case_budget import require_runtime_ledger
+    require_runtime_ledger(config.port, config.provider_name, routes, budget_path)
+    if budget_path is not None:
+        from .first_case_budget import CaseBudget
+        if (config.port != 8444 or not routes or config.provider_name != 'anthropic'
+                or any(bound.provider.provider_name != 'anthropic' for bound in routes.values())):
+            raise RuntimeError('first-case budget requires isolated routed Anthropic 8444')
+        case_budget = CaseBudget(budget_path)
     status = _safe_config_status(config, validated)
     if routes:
         status['routes'] = {key:value.route.readiness() for key,value in routes.items()}
+    if case_budget is not None:
+        status['first_case_budget'] = case_budget.snapshot()
     if args.action == "check-config":
         sys.stdout.buffer.write(canonical_json_bytes(status) + b"\n")
         return 0
@@ -913,6 +929,7 @@ def main(argv: list[str] | None = None) -> int:
         state_store=state_store,
         execution_profile_id=config.execution_profile,
         routes=routes, release=config.expected_release_sha,
+        case_budget=case_budget,
         limits=config.limits,
         log_sink=_metadata_log,
         terminal_retention_days=_positive_int("AGROPIPE_B_TERMINAL_RETENTION_DAYS", 30),
@@ -928,7 +945,7 @@ def main(argv: list[str] | None = None) -> int:
             "release": config.expected_release_sha,
             "protocols": dict(PROTOCOL_VERSIONS),
         },
-        readiness_check=lambda: _routed_readiness(config, state_store, routes),
+        readiness_check=lambda: _routed_readiness(config, state_store, routes, case_budget),
     )
     server = create_mtls_server(
         host=config.host,

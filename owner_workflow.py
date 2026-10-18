@@ -130,7 +130,11 @@ def eligible_cases(
         return []
     result: list[tuple[int, Path]] = []
     cutoff = int(activation["cutoff_mtime_ns"])
+    from server_boundary.first_case_budget import configured_case
+    budget_case = configured_case()
     for case_dir in policy.cases_root.iterdir():
+        if budget_case is not None and case_dir.name != budget_case:
+            continue
         if not case_dir.is_dir() or case_dir.name.startswith(("_", ".")):
             continue
         assembly = _assembly(case_dir)

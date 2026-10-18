@@ -491,7 +491,12 @@ def _verify_readiness(
     config: RouteConfig,
     readiness: dict[str, Any],
     release: str,
+    case_id: str | None = None,
 ) -> dict[str, Any]:
+    from server_boundary.first_case_budget import configured_case, required_case, verify_budget_readiness
+    budget_case = required_case(case_id, configured_case())
+    if budget_case is not None:
+        verify_budget_readiness(readiness.get('first_case_budget'), budget_case)
     expected = {"status":"ready", "release":release}
     route_status = readiness.get('routes', {}).get(config.route.route_id)
     if (any(readiness.get(k) != v for k,v in expected.items())
@@ -1075,6 +1080,10 @@ def _remote_stage(
     privacy_clearance_id: str | None,
 ) -> dict[str, Any]:
     request = _request(config, stage, case_dir)
+    from server_boundary.first_case_budget import configured_case, required_case, BudgetStop
+    budget_case = required_case(case_dir.name, configured_case())
+    if budget_case is not None and budget_case != case_dir.name:
+        raise BudgetStop('case not authorized by first-case budget policy')
     if isinstance(client, ServerAClient):
         client.route_store = RouteStore(config.route_store_path)
         client.authorized_routes = tuple(ExecutionRoute.model_validate(r) for r in authorization["authorized_routes"])
@@ -1085,6 +1094,7 @@ def _remote_stage(
         case_dir,
         privacy_clearance_id=privacy_clearance_id,
         ttl_seconds=config.job_ttl_seconds,
+        **({'budget_case_id': budget_case} if budget_case is not None else {}),
     )
     binding = _bind_job(case_dir, authorization, job, signing)
     _event(
@@ -1222,7 +1232,7 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
         }
 
     transport = _transport(config)
-    expected = _verify_readiness(config, transport.health_status("ready"), release)
+    expected = _verify_readiness(config, transport.health_status("ready"), release, case_id)
 
     _event(
         case_dir,

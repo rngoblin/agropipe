@@ -94,6 +94,7 @@ class ServerBService:
         execution_profile_id: str | None = None,
         routes=None,
         release=None,
+        case_budget=None,
         terminal_retention_days: int = 30,
         tombstone_retention_days: int = 90,
     ):
@@ -106,6 +107,7 @@ class ServerBService:
         self.execution_profile_id = execution_profile_id
         self.routes = dict(routes or {})
         self.release = release
+        self.case_budget = case_budget
         self.state_store = state_store or MemoryBJobStore()
         self.state_store.initialize()
         if replay_store is None:
@@ -191,6 +193,12 @@ class ServerBService:
             serialized, now=now, content=True
         )
         require_b_context(job)
+        from .first_case_budget import PROTECTED_CASE_ID, BudgetStop, case_correlation
+        if self.case_budget is None:
+            if job.correlation_id == case_correlation(PROTECTED_CASE_ID):
+                raise BudgetStop('protected case requires a persistent budget ledger')
+        elif (job.correlation_id != self.case_budget.correlation or job.attempt_number != 1):
+            raise BudgetStop('case identity or attempt mismatch')
         replay_disposition = self._begin_replay(envelope, current)
         if replay_disposition != ReplayDisposition.NEW:
             existing = self.state_store.get(job.job_id)
@@ -286,6 +294,10 @@ class ServerBService:
             ).model_copy(update={"idempotency_key": job.idempotency_key})
             self._verify_materialized_request(job, request)
             plan = selected.prepare(job, request, hydrate_request(request, case_dir)) if selected else None
+            if self.case_budget is not None:
+                if plan is None:
+                    raise ProtocolError('first-case budget requires a routed execution')
+                self.case_budget.bind(plan, job)
             result = LLMExecutor(
                 plan.provider if plan else self.provider, RetryPolicy() if plan else self.retry_policy,
                 job_id=job.job_id, profile_id=route.execution_profile_id if route else self.execution_profile_id,
@@ -356,6 +368,8 @@ class ServerBService:
             response_payload.error_category,
             completed_at,
         )
+        if self.case_budget is not None:
+            self.case_budget.finish(job, durable_state == BJobState.SUCCEEDED)
         self._checkpoint("after_durable_result", job)
         self._log(
             job,

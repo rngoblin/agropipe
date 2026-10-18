@@ -335,6 +335,7 @@ class ServerAClient:
         privacy_clearance_id: str | None = None,
         now: datetime | None = None,
         ttl_seconds: int = 600,
+        budget_case_id: str | None = None,
     ) -> RemoteLLMJobV1:
         from .reasoning_supersession import require_unfenced
         require_unfenced(case_dir)
@@ -408,6 +409,13 @@ class ServerAClient:
             canonical_json_bytes({"purpose": "correlation", "logical": idempotency_key})
         ).split(":", 1)[1]
         correlation_id = "corr_" + correlation_digest[:32]
+        from .first_case_budget import required_case
+        budget_case_id = required_case(request.case_id, budget_case_id)
+        if budget_case_id is not None:
+            from .first_case_budget import case_correlation, BudgetStop
+            if budget_case_id != request.case_id or budget_case_id != case_dir.name:
+                raise BudgetStop('case differs from first-case budget authorization')
+            correlation_id = case_correlation(budget_case_id)
         payload = {
             "schema": "agro.remote_llm.job/v1.1",
             "protocol_version": "1.1",
@@ -435,6 +443,8 @@ class ServerAClient:
             existing = store.load_remote_job(job_id)
             if getattr(existing, 'route', None) is None and self.route_store is not None:
                 # Historical state stays explicitly legacy; no guessed binding.
+                if budget_case_id is not None:
+                    raise CorrelationError('legacy job cannot acquire a first-case budget binding')
                 self._verify_durable_media_binding(store, store.load_mapping(job_id))
                 if existing.idempotency_key != idempotency_key:
                     raise CorrelationError('legacy logical job identity conflict')
@@ -469,6 +479,8 @@ class ServerAClient:
             expires_at=job.expires_at,
         )
         persisted, _ = store.create_or_load(mapping, request, job)
+        if budget_case_id is not None and persisted.correlation_id != correlation_id:
+            raise CorrelationError('existing job is not bound to this case budget')
         return persisted
 
     def resume_job(self, case_dir: Path | str, job_id: str) -> RemoteLLMJobV1:
