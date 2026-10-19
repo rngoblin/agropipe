@@ -5,13 +5,14 @@ are committed before SDK dispatch and are never automatically released/retried.
 See docs/R10_FIRST_CASE_BUDGET.md for the scope of the token-bound guarantee.
 """
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 
 from .errors import ProtocolError
 
@@ -31,6 +32,8 @@ FRAMING_ALLOWANCE = 32_768
 IMAGE_TOKEN_CEILING = 4_784
 INPUT_MICRO = 5
 OUTPUT_MICRO = 25
+PRICING_SOURCE = 'https://platform.claude.com/docs/en/models/opus-5/overview'
+WORKSPACE_ID = 'wrkspc_012MzvGNzJHCvPa6gjvg8GGE'
 CALCULATION_ID = hashlib.sha256(json.dumps({
     'version': 'r10-utf8-json-framing-vision-v1', 'model': MODEL, 'price': PRICE_ID,
     'input_limit': INPUT_LIMIT, 'model_input_ceiling': MODEL_MAX_INPUT, 'output_caps': OUTPUTS,
@@ -141,6 +144,42 @@ def payload_bound(payload, stage):
     return upper, OUTPUTS[stage], digest
 
 
+def _require_safe_ledger(path):
+    if (not path.is_absolute() or path.is_symlink() or not path.is_file()
+            or path.stat().st_mode & 0o022):
+        raise BudgetStop('budget ledger missing or unsafe')
+
+
+def _pricing_evidence(evidence):
+    """Require a fresh, explicit observation of the unchanged pricing policy."""
+    expected = {
+        'model_id': MODEL,
+        'max_input_tokens': MODEL_MAX_INPUT,
+        'max_output_tokens': 128_000,
+        'input_usd_per_mtok': INPUT_MICRO,
+        'output_usd_per_mtok': OUTPUT_MICRO,
+        'price_id': PRICE_ID,
+        'calculation_id': CALCULATION_ID,
+        'workspace_id': WORKSPACE_ID,
+        'models_api_verified': True,
+        'pricing_source': PRICING_SOURCE,
+    }
+    if (not isinstance(evidence, dict)
+            or set(evidence) != set(expected) | {'verified_at_utc'}
+            or any(type(evidence[key]) is not type(value) or evidence[key] != value
+                   for key, value in expected.items())):
+        raise BudgetStop('pricing observation does not match frozen policy')
+    try:
+        observed = datetime.fromisoformat(evidence['verified_at_utc'])
+    except (TypeError, ValueError) as exc:
+        raise BudgetStop('invalid pricing observation time') from exc
+    now = datetime.now(timezone.utc)
+    if (observed.tzinfo is None or observed.utcoffset() != timedelta(0)
+            or not timedelta(0) <= now - observed <= timedelta(hours=24)):
+        raise BudgetStop('pricing observation is not fresh UTC evidence')
+    return json.dumps(evidence, sort_keys=True, separators=(',', ':'))
+
+
 class CaseBudget:
     """One immutable case allowance per separately provisioned ledger.
 
@@ -149,9 +188,7 @@ class CaseBudget:
     """
     def __init__(self, path):
         self.path = Path(path)
-        if (not self.path.is_absolute() or self.path.is_symlink() or not self.path.is_file()
-                or self.path.stat().st_mode & 0o022):
-            raise BudgetStop('budget ledger missing or unsafe')
+        _require_safe_ledger(self.path)
         with self.connect() as db:
             if db.execute('PRAGMA user_version').fetchone()[0] != 1:
                 raise BudgetStop('budget schema mismatch')
@@ -299,6 +336,160 @@ class CaseBudget:
             return {'allowance': dict(db.execute('SELECT * FROM allowance').fetchone()),
                     'stages': [dict(row) for row in db.execute('SELECT * FROM stages ORDER BY stage')]}
 
+    @staticmethod
+    def status_snapshot(path):
+        """Inspect an expired ledger without making it eligible for dispatch."""
+        path = Path(path)
+        _require_safe_ledger(path)
+        with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as db:
+            db.row_factory = sqlite3.Row
+            if db.execute('PRAGMA user_version').fetchone()[0] != 1:
+                raise BudgetStop('budget schema mismatch')
+            if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
+                raise BudgetStop('budget integrity failure')
+            rows = db.execute('SELECT * FROM allowance').fetchall()
+            if len(rows) != 1:
+                raise BudgetStop('budget allowance mismatch')
+            return {'allowance': dict(rows[0]),
+                    'stages': [dict(row) for row in db.execute('SELECT * FROM stages ORDER BY stage')]}
+
+    @staticmethod
+    def extend_validity(path, case_id, *, calculation_id, expected_valid_until,
+                        valid_until, pricing_evidence):
+        """One audited, in-place validity extension; no allowance/history reset."""
+        path = Path(path)
+        _require_safe_ledger(path)
+        details = path.stat()
+        if stat.S_IMODE(details.st_mode) != 0o600 or details.st_uid != os.getuid():
+            raise BudgetStop('administrator must own a mode-0600 ledger')
+        if case_id != PROTECTED_CASE_ID or calculation_id != CALCULATION_ID:
+            raise BudgetStop('case or calculation identity mismatch')
+        observation = _pricing_evidence(pricing_evidence)
+        try:
+            previous = date.fromisoformat(expected_valid_until)
+            target = date.fromisoformat(valid_until)
+        except (TypeError, ValueError) as exc:
+            raise BudgetStop('invalid validity date') from exc
+        if (target <= previous or target < date.today()
+                or target > date.today() + timedelta(days=2)):
+            raise BudgetStop('validity extension exceeds fresh-pricing window')
+        evidence_hash = hashlib.sha256(observation.encode()).hexdigest()
+        operation_id = hashlib.sha256(json.dumps({
+            'case_id': case_id, 'calculation_id': calculation_id,
+            'expected_valid_until': expected_valid_until, 'valid_until': valid_until,
+            'evidence_sha256': evidence_hash,
+        }, sort_keys=True).encode()).hexdigest()
+        db = sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, timeout=10,
+                             isolation_level=None)
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute('PRAGMA synchronous=FULL')
+            db.execute('BEGIN IMMEDIATE')
+            if (db.execute('PRAGMA user_version').fetchone()[0] != 1
+                    or db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok'):
+                raise BudgetStop('budget schema or integrity mismatch')
+            policies = db.execute('SELECT * FROM allowance').fetchall()
+            if len(policies) != 1:
+                raise BudgetStop('budget allowance mismatch')
+            policy = policies[0]
+            if (policy['id'] != 1 or policy['correlation'] != case_correlation(case_id)
+                    or policy['limit_micro'] != 10_000_000
+                    or policy['price_id'] != PRICE_ID
+                    or policy['calculation_id'] != CALCULATION_ID
+                    or policy['stopped'] != 0 or policy['reason'] is not None):
+                raise BudgetStop('budget identity, price or stopped state mismatch')
+            stages = db.execute('SELECT * FROM stages ORDER BY stage').fetchall()
+            names = {row['stage'] for row in stages}
+            if (len(stages) > 1 or names not in (set(), {'extraction'})
+                    or any(row['state'] != 'succeeded' for row in stages)):
+                raise BudgetStop('unresolved or unexpected stage history')
+            spent = 0
+            for row in stages:
+                try:
+                    usage = json.loads(row['usage_json'])
+                except (TypeError, ValueError) as exc:
+                    raise BudgetStop('unverified stage usage') from exc
+                if (not isinstance(row['job'], str) or not row['job']
+                        or not isinstance(row['payload_sha'], str)
+                        or not re.fullmatch(r'[0-9a-f]{64}', row['payload_sha'])
+                        or type(row['input_upper']) is not int
+                        or not 0 <= row['input_upper'] <= INPUT_LIMIT
+                        or row['output_max'] != OUTPUTS[row['stage']]
+                        or row['reserve_micro'] != cost(row['input_upper'], row['output_max'])
+                        or row['risk_micro'] != cost(MODEL_MAX_INPUT, row['output_max'])
+                        or not isinstance(usage, dict)
+                        or set(usage) != {'input_tokens', 'output_tokens',
+                                          'cache_read_input_tokens', 'cache_creation_input_tokens'}
+                        or any(type(value) is not int or value < 0 for value in usage.values())
+                        or usage['cache_read_input_tokens'] != 0
+                        or usage['cache_creation_input_tokens'] != 0
+                        or type(row['input_actual']) is not int or type(row['output_actual']) is not int
+                        or type(row['actual_micro']) is not int
+                        or row['input_actual'] < 0 or row['output_actual'] < 0
+                        or row['input_actual'] > row['input_upper']
+                        or row['output_actual'] > row['output_max']
+                        or usage['input_tokens'] != row['input_actual']
+                        or usage['output_tokens'] != row['output_actual']
+                        or row['actual_micro'] != cost(row['input_actual'], row['output_actual'])
+                        or row['actual_micro'] > row['reserve_micro']):
+                    raise BudgetStop('unverified stage accounting')
+                spent += row['actual_micro']
+            if spent > policy['limit_micro']:
+                raise BudgetStop('stage spending exceeds allowance')
+            db.execute('''CREATE TABLE IF NOT EXISTS validity_audit (
+                operation_id TEXT PRIMARY KEY, at_utc TEXT NOT NULL,
+                old_valid_until TEXT NOT NULL, new_valid_until TEXT NOT NULL,
+                correlation TEXT NOT NULL, calculation_id TEXT NOT NULL,
+                price_id TEXT NOT NULL, limit_micro INTEGER NOT NULL,
+                stage_count INTEGER NOT NULL, spent_micro INTEGER NOT NULL,
+                evidence_sha256 TEXT NOT NULL, evidence_json TEXT NOT NULL)''')
+            audit_columns = [row['name'] for row in db.execute('PRAGMA table_info(validity_audit)')]
+            if audit_columns != [
+                'operation_id', 'at_utc', 'old_valid_until', 'new_valid_until',
+                'correlation', 'calculation_id', 'price_id', 'limit_micro',
+                'stage_count', 'spent_micro', 'evidence_sha256', 'evidence_json'
+            ]:
+                raise BudgetStop('validity audit schema mismatch')
+            if policy['valid_until'] == valid_until:
+                prior = db.execute('SELECT * FROM validity_audit WHERE operation_id=?',
+                                   (operation_id,)).fetchone()
+                if (prior is None or prior['old_valid_until'] != expected_valid_until
+                        or prior['new_valid_until'] != valid_until
+                        or prior['correlation'] != policy['correlation']
+                        or prior['calculation_id'] != CALCULATION_ID
+                        or prior['price_id'] != PRICE_ID
+                        or prior['limit_micro'] != 10_000_000
+                        or prior['stage_count'] != len(stages)
+                        or prior['spent_micro'] != spent
+                        or prior['evidence_sha256'] != evidence_hash
+                        or prior['evidence_json'] != observation):
+                    raise BudgetStop('validity already changed without matching audit')
+                outcome = 'already_applied'
+            elif policy['valid_until'] == expected_valid_until:
+                db.execute('''INSERT INTO validity_audit VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
+                    (operation_id, datetime.now(timezone.utc).isoformat(),
+                     expected_valid_until, valid_until, policy['correlation'],
+                     CALCULATION_ID, PRICE_ID, 10_000_000, len(stages), spent,
+                     evidence_hash, observation))
+                changed = db.execute('UPDATE allowance SET valid_until=? WHERE id=1 AND valid_until=?',
+                                     (valid_until, expected_valid_until))
+                if changed.rowcount != 1:
+                    raise BudgetStop('concurrent validity change')
+                outcome = 'extended'
+            else:
+                raise BudgetStop('current validity differs from expected value')
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+        if path.stat().st_ino != details.st_ino:
+            raise BudgetStop('ledger path changed during extension')
+        return {'outcome': outcome, 'operation_id': operation_id,
+                'valid_until': valid_until, 'stage_count': len(stages),
+                'spent_micro': spent}
+
     def readiness(self):
         snapshot = self.snapshot()
         ready = (not snapshot['allowance']['stopped'] and len(snapshot['stages']) < 2
@@ -346,15 +537,31 @@ class BudgetClient:
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description='Offline first-case budget provisioning/status; never calls an API')
-    parser.add_argument('action', choices=['init', 'status'])
+    parser = argparse.ArgumentParser(description='Offline first-case budget administration; never calls an API')
+    parser.add_argument('action', choices=['init', 'status', 'extend-validity'])
     parser.add_argument('--database', required=True)
     parser.add_argument('--case-id')
     parser.add_argument('--valid-until')
+    parser.add_argument('--expected-valid-until')
+    parser.add_argument('--calculation-id')
+    parser.add_argument('--pricing-evidence')
     args = parser.parse_args()
-    ledger = (CaseBudget.initialize(args.database, args.case_id, valid_until=args.valid_until)
-              if args.action == 'init' else CaseBudget(args.database))
-    print(json.dumps(ledger.snapshot(), indent=2))
+    if args.action == 'init':
+        result = CaseBudget.initialize(args.database, args.case_id,
+                                       valid_until=args.valid_until).snapshot()
+    elif args.action == 'status':
+        result = CaseBudget.status_snapshot(args.database)
+    else:
+        evidence_file = Path(args.pricing_evidence or '')
+        if (not evidence_file.is_absolute() or evidence_file.is_symlink()
+                or not evidence_file.is_file() or evidence_file.stat().st_size > 4096):
+            raise BudgetStop('pricing evidence file missing or unsafe')
+        evidence = json.loads(evidence_file.read_text())
+        result = CaseBudget.extend_validity(
+            args.database, args.case_id, calculation_id=args.calculation_id,
+            expected_valid_until=args.expected_valid_until,
+            valid_until=args.valid_until, pricing_evidence=evidence)
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == '__main__':
