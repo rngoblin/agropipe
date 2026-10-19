@@ -337,6 +337,11 @@ class ServerAClient:
         ttl_seconds: int = 600,
         budget_case_id: str | None = None,
     ) -> RemoteLLMJobV1:
+        from .first_case_budget import required_case
+        budget_case_id = required_case(request.case_id, budget_case_id)
+        if budget_case_id is not None:
+            from first_case_binding import require_bound_case
+            require_bound_case(Path(case_dir), budget_case_id)
         from .reasoning_supersession import require_unfenced
         require_unfenced(case_dir)
         case_dir, bundle = self._bundle_for_request(request, case_dir)
@@ -409,12 +414,10 @@ class ServerAClient:
             canonical_json_bytes({"purpose": "correlation", "logical": idempotency_key})
         ).split(":", 1)[1]
         correlation_id = "corr_" + correlation_digest[:32]
-        from .first_case_budget import required_case
-        budget_case_id = required_case(request.case_id, budget_case_id)
         if budget_case_id is not None:
             from .first_case_budget import case_correlation, BudgetStop
-            if budget_case_id != request.case_id or budget_case_id != case_dir.name:
-                raise BudgetStop('case differs from first-case budget authorization')
+            if request.case_id != case_dir.name:
+                raise BudgetStop('local request differs from MAX intake case directory')
             correlation_id = case_correlation(budget_case_id)
         payload = {
             "schema": "agro.remote_llm.job/v1.1",

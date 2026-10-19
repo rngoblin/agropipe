@@ -690,6 +690,10 @@ def _bound_config(config, record):
 
 def prepare(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -> dict[str, Any]:
     case_dir = _case_dir(case_id)
+    from server_boundary.first_case_budget import configured_case
+    if (budget_case := configured_case()) is not None:
+        from first_case_binding import require_bound_case
+        require_bound_case(case_dir, budget_case)
     _assert_trusted_case(case_dir, operator)
     config = load_route_config(config_path)
     signing = load_signing_material(config.hmac_file)
@@ -880,6 +884,10 @@ def _process_with_policy(
     authorization_mode: str,
     policy_version: str,
 ) -> dict[str, Any]:
+    from server_boundary.first_case_budget import configured_case
+    if (budget_case := configured_case()) is not None:
+        from first_case_binding import require_bound_case
+        require_bound_case(_case_dir(case_id), budget_case)
     classification = ensure_owner_test_classification(case_id, operator)
     case_dir = _case_dir(case_id)
     if authorization_mode == "trusted-owner-policy":
@@ -1082,8 +1090,9 @@ def _remote_stage(
     request = _request(config, stage, case_dir)
     from server_boundary.first_case_budget import configured_case, required_case, BudgetStop
     budget_case = required_case(case_dir.name, configured_case())
-    if budget_case is not None and budget_case != case_dir.name:
-        raise BudgetStop('case not authorized by first-case budget policy')
+    if budget_case is not None:
+        from first_case_binding import require_bound_case
+        require_bound_case(case_dir, budget_case)
     if isinstance(client, ServerAClient):
         client.route_store = RouteStore(config.route_store_path)
         client.authorized_routes = tuple(ExecutionRoute.model_validate(r) for r in authorization["authorized_routes"])
@@ -1183,6 +1192,10 @@ def _remote_stage(
 
 def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -> dict[str, Any]:
     case_dir = _case_dir(case_id)
+    from server_boundary.first_case_budget import configured_case
+    if (budget_case := configured_case()) is not None:
+        from first_case_binding import require_bound_case
+        require_bound_case(case_dir, budget_case)
     _assert_trusted_case(case_dir, operator)
     config = load_route_config(config_path)
     signing = load_signing_material(config.hmac_file)

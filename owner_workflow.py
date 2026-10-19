@@ -132,14 +132,23 @@ def eligible_cases(
     cutoff = int(activation["cutoff_mtime_ns"])
     from server_boundary.first_case_budget import configured_case
     budget_case = configured_case()
+    binding = None
+    if budget_case is not None:
+        from first_case_binding import load_binding
+        binding = load_binding()
     for case_dir in policy.cases_root.iterdir():
-        if budget_case is not None and case_dir.name != budget_case:
+        if budget_case is not None and case_dir.name != (
+            binding["intake_case_id"] if binding is not None else budget_case
+        ):
             continue
         if not case_dir.is_dir() or case_dir.name.startswith(("_", ".")):
             continue
         assembly = _assembly(case_dir)
         if assembly is None or str(assembly.get("user_id")) != str(owner_user_id):
             continue
+        if budget_case is not None:
+            from first_case_binding import require_bound_case
+            require_bound_case(case_dir, budget_case)
         assembly_mtime = (case_dir / "assembly.json").stat().st_mtime_ns
         if assembly_mtime <= cutoff:
             continue
@@ -175,6 +184,10 @@ def process_case(
     policy: OwnerWorkflowPolicy,
     release: str,
 ) -> dict[str, Any]:
+    from server_boundary.first_case_budget import configured_case
+    if (budget_case := configured_case()) is not None:
+        from first_case_binding import require_bound_case
+        require_bound_case(case_dir, budget_case)
     owner_workflow_state.initialize(
         case_dir,
         policy_version=policy.version,
