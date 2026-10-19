@@ -69,11 +69,12 @@ from state_atomicity import (
     sha256_bytes,
     sha256_file,
 )
+from runtime_paths import configured_path
 
 HERE = Path(__file__).parent
 API = "https://platform-api2.max.ru"
 
-CASES_DIR = HERE / "cases"
+CASES_DIR = configured_path("AGROPIPE_CASES_DIR", HERE / "cases")
 
 # TASK_polish_queue.md, блок B: настройки, которые меняются без правки кода –
 # пороги брошенного черновика (B4) и список полей, которые B3 переспрашивает
@@ -150,7 +151,7 @@ HOUSEKEEPING_INTERVAL = 1200    # секунд, реже основного ци
 # задача всё равно продолжит работать в том же процессе и заметит остывшую
 # отметку). heartbeat_stale_hours – тот же ключ читает и dashboard/config.py,
 # показывая свежесть в разделе здоровья – одно число, не два расходящихся.
-HEARTBEAT_PATH = HERE / "heartbeat.txt"
+HEARTBEAT_PATH = configured_path("AGROPIPE_HEARTBEAT_PATH", HERE / "heartbeat.txt")
 HEARTBEAT_INTERVAL = 3600           # секунд – "раз в час" из задачи, буквально
 HEARTBEAT_WATCHDOG_INTERVAL = 600   # секунд между проверками свежести
 HEARTBEAT_STALE_HOURS = _BOT_CONFIG.get("heartbeat_stale_hours", 2)
@@ -2399,7 +2400,8 @@ def _heartbeat_age_hours() -> float | None:
     return (time.time() - HEARTBEAT_PATH.stat().st_mtime) / 3600
 
 
-_HEARTBEAT_STALE_MARKER = HERE / ".heartbeat_stale_notified"
+_HEARTBEAT_STALE_MARKER = configured_path(
+    "AGROPIPE_HEARTBEAT_STALE_MARKER", HERE / ".heartbeat_stale_notified")
 
 
 async def _heartbeat_watchdog_once(api: MaxAPI, log) -> None:

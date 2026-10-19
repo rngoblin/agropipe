@@ -25,11 +25,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from i18n.loader import load_lang
 from safe_errors import sanitize_log_record
+from runtime_paths import bot_env_path
 
 import webhook_ingress
 
 HERE = Path(__file__).parent
-load_dotenv(HERE / ".env")
+BOT_ENV_PATH = bot_env_path(HERE)
+load_dotenv(BOT_ENV_PATH)
 
 # intake.py читает OWNER_USER_ID из окружения на уровне модуля – импорт
 # обязан идти после load_dotenv(), иначе .env не подхватывается вовсе
