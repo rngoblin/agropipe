@@ -99,6 +99,31 @@ _OBVIOUS_PERSON_RE = re.compile(
     r"(?<![\w-])(?:[А-ЯЁ][а-яё]{2,}|[А-ЯЁ][а-яё]+-[А-ЯЁ][а-яё]+)\s+"
     r"(?:[А-ЯЁ][а-яё]{2,})(?:\s+[А-ЯЁ][а-яё]{2,})?(?![\w-])"
 )
+_SEED_TREATMENT_LINE_RE = re.compile(r"(?im)^\s*обработка\s+семян\s*:\s*(?P<items>[^\n]+)")
+_DOSED_PRODUCT_RE = re.compile(
+    r"\s*(?P<name>[А-ЯЁ][а-яё-]+(?:\s+[А-ЯЁ][а-яё-]+){1,3}\s+[А-ЯЁA-Z])"
+    r"\s*[—–-]\s*\d+(?:[.,]\d+)?\s*л/т\s*"
+)
+
+
+def _obvious_person_matches(text: str):
+    """Ignore name-shaped product labels only inside dosed seed-treatment items."""
+    product_spans: list[tuple[int, int]] = []
+    for line in _SEED_TREATMENT_LINE_RE.finditer(text):
+        items = line.group("items")
+        offset = line.start("items")
+        for item in re.finditer(r"[^;]+", items):
+            product = _DOSED_PRODUCT_RE.fullmatch(item.group())
+            if product:
+                product_spans.append((
+                    offset + item.start() + product.start("name"),
+                    offset + item.start() + product.end("name"),
+                ))
+    mixed = _normalize_mixed_script_tokens(text)
+    for match in _OBVIOUS_PERSON_RE.finditer(mixed):
+        if any(start <= match.start() and match.end() <= end for start, end in product_spans):
+            continue
+        yield match
 _IDENTITY_RE = re.compile(
     r"\b(?:max[_\s-]?user[_\s-]?id|username|user[_\s-]?id|client[_\s-]?id|farm[_\s-]?id)\b",
     re.IGNORECASE,
@@ -360,7 +385,7 @@ def _assert_no_direct_private_text(text: str, local_case_id: str | None = None) 
 def _assert_free_text_safe(text: str, local_case_id: str | None = None) -> None:
     normalized = normalize_privacy_text(text)
     _assert_no_direct_private_text(normalized, local_case_id)
-    if _OBVIOUS_PERSON_RE.search(_normalize_mixed_script_tokens(normalized)):
+    if next(_obvious_person_matches(unicodedata.normalize("NFKC", text)), None):
         raise PrivacyError("free text contains an obvious natural-language identity")
     reasons = find_review_reasons(normalized)
     if reasons:
@@ -389,7 +414,7 @@ def _assert_structured_text_safe(
 ) -> None:
     normalized = normalize_privacy_text(text)
     _assert_no_direct_private_text(normalized, local_case_id)
-    if person_rejects and _OBVIOUS_PERSON_RE.search(_normalize_mixed_script_tokens(normalized)):
+    if person_rejects and next(_obvious_person_matches(unicodedata.normalize("NFKC", text)), None):
         raise PrivacyError("structured free text contains an obvious identity")
     reasons = find_review_reasons(normalized)
     if any(
@@ -735,8 +760,7 @@ def _privacy_finding_codes(text: str, local_case_id: str | None = None) -> tuple
     add("handle", bool(_HANDLE_RE.search(normalized)))
     add("email", bool(_EMAIL_RE.search(normalized)))
     add("phone_or_tax_id", _contains_phone(normalized))
-    mixed = _normalize_mixed_script_tokens(normalized)
-    add("person", bool(_OBVIOUS_PERSON_RE.search(mixed)))
+    add("person", bool(next(_obvious_person_matches(unicodedata.normalize("NFKC", text)), None)))
     add(
         "organization",
         bool(_STRUCTURED_ORG_RE.search(normalized) or _NAMED_ORG_RE.search(normalized)),
@@ -903,8 +927,11 @@ def redact_privacy_text(
     _add_candidates(candidates, normalized, _FARM_IDENTITY_RE, placeholder="[ORGANIZATION]", category="organization", rule_id="farm_marker_organization", priority=85)
     _add_candidates(candidates, normalized, _FIELD_IDENTITY_RE, placeholder="[FIELD]", category="field_identity", rule_id="field_phrase", priority=85)
     _add_candidates(candidates, normalized, _GENITIVE_NEAR_FIELD_RE, placeholder="[FIELD]", category="field_identity", rule_id="field_genitive", priority=85)
-    mixed = _normalize_mixed_script_tokens(normalized)
-    _add_candidates(candidates, mixed, _OBVIOUS_PERSON_RE, placeholder="[PERSON]", category="person", rule_id="obvious_person", priority=70)
+    for match in _obvious_person_matches(normalized):
+        candidates.append(_RedactionCandidate(
+            start=match.start(), end=match.end(), placeholder="[PERSON]",
+            category="person", rule_id="obvious_person", priority=70,
+        ))
 
     selected: list[_RedactionCandidate] = []
     for row in sorted(candidates, key=lambda item: (-item.priority, item.start, -(item.end - item.start))):
