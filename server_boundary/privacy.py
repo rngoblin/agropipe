@@ -27,6 +27,7 @@ from outbound import (
     redact_known_strings,
     region_oblast_only,
 )
+from regions import load_subjects, normalize_place
 
 from .contracts import (
     MediaSlot,
@@ -456,7 +457,17 @@ def _forbidden_key_has_value(key: str, item: Any) -> bool:
     return _has_meaningful_value(item)
 
 
-def assert_json_safe(value: Any, local_case_id: str | None = None) -> None:
+def _verified_region_value(value: str) -> bool:
+    """Only a complete, catalogued subject is exempt from name heuristics."""
+    subjects = load_subjects()
+    return bool(subjects and normalize_place(value) in {
+        normalize_place(subject) for subject in subjects["subjects"]
+    })
+
+
+def assert_json_safe(
+    value: Any, local_case_id: str | None = None, *, _path: tuple[str, ...] = (),
+) -> None:
     """Canonical recursive privacy check for every serializable JSON value."""
     if isinstance(value, BaseModel):
         value = value.model_dump(mode="json", by_alias=True)
@@ -474,12 +485,20 @@ def assert_json_safe(value: Any, local_case_id: str | None = None) -> None:
                 if key_folded in {"farm", "field"}:
                     raise PrivacyError(f"result contains prohibited {key_folded} identity")
                 raise PrivacyError(f"forbidden metadata key contains data: {key}")
-            assert_json_safe(item, local_case_id)
+            assert_json_safe(item, local_case_id, _path=(*_path, str(key)))
     elif isinstance(value, (list, tuple)):
         for item in value:
-            assert_json_safe(item, local_case_id)
+            assert_json_safe(item, local_case_id, _path=(*_path, "[]"))
     elif isinstance(value, str):
-        _assert_structured_text_safe(value, local_case_id)
+        verified_region = (
+            _path == ("identification", "region", "value")
+            and _verified_region_value(value)
+        )
+        _assert_structured_text_safe(
+            value, local_case_id,
+            person_rejects=not verified_region,
+            name_heuristic_rejects=not verified_region,
+        )
 
 
 class ResultPrivacyError(PrivacyError):
@@ -1181,7 +1200,7 @@ def _null_evidence_value(container: dict[str, Any], key: str) -> None:
             value["source"] = None
 
 
-def _sanitize_extraction_json(value: dict[str, Any]) -> dict[str, Any]:
+def _sanitize_extraction_json(value: dict[str, Any], local_case_id: str) -> dict[str, Any]:
     sanitized = copy.deepcopy(value)
     known_fields: dict[str, str] = {}
     field_context = sanitized.get("field_context")
@@ -1196,8 +1215,16 @@ def _sanitize_extraction_json(value: dict[str, Any]) -> dict[str, Any]:
     if isinstance(identification, dict):
         region = identification.get("region")
         if isinstance(region, dict) and isinstance(region.get("value"), str):
-            known_fields["регион"] = region["value"]
-            coarse = region_oblast_only(region["value"])
+            raw_region = region["value"]
+            known_fields["регион"] = raw_region
+            _assert_no_direct_private_text(normalize_privacy_text(raw_region), local_case_id)
+            coarse = region_oblast_only(raw_region)
+            # Coarsening may discard a personal name. Reject it before the
+            # original value is replaced, while allowing the catalogued subject.
+            if coarse and raw_region.startswith(coarse):
+                tail = raw_region[len(coarse):]
+                if next(_obvious_person_matches(tail), None):
+                    raise PrivacyError("region field contains an obvious identity")
             if coarse:
                 region["value"] = coarse
             else:
@@ -1232,7 +1259,7 @@ def sanitize_json_artifact(raw: bytes, role: str, local_case_id: str) -> bytes:
         raise PrivacyError(f"{role} is not valid UTF-8 JSON") from exc
     if not isinstance(value, dict):
         raise PrivacyError(f"{role} must be a JSON object")
-    sanitized = _sanitize_extraction_json(value) if role == "extraction" else copy.deepcopy(value)
+    sanitized = _sanitize_extraction_json(value, local_case_id) if role == "extraction" else copy.deepcopy(value)
     assert_json_safe(sanitized, local_case_id)
     return canonical_json_bytes(sanitized)
 
@@ -1327,7 +1354,7 @@ def sanitize_provider_inputs(
     records: list[PrivacyRedactionEvidence] = []
     for position, artifact in enumerate(inputs.artifacts, start=1):
         text_evidence: PrivacyRedactionEvidence | None = None
-        if artifact.role == "intake":
+        if artifact.role in {"intake", "treatment_history"}:
             content, intake_fields, evidence = sanitize_intake_with_evidence(
                 artifact.content,
                 request.case_id,
@@ -1453,7 +1480,7 @@ def verify_remote_job_privacy(
     for artifact in job.input_artifacts:
         expected = (
             TEXT_SANITIZER_VERSION
-            if artifact.role in {"intake", "transcript"}
+            if artifact.role in {"intake", "transcript", "treatment_history"}
             else JSON_SANITIZER_VERSION
         )
         if artifact.sanitizer_version != expected:

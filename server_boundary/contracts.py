@@ -226,7 +226,11 @@ class RemoteLLMJobV1(FrozenModel):
                 raise ValueError("extraction requires sanitized media")
         else:
             allowed = ["extraction", "score", "cropcalc"]
-            if roles not in (allowed, allowed + ["refbook"]):
+            if roles not in (
+                allowed, allowed + ["refbook"],
+                allowed + ["treatment_history"],
+                allowed + ["treatment_history", "refbook"],
+            ):
                 raise ValueError("reasoning input roles or order are invalid")
             if self.ordered_media:
                 raise ValueError("reasoning must not receive media")

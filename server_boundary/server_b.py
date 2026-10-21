@@ -608,6 +608,7 @@ class ServerBService:
     ) -> None:
         filenames = {
             "intake": "intake.md",
+            "treatment_history": "treatment_history.md",
             "transcript": "voice.txt",
             "extraction": "extraction.json",
             "score": "score.json",

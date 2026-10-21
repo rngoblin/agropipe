@@ -449,6 +449,8 @@ class OpenAIProvider:
             else {
                 ("extraction", "score", "cropcalc"),
                 ("extraction", "score", "cropcalc", "refbook"),
+                ("extraction", "score", "cropcalc", "treatment_history"),
+                ("extraction", "score", "cropcalc", "treatment_history", "refbook"),
             }
         )
         if roles not in allowed_roles:

@@ -242,6 +242,45 @@ def authorize_continuation(
     return atomic_update_json(path_for(case_dir), update, default=None)
 
 
+def authorize_reasoning_continuation(
+    case_dir: Path, *, extraction_job_id: str, extraction_checksum: str,
+    reasoning_job_id: str, authorization_sha256: str, decision_sha256: str,
+) -> dict[str, Any]:
+    """Release a blocked, accepted extraction for one signed reasoning job."""
+    now = utc_now()
+    decision = {
+        "extraction_job_id": extraction_job_id,
+        "extraction_checksum": extraction_checksum,
+        "reasoning_job_id": reasoning_job_id,
+        "authorization_sha256": authorization_sha256,
+        "decision_sha256": decision_sha256,
+    }
+
+    def update(current):
+        if (not isinstance(current, dict) or current.get("schema") != SCHEMA
+                or current.get("case_id") != Path(case_dir).name
+                or current.get("ambiguity") is True
+                or current.get("publication") is not None
+                or (current.get("provider_jobs") or {}).get("extraction") != extraction_job_id
+                or (current.get("provider_jobs") or {}).get("reasoning") is not None
+                or (current.get("continuation") or {}).get("new_job_id") != extraction_job_id):
+            raise ValueError("reasoning continuation source state differs")
+        if current.get("reasoning_continuation") is not None:
+            if (current["reasoning_continuation"] != decision
+                    or current.get("status") != "RUNNING"):
+                raise ValueError("another reasoning continuation already exists")
+            return current
+        if current.get("status") != "BLOCKED":
+            raise ValueError("case is not blocked on accepted extraction")
+        return {
+            **current, "status": "RUNNING", "current_stage": "REASONING_AUTHORIZED",
+            "updated_at": now, "blocked_at": None, "blocker": None,
+            "reasoning_continuation": decision,
+        }
+
+    return atomic_update_json(path_for(case_dir), update, default=None)
+
+
 def set_notification(case_dir: Path, notification: dict[str, Any]) -> dict[str, Any]:
     def update(current):
         if not isinstance(current, dict) or current.get("schema") != SCHEMA:

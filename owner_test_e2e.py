@@ -578,6 +578,7 @@ def _authorization_material(
     execution_profile: str,
     route: ExecutionRoute | None = None,
     authorized_routes: tuple[ExecutionRoute, ...] = (),
+    stage: StageName = StageName.EXTRACTION,
 ) -> dict[str, Any]:
     owner_reference = f"max_user_id:{OWNER_USER_ID}".encode("utf-8")
     return {
@@ -597,7 +598,7 @@ def _authorization_material(
         "application_release": release,
         "execution_profile": execution_profile,
         "a_signing_key_id": signing.key_id,
-        "stage": StageName.EXTRACTION.value,
+        "stage": stage.value,
         "case_revision": request.case_revision,
         "input_manifest_hash": request.input_manifest_hash,
         "prompt_hash": request.prompt_hash,
@@ -614,6 +615,7 @@ def _validate_authorization(
     execution_profile: str,
     now: datetime | None = None,
     allow_expired: bool = False,
+    stage: StageName = StageName.EXTRACTION,
 ) -> dict[str, Any]:
     required = {
         "schema", "authorization_id", "purpose", "authorization_mode",
@@ -655,7 +657,7 @@ def _validate_authorization(
         or record["owner_bound"] is not True
         or record["execution_profile"] != execution_profile
         or record["a_signing_key_id"] != signing.key_id
-        or record["stage"] != StageName.EXTRACTION.value
+        or record["stage"] != stage.value
         or record["owner_reference_sha256"]
         != sha256_bytes(f"max_user_id:{OWNER_USER_ID}".encode("utf-8"))
         or not COMMIT_RE.fullmatch(record["application_release"])

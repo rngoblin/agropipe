@@ -182,6 +182,11 @@ def _reasoning_inputs(case_dir: Path) -> tuple[tuple[InputArtifact, ...], tuple[
         _artifact("score", score_path, ArtifactScope.CASE, case_dir),
         _artifact("cropcalc", cropcalc_path, ArtifactScope.CASE, case_dir),
     ]
+    # Optional, narrowly projected owner-reported treatment history. The full
+    # intake remains A-only and is never part of the reasoning package.
+    treatment_path = case_dir / "treatment_history.md"
+    if treatment_path.is_file():
+        artifacts.append(_artifact("treatment_history", treatment_path, ArtifactScope.CASE, case_dir))
     crop_value = extraction["identification"]["crop"]["value"]
     family = crop_family(crop_value)
     refbook_name = REFBOOK_FILES.get(family) if family else None

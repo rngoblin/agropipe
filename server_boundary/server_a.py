@@ -83,6 +83,7 @@ class ReconciliationTransport(ByteTransport, Protocol):
 
 _B_ARTIFACT_FILENAMES = {
     "intake": "intake.md",
+    "treatment_history": "treatment_history.md",
     "transcript": "voice.txt",
     "extraction": "extraction.json",
     "score": "score.json",
