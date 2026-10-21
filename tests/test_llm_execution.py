@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import copy
 import shutil
 import subprocess
 import sys
@@ -9,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from artifact_contracts import ArtifactContractError, validate_provider_extraction
 
 from llm_execution import (
     ExecutionDisposition,
@@ -21,6 +23,7 @@ from llm_execution import (
     build_request,
 )
 from llm_execution.contracts import LLMRequest, ValidationState
+from llm_execution.executor import _safe_structural_errors
 from llm_execution.providers import ProviderInputs, ProviderResponse
 
 
@@ -208,6 +211,29 @@ def test_failed_extraction_telemetry_records_bounded_metadata_without_response(t
     assert completed.raw_byte_length == len(raw_bytes)
     assert completed.rule_ids == ("structural_validation",)
     assert raw_text not in completed.model_dump_json()
+
+
+@pytest.mark.fast
+def test_structural_diagnostics_keep_only_schema_paths_and_error_types():
+    payload = json.loads((FIXTURES / "extraction_kukuruza_zerno.json").read_text())
+    payload["field_context"]["treatments"] = [{
+        "what": "PRIVATE_PRODUCT_VALUE", "value": "0.5", "source": "text",
+    }]
+    payload["evidence_flags"]["field_history_provided"] = "false"
+    with pytest.raises(ArtifactContractError) as captured:
+        validate_provider_extraction(payload)
+    diagnostics = _safe_structural_errors("extraction", captured.value)
+    assert "field_context.treatments.0.confidence: missing" in diagnostics
+    assert "evidence_flags.field_history_provided: bool_type" in diagnostics
+    assert "PRIVATE_PRODUCT_VALUE" not in repr(diagnostics)
+
+    changed = copy.deepcopy(payload)
+    changed["schema"] = "PRIVATE_PERSON_VALUE"
+    with pytest.raises(ArtifactContractError) as captured:
+        validate_provider_extraction(changed)
+    assert _safe_structural_errors("extraction", captured.value) == (
+        "schema: unsupported_version",
+    )
 
 
 @pytest.mark.integration

@@ -195,7 +195,7 @@ def test_failed_extraction_retains_diagnostics_but_not_raw_b_content(tmp_path):
     assert result["job_id"] == job.job_id
     assert result["error_category"] == "structural_validation"
     assert result["validation"]["structural"] == "failed"
-    assert result["validation"]["errors"]
+    assert result["validation"]["errors"] == ["schema: unsupported_version"]
     assert result["validated_structured_output"] is None
     assert provider.calls == 1
     assert list(service.temporary_root.iterdir()) == []

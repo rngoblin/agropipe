@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from artifact_contracts import ArtifactContractError
+from artifact_contracts import ArtifactContractError, ExtractionV2, ReasoningV2, UnsupportedArtifactVersion
+from pydantic import ValidationError
 
 from .contracts import (
     AttemptProvenance,
@@ -57,6 +59,39 @@ PROVIDER_STATUS_MAP = {
     ProviderStatus.TRUNCATED: ExecutionStatus.TRUNCATED,
     ProviderStatus.CANCELLED: ExecutionStatus.CANCELLED,
 }
+
+
+def _safe_structural_errors(stage, error: ArtifactContractError) -> tuple[str, ...]:
+    """Retain validator paths/types without persisting provider-authored values."""
+    if isinstance(error, UnsupportedArtifactVersion):
+        return ("schema: unsupported_version",)
+    cause = error.__cause__
+    if not isinstance(cause, ValidationError):
+        return ("<root>: structural_validation",)
+    model = ExtractionV2 if stage == "extraction" else ReasoningV2
+    fields: set[str] = set()
+
+    def collect(node):
+        if isinstance(node, dict):
+            fields.update(node.get("properties", {}))
+            for value in node.values():
+                collect(value)
+        elif isinstance(node, list):
+            for value in node:
+                collect(value)
+
+    collect(model.model_json_schema())
+    diagnostics = []
+    for item in cause.errors(include_url=False)[:64]:
+        path = ".".join(
+            str(part) for part in item["loc"]
+            if isinstance(part, int) or part in fields
+        ) or "<root>"
+        category = item["type"]
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", category):
+            category = "validation_error"
+        diagnostics.append(f"{path}: {category}")
+    return tuple(diagnostics) or ("<root>: structural_validation",)
 
 
 class LLMExecutor:
@@ -294,11 +329,12 @@ class LLMExecutor:
                     status = ExecutionStatus.INVALID_OUTPUT
                     disposition = ExecutionDisposition.TERMINAL
                     error_category = "structural_validation"
-                    error_message = str(exc)
+                    safe_errors = _safe_structural_errors(request.stage, exc)
+                    error_message = "; ".join(safe_errors)
                     validation = ValidationResult(
                         structural=ValidationState.FAILED,
                         semantic=ValidationState.NOT_RUN,
-                        errors=(str(exc),),
+                        errors=safe_errors,
                     )
                 else:
                     normalization_failed = False
