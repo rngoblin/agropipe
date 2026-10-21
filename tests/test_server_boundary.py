@@ -118,6 +118,20 @@ def _create_cleared_job(client, request, case_dir, **kwargs):
     return client.create_job(request, case_dir, **kwargs)
 
 
+def test_preview_job_id_matches_one_actual_job_without_dispatch(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    client, _, _ = _components(tmp_path)
+    request = build_request('extraction', case_dir)
+    AJobStore(case_dir).case_operation_identity()
+    preview = client.prepare_privacy_preview(request, case_dir)
+    predicted = client.preview_job_id(request, case_dir, preview['bundle_sha256'])
+    clearance = client.approve_privacy_clearance(request, case_dir, actor='test-operator')
+    job = client.create_job(request, case_dir,
+                            privacy_clearance_id=clearance.clearance_id)
+    assert predicted == job.job_id
+    assert AJobStore(case_dir).status(job.job_id) == RemoteJobStatus.CREATED
+
+
 def _job_and_response(tmp_path: Path, stage: str = "extraction"):
     case_dir = _extraction_case(tmp_path) if stage == "extraction" else _reasoning_case(tmp_path)
     client, service, transport = _components(tmp_path)

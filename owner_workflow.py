@@ -143,6 +143,9 @@ def eligible_cases(
             continue
         if not case_dir.is_dir() or case_dir.name.startswith(("_", ".")):
             continue
+        if (case_dir / 'first_case_continuation.json').exists():
+            # A recovery case is resumed only by the explicit operator path.
+            continue
         assembly = _assembly(case_dir)
         if assembly is None or str(assembly.get("user_id")) != str(owner_user_id):
             continue

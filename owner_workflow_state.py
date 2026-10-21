@@ -206,6 +206,42 @@ def set_blocked(
     return atomic_update_json(path_for(case_dir), update, default=None)
 
 
+def authorize_continuation(
+    case_dir: Path, *, old_job_id: str, new_job_id: str,
+    authorization_sha256: str, decision_sha256: str,
+) -> dict[str, Any]:
+    """Only a verified, explicit continuation may release a BLOCKED case."""
+    now = utc_now()
+    recovery = {
+        'old_job_id': old_job_id, 'new_job_id': new_job_id,
+        'authorization_sha256': authorization_sha256,
+        'decision_sha256': decision_sha256,
+    }
+
+    def update(current):
+        if (not isinstance(current, dict) or current.get('schema') != SCHEMA
+                or current.get('case_id') != Path(case_dir).name
+                or (current.get('publication') is not None
+                    and current.get('status') != 'APPROVAL_REQUIRED')):
+            raise ValueError('blocked case evidence differs from continuation')
+        if current.get('continuation') is not None:
+            if current['continuation'] != recovery or current.get('status') not in {
+                'RUNNING', 'BLOCKED', 'APPROVAL_REQUIRED'}:
+                raise ValueError('another continuation already exists')
+            return current
+        if (current.get('provider_jobs') or {}).get('extraction') != old_job_id:
+            raise ValueError('old extraction job differs from continuation')
+        if current.get('status') != 'BLOCKED' or current.get('ambiguity') is True:
+            raise ValueError('case is not a resolved terminal failure')
+        return {
+            **current, 'status': 'RUNNING', 'current_stage': 'RECOVERY_AUTHORIZED',
+            'updated_at': now, 'blocked_at': None, 'blocker': None,
+            'continuation': recovery,
+        }
+
+    return atomic_update_json(path_for(case_dir), update, default=None)
+
+
 def set_notification(case_dir: Path, notification: dict[str, Any]) -> dict[str, Any]:
     def update(current):
         if not isinstance(current, dict) or current.get("schema") != SCHEMA:

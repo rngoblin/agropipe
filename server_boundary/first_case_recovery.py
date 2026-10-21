@@ -39,6 +39,8 @@ _FIELDS = frozenset({
     'owner_approval_sha256',
     'case_id', 'intake_case_id', 'correlation_id', 'failed_job_id',
     'failed_result_checksum', 'new_job_id', 'calculation_id',
+    'application_release', 'extraction_prompt_hash',
+    'extraction_profile_sha256', 'a_authorization_sha256',
     'expected_valid_until', 'valid_until', 'key_id',
 })
 
@@ -82,6 +84,11 @@ def _verify_authorization(value, keys):
             or material['intake_case_id'] != '2026-10-20_001'
             or material['correlation_id'] != case_correlation(PROTECTED_CASE_ID)
             or material['calculation_id'] != CALCULATION_ID
+            or not isinstance(material['application_release'], str)
+            or not re.fullmatch(r'[0-9a-f]{40}', material['application_release'])
+            or any(not isinstance(material[name], str) or not _HASH.fullmatch(material[name])
+                   for name in ('extraction_prompt_hash', 'extraction_profile_sha256',
+                                'a_authorization_sha256'))
             or not isinstance(material['failed_job_id'], str)
             or not _JOB.fullmatch(material['failed_job_id'])
             or material['failed_job_id'] != FAILED_JOB
@@ -249,6 +256,8 @@ def recover_budget(path, jobs_path, authorization, verification_keys, pricing_ev
             failed_job TEXT NOT NULL, failed_attempt TEXT NOT NULL,
             failed_result_checksum TEXT NOT NULL, new_job TEXT NOT NULL UNIQUE,
             authorization_sha256 TEXT NOT NULL, pricing_sha256 TEXT NOT NULL,
+            application_release TEXT NOT NULL, extraction_prompt_hash TEXT NOT NULL,
+            extraction_profile_sha256 TEXT NOT NULL, a_authorization_sha256 TEXT NOT NULL,
             old_reason TEXT NOT NULL, old_valid_until TEXT NOT NULL,
             new_valid_until TEXT NOT NULL)''')
         ledger.execute('''CREATE TABLE IF NOT EXISTS recovery_stages (
@@ -270,7 +279,9 @@ def recover_budget(path, jobs_path, authorization, verification_keys, pricing_ev
             'recovery_authorization': [
                 'id', 'authorization_id', 'failed_job', 'failed_attempt',
                 'failed_result_checksum', 'new_job', 'authorization_sha256',
-                'pricing_sha256', 'old_reason', 'old_valid_until', 'new_valid_until'],
+                'pricing_sha256', 'application_release', 'extraction_prompt_hash',
+                'extraction_profile_sha256', 'a_authorization_sha256',
+                'old_reason', 'old_valid_until', 'new_valid_until'],
             'recovery_stages': [
                 'stage', 'job', 'payload_sha', 'input_upper', 'output_max',
                 'reserve_micro', 'risk_micro', 'state', 'input_actual',
@@ -298,6 +309,10 @@ def recover_budget(path, jobs_path, authorization, verification_keys, pricing_ev
                     or existing['new_job'] != material['new_job_id']
                     or existing['authorization_sha256'] != authorization_sha
                     or existing['pricing_sha256'] != evidence_sha
+                    or existing['application_release'] != material['application_release']
+                    or existing['extraction_prompt_hash'] != material['extraction_prompt_hash']
+                    or existing['extraction_profile_sha256'] != material['extraction_profile_sha256']
+                    or existing['a_authorization_sha256'] != material['a_authorization_sha256']
                     or audit['authorization_sha256'] != authorization_sha
                     or audit['owner_approval_sha256'] != material['owner_approval_sha256']
                     or audit['pricing_sha256'] != evidence_sha
@@ -320,10 +335,12 @@ def recover_budget(path, jobs_path, authorization, verification_keys, pricing_ev
                     or audit is not None):
                 raise BudgetStop('stopped state or validity differs from recovery decision')
             failed_attempt = _verify_jobs(jobs, material, old)
-            ledger.execute('INSERT INTO recovery_authorization VALUES (1,?,?,?,?,?,?,?,?,?,?)',
+            ledger.execute('INSERT INTO recovery_authorization VALUES (1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 (material['authorization_id'], material['failed_job_id'], failed_attempt,
                  material['failed_result_checksum'], material['new_job_id'],
-                 authorization_sha, evidence_sha, policy['reason'],
+                 authorization_sha, evidence_sha, material['application_release'],
+                 material['extraction_prompt_hash'], material['extraction_profile_sha256'],
+                 material['a_authorization_sha256'], policy['reason'],
                  policy['valid_until'], material['valid_until']))
             ledger.execute('INSERT INTO recovery_audit VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 (operation_id, datetime.now(timezone.utc).isoformat(),

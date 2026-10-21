@@ -377,36 +377,7 @@ class ServerAClient:
         created_at = now or datetime.now(timezone.utc)
         if ttl_seconds < 1:
             raise ValueError("job TTL must be positive")
-        logical_material = {
-            "stage": request.stage.value,
-            "opaque_case_operation_identity": case_operation_identity,
-            "case_revision": request.case_revision,
-            "outbound_bundle_sha256": bundle.manifest.bundle_sha256,
-            "prompt_id": request.prompt_id,
-            "prompt_version": request.prompt_version,
-            "prompt_hash": request.prompt_hash,
-            "sanitized_artifacts": [
-                {
-                    "role": item.role,
-                    "media_type": item.media_type,
-                    "sha256": item.sha256,
-                    "sanitizer_version": item.sanitizer_version,
-                }
-                for item in artifacts
-            ],
-            "sanitized_media": [
-                {
-                    "position": item.position,
-                    "slot": item.slot.value,
-                    "sha256": item.sha256,
-                    "sanitizer_version": item.sanitizer_version,
-                }
-                for item in media
-            ],
-            "expected_output_schema": request.expected_output_schema,
-            "generation": request.generation.model_dump(mode="json"),
-            "attempt_number": request.attempt_number,
-        }
+        logical_material = self._logical_material(request, bundle, case_operation_identity)
         logical_digest = sha256_bytes(canonical_json_bytes(logical_material)).split(":", 1)[1]
         idempotency_key = "idem_" + logical_digest
         job_id = "job_" + logical_digest[:32]
@@ -485,6 +456,60 @@ class ServerAClient:
         if budget_case_id is not None and persisted.correlation_id != correlation_id:
             raise CorrelationError('existing job is not bound to this case budget')
         return persisted
+
+    @staticmethod
+    def _logical_material(request, bundle, case_operation_identity):
+        artifacts, media = bundle.input_artifacts, bundle.ordered_media
+        return {
+            "stage": request.stage.value,
+            "opaque_case_operation_identity": case_operation_identity,
+            "case_revision": request.case_revision,
+            "outbound_bundle_sha256": bundle.manifest.bundle_sha256,
+            "prompt_id": request.prompt_id,
+            "prompt_version": request.prompt_version,
+            "prompt_hash": request.prompt_hash,
+            "sanitized_artifacts": [
+                {
+                    "role": item.role,
+                    "media_type": item.media_type,
+                    "sha256": item.sha256,
+                    "sanitizer_version": item.sanitizer_version,
+                }
+                for item in artifacts
+            ],
+            "sanitized_media": [
+                {
+                    "position": item.position,
+                    "slot": item.slot.value,
+                    "sha256": item.sha256,
+                    "sanitizer_version": item.sanitizer_version,
+                }
+                for item in media
+            ],
+            "expected_output_schema": request.expected_output_schema,
+            "generation": request.generation.model_dump(mode="json"),
+            "attempt_number": request.attempt_number,
+        }
+    def preview_job_id(self, request: LLMRequest, case_dir: Path | str,
+                       bundle_sha256: str) -> str:
+        """Derive the SDK-bound job ID without creating a job or route binding."""
+        case_dir = Path(case_dir).resolve()
+        if request.case_id != case_dir.name:
+            raise CorrelationError('request differs from case directory')
+        _, candidate = self._bundle_for_request(request, case_dir)
+        if candidate.manifest.bundle_sha256 != bundle_sha256:
+            raise CorrelationError('prepared privacy bundle differs from current request')
+        bundle = OutboundBundleStore(case_dir).load(bundle_sha256)
+        if bundle != candidate:
+            raise CorrelationError('stored privacy bundle differs from current request')
+        identity_store = AJobStore(case_dir)
+        identity_path = identity_store.root / 'case_operation_identity.json'
+        if identity_path.is_symlink() or not identity_path.is_file():
+            raise CorrelationError('existing case operation identity is required for preview')
+        case_identity = identity_store.case_operation_identity()
+        digest = sha256_bytes(canonical_json_bytes(
+            self._logical_material(request, bundle, case_identity))).split(':', 1)[1]
+        return 'job_' + digest[:32]
 
     def resume_job(self, case_dir: Path | str, job_id: str) -> RemoteLLMJobV1:
         """Load the exact remote job after an A process restart."""

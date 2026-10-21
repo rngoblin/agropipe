@@ -32,6 +32,7 @@ from llm_execution.contracts import GenerationRequirements, StageName
 from llm_execution.stages import build_request
 from mark_analysis_started import mark as mark_analysis_started
 from server_boundary.bundle import OutboundBundleStore, verify_clearance
+from server_boundary.contracts import RemoteJobStatus
 from server_boundary.errors import BoundaryError
 from server_boundary.network_client import HTTPSRemoteTransport, NetworkTimeouts
 from server_boundary.privacy import result_privacy_warnings
@@ -459,8 +460,10 @@ def _generation(config: RouteConfig, stage: StageName) -> GenerationRequirements
     )
 
 
-def _request(config: RouteConfig, stage: StageName, case_dir: Path):
-    return build_request(stage, case_dir, generation=_generation(config, stage))
+def _request(config: RouteConfig, stage: StageName, case_dir: Path,
+             *, created_at: datetime | None = None):
+    return build_request(stage, case_dir, generation=_generation(config, stage),
+                         created_at=created_at)
 
 
 def _client(signing: SigningMaterial) -> ServerAClient:
@@ -610,6 +613,7 @@ def _validate_authorization(
     *,
     execution_profile: str,
     now: datetime | None = None,
+    allow_expired: bool = False,
 ) -> dict[str, Any]:
     required = {
         "schema", "authorization_id", "purpose", "authorization_mode",
@@ -637,7 +641,7 @@ def _validate_authorization(
         expires = datetime.fromisoformat(record["expires_at"])
     except (TypeError, ValueError) as exc:
         raise OwnerTestE2EError("owner-test authorization expiry is invalid") from exc
-    if expires.tzinfo is None or current >= expires:
+    if expires.tzinfo is None or (current >= expires and not allow_expired):
         raise OwnerTestE2EError("owner-test authorization has expired")
     if (
         record["case_id"] != case_dir.name
@@ -1086,8 +1090,10 @@ def _remote_stage(
     signing: SigningMaterial,
     transport: HTTPSRemoteTransport,
     privacy_clearance_id: str | None,
+    expected_job_id: str | None = None,
+    request_created_at: datetime | None = None,
 ) -> dict[str, Any]:
-    request = _request(config, stage, case_dir)
+    request = _request(config, stage, case_dir, created_at=request_created_at)
     from server_boundary.first_case_budget import configured_case, required_case, BudgetStop
     budget_case = required_case(case_dir.name, configured_case())
     if budget_case is not None:
@@ -1105,6 +1111,8 @@ def _remote_stage(
         ttl_seconds=config.job_ttl_seconds,
         **({'budget_case_id': budget_case} if budget_case is not None else {}),
     )
+    if expected_job_id is not None and job.job_id != expected_job_id:
+        raise OwnerTestE2EError('continuation job identity differs from signed recovery decision')
     binding = _bind_job(case_dir, authorization, job, signing)
     _event(
         case_dir,
@@ -1118,6 +1126,11 @@ def _remote_stage(
     )
     started = time.monotonic()
     durable_status = AJobStore(case_dir).status(job.job_id)
+    if expected_job_id is not None and durable_status not in {
+        RemoteJobStatus.CREATED, RemoteJobStatus.SUCCEEDED,
+    }:
+        raise OwnerTestE2EError(
+            'continuation extraction has a prior dispatch or ambiguous outcome; stop without resend')
     if durable_status.value == "unknown_ambiguous":
         _event(case_dir, f"{stage.value}_reconciliation_started", job_id=job.job_id)
         output = client.reconcile_remote(job, case_dir, transport)
@@ -1190,7 +1203,8 @@ def _remote_stage(
     return details
 
 
-def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -> dict[str, Any]:
+def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG,
+        *, continuation: dict[str, Any] | None = None) -> dict[str, Any]:
     case_dir = _case_dir(case_id)
     from server_boundary.first_case_budget import configured_case
     if (budget_case := configured_case()) is not None:
@@ -1202,12 +1216,22 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
     release = _release_head()
     if release != config.expected_release:
         raise OwnerTestE2EError("Server A release does not match owner-test configuration")
-    prior = _load_json(case_dir / AUTHORIZATION_FILENAME)
+    prior = (_load_json(case_dir / AUTHORIZATION_FILENAME) if continuation is None
+             else continuation['new_authorization'])
     config = _bound_config(config, prior)
-    authorization = _load_authorization(case_dir, signing, prior["execution_profile"])
+    authorization = (_load_authorization(case_dir, signing, prior["execution_profile"])
+                     if continuation is None else _validate_authorization(
+                         case_dir, prior, signing,
+                         execution_profile=prior['execution_profile']))
     if authorization["authorized_by"] != operator or authorization["application_release"] != release:
         raise OwnerTestE2EError("authorization operator or application release changed")
-    extraction_request = _request(config, StageName.EXTRACTION, case_dir)
+    if continuation is not None:
+        from first_case_continuation import _verify_record
+        _verify_record(case_dir, continuation, signing, config, allow_running=True)
+    extraction_created_at = (datetime.fromisoformat(continuation['request_created_at'])
+                             if continuation is not None else None)
+    extraction_request = _request(config, StageName.EXTRACTION, case_dir,
+                                  created_at=extraction_created_at)
     if (
         extraction_request.case_revision != authorization["case_revision"]
         or extraction_request.input_manifest_hash != authorization["input_manifest_hash"]
@@ -1245,7 +1269,18 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
         }
 
     transport = _transport(config)
-    expected = _verify_readiness(config, transport.health_status("ready"), release, case_id)
+    readiness = transport.health_status("ready")
+    expected = _verify_readiness(config, readiness, release, case_id)
+    if continuation is not None:
+        from first_case_continuation import verify_recovery_readiness
+        verify_recovery_readiness(continuation, readiness)
+        owner_workflow_state.authorize_continuation(
+            case_dir,
+            old_job_id=continuation['old_job_id'],
+            new_job_id=continuation['new_job_id'],
+            authorization_sha256=authorization['authorization_sha256'],
+            decision_sha256=continuation['decision_sha256'],
+        )
 
     _event(
         case_dir,
@@ -1272,6 +1307,8 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
             signing=signing,
             transport=transport,
             privacy_clearance_id=clearance.clearance_id,
+            expected_job_id=(continuation['new_job_id'] if continuation is not None else None),
+            request_created_at=extraction_created_at,
         )
         _run_command(case_dir, "geo_completed", ["geo.py", str(case_dir)])
         # Несколько названных регионов – базовые значения справочника без

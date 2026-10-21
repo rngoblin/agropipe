@@ -21,6 +21,10 @@ from server_boundary.security import calculate_result_checksum
 pytestmark = pytest.mark.fast
 KEY = b'synthetic-recovery-key-material-only!'  # No production credential.
 NEW_JOB = 'job_' + 'b' * 32
+RELEASE = 'a' * 40
+PROMPT = 'sha256:' + 'b' * 64
+PROFILE = 'sha256:' + 'c' * 64
+AUTH_HASH = 'sha256:' + 'e' * 64
 
 
 def evidence():
@@ -84,6 +88,9 @@ def fixture(tmp_path):
         'correlation_id': case_correlation(PROTECTED_CASE_ID),
         'failed_job_id': FAILED_JOB, 'failed_result_checksum': payload['result_checksum'],
         'new_job_id': NEW_JOB, 'calculation_id': CALCULATION_ID,
+        'application_release': RELEASE, 'extraction_prompt_hash': PROMPT,
+        'extraction_profile_sha256': PROFILE,
+        'a_authorization_sha256': AUTH_HASH,
         'expected_valid_until': previous, 'valid_until': target,
         'key_id': 'a-owner-test-fixture',
     }
@@ -195,7 +202,9 @@ def test_new_job_replay_fails_before_sdk_and_old_job_never_reopens(tmp_path):
     run((ledger_path, jobs), material)
     ledger = CaseBudget(ledger_path)
     recovered = SimpleNamespace(stage=SimpleNamespace(value='extraction'),
-        correlation_id=material['correlation_id'], job_id=NEW_JOB, attempt_number=1)
+        correlation_id=material['correlation_id'], job_id=NEW_JOB, attempt_number=1,
+        prompt_hash=PROMPT, route=SimpleNamespace(release=RELEASE,
+            execution_profile_sha256=PROFILE))
     payload = {'model': MODEL, 'system': 'synthetic test',
         'messages': [{'role': 'user', 'content': [
             {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': '/9j/2Q=='}}]}],
@@ -243,7 +252,8 @@ def test_recovered_extraction_then_reasoning_charges_both_extractions(tmp_path):
     def job(stage, suffix):
         return SimpleNamespace(stage=SimpleNamespace(value=stage),
             correlation_id=material['correlation_id'], job_id='job_' + suffix * 32,
-            attempt_number=1)
+            attempt_number=1, prompt_hash=PROMPT,
+            route=SimpleNamespace(release=RELEASE, execution_profile_sha256=PROFILE))
 
     def payload(stage):
         content = [{'type': 'text', 'text': 'synthetic offline'}]

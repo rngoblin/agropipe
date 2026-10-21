@@ -311,8 +311,13 @@ class CaseBudget:
                         target = 'stages'
                     else:
                         old = rows.get('extraction')
+                        binding = getattr(job, 'route', None)
                         if (job.job_id != recovery['new_job'] or set(rows) != {'extraction'}
                                 or old['job'] != recovery['failed_job'] or old['state'] != 'accounted'
+                                or getattr(job, 'prompt_hash', None) != recovery['extraction_prompt_hash']
+                                or getattr(binding, 'release', None) != recovery['application_release']
+                                or getattr(binding, 'execution_profile_sha256', None)
+                                != recovery['extraction_profile_sha256']
                                 or self._recovery_stages(db)
                                 or old['actual_micro'] + reserve
                                 + cost(MODEL_MAX_INPUT, OUTPUTS['reasoning']) > self.limit_micro):
@@ -572,8 +577,19 @@ class CaseBudget:
             ready = (not snapshot['allowance']['stopped'] and len(snapshot['stages']) < 2
                      and all(row['state'] == 'succeeded' for row in snapshot['stages'])
                      and date.today() <= date.fromisoformat(self.valid_until))
-        return {'ready': ready, 'correlation_id': self.correlation, 'limit_micro': self.limit_micro,
-                'input_limit': INPUT_LIMIT, 'price_id': PRICE_ID, 'calculation_id': CALCULATION_ID}
+        result = {'ready': ready, 'correlation_id': self.correlation, 'limit_micro': self.limit_micro,
+                  'input_limit': INPUT_LIMIT, 'price_id': PRICE_ID, 'calculation_id': CALCULATION_ID}
+        if recovery := snapshot.get('recovery'):
+            result['recovery'] = {
+                'new_job_id': recovery['new_job'],
+                'failed_job_id': recovery['failed_job'],
+                'authorization_sha256': recovery['authorization_sha256'],
+                'a_authorization_sha256': recovery['a_authorization_sha256'],
+                'application_release': recovery['application_release'],
+                'extraction_prompt_hash': recovery['extraction_prompt_hash'],
+                'extraction_profile_sha256': recovery['extraction_profile_sha256'],
+            }
+        return result
 
     def bind(self, plan, job):
         from llm_execution.anthropic_provider import AnthropicProvider
