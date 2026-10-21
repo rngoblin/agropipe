@@ -244,6 +244,35 @@ class CaseBudget:
         finally:
             db.close()
 
+    @staticmethod
+    def _recovery(db):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='recovery_authorization'").fetchone():
+            row = db.execute('SELECT * FROM recovery_authorization WHERE id=1').fetchone()
+            if row is not None:
+                if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='recovery_audit'").fetchone():
+                    raise BudgetStop('recovery audit missing')
+                audits = db.execute('SELECT * FROM recovery_audit').fetchall()
+                old = db.execute("SELECT job,actual_micro,state FROM stages WHERE stage='extraction'").fetchone()
+                policy = db.execute('SELECT valid_until FROM allowance WHERE id=1').fetchone()
+                if (len(audits) != 1 or audits[0]['authorization_id'] != row['authorization_id']
+                        or audits[0]['authorization_sha256'] != row['authorization_sha256']
+                        or audits[0]['pricing_sha256'] != row['pricing_sha256']
+                        or audits[0]['failed_job'] != row['failed_job']
+                        or audits[0]['failed_attempt'] != row['failed_attempt']
+                        or audits[0]['new_job'] != row['new_job']
+                        or audits[0]['new_valid_until'] != row['new_valid_until']
+                        or old is None or old['job'] != row['failed_job']
+                        or old['state'] != 'accounted'
+                        or audits[0]['spent_micro'] != old['actual_micro']
+                        or policy is None or policy['valid_until'] != row['new_valid_until']):
+                    raise BudgetStop('recovery audit mismatch')
+            return row
+        return None
+
+    @staticmethod
+    def _recovery_stages(db):
+        return list(db.execute('SELECT * FROM recovery_stages')) if CaseBudget._recovery(db) else []
+
     def stop(self, reason):
         with self.connect() as db:
             db.execute('UPDATE allowance SET stopped=1,reason=COALESCE(reason,?) WHERE id=1', (reason,))
@@ -265,7 +294,8 @@ class CaseBudget:
                         or policy['valid_until'] != self.valid_until):
                     raise BudgetStop('case budget stopped or changed')
                 rows = {r['stage']: r for r in db.execute('SELECT * FROM stages')}
-                if stage in rows:
+                recovery = self._recovery(db)
+                if stage in rows and not (stage == 'extraction' and recovery is not None):
                     raise BudgetStop('stage already reserved; no redispatch')
                 reserve = cost(upper, output)
                 risk = cost(MODEL_MAX_INPUT, output)
@@ -274,16 +304,33 @@ class CaseBudget:
                     # overruns that bound, account() stops before reasoning.
                     # Otherwise its actual debit <= reserve and the second call
                     # can spend at most its full model-context risk allowance.
-                    if (rows or risk > self.limit_micro
-                            or reserve + cost(MODEL_MAX_INPUT, OUTPUTS['reasoning']) > self.limit_micro):
-                        raise BudgetStop('insufficient budget for both stages')
+                    if recovery is None:
+                        if (rows or risk > self.limit_micro
+                                or reserve + cost(MODEL_MAX_INPUT, OUTPUTS['reasoning']) > self.limit_micro):
+                            raise BudgetStop('insufficient budget for both stages')
+                        target = 'stages'
+                    else:
+                        old = rows.get('extraction')
+                        if (job.job_id != recovery['new_job'] or set(rows) != {'extraction'}
+                                or old['job'] != recovery['failed_job'] or old['state'] != 'accounted'
+                                or self._recovery_stages(db)
+                                or old['actual_micro'] + reserve
+                                + cost(MODEL_MAX_INPUT, OUTPUTS['reasoning']) > self.limit_micro):
+                            raise BudgetStop('recovery job or remaining budget mismatch')
+                        target = 'recovery_stages'
                 else:
-                    first = rows.get('extraction')
+                    if stage in rows:
+                        raise BudgetStop('stage already reserved; no redispatch')
+                    recovery_rows = self._recovery_stages(db) if recovery is not None else []
+                    first = (recovery_rows[0] if len(recovery_rows) == 1 else None
+                             ) if recovery is not None else rows.get('extraction')
                     if not first or first['state'] != 'succeeded' or first['actual_micro'] is None:
                         raise BudgetStop('extraction not durably accounted and accepted')
-                    if first['actual_micro'] + risk > self.limit_micro:
+                    old_spent = rows['extraction']['actual_micro'] if recovery is not None else 0
+                    if old_spent + first['actual_micro'] + risk > self.limit_micro:
                         raise BudgetStop('insufficient remaining case budget')
-                db.execute('INSERT INTO stages(stage,job,payload_sha,input_upper,output_max,reserve_micro,risk_micro,state) VALUES(?,?,?,?,?,?,?,?)',
+                    target = 'stages'
+                db.execute(f'INSERT INTO {target}(stage,job,payload_sha,input_upper,output_max,reserve_micro,risk_micro,state) VALUES(?,?,?,?,?,?,?,?)',
                     (stage, job.job_id, digest, upper, output, reserve, risk, 'reserved'))
         except Exception:
             self.stop('admission_failed')
@@ -305,14 +352,18 @@ class CaseBudget:
             invalid = not standard or get(response, 'model') != MODEL or get(response, 'stop_reason') != 'end_turn'
             with self.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
-                row = db.execute('SELECT * FROM stages WHERE stage=? AND job=?', (job.stage.value, job.job_id)).fetchone()
+                recovery = self._recovery(db)
+                table = ('recovery_stages' if recovery is not None and job.stage.value == 'extraction'
+                         else 'stages')
+                row = db.execute(f'SELECT * FROM {table} WHERE stage=? AND job=?',
+                                 (job.stage.value, job.job_id)).fetchone()
                 if row is None or row['state'] != 'reserved':
                     raise BudgetStop('budget accounting state conflict')
                 # Persist measured usage even when the provider violates a bound.
                 exceeded = standard and (incoming > row['input_upper'] or outgoing > row['output_max'] or actual > row['reserve_micro'])
                 blocked = invalid or exceeded
-                db.execute('UPDATE stages SET input_actual=?,output_actual=?,actual_micro=?,state=?,usage_json=? WHERE stage=?',
-                    (incoming, outgoing, actual, 'blocked' if blocked else 'accounted', json.dumps(counts), job.stage.value))
+                db.execute(f'UPDATE {table} SET input_actual=?,output_actual=?,actual_micro=?,state=?,usage_json=? WHERE stage=? AND job=?',
+                    (incoming, outgoing, actual, 'blocked' if blocked else 'accounted', json.dumps(counts), job.stage.value, job.job_id))
                 if blocked:
                     db.execute("UPDATE allowance SET stopped=1,reason=COALESCE(reason,'invalid_provider_accounting') WHERE id=1")
             if blocked:
@@ -325,16 +376,25 @@ class CaseBudget:
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             policy = db.execute('SELECT stopped FROM allowance WHERE id=1').fetchone()
-            row = db.execute('SELECT * FROM stages WHERE stage=? AND job=?', (job.stage.value, job.job_id)).fetchone()
+            recovery = self._recovery(db)
+            table = ('recovery_stages' if recovery is not None and job.stage.value == 'extraction'
+                     else 'stages')
+            row = db.execute(f'SELECT * FROM {table} WHERE stage=? AND job=?',
+                             (job.stage.value, job.job_id)).fetchone()
             if not succeeded or policy['stopped'] or row is None or row['state'] != 'accounted':
                 db.execute("UPDATE allowance SET stopped=1,reason=COALESCE(reason,'unaccepted_or_ambiguous_result') WHERE id=1")
             else:
-                db.execute("UPDATE stages SET state='succeeded' WHERE stage=?", (job.stage.value,))
+                db.execute(f"UPDATE {table} SET state='succeeded' WHERE stage=? AND job=?",
+                           (job.stage.value, job.job_id))
 
     def snapshot(self):
         with self.connect() as db:
-            return {'allowance': dict(db.execute('SELECT * FROM allowance').fetchone()),
-                    'stages': [dict(row) for row in db.execute('SELECT * FROM stages ORDER BY stage')]}
+            result = {'allowance': dict(db.execute('SELECT * FROM allowance').fetchone()),
+                      'stages': [dict(row) for row in db.execute('SELECT * FROM stages ORDER BY stage')]}
+            if recovery := self._recovery(db):
+                result['recovery'] = dict(recovery)
+                result['recovery_stages'] = [dict(row) for row in self._recovery_stages(db)]
+            return result
 
     @staticmethod
     def status_snapshot(path):
@@ -350,8 +410,14 @@ class CaseBudget:
             rows = db.execute('SELECT * FROM allowance').fetchall()
             if len(rows) != 1:
                 raise BudgetStop('budget allowance mismatch')
-            return {'allowance': dict(rows[0]),
-                    'stages': [dict(row) for row in db.execute('SELECT * FROM stages ORDER BY stage')]}
+            result = {'allowance': dict(rows[0]),
+                      'stages': [dict(row) for row in db.execute('SELECT * FROM stages ORDER BY stage')]}
+            if recovery := CaseBudget._recovery(db):
+                result['recovery'] = dict(recovery)
+                result['recovery_stages'] = [dict(row) for row in CaseBudget._recovery_stages(db)]
+                result['recovery_audit'] = [dict(row) for row in db.execute(
+                    'SELECT * FROM recovery_audit ORDER BY at_utc')]
+            return result
 
     @staticmethod
     def extend_validity(path, case_id, *, calculation_id, expected_valid_until,
@@ -392,6 +458,8 @@ class CaseBudget:
             if len(policies) != 1:
                 raise BudgetStop('budget allowance mismatch')
             policy = policies[0]
+            if CaseBudget._recovery(db) is not None:
+                raise BudgetStop('recovered ledger requires separate validity review')
             if (policy['id'] != 1 or policy['correlation'] != case_correlation(case_id)
                     or policy['limit_micro'] != 10_000_000
                     or policy['price_id'] != PRICE_ID
@@ -492,9 +560,18 @@ class CaseBudget:
 
     def readiness(self):
         snapshot = self.snapshot()
-        ready = (not snapshot['allowance']['stopped'] and len(snapshot['stages']) < 2
-                 and all(row['state'] == 'succeeded' for row in snapshot['stages'])
-                 and date.today() <= date.fromisoformat(self.valid_until))
+        if 'recovery' in snapshot:
+            old = snapshot['stages']
+            new = snapshot['recovery_stages']
+            ready = (not snapshot['allowance']['stopped'] and len(old) == 1
+                     and old[0]['stage'] == 'extraction' and old[0]['state'] == 'accounted'
+                     and len(new) <= 1 and (not new or new[0]['state'] == 'succeeded')
+                     and not any(row['stage'] == 'reasoning' for row in old)
+                     and date.today() <= date.fromisoformat(self.valid_until))
+        else:
+            ready = (not snapshot['allowance']['stopped'] and len(snapshot['stages']) < 2
+                     and all(row['state'] == 'succeeded' for row in snapshot['stages'])
+                     and date.today() <= date.fromisoformat(self.valid_until))
         return {'ready': ready, 'correlation_id': self.correlation, 'limit_micro': self.limit_micro,
                 'input_limit': INPUT_LIMIT, 'price_id': PRICE_ID, 'calculation_id': CALCULATION_ID}
 
