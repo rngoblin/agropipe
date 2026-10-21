@@ -15,9 +15,13 @@ import owner_workflow
 import owner_workflow_state as workflow
 from intake_case_builder import build_intake_case, solid_jpeg
 from server_boundary.first_case_budget import PROTECTED_CASE_ID, case_correlation
+from server_boundary.first_case_budget import CaseBudget
+from server_boundary.first_case_recovery import recover_budget
+from server_boundary.route_cli import main as route_cli
 from server_boundary.store import AJobStore
 from server_boundary.routes import RouteStore
-from test_owner_test_e2e import _configuration, _trust, RELEASE, OPERATOR, OWNER
+from test_owner_test_e2e import _configuration, _ready, _trust, RELEASE, OPERATOR, OWNER
+from test_r10_3_budget_recovery import evidence, fixture
 
 pytestmark = pytest.mark.fast
 OLD = continuation.FAILED_JOB
@@ -278,3 +282,87 @@ def test_inactive_route_prepare_is_durable_concurrent_and_never_dispatches(tmp_p
         e2e.load_signing_material(e2e.load_route_config(config_path,
             route_id=route.route_id).hmac_file),
         continuation._route_config(config_path, route.route_id, route.sha256)) == records[0]
+
+
+def test_offline_inactive_route_recovery_readiness_and_switch(tmp_path, monkeypatch):
+    """Rehearse the full control-plane sequence with synthetic state and no network."""
+    case = build_intake_case(
+        tmp_path / 'cases', continuation.ACTUAL_CASE,
+        photos=[('field.jpg', solid_jpeg((32, 32), (20, 80, 40)))],
+        files={'intake.md': f'max_user_id: {OWNER}\nкультура: пшеница\n'},
+        user_id=str(OWNER),
+    )
+    config_path, _ = _configuration(tmp_path, provider='anthropic', model='claude-opus-5')
+    route, store_path = _inactive_route(config_path, monkeypatch)
+    budget_dir = tmp_path / 'budget'
+    budget_dir.mkdir()
+    ledger, jobs, old = fixture(budget_dir)
+    monkeypatch.setattr(continuation, 'OLD_RESULT_CHECKSUM', old['failed_result_checksum'])
+    _trust(monkeypatch, case.parent)
+    monkeypatch.setenv('AGROPIPE_OWNER_WORKFLOW_ENABLED', '0')
+    monkeypatch.setenv('AGROPIPE_R10_CASE_ID', PROTECTED_CASE_ID)
+    monkeypatch.setattr(first_case_binding, 'require_bound_case',
+                        lambda directory, identity: {'intake_case_id': directory.name,
+                                                      'authorized_case_id': identity})
+    monkeypatch.setattr(e2e, '_assert_trusted_case', lambda *_: {})
+    (case / e2e.AUTHORIZATION_FILENAME).write_text('{"old":true}', encoding='utf-8')
+    AJobStore(case).case_operation_identity()
+    workflow.initialize(case, policy_version='owner-bound-test-auto/v1.0', release=RELEASE)
+    workflow.record_event(case, event_id='old-job', event='extraction_job_created',
+                          occurred_at='2026-10-21T00:00:00+00:00', details={'job_id': OLD})
+    workflow.set_blocked(case, category='OwnerTestE2EError', detail='structural_validation')
+    monkeypatch.setattr(continuation, '_old_evidence', lambda directory, signing,
+        **_: ({'authorization_sha256': 'sha256:' + 'f' * 64},
+              __import__('state_atomicity').sha256_file(
+                  directory / e2e.AUTHORIZATION_FILENAME), SimpleNamespace()))
+    previous, target = old['expected_valid_until'], old['valid_until']
+
+    # An inactive route is selected explicitly; preparation cannot dispatch or switch it.
+    record = continuation.prepare(case.name, OPERATOR,
+        owner_approval_sha256=continuation.OWNER_APPROVAL_SHA256,
+        expected_valid_until=previous, valid_until=target,
+        config_path=config_path, route_id=route.route_id,
+        expected_route_sha256=route.sha256)
+    assert workflow.load(case)['status'] == 'BLOCKED'
+    assert not AJobStore(case).job_dir(record['new_job_id']).exists()
+    with sqlite3.connect(store_path) as db:
+        assert db.execute('SELECT count(*) FROM active').fetchone()[0] == 0
+
+    # Export the signed A decision unchanged and apply B's real transaction offline.
+    signed = json.loads(json.dumps(record['budget_decision']))
+    assert signed == record['budget_decision']
+    signing = e2e.load_signing_material(e2e.load_route_config(
+        config_path, route_id=route.route_id).hmac_file)
+    pricing = evidence()
+    pricing['verified_at_utc'] = signed['authorized_at_utc']
+    before_inode = ledger.stat().st_ino
+    result = recover_budget(ledger, jobs, signed, {signing.key_id: signing.secret}, pricing)
+    assert result['outcome'] == 'authorized'
+    assert result['new_job_id'] == record['new_job_id']
+    assert ledger.stat().st_ino == before_inode
+    assert result['spent_micro'] == 222_650
+
+    budget_ready = CaseBudget(ledger).readiness()
+    assert budget_ready['ready'] is True
+    readiness = _ready(provider='anthropic', first_case_budget=budget_ready)
+    continuation.verify_recovery_readiness(record, readiness)
+
+    class FakeTransport:
+        def health_status(self, kind):
+            assert kind == 'ready'
+            return readiness
+
+        def submit(self, *_args, **_kwargs):
+            pytest.fail('provider dispatch is forbidden in offline rehearsal')
+
+    monkeypatch.setattr(e2e, '_transport', lambda *_: FakeTransport())
+    args = ['--store', str(store_path), '--route', route.route_id,
+            '--config', str(config_path), '--release', RELEASE]
+    assert route_cli(['verify', *args]) == 0
+    with sqlite3.connect(store_path) as db:
+        assert db.execute('SELECT count(*) FROM active').fetchone()[0] == 0
+    assert route_cli(['switch', *args]) == 0
+    assert route_cli(['verify', *args]) == 0
+    assert RouteStore(store_path).status()['current']['route_id'] == route.route_id
+    assert workflow.load(case)['status'] == 'BLOCKED'
+    assert not AJobStore(case).job_dir(record['new_job_id']).exists()

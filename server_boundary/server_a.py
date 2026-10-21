@@ -40,7 +40,7 @@ from .contracts import (
     RemoteLLMJobV1,
     RemoteLLMResultV1,
 )
-from .errors import CorrelationError, PrivacyError, ProtocolError, ReplayAmbiguous
+from .errors import CorrelationError, IntegrityError, PrivacyError, ProtocolError, ReplayAmbiguous
 from .bundle import OutboundBundleStore, build_outbound_bundle, verify_clearance
 from .intake_manifest import (
     REASON_CODE as INTAKE_MANIFEST_REASON,
@@ -497,11 +497,12 @@ class ServerAClient:
         if request.case_id != case_dir.name:
             raise CorrelationError('request differs from case directory')
         _, candidate = self._bundle_for_request(request, case_dir)
-        if candidate.manifest.bundle_sha256 != bundle_sha256:
+        try:
+            bundle, _ = OutboundBundleStore(case_dir).resolve_existing(candidate)
+        except (IntegrityError, PrivacyError) as exc:
+            raise CorrelationError('prepared privacy bundle differs from current request') from exc
+        if bundle.manifest.bundle_sha256 != bundle_sha256:
             raise CorrelationError('prepared privacy bundle differs from current request')
-        bundle = OutboundBundleStore(case_dir).load(bundle_sha256)
-        if bundle != candidate:
-            raise CorrelationError('stored privacy bundle differs from current request')
         identity_store = AJobStore(case_dir)
         identity_path = identity_store.root / 'case_operation_identity.json'
         if identity_path.is_symlink() or not identity_path.is_file():

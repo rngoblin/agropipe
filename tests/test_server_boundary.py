@@ -124,12 +124,70 @@ def test_preview_job_id_matches_one_actual_job_without_dispatch(tmp_path):
     request = build_request('extraction', case_dir)
     AJobStore(case_dir).case_operation_identity()
     preview = client.prepare_privacy_preview(request, case_dir)
-    predicted = client.preview_job_id(request, case_dir, preview['bundle_sha256'])
     clearance = client.approve_privacy_clearance(request, case_dir, actor='test-operator')
+    predicted = client.preview_job_id(request, case_dir, preview['bundle_sha256'])
     job = client.create_job(request, case_dir,
                             privacy_clearance_id=clearance.clearance_id)
     assert predicted == job.job_id
     assert AJobStore(case_dir).status(job.job_id) == RemoteJobStatus.CREATED
+
+
+def test_preview_job_id_uses_canonical_bundle_after_created_at_changes(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    client, _, _ = _components(tmp_path)
+    AJobStore(case_dir).case_operation_identity()
+    first = build_request('extraction', case_dir,
+                          created_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+    preview = client.prepare_privacy_preview(first, case_dir)
+    clearance = client.approve_privacy_clearance(first, case_dir, actor='test-operator')
+    bundle_path = (case_dir / 'remote_bundles' /
+                   preview['bundle_sha256'].removeprefix('sha256:') / 'bundle.json')
+    clearance_path = bundle_path.with_name('privacy_clearance.json')
+    historical = (bundle_path.read_bytes(), clearance_path.read_bytes())
+    second = build_request('extraction', case_dir,
+                           created_at=datetime.now(timezone.utc))
+    assert second.case_revision == first.case_revision
+    predicted = client.preview_job_id(second, case_dir, preview['bundle_sha256'])
+    assert (bundle_path.read_bytes(), clearance_path.read_bytes()) == historical
+    job = client.create_job(second, case_dir,
+                            privacy_clearance_id=clearance.clearance_id)
+    assert predicted == job.job_id
+
+
+def test_preview_job_id_rejects_changed_material_and_wrong_sha(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    client, _, _ = _components(tmp_path)
+    AJobStore(case_dir).case_operation_identity()
+    first = build_request('extraction', case_dir)
+    preview = client.prepare_privacy_preview(first, case_dir)
+    client.approve_privacy_clearance(first, case_dir, actor='test-operator')
+    with pytest.raises(CorrelationError, match='prepared privacy bundle'):
+        client.preview_job_id(first, case_dir, 'sha256:' + '0' * 64)
+    with (case_dir / 'intake.md').open('a', encoding='utf-8') as stream:
+        stream.write('дополнительное наблюдение: пожелтение листьев\n')
+    changed = build_request('extraction', case_dir)
+    with pytest.raises(CorrelationError, match='prepared privacy bundle'):
+        client.preview_job_id(changed, case_dir, preview['bundle_sha256'])
+
+
+def test_preview_job_id_rejects_changed_clearance_and_wrong_case(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    client, _, _ = _components(tmp_path)
+    AJobStore(case_dir).case_operation_identity()
+    request = build_request('extraction', case_dir)
+    preview = client.prepare_privacy_preview(request, case_dir)
+    client.approve_privacy_clearance(request, case_dir, actor='test-operator')
+    with pytest.raises(CorrelationError, match='request differs from case'):
+        client.preview_job_id(request.model_copy(update={'case_id': 'another_case'}),
+                              case_dir, preview['bundle_sha256'])
+    clearance_path = (case_dir / 'remote_bundles' /
+                      preview['bundle_sha256'].removeprefix('sha256:') /
+                      'privacy_clearance.json')
+    altered = json.loads(clearance_path.read_text(encoding='utf-8'))
+    altered['text_artifact_hashes'] = ['sha256:' + '0' * 64]
+    clearance_path.write_text(json.dumps(altered), encoding='utf-8')
+    with pytest.raises(CorrelationError, match='prepared privacy bundle'):
+        client.preview_job_id(request, case_dir, preview['bundle_sha256'])
 
 
 def _job_and_response(tmp_path: Path, stage: str = "extraction"):
