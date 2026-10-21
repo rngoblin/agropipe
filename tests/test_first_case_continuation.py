@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 import json
 from pathlib import Path
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,7 @@ import owner_workflow_state as workflow
 from intake_case_builder import build_intake_case, solid_jpeg
 from server_boundary.first_case_budget import PROTECTED_CASE_ID, case_correlation
 from server_boundary.store import AJobStore
+from server_boundary.routes import RouteStore
 from test_owner_test_e2e import _configuration, _trust, RELEASE, OPERATOR, OWNER
 
 pytestmark = pytest.mark.fast
@@ -176,3 +178,103 @@ def test_prepare_sidecar_is_one_time_and_contains_same_b_decision(tmp_path, monk
             owner_approval_sha256='sha256:' + 'e' * 64,
             expected_valid_until=previous, valid_until=target, config_path=config_path)
     assert json.loads((case / continuation.FILENAME).read_text()) == record
+
+
+def _inactive_route(config_path, monkeypatch):
+    configured = e2e.load_route_config(config_path)
+    route = configured.route
+    with sqlite3.connect(configured.route_store_path) as db:
+        db.execute('DELETE FROM active')
+    monkeypatch.setattr(continuation, 'EXPECTED_EXTRACTION_PROFILE_SHA256',
+                        route.for_stage(e2e.StageName.EXTRACTION).execution_profile_sha256)
+    return route, configured.route_store_path
+
+
+def test_explicit_inactive_route_is_read_only_and_exact(tmp_path, monkeypatch):
+    config_path, _ = _configuration(tmp_path, provider='anthropic', model='claude-opus-5')
+    route, store_path = _inactive_route(config_path, monkeypatch)
+    with pytest.raises(e2e.OwnerTestE2EError, match='route configuration unavailable'):
+        e2e.load_route_config(config_path)
+    selected = continuation._route_config(config_path, route.route_id, route.sha256)
+    assert selected.route == route
+    with sqlite3.connect(store_path) as db:
+        assert db.execute('SELECT count(*) FROM active').fetchone()[0] == 0
+        assert db.execute('SELECT count(*) FROM bindings').fetchone()[0] == 0
+        assert db.execute('SELECT count(*) FROM audit').fetchone()[0] == 1  # setup switch only
+    for route_id, digest in ((route.route_id, 'sha256:' + '0' * 64),
+                             ('missing-route', route.sha256)):
+        with pytest.raises((continuation.ContinuationStop, e2e.OwnerTestE2EError)):
+            continuation._route_config(config_path, route_id, digest)
+    with pytest.raises(continuation.ContinuationStop, match='requires its reviewed SHA256'):
+        continuation._route_config(config_path, route.route_id)
+    monkeypatch.setattr(continuation, 'EXPECTED_EXTRACTION_PROFILE_SHA256',
+                        'sha256:' + '0' * 64)
+    with pytest.raises(continuation.ContinuationStop, match='profile'):
+        continuation._route_config(config_path, route.route_id, route.sha256)
+    text = config_path.read_text()
+    config_path.write_text(text.replace(f'AGROPIPE_OWNER_TEST_EXPECTED_RELEASE={RELEASE}',
+                                        'AGROPIPE_OWNER_TEST_EXPECTED_RELEASE=' + '0' * 40))
+    with pytest.raises(continuation.ContinuationStop, match='release or profile'):
+        continuation._route_config(config_path, route.route_id, route.sha256)
+
+
+def test_inactive_route_prepare_is_durable_concurrent_and_never_dispatches(tmp_path, monkeypatch):
+    case = build_intake_case(
+        tmp_path / 'cases', continuation.ACTUAL_CASE,
+        photos=[('field.jpg', solid_jpeg((32, 32), (20, 80, 40)))],
+        files={'intake.md': f'max_user_id: {OWNER}\nкультура: пшеница\n'},
+        user_id=str(OWNER),
+    )
+    config_path, _ = _configuration(tmp_path, provider='anthropic', model='claude-opus-5')
+    route, store_path = _inactive_route(config_path, monkeypatch)
+    _trust(monkeypatch, case.parent)
+    monkeypatch.setenv('AGROPIPE_OWNER_WORKFLOW_ENABLED', '0')
+    monkeypatch.setenv('AGROPIPE_R10_CASE_ID', PROTECTED_CASE_ID)
+    monkeypatch.setattr(first_case_binding, 'require_bound_case',
+                        lambda directory, identity: {'intake_case_id': directory.name,
+                                                      'authorized_case_id': identity})
+    monkeypatch.setattr(e2e, '_assert_trusted_case', lambda *_: {})
+    monkeypatch.setattr(e2e, '_transport', lambda *_: pytest.fail('network access'))
+    unrelated = case.parent / '2026-10-20_002'
+    unrelated.mkdir()
+    with pytest.raises(continuation.ContinuationStop, match='case or explicit approval'):
+        continuation.prepare(unrelated.name, OPERATOR,
+            owner_approval_sha256=continuation.OWNER_APPROVAL_SHA256,
+            expected_valid_until='2026-10-20', valid_until='2026-10-22',
+            config_path=config_path, route_id=route.route_id,
+            expected_route_sha256=route.sha256)
+    assert list(unrelated.iterdir()) == []
+    (case / e2e.AUTHORIZATION_FILENAME).write_text('{"old":true}', encoding='utf-8')
+    AJobStore(case).case_operation_identity()
+    workflow.initialize(case, policy_version='owner-bound-test-auto/v1.0', release=RELEASE)
+    workflow.record_event(case, event_id='old-job', event='extraction_job_created',
+                          occurred_at='2026-10-21T00:00:00+00:00', details={'job_id': OLD})
+    workflow.set_blocked(case, category='OwnerTestE2EError', detail='structural_validation')
+    monkeypatch.setattr(continuation, '_old_evidence', lambda directory, signing,
+        **_: ({'authorization_sha256': 'sha256:' + 'f' * 64},
+              __import__('state_atomicity').sha256_file(
+                  directory / e2e.AUTHORIZATION_FILENAME), SimpleNamespace()))
+    before = (case / workflow.FILENAME).read_bytes()
+    previous = (date.today() - timedelta(days=1)).isoformat()
+    target = (date.today() + timedelta(days=1)).isoformat()
+    def attempt():
+        return continuation.prepare(case.name, OPERATOR,
+            owner_approval_sha256=continuation.OWNER_APPROVAL_SHA256,
+            expected_valid_until=previous, valid_until=target,
+            config_path=config_path, route_id=route.route_id,
+            expected_route_sha256=route.sha256)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        records = [future.result() for future in [pool.submit(attempt) for _ in range(2)]]
+    assert records[0] == records[1] == attempt()
+    assert workflow.load(case)['status'] == 'BLOCKED'
+    assert before == (case / workflow.FILENAME).read_bytes()
+    assert RouteStore(store_path).route(route.route_id) == route
+    with sqlite3.connect(store_path) as db:
+        assert db.execute('SELECT count(*) FROM active').fetchone()[0] == 0
+        assert db.execute('SELECT count(*) FROM bindings').fetchone()[0] == 0
+    assert not AJobStore(case).job_dir(records[0]['new_job_id']).exists()
+    assert continuation._verify_record(case,
+        json.loads((case / continuation.FILENAME).read_text()),
+        e2e.load_signing_material(e2e.load_route_config(config_path,
+            route_id=route.route_id).hmac_file),
+        continuation._route_config(config_path, route.route_id, route.sha256)) == records[0]

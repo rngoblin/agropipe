@@ -36,6 +36,7 @@ SCHEMA = 'agro.first-case-continuation/v1.0'
 FILENAME = 'first_case_continuation.json'
 ACTUAL_CASE = '2026-10-20_001'
 OLD_RESULT_CHECKSUM = 'sha256:3fec5a1f8878b76f92d01911bc73b8e71538b08af3569907267820e5b3dda7c6'
+EXPECTED_EXTRACTION_PROFILE_SHA256 = 'sha256:b287226b183311500678e9fd997ef9a911fbdd5006ad7b2c5e380313d14eb026'
 OWNER_DECISION = {
     'decision': 'one-additional-paid-extraction',
     'intake_case_id': ACTUAL_CASE,
@@ -61,6 +62,25 @@ def _signature(value, secret):
 
 
 OWNER_APPROVAL_SHA256 = _hash(OWNER_DECISION)
+
+
+def _route_config(config_path, route_id=None, expected_route_sha256=None):
+    """Select an installed route for preparation without activating or binding it."""
+    if (route_id is None) != (expected_route_sha256 is None):
+        raise ContinuationStop('explicit route requires its reviewed SHA256')
+    config = e2e.load_route_config(config_path, route_id=route_id)
+    if route_id is not None:
+        route = config.route
+        if (not isinstance(expected_route_sha256, str)
+                or not e2e.SHA_RE.fullmatch(expected_route_sha256)
+                or route.route_id != route_id or route.sha256 != expected_route_sha256
+                or route.release != config.expected_release or not route.enabled
+                or route.for_stage(StageName.EXTRACTION).execution_profile_sha256
+                != EXPECTED_EXTRACTION_PROFILE_SHA256
+                or any(e2e._generation(config, stage) != route.for_stage(stage).generation
+                       for stage in StageName)):
+            raise ContinuationStop('inactive route differs from reviewed release or profile')
+    return config
 
 
 def _old_evidence(case_dir, signing, *, allow_running=False):
@@ -173,7 +193,26 @@ def _verify_record(case_dir, record, signing, config, *, allow_running=False):
 
 def prepare(case_id: str, operator: str, *, owner_approval_sha256: str,
             expected_valid_until: str, valid_until: str,
-            config_path: Path | str = e2e.DEFAULT_CONFIG):
+            config_path: Path | str = e2e.DEFAULT_CONFIG,
+            route_id: str | None = None, expected_route_sha256: str | None = None):
+    if case_id != ACTUAL_CASE or owner_approval_sha256 != OWNER_APPROVAL_SHA256:
+        raise ContinuationStop('case or explicit approval evidence invalid')
+    import owner_workflow
+    if owner_workflow.load_policy().enabled:
+        raise ContinuationStop('automatic owner workflow must remain paused')
+    case_dir = e2e._case_dir(case_id)
+    with bounded_file_lock(case_dir / '.first_case_continuation.lock', timeout_seconds=30):
+        return _prepare_locked(case_id, operator,
+            owner_approval_sha256=owner_approval_sha256,
+            expected_valid_until=expected_valid_until, valid_until=valid_until,
+            config_path=config_path, route_id=route_id,
+            expected_route_sha256=expected_route_sha256)
+
+
+def _prepare_locked(case_id: str, operator: str, *, owner_approval_sha256: str,
+                    expected_valid_until: str, valid_until: str,
+                    config_path: Path | str,
+                    route_id: str | None, expected_route_sha256: str | None):
     import owner_workflow
     if owner_workflow.load_policy().enabled:
         raise ContinuationStop('automatic owner workflow must remain paused')
@@ -181,8 +220,8 @@ def prepare(case_id: str, operator: str, *, owner_approval_sha256: str,
         raise ContinuationStop('case or explicit approval evidence invalid')
     case_dir = e2e._case_dir(case_id)
     e2e._assert_trusted_case(case_dir, operator)
-    signing = e2e.load_signing_material(e2e.load_route_config(config_path).hmac_file)
-    config = e2e.load_route_config(config_path)
+    config = _route_config(config_path, route_id, expected_route_sha256)
+    signing = e2e.load_signing_material(config.hmac_file)
     if e2e._release_head() != config.expected_release:
         raise ContinuationStop('A release does not match continuation route')
     from first_case_binding import require_bound_case
@@ -261,9 +300,14 @@ def prepare(case_id: str, operator: str, *, owner_approval_sha256: str,
     try:
         atomic_write_json(path, record, expected_sha256=None)
     except AtomicWriteConflict:
-        return prepare(case_id, operator, owner_approval_sha256=owner_approval_sha256,
-                       expected_valid_until=expected_valid_until,
-                       valid_until=valid_until, config_path=config_path)
+        if not path.is_file() or path.is_symlink():
+            raise
+        existing = _verify_record(case_dir, e2e._load_json(path), signing, config)
+        if (existing['owner_approval_sha256'] != owner_approval_sha256
+                or existing['budget_decision']['expected_valid_until'] != expected_valid_until
+                or existing['budget_decision']['valid_until'] != valid_until):
+            raise ContinuationStop('existing continuation binds a different decision')
+        return existing
     return _verify_record(case_dir, record, signing, config)
 
 
@@ -309,14 +353,20 @@ def main() -> None:
     parser.add_argument('--valid-until')
     parser.add_argument('--owner-approval-sha256', default=OWNER_APPROVAL_SHA256)
     parser.add_argument('--decision-file', type=Path)
+    parser.add_argument('--route')
+    parser.add_argument('--expected-route-sha256')
     args = parser.parse_args()
+    if (args.route is None) != (args.expected_route_sha256 is None):
+        parser.error('explicit route requires --route and --expected-route-sha256')
     if args.action == 'prepare':
         if not args.expected_valid_until or not args.valid_until:
             parser.error('prepare requires both reviewed validity dates')
         record = prepare(args.case_id, args.operator,
                          owner_approval_sha256=args.owner_approval_sha256,
                          expected_valid_until=args.expected_valid_until,
-                         valid_until=args.valid_until, config_path=args.config)
+                         valid_until=args.valid_until, config_path=args.config,
+                         route_id=args.route,
+                         expected_route_sha256=args.expected_route_sha256)
         print(json.dumps({'status': 'PREPARED', 'case_id': record['case_id'],
                           'old_job_id': record['old_job_id'],
                           'new_job_id': record['new_job_id'],
@@ -324,7 +374,7 @@ def main() -> None:
     elif args.action in {'status', 'export-decision'}:
         case_dir = e2e._case_dir(args.case_id)
         e2e._assert_trusted_case(case_dir, args.operator)
-        config = e2e.load_route_config(args.config)
+        config = _route_config(args.config, args.route, args.expected_route_sha256)
         signing = e2e.load_signing_material(config.hmac_file)
         record = _verify_record(case_dir, e2e._load_json(case_dir / FILENAME),
                                 signing, config, allow_running=True)
@@ -340,8 +390,8 @@ def main() -> None:
                           'new_job_id': record['new_job_id'],
                           'decision_sha256': record['decision_sha256']}, sort_keys=True))
     else:
-        if args.expected_valid_until or args.valid_until:
-            parser.error('run cannot change validity')
+        if args.expected_valid_until or args.valid_until or args.route:
+            parser.error('run requires the active route and cannot change validity')
         outcome = run(args.case_id, args.operator, args.config)
         print(json.dumps({'status': 'COMPLETE', 'case_id': outcome['case_id'],
                           'next_state': outcome['next_state']}, sort_keys=True))
