@@ -138,6 +138,7 @@ def _prepared(tmp_path, monkeypatch):
     monkeypatch.setenv("AGROPIPE_OWNER_WORKFLOW_ENABLED", "0")
     monkeypatch.setenv("AGROPIPE_R10_CASE_ID", PROTECTED_CASE_ID)
     monkeypatch.setattr(reasoning, "_case", lambda case_id, operator: case)
+    monkeypatch.setattr(reasoning, "require_bound_case", lambda *_: None)
     monkeypatch.setattr(e2e, "_release_head", lambda: RELEASE)
     monkeypatch.setattr(reasoning, "_accepted", lambda directory, signing, **kw: (
         SimpleNamespace(result_checksum=reasoning.ACCEPTED_EXTRACTION_CHECKSUM),
@@ -189,6 +190,25 @@ def test_run_never_reuses_a_created_reasoning_job(tmp_path, monkeypatch):
         reasoning.run(reasoning.ACTUAL_CASE, OPERATOR, config_path=config_path)
 
 
+def test_reasoning_budget_identity_uses_signed_binding_without_shell_env(tmp_path, monkeypatch):
+    case, config_path = _prepared(tmp_path, monkeypatch)
+    record = reasoning.prepare(reasoning.ACTUAL_CASE, OPERATOR,
+                               owner_approval_sha256=APPROVAL, config_path=config_path)
+    monkeypatch.delenv("AGROPIPE_R10_CASE_ID")
+    assert reasoning._budget_identity(case, record) == PROTECTED_CASE_ID
+    monkeypatch.setenv("AGROPIPE_R10_CASE_ID", "wrong_case")
+    with pytest.raises(reasoning.ReasoningStop, match="runtime case budget"):
+        reasoning._budget_identity(case, record)
+    monkeypatch.setenv("AGROPIPE_R10_CASE_ID", PROTECTED_CASE_ID)
+    assert reasoning._budget_identity(case, record) == PROTECTED_CASE_ID
+    with pytest.raises(reasoning.ReasoningStop, match="signed reasoning budget"):
+        reasoning._budget_identity(case, {**record, "correlation_id": "corr_" + "0" * 32})
+    monkeypatch.setattr(reasoning, "require_bound_case", lambda *_: (_ for _ in ()).throw(
+        RuntimeError("binding mismatch")))
+    with pytest.raises(RuntimeError, match="binding mismatch"):
+        reasoning._budget_identity(case, record)
+
+
 def _make_blocked(case):
     workflow.initialize(case, policy_version="owner-bound-test-auto/v1.0", release=RELEASE)
     workflow.record_event(case, event_id="old", event="extraction_job_created",
@@ -229,6 +249,7 @@ def test_run_is_reasoning_only_and_requires_budget_readiness(tmp_path, monkeypat
     def fake_stage(**kwargs):
         called.append(kwargs["stage"])
         assert kwargs["expected_job_id"] == record["reasoning_job_id"]
+        assert kwargs["budget_case_id"] == PROTECTED_CASE_ID
         return {"job_id": record["reasoning_job_id"], "usage": {}}
 
     monkeypatch.setattr(e2e, "_remote_stage", fake_stage)

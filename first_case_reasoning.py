@@ -249,6 +249,19 @@ def _verify(case_dir, record, signing, config, *, allow_running=False):
     return request, auth, clearance, parent
 
 
+def _budget_identity(case_dir, record):
+    """The signed decision and durable binding, never the caller shell, own this ID."""
+    from server_boundary.first_case_budget import configured_case
+    if (record["authorized_case_id"] != PROTECTED_CASE_ID
+            or record["correlation_id"] != case_correlation(PROTECTED_CASE_ID)):
+        raise ReasoningStop("signed reasoning budget identity differs")
+    require_bound_case(case_dir, PROTECTED_CASE_ID)
+    configured = configured_case()
+    if configured not in (None, PROTECTED_CASE_ID):
+        raise ReasoningStop("runtime case budget differs from signed binding")
+    return PROTECTED_CASE_ID
+
+
 def prepare(case_id, operator, *, owner_approval_sha256, config_path=e2e.DEFAULT_CONFIG,
             route_id=None, route_sha256=None):
     case_dir = _case(case_id, operator)
@@ -326,6 +339,7 @@ def run(case_id, operator, *, config_path=e2e.DEFAULT_CONFIG):
         request, auth, clearance, parent = _verify(
             case_dir, record, signing, config, allow_running=True,
         )
+        budget_case_id = _budget_identity(case_dir, record)
         if auth["authorized_by"] != operator:
             raise ReasoningStop("reasoning operator differs from signed decision")
         store = AJobStore(case_dir)
@@ -356,6 +370,7 @@ def run(case_id, operator, *, config_path=e2e.DEFAULT_CONFIG):
                 transport=transport, privacy_clearance_id=clearance.clearance_id,
                 expected_job_id=record["reasoning_job_id"],
                 request_created_at=request.created_at,
+                budget_case_id=budget_case_id,
             )
             e2e._run_command(case_dir, "case_built", ["build_case.py", str(case_dir)])
             e2e._run_command(case_dir, "publication_rendered",

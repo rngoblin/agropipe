@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Mapping, Protocol
@@ -337,6 +338,7 @@ class ServerAClient:
         now: datetime | None = None,
         ttl_seconds: int = 600,
         budget_case_id: str | None = None,
+        recovery_identity_sha256: str | None = None,
     ) -> RemoteLLMJobV1:
         from .first_case_budget import required_case
         budget_case_id = required_case(request.case_id, budget_case_id)
@@ -378,7 +380,10 @@ class ServerAClient:
         created_at = now or datetime.now(timezone.utc)
         if ttl_seconds < 1:
             raise ValueError("job TTL must be positive")
-        logical_material = self._logical_material(request, bundle, case_operation_identity)
+        logical_material = self._logical_material(
+            request, bundle, case_operation_identity,
+            recovery_identity_sha256=recovery_identity_sha256,
+        )
         logical_digest = sha256_bytes(canonical_json_bytes(logical_material)).split(":", 1)[1]
         idempotency_key = "idem_" + logical_digest
         job_id = "job_" + logical_digest[:32]
@@ -459,9 +464,10 @@ class ServerAClient:
         return persisted
 
     @staticmethod
-    def _logical_material(request, bundle, case_operation_identity):
+    def _logical_material(request, bundle, case_operation_identity,
+                          *, recovery_identity_sha256=None):
         artifacts, media = bundle.input_artifacts, bundle.ordered_media
-        return {
+        material = {
             "stage": request.stage.value,
             "opaque_case_operation_identity": case_operation_identity,
             "case_revision": request.case_revision,
@@ -491,8 +497,14 @@ class ServerAClient:
             "generation": request.generation.model_dump(mode="json"),
             "attempt_number": request.attempt_number,
         }
+        if recovery_identity_sha256 is not None:
+            if (not isinstance(recovery_identity_sha256, str)
+                    or not re.fullmatch(r"sha256:[0-9a-f]{64}", recovery_identity_sha256)):
+                raise ProtocolError("invalid signed recovery identity")
+            material["one_time_recovery_identity_sha256"] = recovery_identity_sha256
+        return material
     def preview_job_id(self, request: LLMRequest, case_dir: Path | str,
-                       bundle_sha256: str) -> str:
+                       bundle_sha256: str, *, recovery_identity_sha256=None) -> str:
         """Derive the SDK-bound job ID without creating a job or route binding."""
         case_dir = Path(case_dir).resolve()
         if request.case_id != case_dir.name:
@@ -510,7 +522,8 @@ class ServerAClient:
             raise CorrelationError('existing case operation identity is required for preview')
         case_identity = identity_store.case_operation_identity()
         digest = sha256_bytes(canonical_json_bytes(
-            self._logical_material(request, bundle, case_identity))).split(':', 1)[1]
+            self._logical_material(request, bundle, case_identity,
+                                   recovery_identity_sha256=recovery_identity_sha256))).split(':', 1)[1]
         return 'job_' + digest[:32]
 
     def resume_job(self, case_dir: Path | str, job_id: str) -> RemoteLLMJobV1:

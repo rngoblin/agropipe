@@ -1094,10 +1094,16 @@ def _remote_stage(
     privacy_clearance_id: str | None,
     expected_job_id: str | None = None,
     request_created_at: datetime | None = None,
+    budget_case_id: str | None = None,
+    recovery_identity_sha256: str | None = None,
 ) -> dict[str, Any]:
     request = _request(config, stage, case_dir, created_at=request_created_at)
     from server_boundary.first_case_budget import configured_case, required_case, BudgetStop
-    budget_case = required_case(case_dir.name, configured_case())
+    configured = configured_case()
+    if budget_case_id is not None and configured not in (None, budget_case_id):
+        raise BudgetStop('explicit case budget differs from runtime configuration')
+    budget_case = required_case(case_dir.name,
+                                budget_case_id if budget_case_id is not None else configured)
     if budget_case is not None:
         from first_case_binding import require_bound_case
         require_bound_case(case_dir, budget_case)
@@ -1112,6 +1118,8 @@ def _remote_stage(
         privacy_clearance_id=privacy_clearance_id,
         ttl_seconds=config.job_ttl_seconds,
         **({'budget_case_id': budget_case} if budget_case is not None else {}),
+        **({'recovery_identity_sha256': recovery_identity_sha256}
+           if recovery_identity_sha256 is not None else {}),
     )
     if expected_job_id is not None and job.job_id != expected_job_id:
         raise OwnerTestE2EError('continuation job identity differs from signed recovery decision')

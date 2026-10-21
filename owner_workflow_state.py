@@ -281,6 +281,68 @@ def authorize_reasoning_continuation(
     return atomic_update_json(path_for(case_dir), update, default=None)
 
 
+def authorize_reasoning_recovery(
+    case_dir: Path, *, old_job_id: str, new_job_id: str,
+    accepted_extraction_job_id: str, old_decision_sha256: str,
+    authorization_sha256: str, decision_sha256: str,
+) -> dict[str, Any]:
+    """Atomically replace only a proven blocked reasoning continuation.
+
+    The old decision and its sent/ambiguous job remain durable evidence.
+    This transition creates no remote job and grants no automatic retry.
+    """
+    now = utc_now()
+    recovery = {
+        "old_job_id": old_job_id, "new_job_id": new_job_id,
+        "old_decision_sha256": old_decision_sha256,
+        "authorization_sha256": authorization_sha256,
+        "decision_sha256": decision_sha256,
+    }
+
+    def update(current):
+        old = (current or {}).get("reasoning_continuation") or {}
+        if isinstance(current, dict) and current.get("reasoning_recovery") is not None:
+            if (current.get("schema") != SCHEMA
+                    or current.get("case_id") != Path(case_dir).name
+                    or current.get("publication") is not None
+                    or (current.get("provider_jobs") or {}).get("reasoning") is not None
+                    or current["reasoning_recovery"] != recovery
+                    or current.get("status") != "RUNNING"
+                    or old.get("reasoning_job_id") != new_job_id
+                    or old.get("decision_sha256") != decision_sha256):
+                raise ValueError("another reasoning recovery already exists")
+            return current
+        if (not isinstance(current, dict) or current.get("schema") != SCHEMA
+                or current.get("case_id") != Path(case_dir).name
+                or current.get("publication") is not None
+                or current.get("ambiguity") is True
+                or (current.get("provider_jobs") or {}).get("extraction") != accepted_extraction_job_id
+                or (current.get("provider_jobs") or {}).get("reasoning") is not None
+                or old.get("reasoning_job_id") != old_job_id
+                or old.get("decision_sha256") != old_decision_sha256
+                or new_job_id == old_job_id):
+            raise ValueError("reasoning recovery source differs")
+        if (current.get("status") != "BLOCKED"
+                or (current.get("blocker") or {}).get("category") != "RemoteServiceError"
+                or (current.get("blocker") or {}).get("detail")
+                != "Server B returned HTTP 400: boundary_rejected"):
+            raise ValueError("reasoning rejection is not the reviewed terminal state")
+        return {
+            **current, "status": "RUNNING", "current_stage": "REASONING_RECOVERY_AUTHORIZED",
+            "updated_at": now, "blocked_at": None, "blocker": None,
+            "reasoning_recovery": recovery,
+            "reasoning_continuation": {
+                "extraction_job_id": accepted_extraction_job_id,
+                "extraction_checksum": old["extraction_checksum"],
+                "reasoning_job_id": new_job_id,
+                "authorization_sha256": authorization_sha256,
+                "decision_sha256": decision_sha256,
+            },
+        }
+
+    return atomic_update_json(path_for(case_dir), update, default=None)
+
+
 def set_notification(case_dir: Path, notification: dict[str, Any]) -> dict[str, Any]:
     def update(current):
         if not isinstance(current, dict) or current.get("schema") != SCHEMA:
