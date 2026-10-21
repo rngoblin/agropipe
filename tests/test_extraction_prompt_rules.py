@@ -8,11 +8,13 @@
 from __future__ import annotations
 
 import json
+import copy
+import re
 from pathlib import Path
 
 import pytest
 
-from artifact_contracts import ArtifactContractError
+from artifact_contracts import ArtifactContractError, TreatmentFact, validate_provider_extraction
 from extraction.CHECK_EXTRACTION import check as check_extraction
 
 
@@ -91,3 +93,33 @@ def test_prompt_states_both_rules():
     tail = prompt.split("## 12. Самопроверка перед выдачей", 1)[1]
     assert "`obs_NN`, и оба есть в `observations`" in tail
     assert "заполненного `count` заполнен и `note`" in tail
+
+
+@pytest.mark.fast
+def test_treatment_example_matches_the_provider_contract():
+    prompt = PROMPT.read_text(encoding="utf-8")
+    match = re.search(r'```json\n(\{ "what":.*?\})\n```', prompt, re.DOTALL)
+    assert match is not None
+    example = json.loads(match.group(1))
+    assert TreatmentFact.model_validate(example).confidence == 0.8
+    assert "число JSON от 0 до 1" in prompt
+    assert "`evidence_flags.field_history_provided` – только JSON boolean" in prompt
+    assert "а не то, что у поля нет истории" in prompt
+
+    payload = json.loads((FIXTURES / "extraction_kukuruza_zerno.json").read_text())
+    payload["field_context"]["treatments"] = [example]
+    payload["evidence_flags"]["field_history_provided"] = False
+    assert validate_provider_extraction(payload)["field_context"]["treatments"] == [example]
+
+    for invalid in ({k: v for k, v in example.items() if k != "confidence"},
+                    {**example, "confidence": "0.8"},
+                    {**example, "confidence": 1.1}):
+        changed = copy.deepcopy(payload)
+        changed["field_context"]["treatments"] = [invalid]
+        with pytest.raises(ArtifactContractError, match="treatments"):
+            validate_provider_extraction(changed)
+
+    changed = copy.deepcopy(payload)
+    changed["evidence_flags"]["field_history_provided"] = "false"
+    with pytest.raises(ArtifactContractError, match="field_history_provided"):
+        validate_provider_extraction(changed)

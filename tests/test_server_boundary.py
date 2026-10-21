@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 
 from intake_case_builder import build_intake_case, solid_jpeg
-from llm_execution import MockLLMProvider, build_request
+from llm_execution import MockLLMProvider, MockScenario, build_request
 from llm_execution.stages import hydrate_request
 from server_boundary.contracts import RemoteJobStatus
 from server_boundary.errors import (
@@ -179,6 +179,26 @@ def test_two_boundary_mock_e2e_publishes_authoritative_artifact(stage, tmp_path)
     assert service.provider.calls == 1
     assert list(service.temporary_root.iterdir()) == []
     assert AJobStore(case_dir).status(job.job_id) == RemoteJobStatus.SUCCEEDED
+
+
+@pytest.mark.integration
+def test_failed_extraction_retains_diagnostics_but_not_raw_b_content(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    provider = MockLLMProvider(MockScenario.INVALID_SCHEMA)
+    client, service, transport = _components(tmp_path, provider)
+    request = build_request("extraction", case_dir)
+    job = _create_cleared_job(client, request, case_dir)
+
+    result = _open_result(transport.send(client.serialize_job(job)))
+
+    assert result["status"] == "failed"
+    assert result["job_id"] == job.job_id
+    assert result["error_category"] == "structural_validation"
+    assert result["validation"]["structural"] == "failed"
+    assert result["validation"]["errors"]
+    assert result["validated_structured_output"] is None
+    assert provider.calls == 1
+    assert list(service.temporary_root.iterdir()) == []
 
 
 @pytest.mark.privacy

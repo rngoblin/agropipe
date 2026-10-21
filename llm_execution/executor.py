@@ -239,6 +239,7 @@ class LLMExecutor:
         transformations = []
         raw_text = response.output_text
         raw_hash = text_digest(raw_text) if raw_text is not None else None
+        raw_byte_length = len(raw_text.encode('utf-8')) if raw_text is not None else None
         normalized_hash = raw_hash
         if raw_text is not None:
             stripped = strip_code_fence(raw_text)
@@ -482,7 +483,8 @@ class LLMExecutor:
             requested_service_tier=response.requested_service_tier,
             actual_service_tier=response.actual_service_tier,
             provider_ms=provider_ms, validation_ms=validation_ms,
-            total_ms=latency_ms, raw_sha256=raw_hash, normalized_sha256=normalized_hash,
+            total_ms=latency_ms, raw_sha256=raw_hash, raw_byte_length=raw_byte_length,
+            normalized_sha256=normalized_hash,
             normalization_changed=bool(transformations), transformations=tuple(transformations),
             structural=validation.structural.value, semantic=validation.semantic.value,
             rule_ids=(error_category,) if error_category in safe_rules else (),
