@@ -195,11 +195,28 @@ def _signing_from_file(path):
         raise ReasoningProofStop("B signing material unavailable") from exc
 
 
+def _provider_credential_from_file(path):
+    lines = _read_operator_file(path, 65_536).splitlines()
+    matches = [line.partition("=")[2].strip() for line in lines
+               if line.startswith("ANTHROPIC_API_KEY=")]
+    if len(matches) != 1:
+        raise ReasoningProofStop("B provider credential reference unavailable")
+    raw = matches[0]
+    try:
+        value = ast.literal_eval(raw) if raw.startswith(("'", '"')) else raw
+    except (SyntaxError, ValueError) as exc:
+        raise ReasoningProofStop("B provider credential reference malformed") from exc
+    if not isinstance(value, str) or not value:
+        raise ReasoningProofStop("B provider credential reference malformed")
+    return value
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Read-only B reasoning rejection attestation")
     parser.add_argument("--jobs-database", type=Path, required=True)
     parser.add_argument("--ledger", type=Path, required=True)
     parser.add_argument("--hmac-file", type=Path, required=True)
+    parser.add_argument("--provider-env-file", type=Path, required=True)
     parser.add_argument("--old-request-checksum", required=True)
     parser.add_argument("--route-catalog", type=Path, required=True)
     parser.add_argument("--expected-jobs-inode", type=int, required=True)
@@ -214,14 +231,22 @@ def main(argv=None):
             or stat.S_IMODE(args.output.parent.stat().st_mode) & 0o077):
         raise ReasoningProofStop("B proof output must be new in a private directory")
     key_id, secret = _signing_from_file(args.hmac_file)
-    proof = attest(args.jobs_database, args.ledger,
-                   old_request_checksum=args.old_request_checksum,
-                   release=args.release, route_id=args.route_id,
-                   route_sha256=args.route_sha256,
-                   route_catalog=args.route_catalog,
-                   expected_jobs_inode=args.expected_jobs_inode,
-                   expected_ledger_inode=args.expected_ledger_inode,
-                   signer_key_id=key_id, signer_secret=secret)
+    previous = os.environ.get("ANTHROPIC_API_KEY")
+    os.environ["ANTHROPIC_API_KEY"] = _provider_credential_from_file(args.provider_env_file)
+    try:
+        proof = attest(args.jobs_database, args.ledger,
+                       old_request_checksum=args.old_request_checksum,
+                       release=args.release, route_id=args.route_id,
+                       route_sha256=args.route_sha256,
+                       route_catalog=args.route_catalog,
+                       expected_jobs_inode=args.expected_jobs_inode,
+                       expected_ledger_inode=args.expected_ledger_inode,
+                       signer_key_id=key_id, signer_secret=secret)
+    finally:
+        if previous is None:
+            os.environ.pop("ANTHROPIC_API_KEY", None)
+        else:
+            os.environ["ANTHROPIC_API_KEY"] = previous
     atomic_write_json(args.output, proof, expected_sha256=None, mode=0o600)
     print(json.dumps({"status": "B_REJECTION_PROOF_READY",
                       "proof_sha256": hashlib.sha256(canonical_json_bytes(proof)).hexdigest()},
