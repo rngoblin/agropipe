@@ -284,6 +284,7 @@ def authorize_reasoning_continuation(
 def authorize_reasoning_recovery(
     case_dir: Path, *, old_job_id: str, new_job_id: str,
     accepted_extraction_job_id: str, old_decision_sha256: str,
+    old_request_checksum: str,
     authorization_sha256: str, decision_sha256: str,
 ) -> dict[str, Any]:
     """Atomically replace only a proven blocked reasoning continuation.
@@ -294,6 +295,7 @@ def authorize_reasoning_recovery(
     now = utc_now()
     recovery = {
         "old_job_id": old_job_id, "new_job_id": new_job_id,
+        "old_request_checksum": old_request_checksum,
         "old_decision_sha256": old_decision_sha256,
         "authorization_sha256": authorization_sha256,
         "decision_sha256": decision_sha256,
@@ -305,7 +307,7 @@ def authorize_reasoning_recovery(
             if (current.get("schema") != SCHEMA
                     or current.get("case_id") != Path(case_dir).name
                     or current.get("publication") is not None
-                    or (current.get("provider_jobs") or {}).get("reasoning") is not None
+                    or (current.get("provider_jobs") or {}).get("reasoning") != new_job_id
                     or current["reasoning_recovery"] != recovery
                     or current.get("status") != "RUNNING"
                     or old.get("reasoning_job_id") != new_job_id
@@ -317,7 +319,7 @@ def authorize_reasoning_recovery(
                 or current.get("publication") is not None
                 or current.get("ambiguity") is True
                 or (current.get("provider_jobs") or {}).get("extraction") != accepted_extraction_job_id
-                or (current.get("provider_jobs") or {}).get("reasoning") is not None
+                or (current.get("provider_jobs") or {}).get("reasoning") != old_job_id
                 or old.get("reasoning_job_id") != old_job_id
                 or old.get("decision_sha256") != old_decision_sha256
                 or new_job_id == old_job_id):
@@ -330,6 +332,7 @@ def authorize_reasoning_recovery(
         return {
             **current, "status": "RUNNING", "current_stage": "REASONING_RECOVERY_AUTHORIZED",
             "updated_at": now, "blocked_at": None, "blocker": None,
+            "provider_jobs": {**current["provider_jobs"], "reasoning": new_job_id},
             "reasoning_recovery": recovery,
             "reasoning_continuation": {
                 "extraction_job_id": accepted_extraction_job_id,

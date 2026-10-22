@@ -89,7 +89,8 @@ def _verify_published_extraction(store, accepted, extraction_path):
         raise ReasoningStop("published extraction differs from accepted result")
 
 
-def _accepted(case_dir, signing, *, allow_running=False):
+def _accepted(case_dir, signing, *, allow_running=False,
+              allowed_reasoning_job_id=None):
     """Prove old failure, signed extraction recovery and exact accepted output."""
     state = owner_workflow_state.load(case_dir)
     if (state is None or state.get("status") not in
@@ -98,7 +99,8 @@ def _accepted(case_dir, signing, *, allow_running=False):
             or (state.get("continuation") or {}).get("old_job_id") != FAILED_JOB
             or (state.get("continuation") or {}).get("new_job_id") != ACCEPTED_EXTRACTION_JOB
             or (state.get("provider_jobs") or {}).get("extraction") != ACCEPTED_EXTRACTION_JOB
-            or (state.get("provider_jobs") or {}).get("reasoning") is not None):
+            or (state.get("provider_jobs") or {}).get("reasoning")
+            != allowed_reasoning_job_id):
         raise ReasoningStop("case is not blocked after the exact accepted extraction")
     parent_path = case_dir / EXTRACTION_DECISION_FILE
     if not parent_path.is_file() or parent_path.is_symlink():

@@ -88,6 +88,7 @@ def _old_evidence(case_dir, signing, *, allowed_new_job_id=None,
         state is not None and allowed_new_job_id is not None
         and state.get("status") == "RUNNING"
         and (state.get("reasoning_recovery") or {}).get("old_job_id") == OLD_JOB
+        and (state.get("reasoning_recovery") or {}).get("old_request_checksum") == OLD_CHECKSUM
         and (state.get("reasoning_recovery") or {}).get("new_job_id") == allowed_new_job_id
         and (state.get("reasoning_recovery") or {}).get("decision_sha256")
         == allowed_decision_sha256
@@ -97,7 +98,8 @@ def _old_evidence(case_dir, signing, *, allowed_new_job_id=None,
     )
     if (state is None or not (blocked or resumed_before_job)
             or state.get("ambiguity") is True
-            or (state.get("provider_jobs") or {}).get("reasoning") is not None
+            or (state.get("provider_jobs") or {}).get("reasoning")
+            != (allowed_new_job_id if resumed_before_job else OLD_JOB)
             or state.get("provider_calls_accepted") != 1
             or state.get("publication") is not None):
         raise RecoveryStop("case is not the reviewed reasoning rejection")
@@ -122,8 +124,10 @@ def _old_evidence(case_dir, signing, *, allowed_new_job_id=None,
             or (resumed_before_job and (state.get("reasoning_recovery") or {}).get("old_decision_sha256")
                 != decision.get("decision_sha256"))):
         raise RecoveryStop("original signed reasoning decision differs")
-    accepted, _, _ = original._accepted(case_dir, signing,
-                                       allow_running=resumed_before_job)
+    accepted, _, _ = original._accepted(
+        case_dir, signing, allow_running=resumed_before_job,
+        allowed_reasoning_job_id=allowed_new_job_id if resumed_before_job else OLD_JOB,
+    )
     if accepted.result_checksum != original.ACCEPTED_EXTRACTION_CHECKSUM:
         raise RecoveryStop("accepted extraction differs")
     source_sha, projection_sha = original._treatment_artifact(case_dir)
@@ -309,6 +313,7 @@ def run(case_id, operator, *, b_proof_path, config_path=e2e.DEFAULT_CONFIG):
         e2e._verify_readiness(config, readiness, config.expected_release, case_id)
         owner_workflow_state.authorize_reasoning_recovery(
             case_dir, old_job_id=OLD_JOB,
+            old_request_checksum=OLD_CHECKSUM,
             new_job_id=record["new_reasoning_job_id"],
             accepted_extraction_job_id=original.ACCEPTED_EXTRACTION_JOB,
             old_decision_sha256=record["old_decision_sha256"],
