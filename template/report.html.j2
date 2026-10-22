@@ -10,7 +10,7 @@
 
 :root{ --ink:#222625; --ink2:#535b57; --ink3:#626a66; --accent:#244f46; --rule:#d8deda; }
 
-@page { size:A4 portrait; margin:10mm 12mm 9mm; }
+@page { size:A4 portrait; margin:7mm 10mm 7mm; }
 *{ box-sizing:border-box; margin:0; padding:0; }
 /* один рычаг масштаба на весь текст – render.py уменьшает его, если отчёт
    не влезает в одну страницу (та же схема, что у list.html.j2) */
@@ -25,7 +25,7 @@ h1{ font-size:1.22rem; line-height:1.15; font-weight:500; margin:2.2mm 0 1.8mm; 
 .meta{ font-size:0.9rem; line-height:1.25; color:var(--ink2); }
 .meta b{ font-weight:500; color:var(--ink); }
 
-.photos{ display:flex; gap:2.4mm; margin-top:2.6mm; margin-bottom:2.6mm; }
+.photos{ display:flex; gap:2mm; margin-top:1.6mm; margin-bottom:1.6mm; }
 figure{ margin:0; flex:1 1 0; min-width:0; }
 figure img{ display:block; width:100%; height:{{ photo_h_mm | default(56.3) }}mm; object-fit:contain; }
 /* без overflow:hidden – подпись кадра не обрезается молча; если страница от
@@ -45,26 +45,26 @@ h2{ margin:0 0 1.3mm; font-size:1.04rem; line-height:1.2; font-weight:600; }
 h3{ margin:0 0 .8mm; font-size:1rem; line-height:1.2; font-weight:600; }
 .action p{ font-size:0.95rem; line-height:1.34; color:var(--ink2); }
 
-.protection{ margin-top:2.4mm; padding-top:2.2mm; border-top:.5pt solid var(--rule); }
+.protection{ margin-top:1.3mm; padding-top:1.3mm; border-top:.5pt solid var(--rule); }
 .protection h2{ font-size:1.04rem; }
 .protection p{ font-size:0.95rem; line-height:1.34; font-weight:500; color:var(--accent); }
 
-.v5block{ columns:2; column-gap:5mm; margin-top:2.4mm; }
-.v5{ break-inside:avoid; margin:0 0 2.2mm; padding-top:1.8mm; border-top:.5pt solid var(--rule); }
+.v5block{ columns:2; column-gap:4mm; margin-top:1.2mm; }
+.v5{ break-inside:avoid; margin:0 0 1.2mm; padding-top:1mm; border-top:.5pt solid var(--rule); }
 .v5:first-child{ padding-top:0; border-top:0; }
-.v5 h2{ font-size:1.05rem; margin-bottom:1.2mm; }
+.v5 h2{ font-size:1.05rem; margin-bottom:.7mm; }
 .v5 p{ font-size:0.9rem; line-height:1.3; color:var(--ink2); }
 .v5 p.lead{ color:var(--ink); font-weight:500; }
 .v5 p.note{ font-size:0.84rem; color:var(--ink3); }
 .v5 ul{ list-style:none; }
-.v5 li{ font-size:0.9rem; line-height:1.3; color:var(--ink2); padding:.5mm 0; }
+.v5 li{ font-size:0.9rem; line-height:1.3; color:var(--ink2); padding:.25mm 0; }
 .v5 li b{ font-weight:500; color:var(--ink); }
 .v5 li span{ display:block; }
 .v5 li span.row-text{ color:var(--ink2); }
 .v5 li span.note{ font-size:0.86rem; color:var(--ink3); }
 .condition .components li{ padding:.3mm 0; }
 
-.limitations{ margin-top:2.4mm; padding-top:2.2mm; border-top:1pt solid var(--accent); }
+.limitations{ margin-top:1.3mm; padding-top:1.3mm; border-top:1pt solid var(--accent); }
 .limitations h2{ font-size:0.98rem; margin-bottom:1mm; }
 .limitations p{ font-size:0.9rem; line-height:1.35; color:var(--ink2); }
 </style>

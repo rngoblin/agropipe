@@ -91,6 +91,15 @@ class Farm(Strict):
     rows: list[FarmRow] = []
 
 
+class OwnerTreatmentHistory(Strict):
+    """Verified owner history, separate from observations inferred from photos."""
+
+    provenance: str
+    intake_sha256: str
+    projection_sha256: str
+    items: list[FarmRow]
+
+
 class CropRow(Strict):
     param: str
     value: Optional[str] = None
@@ -334,6 +343,7 @@ class Case(Strict):
     meta: Meta
     verdict: Verdict
     farm: Farm
+    owner_treatment_history: Optional[OwnerTreatmentHistory] = None
     crop: list[CropRow] = []
     observed: Observed
     harvest_readiness: Optional[HarvestReadiness] = None

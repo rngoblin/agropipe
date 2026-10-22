@@ -248,6 +248,8 @@ farm_label_area_ha: "Площадь, га"
 farm_label_sowing_date: Дата сева
 farm_label_predecessor: Предшественник
 farm_label_treatments: Обработки сезона
+owner_seed_treatment_label: Предпосевная обработка семян
+owner_seed_treatment_provenance: Со слов владельца; не является наблюдением по фотографии. Эффективность и результат обработки не оценены.
 
 urgency_актуально: в пределах срока применения
 urgency_справочно: требует подтверждения выездом

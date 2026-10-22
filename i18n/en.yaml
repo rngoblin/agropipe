@@ -233,6 +233,8 @@ appl_note_недействительно: "material lag {lag} d. Over this perio
 appl_note_дата_позже_обращения: "survey date is {days} d. later than the intake date – check the date; material lag is not calculated and no timing is set"
 
 footer_no_visit: Compiled from photo material without a site visit
+owner_seed_treatment_label: Pre-sowing seed treatment
+owner_seed_treatment_provenance: Owner-reported history; not observed in the photographs. Treatment efficacy and outcome were not assessed.
 footer_species_none: species not identified for any object
 footer_species_all: species identified for all objects
 footer_species_partial: species not identified for all objects
