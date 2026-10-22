@@ -26,6 +26,7 @@ PROTOCOLS = {
     "signed_envelope_protocol": "1.0",
     "privacy_policy": "agro.privacy/v1.0",
     "routed_job_schema": "agro.remote_llm.job/v1.2",
+    "pilot_routed_job_schema": "agro.remote_llm.job/v1.3",
     "routed_result_schema": "agro.remote_llm.result/v1.1",
     "route_contract": "agro.execution-route/v1.0",
     "routed_telemetry": "agro.llm.telemetry/v1.1",
