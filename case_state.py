@@ -445,11 +445,8 @@ def publication_payload(
         roles.add(role)
         immutable = _immutable_publication_artifact(case_dir, role, path)
         rows.append({"role": role, "filename": immutable.name, "sha256": sha256_file(immutable)})
-    if not {"zakluchenie_pdf", "list_pdf"}.issubset(roles):
-        raise AtomicValidationError("publication requires zakluchenie_pdf and list_pdf")
-    # R10-H4B: новая публикация обязана нести ровно один клиентский артефакт –
-    # одностраничный отчёт. Полное заключение и лист остаются внутренними
-    # доказательствами и клиенту не отправляются.
+    # New publications may contain only the customer-facing A4 report.
+    # Existing full/list artifacts and their historical manifests stay readable.
     if CLIENT_PUBLICATION_ROLE not in roles:
         raise AtomicValidationError(f"publication requires {CLIENT_PUBLICATION_ROLE}")
     case_hash = sha256_file(case_path)

@@ -457,7 +457,8 @@ def test_concurrent_render_publications_never_commit_a_hybrid(tmp_path, monkeypa
     monkeypatch.setattr(renderer, "render_report", fake_report)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(
-            lambda _: renderer.render_publication(str(case_dir / "case.json"), case_dir),
+            lambda _: renderer.render_publication(str(case_dir / "case.json"), case_dir,
+                                                  include_legacy=True),
             range(2),
         ))
 

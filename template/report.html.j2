@@ -67,6 +67,9 @@ h3{ margin:0 0 .8mm; font-size:1rem; line-height:1.2; font-weight:600; }
 .limitations{ margin-top:1.3mm; padding-top:1.3mm; border-top:1pt solid var(--accent); }
 .limitations h2{ font-size:0.98rem; margin-bottom:1mm; }
 .limitations p{ font-size:0.9rem; line-height:1.35; color:var(--ink2); }
+.owner-history{ margin-top:1.2mm; padding-top:1.2mm; border-top:.5pt solid var(--rule); }
+.owner-history h2{ font-size:.96rem; margin-bottom:.7mm; }
+.owner-history p{ font-size:.79rem; line-height:1.25; color:var(--ink2); }
 </style>
 </head>
 <body>
@@ -176,6 +179,14 @@ h3{ margin:0 0 .8mm; font-size:1rem; line-height:1.2; font-weight:600; }
   {%- endif %}
 </section>
 </div>
+
+{%- if view.owner_treatment_history %}
+<section class="owner-history">
+  <h2>Обработка семян — со слов владельца</h2>
+  <p>{{ view.owner_treatment_history | join('; ') }}.</p>
+  <p>История внесения не является наблюдением по фотографии и не доказывает эффект обработки.</p>
+</section>
+{%- endif %}
 
 <section class="protection">
   <h2>{{ t.report_protection_title }}</h2>

@@ -199,8 +199,9 @@ def _render_publication(case: Path, repository_root: Path) -> dict:
     publication = case_state.load_publication(case, verify_files=True)
     if publication is None:
         raise RuntimeError("Mock rehearsal did not commit publication.json")
-    if not any(item.get("role") == "zakluchenie_pdf" for item in publication["artifacts"]):
-        raise RuntimeError("Mock rehearsal publication lacks the conclusion PDF")
+    if not any(item.get("role") == case_state.CLIENT_PUBLICATION_ROLE
+               for item in publication["artifacts"]):
+        raise RuntimeError("Mock rehearsal publication lacks the one-page client PDF")
     return publication
 
 

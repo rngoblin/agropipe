@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import shutil
 import subprocess
 from pathlib import Path
@@ -22,6 +23,7 @@ import pytest
 from pypdf import PdfReader
 
 import case_state
+from first_case_treatments import EXPECTED
 import template.render as render
 from report_view import ReportDataError
 from state_atomicity import atomic_write_bytes, atomic_write_json
@@ -78,6 +80,41 @@ def test_report_is_one_a4_page_with_four_photos(tmp_path):
     images = _images(out)
     assert len(images) == 4
     assert len(set(images)) == 4
+
+
+def test_owner_treatments_are_provenance_labelled_on_single_page(tmp_path):
+    case_path = _case(tmp_path)
+    case_dir = case_path.parent
+    intake = b"owner-supplied seed treatment history"
+    projection = b"verified owner projection"
+    (case_dir / "intake.md").write_bytes(intake)
+    (case_dir / "treatment_history.md").write_bytes(projection)
+    data = json.loads(case_path.read_text(encoding="utf-8"))
+    data["owner_treatment_history"] = {
+        "provenance": "owner-provided",
+        "intake_sha256": "sha256:" + hashlib.sha256(intake).hexdigest(),
+        "projection_sha256": "sha256:" + hashlib.sha256(projection).hexdigest(),
+        "items": [{"param": name, "value": f"{dose} л/т"} for name, dose in EXPECTED],
+    }
+    atomic_write_json(case_path, data)
+    out = tmp_path / "owner_history.pdf"
+    assert render.render_report(str(case_path), str(out)) == 1
+    text = _text(out)
+    assert "со слов владельца" in text.lower()
+    assert "не является наблюдением по фотографии" in " ".join(text.split())
+    for name, dose in EXPECTED:
+        assert name in text
+        assert f"{dose} л/т" in text
+
+
+def test_default_publication_renders_only_client_pdf(tmp_path):
+    case_path = _case(tmp_path)
+    render.render_publication(str(case_path), case_path.parent)
+    publication = case_state.load_publication(case_path.parent)
+    roles = {row["role"] for row in publication["artifacts"]}
+    assert roles == {"report_pdf", "report_html"}
+    assert not list(case_path.parent.glob("*_zakluchenie.pdf"))
+    assert not list(case_path.parent.glob("*_list.pdf"))
 
 
 @pytest.mark.parametrize("photos", [1, 2, 3])

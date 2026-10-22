@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Сборка заключения: case.json + два шаблона -> два PDF.
+"""Сборка клиентского A4 отчёта из case.json.
 
-    python render.py case.json [output_dir]
+    python render.py case.json [output_dir] [--with-legacy]
 
-Собирает пару файлов рядом (по умолчанию – в папке case.json):
-полное заключение `<культура>_<регион>_<дата>_zakluchenie.pdf` и лист решения
-`<...>_list.pdf` на одну страницу. Второго прохода модели для листа нет –
-тот же case.json, другая вёрстка (template/list.html.j2). Лист не выпускается
-без полного, поэтому render.py всегда делает оба за один вызов.
+По умолчанию публикует только одностраничный клиентский PDF. Полное
+заключение и лист решения доступны через явный --with-legacy; они используют
+тот же case.json, без дополнительного вызова модели.
 
 Лимит страниц мягкий: цель 6, ориентир SOFT_CEIL_V2=6 для v2 (SOFT_CEIL_V1=5
 для v1, без изменений – BRIEF_v3_2_clean_service_text.md ограничен v2, см.
@@ -44,6 +42,7 @@ SOFT_CEIL_V1 на v1 за счёт шагов 3/5, на v2 выйдут на с�
 выше).
 """
 import copy
+import hashlib
 import json
 import os
 import re
@@ -766,6 +765,17 @@ def render_report(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     """
     base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
     _validate_case(base_data, case_path)
+    history = base_data.get("owner_treatment_history")
+    if history:
+        root = Path(case_path).resolve().parent
+        intake_path = root / "intake.md"
+        projection_path = root / "treatment_history.md"
+        if (intake_path.is_symlink() or projection_path.is_symlink()
+                or not intake_path.is_file() or not projection_path.is_file()
+                or history.get("provenance") != "owner-provided"
+                or history.get("intake_sha256") != "sha256:" + hashlib.sha256(intake_path.read_bytes()).hexdigest()
+                or history.get("projection_sha256") != "sha256:" + hashlib.sha256(projection_path.read_bytes()).hexdigest()):
+            raise ReportDataError("owner treatment source and case projection differ")
     _check_src_values(case_path, base_data.get("objects", []))
     base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
     t = load_lang(lang)
@@ -868,7 +878,7 @@ def render_screening(data: dict, out_pdf: str, lang: str = "ru") -> int:
     return pages
 
 
-def render_publication(src: str, out_dir: Path) -> tuple[int, int]:
+def render_publication(src: str, out_dir: Path, *, include_legacy: bool = False) -> tuple[int, int]:
     out_dir.mkdir(parents=True, exist_ok=True)
     case_data = json.loads(Path(src).read_text(encoding="utf-8"))
     slug = case_slug(case_data)
@@ -876,11 +886,13 @@ def render_publication(src: str, out_dir: Path) -> tuple[int, int]:
     case_dir = case_path.parent
     publish_case = out_dir.resolve() == case_dir
     if not publish_case:
-        zakl_pdf = out_dir / f"{slug}_zakluchenie.pdf"
-        list_pdf = out_dir / f"{slug}_list.pdf"
         report_pdf = out_dir / f"{slug}_{CLIENT_REPORT_SUFFIX}.pdf"
-        full_pages = render(src, str(zakl_pdf))
-        list_pages = render_list(src, str(list_pdf), full_pages)
+        full_pages = list_pages = 0
+        if include_legacy:
+            zakl_pdf = out_dir / f"{slug}_zakluchenie.pdf"
+            list_pdf = out_dir / f"{slug}_list.pdf"
+            full_pages = render(src, str(zakl_pdf))
+            list_pages = render_list(src, str(list_pdf), full_pages)
         render_report(src, str(report_pdf))
         return full_pages, list_pages
 
@@ -888,12 +900,21 @@ def render_publication(src: str, out_dir: Path) -> tuple[int, int]:
         begin_case_mutation(case_dir, "render_publication")
         staging = case_dir / f".render_{uuid.uuid4().hex}"
         staging.mkdir(mode=0o700)
-        zakl_pdf = staging / f"{slug}_zakluchenie.pdf"
-        list_pdf = staging / f"{slug}_list.pdf"
         report_pdf = staging / f"{slug}_{CLIENT_REPORT_SUFFIX}.pdf"
         try:
-            full_pages = render(src, str(zakl_pdf))
-            list_pages = render_list(src, str(list_pdf), full_pages)
+            full_pages = list_pages = 0
+            artifacts = []
+            if include_legacy:
+                zakl_pdf = staging / f"{slug}_zakluchenie.pdf"
+                list_pdf = staging / f"{slug}_list.pdf"
+                full_pages = render(src, str(zakl_pdf))
+                list_pages = render_list(src, str(list_pdf), full_pages)
+                artifacts.extend([
+                    ("zakluchenie_pdf", zakl_pdf),
+                    ("zakluchenie_html", zakl_pdf.with_suffix(".html")),
+                    ("list_pdf", list_pdf),
+                    ("list_html", list_pdf.with_suffix(".html")),
+                ])
             # R10-H4B: клиентский артефакт публикации – одностраничный отчёт.
             # Он рендерится последним и падает сам, если страница не собралась;
             # манифест в этом случае не пишется вовсе (требование 8 задачи).
@@ -905,10 +926,7 @@ def render_publication(src: str, out_dir: Path) -> tuple[int, int]:
                     [
                         ("report_pdf", report_pdf),
                         ("report_html", report_pdf.with_suffix(".html")),
-                        ("zakluchenie_pdf", zakl_pdf),
-                        ("zakluchenie_html", zakl_pdf.with_suffix(".html")),
-                        ("list_pdf", list_pdf),
-                        ("list_html", list_pdf.with_suffix(".html")),
+                        *artifacts,
                     ],
                 )
                 finish_case_mutation(case_dir)
@@ -920,8 +938,13 @@ def render_publication(src: str, out_dir: Path) -> tuple[int, int]:
 
 if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "case_sample.json"
-    out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(src).parent
-    full_pages, list_pages = render_publication(src, out_dir)
+    args = [value for value in sys.argv[2:] if value != "--with-legacy"]
+    if len(args) > 1:
+        sys.exit("usage: render.py case.json [output_dir] [--with-legacy]")
+    out_dir = Path(args[0]) if args else Path(src).parent
+    full_pages, list_pages = render_publication(
+        src, out_dir, include_legacy="--with-legacy" in sys.argv[2:]
+    )
     # у полного заключения потолок мягкий (см. render выше), у листа – жёсткий:
     # перелив листа даже при минимальном кегле означает, что формулировки не
     # сократили, и это должно останавливать пайплайн, а не проходить молча

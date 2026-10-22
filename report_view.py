@@ -7,8 +7,10 @@
 
 Правила, заданные R10-H4A/H4B:
 
-- на клиентской странице нет торговых наименований, действующих веществ,
-  норм расхода, кратности, сроков ожидания и численных порогов обследования;
+- на клиентской странице нет новых назначений, действующих веществ,
+  кратности, сроков ожидания и численных порогов обследования;
+- проверенная история обработки семян владельца может быть показана как
+  исходный факт с точными названиями и дозами, отдельно от наблюдений;
 - раздел защиты показывает состояние, а не схему: назначения нет либо схема
   не выпускается до сверки регламента;
 - если исходных данных не хватает на безопасную сводку, сборка падает
@@ -228,6 +230,18 @@ def _overwintering(data: dict, t: dict) -> dict:
     return {"text": t["report_overwintering_not_assessed"], "note": note}
 
 
+def _owner_history(data: dict) -> list[str]:
+    history = data.get("owner_treatment_history")
+    if not history:
+        return []
+    if history.get("provenance") != "owner-provided":
+        raise ReportDataError("owner treatment provenance is invalid")
+    rows = history.get("items")
+    if not isinstance(rows, list) or not rows:
+        raise ReportDataError("owner treatment history is empty")
+    return [f"{_text(row.get('param'))} — {_text(row.get('value'))}" for row in rows]
+
+
 def build_report_view(data: dict, status, footer: str, t: dict) -> dict:
     """Собрать view-model или упасть с явной причиной.
 
@@ -276,4 +290,5 @@ def build_report_view(data: dict, status, footer: str, t: dict) -> dict:
         "nutrition": _domain_rows(data, "nutrition", t),
         "agronomy": _domain_rows(data, "agronomy", t),
         "overwintering": _overwintering(data, t),
+        "owner_treatment_history": _owner_history(data),
     }
