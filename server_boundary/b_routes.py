@@ -7,11 +7,12 @@ from .routes import ExecutionRoute, StageRoute
 from .errors import IntegrityError
 
 
-def describe_route(route_id, profile_id, provider, examples, *, release):
+def describe_route(route_id, profile_id, provider, examples, *, release, compatibility=None):
     stages = tuple(StageRoute(stage=request.stage,generation=request.generation,
         execution_profile_sha256=prepare_execution(provider,request,inputs,RetryPolicy(),profile_id=profile_id).profile.sha256)
         for request,inputs in examples)
-    return ExecutionRoute(route_id=route_id,execution_profile_id=profile_id,release=release,stages=stages)
+    options = {'compatibility': compatibility} if compatibility is not None else {}
+    return ExecutionRoute(route_id=route_id,execution_profile_id=profile_id,release=release,stages=stages,**options)
 
 
 @dataclass(frozen=True)
@@ -31,7 +32,8 @@ class BoundRoute:
         if self.provider.provider_name not in PROVIDERS:
             raise ValueError('route adapter unavailable')
         actual = describe_route(self.route.route_id, self.route.execution_profile_id, self.provider,
-            profile_examples({s.stage.value:s.generation for s in self.route.stages}),release=release)
+            profile_examples({s.stage.value:s.generation for s in self.route.stages}),release=release,
+            compatibility=self.route.compatibility)
         if actual != self.route:
             raise ValueError('route profile digest drift')
         return self.route.readiness()
@@ -169,7 +171,8 @@ def verify_offline_catalog(path, *, release):
     route = ExecutionRoute.model_validate(row['route'])
     provider = OpenAIProvider(OpenAIProviderConfig(api_key=None, **config))
     actual = describe_route(route.route_id, route.execution_profile_id, provider,
-        profile_examples({v.stage.value:v.generation for v in route.stages}), release=release)
+        profile_examples({v.stage.value:v.generation for v in route.stages}), release=release,
+        compatibility=route.compatibility)
     if actual != route or provider.calls != 0 or provider._client is not None:
         raise ValueError('offline actual ExecutionProfile drift')
     return actual

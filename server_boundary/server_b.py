@@ -95,6 +95,7 @@ class ServerBService:
         routes=None,
         release=None,
         case_budget=None,
+        pilot_budget=None,
         terminal_retention_days: int = 30,
         tombstone_retention_days: int = 90,
     ):
@@ -108,6 +109,7 @@ class ServerBService:
         self.routes = dict(routes or {})
         self.release = release
         self.case_budget = case_budget
+        self.pilot_budget = pilot_budget
         self.state_store = state_store or MemoryBJobStore()
         self.state_store.initialize()
         if replay_store is None:
@@ -194,11 +196,23 @@ class ServerBService:
         )
         require_b_context(job)
         from .first_case_budget import PROTECTED_CASE_ID, BudgetStop, case_correlation
-        if self.case_budget is None:
-            if job.correlation_id == case_correlation(PROTECTED_CASE_ID):
+        from .contracts import PilotRoutedJobV1
+        historical = job.correlation_id == case_correlation(PROTECTED_CASE_ID)
+        pilot = isinstance(job, PilotRoutedJobV1)
+        if historical:
+            if self.case_budget is None:
                 raise BudgetStop('protected case requires a persistent budget ledger')
-        elif (job.correlation_id != self.case_budget.correlation or job.attempt_number != 1):
-            raise BudgetStop('case identity or attempt mismatch')
+            if (pilot or job.correlation_id != self.case_budget.correlation
+                    or job.attempt_number != 1):
+                raise BudgetStop('historical case budget identity or attempt mismatch')
+        elif pilot:
+            if self.pilot_budget is None or job.attempt_number != 1:
+                raise BudgetStop('pilot requires its independent budget ledger')
+        elif self.case_budget is not None or (
+                getattr(job, 'route', None) is not None
+                and getattr(self.routes.get(job.route.route_id), 'provider', None) is not None
+                and self.routes[job.route.route_id].provider.provider_name == 'anthropic'):
+            raise BudgetStop('routed case has no authorized budget identity')
         replay_disposition = self._begin_replay(envelope, current)
         if replay_disposition != ReplayDisposition.NEW:
             existing = self.state_store.get(job.job_id)
@@ -294,10 +308,15 @@ class ServerBService:
             ).model_copy(update={"idempotency_key": job.idempotency_key})
             self._verify_materialized_request(job, request)
             plan = selected.prepare(job, request, hydrate_request(request, case_dir)) if selected else None
-            if self.case_budget is not None:
+            pilot_binding = None
+            if historical and self.case_budget is not None:
                 if plan is None:
                     raise ProtocolError('first-case budget requires a routed execution')
                 self.case_budget.bind(plan, job)
+            elif pilot:
+                if plan is None:
+                    raise ProtocolError('pilot budget requires a routed execution')
+                pilot_binding = self.pilot_budget.bind(plan, job)
             result = LLMExecutor(
                 plan.provider if plan else self.provider, RetryPolicy() if plan else self.retry_policy,
                 job_id=job.job_id, profile_id=route.execution_profile_id if route else self.execution_profile_id,
@@ -358,6 +377,8 @@ class ServerBService:
             if response_payload.status == RemoteJobStatus.UNKNOWN_AMBIGUOUS
             else BJobState.FAILED
         )
+        if pilot_binding is not None:
+            pilot_binding.finish(durable_state == BJobState.SUCCEEDED)
         self.state_store.complete(
             job.job_id,
             job.request_checksum,
@@ -368,7 +389,7 @@ class ServerBService:
             response_payload.error_category,
             completed_at,
         )
-        if self.case_budget is not None:
+        if historical and self.case_budget is not None:
             self.case_budget.finish(job, durable_state == BJobState.SUCCEEDED)
         self._checkpoint("after_durable_result", job)
         self._log(

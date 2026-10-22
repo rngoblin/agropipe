@@ -130,13 +130,18 @@ def eligible_cases(
         return []
     result: list[tuple[int, Path]] = []
     cutoff = int(activation["cutoff_mtime_ns"])
-    from server_boundary.first_case_budget import configured_case
+    from server_boundary.first_case_budget import configured_case, pilot_mode, PROTECTED_CASE_ID
     budget_case = configured_case()
     binding = None
-    if budget_case is not None:
+    if budget_case is not None or pilot_mode():
         from first_case_binding import load_binding
         binding = load_binding()
     for case_dir in policy.cases_root.iterdir():
+        if pilot_mode() and case_dir.name in {
+            PROTECTED_CASE_ID,
+            binding['intake_case_id'] if binding is not None else None,
+        }:
+            continue
         if budget_case is not None and case_dir.name != (
             binding["intake_case_id"] if binding is not None else budget_case
         ):

@@ -454,6 +454,24 @@ class RoutedJobV1(RemoteLLMJobV1):
             raise ValueError('route stage mismatch')
         return self
 
+
+class PilotRoutedJobV1(RoutedJobV1):
+    """Signed pilot identity; historical routed jobs remain byte-compatible."""
+    schema_id: Literal['agro.remote_llm.job/v1.3'] = Field(default='agro.remote_llm.job/v1.3', alias='schema')
+    protocol_version: Literal['1.3'] = '1.3'
+    pilot_case_id: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$')
+    pilot_sender_commitment: HashValue
+
+    @model_validator(mode='after')
+    def pilot_identity_matches(self):
+        from .first_case_budget import PROTECTED_CASE_ID, case_correlation
+        if (self.pilot_case_id == PROTECTED_CASE_ID
+                or self.correlation_id != case_correlation(self.pilot_case_id)
+                or self.route.compatibility.job_protocol != '1.3'
+                or self.attempt_number != 1):
+            raise ValueError('pilot case/correlation/route identity mismatch')
+        return self
+
 class RoutedResultV1(RemoteLLMResultV1):
     schema_id: Literal['agro.remote_llm.result/v1.1'] = Field(default='agro.remote_llm.result/v1.1', alias='schema')
     protocol_version: Literal['1.1'] = '1.1'
@@ -464,7 +482,10 @@ def parse_remote_job(value):
     if isinstance(value, (str, bytes)):
         import json
         value = json.loads(value)
-    cls = RoutedJobV1 if value.get('schema',value.get('schema_id')) == 'agro.remote_llm.job/v1.2' else RemoteLLMJobV1
+    schema = value.get('schema', value.get('schema_id'))
+    cls = (PilotRoutedJobV1 if schema == 'agro.remote_llm.job/v1.3'
+           else RoutedJobV1 if schema == 'agro.remote_llm.job/v1.2'
+           else RemoteLLMJobV1)
     return cls.model_validate(value)
 
 

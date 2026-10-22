@@ -53,10 +53,19 @@ def case_correlation(case_id):
 
 
 def configured_case():
+    if pilot_mode() and os.environ.get('AGROPIPE_R10_CASE_ID') is not None:
+        raise BudgetStop('pilot mode must not inherit first-case A budget identity')
     value = os.environ.get('AGROPIPE_R10_CASE_ID')
     if value is not None:
         case_correlation(value)  # An empty/malformed setting is not opt-out.
     return value
+
+
+def pilot_mode():
+    value = os.environ.get('AGROPIPE_PILOT_ENABLED')
+    if value not in (None, '0', '1'):
+        raise BudgetStop('invalid pilot mode setting')
+    return value == '1'
 
 
 def required_case(case_id, configured=None):
@@ -186,7 +195,7 @@ class CaseBudget:
     Opening a missing database never creates a fresh budget. BEGIN IMMEDIATE
     and a stage primary key serialize contenders across threads/processes.
     """
-    def __init__(self, path):
+    def __init__(self, path, *, allow_expired_readonly=False):
         self.path = Path(path)
         _require_safe_ledger(self.path)
         with self.connect() as db:
@@ -200,7 +209,7 @@ class CaseBudget:
             self.correlation, self.limit_micro, _, self.valid_until, _ = row
             if not re.fullmatch(r'corr_[0-9a-f]{32}', self.correlation):
                 raise BudgetStop('budget identity mismatch')
-            if date.fromisoformat(self.valid_until) < date.today():
+            if date.fromisoformat(self.valid_until) < date.today() and not allow_expired_readonly:
                 raise BudgetStop('pricing policy expired')
 
     @classmethod

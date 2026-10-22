@@ -16,7 +16,7 @@ Release = Annotated[str, StringConstraints(pattern=r'^[0-9a-f]{40}$')]
 
 
 class Compatibility(FrozenModel):
-    job_protocol: Literal['1.2'] = '1.2'
+    job_protocol: Literal['1.2', '1.3'] = '1.2'
     result_protocol: Literal['1.1'] = '1.1'
     database_schema: Literal[2] = 2
     route_contract: Literal['1.0'] = '1.0'

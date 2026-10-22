@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import copy
 import json
+import hmac
+import hashlib
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -338,10 +341,39 @@ class ServerAClient:
         now: datetime | None = None,
         ttl_seconds: int = 600,
         budget_case_id: str | None = None,
+        pilot_case_id: str | None = None,
         recovery_identity_sha256: str | None = None,
     ) -> RemoteLLMJobV1:
         from .first_case_budget import required_case
+        if pilot_case_id is not None:
+            if budget_case_id is not None or pilot_case_id != request.case_id:
+                raise CorrelationError('pilot identity differs from local case')
+            case_path = Path(case_dir)
+            if case_path.name != pilot_case_id or case_path.is_symlink():
+                raise CorrelationError('pilot case directory identity mismatch')
+            from intake import read_max_user_id
+            intake_path = case_path / 'intake.md'
+            assembly_path = case_path / 'assembly.json'
+            if (intake_path.is_symlink() or assembly_path.is_symlink()
+                    or not intake_path.is_file() or not assembly_path.is_file()):
+                raise CorrelationError('pilot MAX intake is incomplete')
+            assembly = json.loads(assembly_path.read_text(encoding='utf-8'))
+            sender = read_max_user_id(intake_path)
+            configured_senders = os.environ.get('AGROPIPE_PILOT_SENDER_IDS', '')
+            allowed = configured_senders.split(',')
+            if (sender is None or not allowed or any(not x.isdecimal() for x in allowed)
+                    or str(sender) not in allowed or not isinstance(assembly, dict)
+                    or assembly.get('status') != 'committed'
+                    or assembly.get('case_id') != pilot_case_id
+                    or str(assembly.get('user_id')) != str(sender)):
+                raise CorrelationError('pilot sender or committed assembly mismatch')
+            pilot_sender_commitment = 'sha256:' + hmac.new(
+                self.signing_secret, ('agro.pilot.sender/v1:' + str(sender)).encode(),
+                hashlib.sha256,
+            ).hexdigest()
         budget_case_id = required_case(request.case_id, budget_case_id)
+        if pilot_case_id is not None and budget_case_id is not None:
+            raise CorrelationError('historical budget cannot be used for pilot case')
         if budget_case_id is not None:
             from first_case_binding import require_bound_case
             require_bound_case(Path(case_dir), budget_case_id)
@@ -396,6 +428,9 @@ class ServerAClient:
             if request.case_id != case_dir.name:
                 raise BudgetStop('local request differs from MAX intake case directory')
             correlation_id = case_correlation(budget_case_id)
+        if pilot_case_id is not None:
+            from .first_case_budget import case_correlation
+            correlation_id = case_correlation(pilot_case_id)
         payload = {
             "schema": "agro.remote_llm.job/v1.1",
             "protocol_version": "1.1",
@@ -421,6 +456,10 @@ class ServerAClient:
         # cannot manufacture another inference for the same case/revision.
         if store.job_dir(job_id).is_dir():
             existing = store.load_remote_job(job_id)
+            if pilot_case_id is not None and (
+                    getattr(existing, 'pilot_case_id', None) != pilot_case_id
+                    or getattr(existing, 'pilot_sender_commitment', None) != pilot_sender_commitment):
+                raise CorrelationError('existing job has no matching pilot identity')
             if getattr(existing, 'route', None) is None and self.route_store is not None:
                 # Historical state stays explicitly legacy; no guessed binding.
                 if budget_case_id is not None:
@@ -430,9 +469,23 @@ class ServerAClient:
                     raise CorrelationError('legacy logical job identity conflict')
                 return existing
         if self.route_store is not None:
+            if pilot_case_id is not None:
+                selected_route = self.route_store.route(
+                    self.authorized_route.route_id if self.authorized_route else None
+                )
+                if selected_route.compatibility.job_protocol != '1.3':
+                    raise CorrelationError('pilot route does not support signed case identity')
             binding = self.route_store.bind(job_id, request.stage, authorized_route=self.authorized_route, allowed_routes=self.authorized_routes)
             payload.update(schema='agro.remote_llm.job/v1.2', protocol_version='1.2',
                            route=binding.model_dump(mode='json'))
+            if pilot_case_id is not None:
+                if binding.compatibility.job_protocol != '1.3':
+                    raise CorrelationError('pilot route does not support signed case identity')
+                payload.update(schema='agro.remote_llm.job/v1.3', protocol_version='1.3',
+                               pilot_case_id=pilot_case_id,
+                               pilot_sender_commitment=pilot_sender_commitment)
+        elif pilot_case_id is not None:
+            raise CorrelationError('pilot requires a signed execution route')
         payload["payload_sha256"] = calculate_job_payload_hash(payload)
         payload["idempotency_key"] = idempotency_key
         payload["request_checksum"] = "sha256:" + "0" * 64

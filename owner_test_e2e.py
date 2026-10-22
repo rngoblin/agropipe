@@ -496,10 +496,20 @@ def _verify_readiness(
     release: str,
     case_id: str | None = None,
 ) -> dict[str, Any]:
-    from server_boundary.first_case_budget import configured_case, required_case, verify_budget_readiness
+    from server_boundary.first_case_budget import configured_case, required_case, verify_budget_readiness, pilot_mode, PROTECTED_CASE_ID
     budget_case = required_case(case_id, configured_case())
     if budget_case is not None:
         verify_budget_readiness(readiness.get('first_case_budget'), budget_case)
+    elif pilot_mode() and case_id is not None and case_id != PROTECTED_CASE_ID:
+        if config.route.compatibility.job_protocol != '1.3':
+            raise OwnerTestE2EError('pilot route must carry signed case identity')
+        pilot_budget = readiness.get('pilot_budget')
+        if (not isinstance(pilot_budget, dict) or pilot_budget.get('ready') is not True
+                or pilot_budget.get('per_case_micro') != 5_000_000
+                or pilot_budget.get('global_micro') != 30_000_000
+                or pilot_budget.get('policy_valid') is not True
+                or pilot_budget.get('pricing_evidence_ready') is not True):
+            raise OwnerTestE2EError('independent pilot budget is not ready')
     expected = {"status":"ready", "release":release}
     route_status = readiness.get('routes', {}).get(config.route.route_id)
     if (any(readiness.get(k) != v for k,v in expected.items())
@@ -1098,7 +1108,7 @@ def _remote_stage(
     recovery_identity_sha256: str | None = None,
 ) -> dict[str, Any]:
     request = _request(config, stage, case_dir, created_at=request_created_at)
-    from server_boundary.first_case_budget import configured_case, required_case, BudgetStop
+    from server_boundary.first_case_budget import configured_case, required_case, BudgetStop, pilot_mode
     configured = configured_case()
     if budget_case_id is not None and configured not in (None, budget_case_id):
         raise BudgetStop('explicit case budget differs from runtime configuration')
@@ -1118,6 +1128,7 @@ def _remote_stage(
         privacy_clearance_id=privacy_clearance_id,
         ttl_seconds=config.job_ttl_seconds,
         **({'budget_case_id': budget_case} if budget_case is not None else {}),
+        **({'pilot_case_id': case_dir.name} if budget_case is None and pilot_mode() else {}),
         **({'recovery_identity_sha256': recovery_identity_sha256}
            if recovery_identity_sha256 is not None else {}),
     )

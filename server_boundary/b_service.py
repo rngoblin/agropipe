@@ -819,7 +819,7 @@ def _runtime_readiness(config: RuntimeConfig, state_store: SQLiteBJobStore) -> d
     }
 
 
-def _routed_readiness(config, state_store, routes, case_budget=None):
+def _routed_readiness(config, state_store, routes, case_budget=None, pilot_budget=None):
     base = _runtime_readiness(config,state_store)
     if not routes:
         return base
@@ -836,7 +836,11 @@ def _routed_readiness(config, state_store, routes, case_budget=None):
         'execution_timeout_seconds':config.limits.execution_timeout_seconds}
     if case_budget is not None:
         result['first_case_budget'] = case_budget.readiness()
-        result['ok'] = result['ok'] and result['first_case_budget']['ready']
+        if pilot_budget is None:
+            result['ok'] = result['ok'] and result['first_case_budget']['ready']
+    if pilot_budget is not None:
+        result['pilot_budget'] = pilot_budget.readiness()
+        result['ok'] = result['ok'] and result['pilot_budget']['ready']
     return result
 
 
@@ -895,12 +899,33 @@ def main(argv: list[str] | None = None) -> int:
         if (config.port != 8444 or not routes or config.provider_name != 'anthropic'
                 or any(bound.provider.provider_name != 'anthropic' for bound in routes.values())):
             raise RuntimeError('first-case budget requires isolated routed Anthropic 8444')
-        case_budget = CaseBudget(budget_path)
+        # Historical allowance remains visible but expired pricing can never
+        # admit its dispatch. The independent pilot policy has its own validity.
+        case_budget = CaseBudget(budget_path,
+                                 allow_expired_readonly=bool(os.environ.get('AGROPIPE_PILOT_BUDGET_DB')))
+    pilot_budget = None
+    pilot_budget_path = os.environ.get('AGROPIPE_PILOT_BUDGET_DB')
+    if pilot_budget_path is not None:
+        from .multi_case_budget import RoutedPilotBudget
+        if (config.port != 8444 or not routes or config.provider_name != 'anthropic'
+                or not any(route.route.compatibility.job_protocol == '1.3'
+                           for route in routes.values())):
+            raise RuntimeError('pilot budget requires a scoped Anthropic pilot route on 8444')
+        evidence_path = _absolute_path('AGROPIPE_PILOT_PRICING_EVIDENCE')
+        pilot_budget = RoutedPilotBudget(
+            pilot_budget_path, evidence_path,
+            os.environ.get('AGROPIPE_PILOT_DECISION_SHA256', ''),
+        )
+    elif any(route.route.compatibility.job_protocol == '1.3'
+             for route in routes.values()):
+        raise RuntimeError('pilot route requires an independent persistent budget ledger')
     status = _safe_config_status(config, validated)
     if routes:
         status['routes'] = {key:value.route.readiness() for key,value in routes.items()}
     if case_budget is not None:
         status['first_case_budget'] = case_budget.snapshot()
+    if pilot_budget is not None:
+        status['pilot_budget'] = pilot_budget.readiness()
     if args.action == "check-config":
         sys.stdout.buffer.write(canonical_json_bytes(status) + b"\n")
         return 0
@@ -930,6 +955,7 @@ def main(argv: list[str] | None = None) -> int:
         execution_profile_id=config.execution_profile,
         routes=routes, release=config.expected_release_sha,
         case_budget=case_budget,
+        pilot_budget=pilot_budget,
         limits=config.limits,
         log_sink=_metadata_log,
         terminal_retention_days=_positive_int("AGROPIPE_B_TERMINAL_RETENTION_DAYS", 30),
@@ -945,7 +971,8 @@ def main(argv: list[str] | None = None) -> int:
             "release": config.expected_release_sha,
             "protocols": dict(PROTOCOL_VERSIONS),
         },
-        readiness_check=lambda: _routed_readiness(config, state_store, routes, case_budget),
+        readiness_check=lambda: _routed_readiness(config, state_store, routes,
+                                                  case_budget, pilot_budget),
     )
     server = create_mtls_server(
         host=config.host,
