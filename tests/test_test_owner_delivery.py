@@ -338,6 +338,28 @@ def test_test_delivery_requires_operator_request_and_double_loop_is_one_attempt(
     assert sent["recipient_reference"] == f"max_user_id:{OWNER_ID}"
 
 
+def test_post_delivery_backup_failure_keeps_sent_marker_and_bot_loop_alive(
+    tmp_path, monkeypatch,
+):
+    _, case_dir, service = _published_case(tmp_path, monkeypatch)
+    _approve_and_request_test_send(service, case_dir)
+
+    def failed_backup():
+        raise PermissionError("synthetic backup failure")
+
+    monkeypatch.setattr(intake.backup_cases, "run_once", failed_backup)
+    events = []
+    api = SuccessAPI()
+    asyncio.run(intake._deliver_once(api, lambda kind, payload: events.append(kind)))
+    asyncio.run(intake._deliver_once(api, lambda kind, payload: events.append(kind)))
+
+    assert api.sends == 1
+    assert "backup_after_sent_error" in events
+    assert (case_dir / "SENT").is_file()
+    assert not (case_dir / "SENDING").exists()
+    assert len(list((case_dir / case_state.DELIVERY_HISTORY_DIRNAME).glob("*.json"))) == 1
+
+
 def test_ambiguous_test_delivery_never_retries(tmp_path, monkeypatch):
     _, case_dir, service = _published_case(tmp_path, monkeypatch)
     _approve_test(service, case_dir)

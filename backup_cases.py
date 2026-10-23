@@ -110,6 +110,27 @@ RSYNC_TIMEOUT_SECONDS = 300
 _TS_FORMAT = "%Y-%m-%d_%H%M%S"
 
 
+def _cases_dir() -> Path:
+    """Use the same canonical case tree as intake, never a release-local fallback."""
+    configured = os.environ.get("AGROPIPE_CASES_DIR")
+    path = Path(configured) if configured is not None else CASES_DIR
+    if not path.is_absolute():
+        raise ValueError("AGROPIPE_CASES_DIR must be absolute")
+    if not path.is_dir():
+        raise FileNotFoundError(f"нет {path}, снимать нечего")
+    if path.resolve(strict=True) != path:
+        raise ValueError("AGROPIPE_CASES_DIR must be canonical, without symlinks")
+    if configured is not None and (
+        path.stat().st_uid != os.geteuid() or path.stat().st_mode & 0o077
+    ):
+        raise PermissionError("AGROPIPE_CASES_DIR must be owned by the service user and private")
+    if not os.access(path, os.R_OK | os.X_OK):
+        raise PermissionError(f"нет доступа к {path}")
+    if not os.access(path.parent, os.W_OK | os.X_OK):
+        raise PermissionError(f"нет доступа к каталогу маркеров {path.parent}")
+    return path
+
+
 def _log(kind: str, **fields) -> None:
     stamp = datetime.now().isoformat(timespec="seconds")
     extra = " ".join(f"{k}={v}" for k, v in fields.items())
@@ -152,9 +173,9 @@ def load_destinations(config_path: Path = CONFIG_PATH) -> tuple[list[Destination
                                               path=Path(entry["path"]),
                                               ssh_host=entry["ssh_host"]))
         else:
-            sys.exit(f"backup_config.yaml: неизвестный kind={kind!r} у назначения {name!r}")
+            raise ValueError(f"backup_config.yaml: неизвестный kind={kind!r} у назначения {name!r}")
     if not destinations:
-        sys.exit("backup_config.yaml: список destinations пуст")
+        raise ValueError("backup_config.yaml: список destinations пуст")
     return destinations, exclude
 
 
@@ -224,10 +245,9 @@ def make_snapshot(dest: Path, exclude: list[str] | None = None,
     для kind=rsync – локальное зеркало этого назначения (см. push_rsync)."""
     exclude = exclude or []
     now = now or datetime.now()
-    if not CASES_DIR.is_dir():
-        sys.exit(f"нет {CASES_DIR}, снимать нечего")
+    cases_dir = _cases_dir()
     try:
-        dest.resolve().relative_to(CASES_DIR.resolve())
+        dest.resolve().relative_to(cases_dir)
     except ValueError:
         pass
     else:
@@ -235,17 +255,17 @@ def make_snapshot(dest: Path, exclude: list[str] | None = None,
     dest.mkdir(parents=True, exist_ok=True)
     stamp = now.strftime(_TS_FORMAT)
     archive = dest / f"cases_{stamp}.tar.gz"
-    with case_tree_lock(CASES_DIR):
+    with case_tree_lock(cases_dir):
         incomplete_cases = {
-            marker.parent.relative_to(CASES_DIR).parts[0]
-            for marker in CASES_DIR.rglob(MUTATION_FILENAME)
-            if marker.parent != CASES_DIR
+            marker.parent.relative_to(cases_dir).parts[0]
+            for marker in cases_dir.rglob(MUTATION_FILENAME)
+            if marker.parent != cases_dir
         }
 
         def write_archive(temporary: Path) -> None:
             with tarfile.open(temporary, "w:gz") as tar:
                 tar.add(
-                    CASES_DIR,
+                    cases_dir,
                     arcname="cases",
                     filter=_tar_filter(exclude, incomplete_cases),
                 )
@@ -264,7 +284,7 @@ def make_snapshot(dest: Path, exclude: list[str] | None = None,
         )
         atomic_write_text(
             _manifest_path(archive),
-            manifest_text(CASES_DIR, exclude, incomplete_cases),
+            manifest_text(cases_dir, exclude, incomplete_cases),
             expected_sha256=None,
         )
         atomic_write_text(
@@ -357,20 +377,19 @@ def verify_dir(cases_extract_root: Path) -> bool:
 
 
 # ---------- состояние: последний успех и уже отправленные уведомления ----------
-# Тот же приём, что .disk_low_notified в intake.py: файл-маркер рядом со
-# скриптом, наличие/отсутствие – и есть дедупликация, отдельного хранилища
-# состояния не нужно.
+# Тот же приём, что .disk_low_notified в intake.py: файл-маркер рядом с
+# каноническим cases/, наличие/отсутствие – и есть дедупликация.
 
 def _last_success_marker(name: str) -> Path:
-    return HERE / f".backup_state_last_success_{name}"
+    return _cases_dir().parent / f".backup_state_last_success_{name}"
 
 
 def _stale_notified_marker(name: str) -> Path:
-    return HERE / f".backup_state_stale_notified_{name}"
+    return _cases_dir().parent / f".backup_state_stale_notified_{name}"
 
 
 def _alldown_notified_marker() -> Path:
-    return HERE / ".backup_state_alldown_notified"
+    return _cases_dir().parent / ".backup_state_alldown_notified"
 
 
 def _notify_owner(text: str) -> None:
@@ -416,6 +435,7 @@ def run_once(destinations: list[Destination] | None = None,
     п.3: "код возврата отличен от нуля" именно для этого случая, не только
     для полного отказа). Полный отказ (ни одно назначение не сработало) –
     отдельная, более громкая строка в логе и уведомление владельцу."""
+    _cases_dir()  # Fail before touching staging or destinations.
     if destinations is None:
         destinations, exclude = load_destinations()
     exclude = exclude or []
@@ -489,12 +509,16 @@ if __name__ == "__main__":
     parser.add_argument("--config", type=Path, default=CONFIG_PATH)
     args = parser.parse_args()
 
-    if args.dest:
-        dests, excl = [Destination(name="manual", kind="local", path=args.dest)], []
-    else:
-        dests, excl = load_destinations(args.config)
+    try:
+        if args.dest:
+            dests, excl = [Destination(name="manual", kind="local", path=args.dest)], []
+        else:
+            dests, excl = load_destinations(args.config)
 
-    code, ok = run_once(dests, excl)
-    for d in dests:
-        print(f"назначение {d.name}: {'OK' if ok.get(d.name) else 'ОТКАЗ, см. лог выше'}")
+        code, ok = run_once(dests, excl)
+        for d in dests:
+            print(f"назначение {d.name}: {'OK' if ok.get(d.name) else 'ОТКАЗ, см. лог выше'}")
+    except Exception as exc:
+        print(f"backup failed: {exc}", file=sys.stderr)
+        code = 1
     sys.exit(code)
