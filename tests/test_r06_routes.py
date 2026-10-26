@@ -83,6 +83,14 @@ def test_S2_S3_S6_S7_S10_S14_S18_roundtrip(tmp_path):
     assert store.binding(b.job_id) == b.route
     results = []
     for case, job in [(ca,a),(cb,b)]:
+        if job == b:
+            # Production pilot guard rejects legacy Anthropic jobs without a budget.
+            # Authorized protocol1.3 success is covered by test_v31_integration.
+            from server_boundary.first_case_budget import BudgetStop
+            with pytest.raises(BudgetStop, match='no authorized budget identity'):
+                service.handle(client.serialize_job(job))
+            assert providers[1].calls == 0
+            continue
         raw = service.handle(client.serialize_job(job))
         client.accept_result(raw,case)
         record = AJobStore(case).accepted_result(job.job_id)
@@ -102,7 +110,7 @@ def test_S2_S3_S6_S7_S10_S14_S18_roundtrip(tmp_path):
     assert len(store.audit()) == 3
     assert store.audit()[-1]['old_route_id'] == routes[1].route_id
     assert service.state_store.get(a.job_id).signed_result == results[0]
-    assert providers[0].calls == 2 and providers[1].calls == 1
+    assert providers[0].calls == 2 and providers[1].calls == 0
 
 
 def test_S4_config_drift_rejected_before_dispatch(tmp_path):
@@ -537,6 +545,12 @@ def test_both_routed_adapters_reasoning_preserves_evidence(tmp_path,index):
         provider._client.messages.outcomes[:]=[a_success(payload)]
     case=_reasoning_case(tmp_path,'reasoning_bound_'+str(index))
     job=client.create_job(build_request('reasoning',case),case)
+    if index == 1:
+        from server_boundary.first_case_budget import BudgetStop
+        with pytest.raises(BudgetStop, match='no authorized budget identity'):
+            service.handle(client.serialize_job(job))
+        assert provider.calls == 0
+        return
     result=service.handle(client.serialize_job(job))
     client.accept_result(result,case)
     record=AJobStore(case).accepted_result(job.job_id)

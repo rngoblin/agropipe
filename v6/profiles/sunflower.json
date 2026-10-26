@@ -1,0 +1,54 @@
+{
+  "schema": "agro.morphology-reference/v1.0",
+  "crop": "sunflower",
+  "relationships": [
+    {
+      "id": "sunflower_stage", "crop": "sunflower", "stages": ["vegetative", "bud", "flowering", "seed_fill"],
+      "indicator": "True leaves, terminal bud and head development",
+      "mechanism": "Vegetative leaf development precedes reproductive bud, flowering and seed filling stages.",
+      "positive": "Visible stage structures can establish development of the sampled plant.",
+      "abnormality": "Uneven development requires field sampling before it is called a field-wide constraint.",
+      "alternatives": ["Different plant emergence dates", "Hybrid variation", "Local stress"],
+      "limitations": "A single head or plant does not establish field-wide flowering or seed set.",
+      "verification": "Photograph representative whole plants and heads in several areas and record stage per plant.",
+      "management": "Time scouting and any stage-dependent decision from measured field stage, not a single image.",
+      "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-12/a1995.pdf"
+    },
+    {
+      "id": "sunflower_root_collar", "crop": "sunflower", "stages": ["vegetative", "bud", "flowering"],
+      "indicator": "Taproot, lateral roots and root-collar or stem-base condition",
+      "mechanism": "The root and stem base support water supply and structural integrity; basal disorders can mimic environmental stress.",
+      "positive": "An intact sampled root collar supports a local structural observation.",
+      "abnormality": "Discolouration or soft tissue at the stem base calls for differential diagnosis.",
+      "alternatives": ["Mechanical injury", "Water stress", "Root or basal disease"],
+      "limitations": "Surface colour on an uncleaned root is not pathogen identification or root-function measurement.",
+      "verification": "Excavate whole symptomatic and unaffected plants, wash roots and section the stem base; seek laboratory diagnosis if lesions persist.",
+      "management": "Avoid pathogen-specific treatment until a cause is confirmed and local product rules are checked.",
+      "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-05/pp1727.pdf"
+    },
+    {
+      "id": "sunflower_leaf_water", "crop": "sunflower", "stages": ["vegetative", "bud", "flowering", "seed_fill"],
+      "indicator": "Leaf expansion, colour and wilting pattern",
+      "mechanism": "Leaf surface supports assimilation; reduced water availability and root impairment can both affect turgor.",
+      "positive": "Expanded leaves with retained turgor on sampled plants are favourable local observations.",
+      "abnormality": "Wilting or chlorosis is non-specific and requires field context.",
+      "alternatives": ["Soil water deficit", "Root-zone restriction", "Disease", "Nutrient limitation"],
+      "limitations": "Photographs alone do not measure soil moisture or identify a nutrient deficiency.",
+      "verification": "Compare symptomatic and unaffected areas, inspect roots and measure soil moisture or obtain appropriate samples.",
+      "management": "Make irrigation and nutrition decisions from field measurements and confirmed causes.",
+      "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-12/a1995.pdf"
+    },
+    {
+      "id": "sunflower_boron", "crop": "sunflower", "stages": ["vegetative", "bud", "flowering"],
+      "indicator": "Growth-point, leaf or head abnormalities that could raise a micronutrient question",
+      "mechanism": "Boron is involved in sunflower development, but crop sensitivity is not a diagnosis.",
+      "positive": "Normal-appearing growing points on sampled plants provide no evidence of an obvious local abnormality.",
+      "abnormality": "Specific abnormalities may justify a boron hypothesis only alongside soil or tissue evidence.",
+      "alternatives": ["Weather injury", "Herbicide injury", "Disease", "Other nutrient or root-zone limits"],
+      "limitations": "Do not infer boron deficiency or prescribe boron merely because the crop is sunflower.",
+      "verification": "Document the pattern and stage; compare affected and unaffected plants and obtain locally appropriate soil or tissue analysis.",
+      "management": "Only consider correction after diagnosis and locally valid recommendations; no photo-derived dose.",
+      "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-07/pp2086.pdf"
+    }
+  ]
+}

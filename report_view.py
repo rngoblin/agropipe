@@ -192,7 +192,14 @@ def _hypotheses(data: dict) -> list[dict]:
         label = _text(obj.get("label"))
         if not lead or not label:
             continue
-        out.append({"label": label, "lead": lead})
+        out.append({"label": label, "lead": lead,
+                    # Preserve accepted comparative evidence for review renderers.
+                    # Numeric ranking is deliberately not a client probability.
+                    "comparisons": [
+                        {key: row.get(key, [] if key == "refs" else "")
+                         for key in ("name", "pro", "contra", "distinguish", "refs")}
+                        for row in versions if _text(row.get("name"))
+                    ]})
         if len(out) == MAX_REPORT_OBJECTS:
             break
     return out

@@ -108,6 +108,7 @@ def _build_input_snapshot(
         (case_dir / "geo.json", False),
         (case_dir / "intake.md", False),
         (case_dir / "treatment_history.md", False),
+        (case_dir / "agronomic_assessment.json", False),
         (HERE / "refbook" / "VERSION", False),
         (HERE / "i18n" / f"{lang}.yaml", True),
     ]

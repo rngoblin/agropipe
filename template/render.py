@@ -776,6 +776,18 @@ def render_report(case_path: str, out_pdf: str, lang: str = "ru") -> int:
                 or history.get("intake_sha256") != "sha256:" + hashlib.sha256(intake_path.read_bytes()).hexdigest()
                 or history.get("projection_sha256") != "sha256:" + hashlib.sha256(projection_path.read_bytes()).hexdigest()):
             raise ReportDataError("owner treatment source and case projection differ")
+    # V3 is bound to accepted sources and the existing build manifest.
+    # Legacy artifacts retain their existing rendering; no silent downgrade.
+    from agronomy.pipeline import read_for_render
+    assessment_input = read_for_render(Path(case_path).resolve().parent)
+    if assessment_input is not None:
+        if lang != "ru":
+            raise ReportDataError("assessment V3 currently requires Russian")
+        from agronomy.render import render_assessment
+        assessment, extraction, reasoning, photos = assessment_input
+        html, doc = render_assessment(assessment, extraction, reasoning, photos=photos)
+        _publish_rendered(html, doc, out_pdf)
+        return 1
     _check_src_values(case_path, base_data.get("objects", []))
     base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
     t = load_lang(lang)

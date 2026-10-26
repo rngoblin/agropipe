@@ -39,6 +39,7 @@ class OwnerWorkflowPolicy:
     poll_seconds: float
     cases_root: Path
     state_dir: Path
+    excluded_case_ids: frozenset[str] = frozenset()
 
 
 def _utc_now() -> str:
@@ -66,6 +67,8 @@ def load_policy() -> OwnerWorkflowPolicy:
         poll_seconds=max(0.1, float(raw.get("poll_seconds", 5))),
         cases_root=cases_root,
         state_dir=state_dir,
+        excluded_case_ids=frozenset(filter(None, os.environ.get(
+            "AGROPIPE_OWNER_WORKFLOW_EXCLUDED_CASE_IDS", "").split(","))),
     )
 
 
@@ -126,7 +129,7 @@ def eligible_cases(
     *,
     owner_user_id: int | None,
 ) -> list[Path]:
-    if owner_user_id is None or not policy.cases_root.is_dir():
+    if not policy.enabled or owner_user_id is None or not policy.cases_root.is_dir():
         return []
     result: list[tuple[int, Path]] = []
     cutoff = int(activation["cutoff_mtime_ns"])
@@ -137,6 +140,8 @@ def eligible_cases(
         from first_case_binding import load_binding
         binding = load_binding()
     for case_dir in policy.cases_root.iterdir():
+        if case_dir.name in policy.excluded_case_ids:
+            continue
         if pilot_mode() and case_dir.name in {
             PROTECTED_CASE_ID,
             binding['intake_case_id'] if binding is not None else None,
@@ -146,7 +151,7 @@ def eligible_cases(
             binding["intake_case_id"] if binding is not None else budget_case
         ):
             continue
-        if not case_dir.is_dir() or case_dir.name.startswith(("_", ".")):
+        if case_dir.is_symlink() or not case_dir.is_dir() or case_dir.name.startswith(("_", ".")):
             continue
         if (case_dir / 'first_case_continuation.json').exists():
             # A recovery case is resumed only by the explicit operator path.

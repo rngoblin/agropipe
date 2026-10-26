@@ -1396,6 +1396,7 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG,
             transport=transport,
             privacy_clearance_id=None,
         )
+        _run_command(case_dir, "agronomic_assessment_built", ["agronomy/assess.py", str(case_dir)])
         _run_command(case_dir, "case_built", ["build_case.py", str(case_dir)])
         _run_command(
             case_dir,
