@@ -1,2 +1,4 @@
 # Server A deployment profile. Provider SDKs belong only to Server B.
 -r requirements.txt
+# Runtime one-page publication validation for reasoning-only recovery.
+pypdf==6.16.2
