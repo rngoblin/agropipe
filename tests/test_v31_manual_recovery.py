@@ -39,8 +39,12 @@ class FakeMAX:
         self.deliveries.append((user_id,token));return {'message':{'body':{'mid':'fake-delivery'}}}
 
 
-@pytest.mark.parametrize('scenario',['success_backup_failure_restart','provider_timeout','ambiguous_usage','pre_dispatch_reauthorization'])
+@pytest.mark.parametrize('scenario',['success_backup_failure_restart','provider_timeout','ambiguous_usage','pre_dispatch_reauthorization','accounting_expired'])
 def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request):
+    accounting = scenario == 'accounting_expired'
+    if accounting:
+        monkeypatch.setenv('AGROPIPE_COST_ACCOUNTING_MODE', 'observe-v1')
+        scenario = 'success_backup_failure_restart'
     cases=tmp_path/'cases';cases.mkdir()
     config,hmac_file=_configuration(tmp_path);_trust(monkeypatch,cases)
     monkeypatch.setenv('AGROPIPE_PILOT_ENABLED','1');monkeypatch.delenv('AGROPIPE_R10_CASE_ID',raising=False)
@@ -99,6 +103,16 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
     private=tmp_path/'private';private.mkdir(mode=0o700)
     ledger=PilotLedger.initialize(private/'pilot.sqlite3',per_case_micro=5_000_000,global_micro=30_000_000,valid_until=(date.today()+timedelta(days=1)).isoformat(),owner_decision_sha256='a'*64)
     evidence=private/'pricing.json';evidence.write_text(json.dumps(pricing()));evidence.chmod(0o600)
+    if accounting:
+        import sqlite3
+        from datetime import datetime, timezone
+        from server_boundary.cost_accounting import prepare_schema, AccountingLedger
+        prepare_schema(ledger.path)
+        with sqlite3.connect(ledger.path) as db:
+            db.execute("UPDATE policy SET valid_until='2000-01-01'")
+            db.execute("INSERT INTO cases VALUES('cost-history',?,40000000,0,'COMPLETE')", ('b'*64,))
+        stale=pricing();stale['verified_at_utc']=(datetime.now(timezone.utc)-timedelta(days=3)).isoformat()
+        evidence.write_text(json.dumps(stale));ledger=AccountingLedger(ledger.path)
     signing=owner_test_e2e.load_signing_material(hmac_file);bkey,bsecret=next(iter(signing.b_keys.items()))
     def server():return ServerBService(a_verification_keys={signing.key_id:signing.secret},signing_key_id=bkey,signing_secret=bsecret,temporary_root=tmp_path/'b-tmp',provider=provider,state_store=SQLiteBJobStore(tmp_path/'b-jobs.sqlite3'),routes={route.route_id:bound},release=RELEASE,pilot_budget=RoutedPilotBudget(ledger.path,evidence,'a'*64),limits=BoundaryLimits(max_provider_timeout_seconds=600,execution_timeout_seconds=615,max_concurrent_jobs=1,max_pending_jobs=0))
     service=server()

@@ -336,7 +336,14 @@ class RoutedPilotBudget:
 
     def __init__(self, path: Path | str, pricing_evidence_path: Path | str,
                  owner_decision_sha256: str):
-        self.ledger = PilotLedger(path)
+        self.accounting_mode = os.environ.get('AGROPIPE_COST_ACCOUNTING_MODE', 'pilot')
+        if self.accounting_mode not in {'pilot', 'observe-v1'}:
+            raise PilotBudgetStop('unknown accounting mode')
+        if self.accounting_mode == 'observe-v1':
+            from .cost_accounting import AccountingLedger
+            self.ledger = AccountingLedger(path)
+        else:
+            self.ledger = PilotLedger(path)
         self.pricing_evidence_path = Path(pricing_evidence_path)
         if not SHA_RE.fullmatch(owner_decision_sha256):
             raise PilotBudgetStop('approved pilot decision digest required')
@@ -347,11 +354,21 @@ class RoutedPilotBudget:
         # Startup validates identity/shape; expiry is an admission condition.
         self._pricing_evidence(allow_expired=True)
         status = self.ledger.status()
-        if status['per_case_micro'] != 5_000_000 or status['global_micro'] != 30_000_000:
+        if self.accounting_mode == 'pilot' and (status['per_case_micro'] != 5_000_000 or status['global_micro'] != 30_000_000):
             raise PilotBudgetStop('pilot allowance differs from approved $5/$30 policy')
 
     def _pricing_evidence(self, *, allow_expired=False) -> dict:
         path = self.pricing_evidence_path
+        if self.accounting_mode == 'observe-v1':
+            # Missing/unparseable prices are explicit unknown cost, not free calls.
+            if not path.is_absolute() or path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_mode & 0o077 or path.stat().st_size > 4096)):
+                raise PilotBudgetStop('unsafe pricing evidence')
+            try:
+                import json
+                value = json.loads(path.read_text(encoding='utf-8'))
+                return value if isinstance(value, dict) else {}
+            except (FileNotFoundError, ValueError):
+                return {}
         if (not path.is_absolute() or path.is_symlink() or not path.is_file()
                 or path.stat().st_mode & 0o077 or path.stat().st_size > 4096):
             raise PilotBudgetStop('protected pricing evidence unavailable')

@@ -504,7 +504,15 @@ def _verify_readiness(
         if config.route.compatibility.job_protocol != '1.3':
             raise OwnerTestE2EError('pilot route must carry signed case identity')
         pilot_budget = readiness.get('pilot_budget')
-        if (not isinstance(pilot_budget, dict) or pilot_budget.get('ready') is not True
+        mode = os.environ.get('AGROPIPE_COST_ACCOUNTING_MODE', 'pilot')
+        if mode not in {'pilot', 'observe-v1'}:
+            raise OwnerTestE2EError('unknown accounting mode')
+        if not isinstance(pilot_budget, dict) or pilot_budget.get('ready') is not True:
+            raise OwnerTestE2EError('independent pilot budget is not ready')
+        if mode == 'observe-v1':
+            if pilot_budget.get('accounting_mode') != mode or pilot_budget.get('unresolved_stages') != 0:
+                raise OwnerTestE2EError('A/B accounting mode or unresolved operation mismatch')
+        elif (pilot_budget.get('accounting_mode') is not None
                 or pilot_budget.get('per_case_micro') != 5_000_000
                 or pilot_budget.get('global_micro') != 30_000_000
                 or pilot_budget.get('policy_valid') is not True

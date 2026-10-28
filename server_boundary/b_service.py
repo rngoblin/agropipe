@@ -826,7 +826,7 @@ def _pilot_readiness(pilot_budget):
     except PilotBudgetStop:
         # Never disclose guard exception text in startup or HTTP diagnostics.
         return {'ready': False, 'reason': 'pilot_budget_guard_failed'}
-    if not status['policy_valid']:
+    if not status['policy_valid'] and status.get('accounting_mode') != 'observe-v1':
         status['reason'] = 'pilot_policy_invalid'
     return status
 

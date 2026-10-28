@@ -589,6 +589,17 @@ def result_privacy_evidence(
             for index, child in enumerate(item):
                 scan(child, f"{path}[{index}]", field)
         elif isinstance(item, str):
+            # Exact content-free gap statements, not a general exemption for
+            # geographic text. Names, appended text and other fields still scan.
+            if (stage == StageName.REASONING
+                    and re.fullmatch(r"\$\.gaps\.items\[\d+\]", path)
+                    and normalize_privacy_text(item).casefold().strip() in {
+                        "не указан район выращивания.",
+                        "район выращивания не указан.",
+                    }):
+                return
+            if _ADDRESS_RE.search(normalize_privacy_text(item)):
+                add(path, field, "address_phrase", "address", item)
             if _RESULT_PLACEHOLDER_RE.search(item):
                 add(path, field, "input_placeholder_echo", "placeholder_echo", item)
             try:
