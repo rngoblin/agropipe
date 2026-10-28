@@ -7,7 +7,7 @@ admission bound, not an Anthropic organization hard spending cap.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 import os
 import re
@@ -61,7 +61,7 @@ class PilotLedger:
                 or path.parent.stat().st_mode & 0o077
                 or type(per_case_micro) is not int or type(global_micro) is not int
                 or not 0 < per_case_micro <= global_micro
-                or date.fromisoformat(valid_until) < date.today()):
+                or date.fromisoformat(valid_until) < datetime.now(timezone.utc).date()):
             raise PilotBudgetStop('invalid or expired pilot policy')
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(fd)
@@ -124,7 +124,7 @@ class PilotLedger:
         row = db.execute('SELECT * FROM policy WHERE id=1').fetchone()
         if (row is None or row['price_id'] != PRICE_ID
                 or row['calculation_id'] != CALCULATION_ID
-                or date.fromisoformat(row['valid_until']) < date.today()):
+                or date.fromisoformat(row['valid_until']) < datetime.now(timezone.utc).date()):
             raise PilotBudgetStop('pilot pricing policy expired or changed')
         return row
 
@@ -141,7 +141,7 @@ class PilotLedger:
             reserved = sum(r['reserved_micro'] for r in rows)
             policy_valid = (policy['price_id'] == PRICE_ID
                             and policy['calculation_id'] == CALCULATION_ID
-                            and date.fromisoformat(policy['valid_until']) >= date.today())
+                            and date.fromisoformat(policy['valid_until']) >= datetime.now(timezone.utc).date())
             price_ready = False
             if pricing_evidence is not None:
                 try:
@@ -344,12 +344,13 @@ class RoutedPilotBudget:
             row = db.execute('SELECT owner_decision_sha256 FROM policy WHERE id=1').fetchone()
             if row is None or row[0] != owner_decision_sha256:
                 raise PilotBudgetStop('pilot decision digest mismatch')
-        self._pricing_evidence()
-        status = self.readiness()
+        # Startup validates identity/shape; expiry is an admission condition.
+        self._pricing_evidence(allow_expired=True)
+        status = self.ledger.status()
         if status['per_case_micro'] != 5_000_000 or status['global_micro'] != 30_000_000:
             raise PilotBudgetStop('pilot allowance differs from approved $5/$30 policy')
 
-    def _pricing_evidence(self) -> dict:
+    def _pricing_evidence(self, *, allow_expired=False) -> dict:
         path = self.pricing_evidence_path
         if (not path.is_absolute() or path.is_symlink() or not path.is_file()
                 or path.stat().st_mode & 0o077 or path.stat().st_size > 4096):
@@ -357,7 +358,7 @@ class RoutedPilotBudget:
         try:
             import json
             evidence = json.loads(path.read_text(encoding='utf-8'))
-            _pricing_evidence(evidence)
+            _pricing_evidence(evidence, allow_expired=allow_expired)
         except Exception as exc:
             raise PilotBudgetStop('fresh pricing evidence unavailable') from exc
         return evidence

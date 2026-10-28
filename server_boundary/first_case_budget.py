@@ -159,7 +159,7 @@ def _require_safe_ledger(path):
         raise BudgetStop('budget ledger missing or unsafe')
 
 
-def _pricing_evidence(evidence):
+def _pricing_evidence(evidence, *, allow_expired=False):
     """Require a fresh, explicit observation of the unchanged pricing policy."""
     expected = {
         'model_id': MODEL,
@@ -184,7 +184,8 @@ def _pricing_evidence(evidence):
         raise BudgetStop('invalid pricing observation time') from exc
     now = datetime.now(timezone.utc)
     if (observed.tzinfo is None or observed.utcoffset() != timedelta(0)
-            or not timedelta(0) <= now - observed <= timedelta(hours=24)):
+            or now < observed
+            or (not allow_expired and now - observed > timedelta(hours=24))):
         raise BudgetStop('pricing observation is not fresh UTC evidence')
     return json.dumps(evidence, sort_keys=True, separators=(',', ':'))
 

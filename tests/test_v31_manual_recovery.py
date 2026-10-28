@@ -39,7 +39,7 @@ class FakeMAX:
         self.deliveries.append((user_id,token));return {'message':{'body':{'mid':'fake-delivery'}}}
 
 
-@pytest.mark.parametrize('scenario',['success_backup_failure_restart','provider_timeout','ambiguous_usage'])
+@pytest.mark.parametrize('scenario',['success_backup_failure_restart','provider_timeout','ambiguous_usage','pre_dispatch_reauthorization'])
 def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request):
     cases=tmp_path/'cases';cases.mkdir()
     config,hmac_file=_configuration(tmp_path);_trust(monkeypatch,cases)
@@ -114,6 +114,45 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
     running=start_network()
     request.addfinalizer(lambda:running.stop())
     def tick():return asyncio.run(owner_workflow.run_owner_workflow_once(api,policy=policy,activation=activation,owner_user_id=OWNER,release=RELEASE))
+    if scenario=='pre_dispatch_reauthorization':
+        import pre_dispatch_reauthorization as reauth
+        from server_boundary.pre_dispatch_evidence import attest
+        transport=owner_test_e2e._transport
+        def blocked_transport(*args,**kwargs):
+            def fail(*args):raise RuntimeError('synthetic pre-dispatch readiness failure')
+            return SimpleNamespace(health_status=fail)
+        monkeypatch.setattr(owner_test_e2e,'_transport',blocked_transport)
+        assert tick() and len(sdk.messages.calls)==0
+        original=(case/owner_test_e2e.AUTHORIZATION_FILENAME).read_bytes()
+        original_auth=json.loads(original)
+        monkeypatch.setattr(owner_test_e2e,'_transport',transport)
+        running.stop()
+        newrelease='b'*40
+        monkeypatch.setattr(__import__('sys').modules[__name__],'RELEASE',newrelease)
+        monkeypatch.setattr(owner_test_e2e,'_release_head',lambda:newrelease)
+        config.write_text(config.read_text().replace('AGROPIPE_OWNER_TEST_EXPECTED_RELEASE='+original_auth['application_release'],'AGROPIPE_OWNER_TEST_EXPECTED_RELEASE='+newrelease))
+        route=route.model_copy(update={'release':newrelease,'route_id':'new-manual-pilot'})
+        bound=BoundRoute(route,provider,True);store.install(route)
+        store.switch(route.route_id,readiness=lambda _:bound.verify(release=newrelease,database_schema=2),release=newrelease)
+        service=server();running=start_network()
+        monkeypatch.setattr(owner_workflow,'load_policy',lambda:replace(policy,enabled=False))
+        def proof():return attest(jobs_path=tmp_path/'b-jobs.sqlite3',ledger_path=ledger.path,
+            case_id=case.name,previous_sha256=reauth.file_hash(case/owner_test_e2e.AUTHORIZATION_FILENAME),
+            authorized_at=original_auth['authorized_at'],release=newrelease,route_sha256=route.sha256,key_id=bkey,key=bsecret)
+        decision=dict(action='reauthorize_only',case_id=case.name,previous_sha256=reauth.file_hash(case/owner_test_e2e.AUTHORIZATION_FILENAME),new_release=newrelease,route_sha256=route.sha256,owner_approval_sha256='sha256:'+'c'*64)
+        record=reauth.prepare(case.name,OPERATOR,config_path=config,owner_decision=decision,b_attestation=proof())
+        assert reauth.prepare(case.name,OPERATOR,config_path=config,owner_decision=decision,b_attestation=proof())==record
+        assert len(sdk.messages.calls)==0
+        reauth.execute(case.name,OPERATOR,config_path=config,owner_decision={**decision,'action':'dispatch_once','previous_sha256':reauth.digest(record)},b_attestation=proof())
+        assert owner_workflow_state.load(case)['status']=='APPROVAL_REQUIRED'
+        assert len(sdk.messages.calls)==2 and not api.deliveries
+        assert (case/owner_test_e2e.AUTHORIZATION_FILENAME).read_bytes()==original
+        assert (history/'SENT').read_bytes()==b'preserved historical delivery'
+        publication=case_state.load_publication(case,verify_files=True)
+        from pypdf import PdfReader
+        pdf=case/next(a['filename'] for a in publication['artifacts'] if a['role']=='report_pdf')
+        assert len(PdfReader(pdf).pages)==1
+        return
     assert tick()
     wf=owner_workflow_state.load(case)
     if scenario!='success_backup_failure_restart':

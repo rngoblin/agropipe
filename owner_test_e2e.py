@@ -1225,7 +1225,8 @@ def _remote_stage(
 
 
 def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG,
-        *, continuation: dict[str, Any] | None = None) -> dict[str, Any]:
+        *, continuation: dict[str, Any] | None = None,
+        pre_dispatch_reauthorization: dict[str, Any] | None = None) -> dict[str, Any]:
     case_dir = _case_dir(case_id)
     from server_boundary.first_case_budget import configured_case
     if (budget_case := configured_case()) is not None:
@@ -1237,10 +1238,19 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG,
     release = _release_head()
     if release != config.expected_release:
         raise OwnerTestE2EError("Server A release does not match owner-test configuration")
-    prior = (_load_json(case_dir / AUTHORIZATION_FILENAME) if continuation is None
-             else continuation['new_authorization'])
+    if pre_dispatch_reauthorization is not None:
+        if continuation is not None:
+            raise OwnerTestE2EError("multiple continuation modes forbidden")
+        from pre_dispatch_reauthorization import validate_execution
+        prior = validate_execution(case_dir, config, signing, pre_dispatch_reauthorization)
+    else:
+        prior = (_load_json(case_dir / AUTHORIZATION_FILENAME) if continuation is None
+                 else continuation['new_authorization'])
     config = _bound_config(config, prior)
-    authorization = (_load_authorization(case_dir, signing, prior["execution_profile"])
+    authorization = (_validate_authorization(case_dir, prior, signing,
+                         execution_profile=prior["execution_profile"])
+                     if pre_dispatch_reauthorization is not None else
+                     _load_authorization(case_dir, signing, prior["execution_profile"])
                      if continuation is None else _validate_authorization(
                          case_dir, prior, signing,
                          execution_profile=prior['execution_profile']))

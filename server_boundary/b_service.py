@@ -819,6 +819,18 @@ def _runtime_readiness(config: RuntimeConfig, state_store: SQLiteBJobStore) -> d
     }
 
 
+def _pilot_readiness(pilot_budget):
+    from .multi_case_budget import PilotBudgetStop
+    try:
+        status = pilot_budget.readiness()
+    except PilotBudgetStop:
+        # Never disclose guard exception text in startup or HTTP diagnostics.
+        return {'ready': False, 'reason': 'pilot_budget_guard_failed'}
+    if not status['policy_valid']:
+        status['reason'] = 'pilot_policy_invalid'
+    return status
+
+
 def _routed_readiness(config, state_store, routes, case_budget=None, pilot_budget=None):
     base = _runtime_readiness(config,state_store)
     if not routes:
@@ -839,7 +851,7 @@ def _routed_readiness(config, state_store, routes, case_budget=None, pilot_budge
         if pilot_budget is None:
             result['ok'] = result['ok'] and result['first_case_budget']['ready']
     if pilot_budget is not None:
-        result['pilot_budget'] = pilot_budget.readiness()
+        result['pilot_budget'] = _pilot_readiness(pilot_budget)
         result['ok'] = result['ok'] and result['pilot_budget']['ready']
     return result
 
@@ -925,7 +937,7 @@ def main(argv: list[str] | None = None) -> int:
     if case_budget is not None:
         status['first_case_budget'] = case_budget.snapshot()
     if pilot_budget is not None:
-        status['pilot_budget'] = pilot_budget.readiness()
+        status['pilot_budget'] = _pilot_readiness(pilot_budget)
     if args.action == "check-config":
         sys.stdout.buffer.write(canonical_json_bytes(status) + b"\n")
         return 0
