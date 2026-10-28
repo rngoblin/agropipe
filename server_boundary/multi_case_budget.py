@@ -383,7 +383,7 @@ class RoutedPilotBudget:
     def readiness(self) -> dict:
         return self.ledger.status(pricing_evidence=self._pricing_evidence())
 
-    def bind(self, plan, job):
+    def bind(self, plan, job, *, a_keys=None):
         from llm_execution.anthropic_provider import AnthropicProvider
         from .first_case_budget import MODEL, case_correlation
         if (type(plan.provider) is not AnthropicProvider or plan.provider.model_name != MODEL
@@ -392,7 +392,11 @@ class RoutedPilotBudget:
                 or job.route.compatibility.job_protocol != '1.3'):
             raise PilotBudgetStop('pilot route, case identity or retry profile mismatch')
         client = plan.provider._client_for_request(plan.profile.sdk_timeout_seconds)
-        binding = RoutedPilotClient(client, self.ledger, job, self._pricing_evidence())
+        ledger = self.ledger
+        if self.accounting_mode == 'observe-v1':
+            from .reasoning_recovery_budget import for_job
+            ledger = for_job(ledger, job, a_keys=a_keys)
+        binding = RoutedPilotClient(client, ledger, job, self._pricing_evidence())
         plan.provider._client_holder = [binding]
         return binding
 

@@ -53,6 +53,13 @@ class AccountingLedger(PilotLedger):
         result = super().status(pricing_evidence=pricing_evidence)
         with self._db() as db:
             observations = [dict(r) for r in db.execute('SELECT * FROM cost_observations ORDER BY rowid')]
+        from .reasoning_recovery_budget import rows
+        with self._db() as db: recoveries = rows(db)
+        extra = sum(r['actual_micro'] or 0 for r in recoveries)
+        result['spent_micro'] += extra
+        result['unresolved_stages'] += sum(r['state'] in ('RESERVED','DISPATCHING','AMBIGUOUS') for r in recoveries)
+        for case in result['cases']:
+            case['spent_micro'] += sum(r['actual_micro'] or 0 for r in recoveries if r['case_id']==case['case_id'])
         unknown = sum(r['cost_status']=='unknown' for r in observations)
         pending = sum(r['cost_status']=='pending' for r in observations)
         for case in result['cases']:
@@ -60,7 +67,8 @@ class AccountingLedger(PilotLedger):
             case['cost_complete'] = all(r['cost_status']=='known' for r in costs)
             case['cost_micro'] = case['spent_micro'] if case['cost_complete'] else None
             case['high_cost_warning'] = case['spent_micro'] > WARNING_MICRO
-            case['stage_costs'] = {r['stage']:r['actual_micro'] for r in costs}
+            case['stage_costs'] = {stage: (sum(r['actual_micro'] for r in costs if r['stage']==stage) if all(r['actual_micro'] is not None for r in costs if r['stage']==stage) else None) for stage in {r['stage'] for r in costs}}
+            case['calls'] = costs
         price = price_observation(pricing_evidence)
         result.update(accounting_mode=MODE, ready=result['unresolved_stages']==0,
                       cost_complete=unknown==pending==result['unresolved_stages']==0,
@@ -83,6 +91,9 @@ class AccountingLedger(PilotLedger):
         price = price_observation(pricing_evidence)
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
+            from .reasoning_recovery_budget import rows, ACTIVE
+            if any(r['state'] in ACTIVE for r in rows(db)):
+                raise PilotBudgetStop('explicit recovery pending; normal dispatch blocked')
             if db.execute("SELECT 1 FROM stages WHERE state IN ('RESERVED','DISPATCHING','AMBIGUOUS')").fetchone():
                 raise PilotBudgetStop('unresolved paid operation')
             existing = db.execute('SELECT * FROM cases WHERE case_id=?',(case_id,)).fetchone()

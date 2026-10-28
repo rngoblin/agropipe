@@ -316,7 +316,7 @@ class ServerBService:
             elif pilot:
                 if plan is None:
                     raise ProtocolError('pilot budget requires a routed execution')
-                pilot_binding = self.pilot_budget.bind(plan, job)
+                pilot_binding = self.pilot_budget.bind(plan, job, a_keys=self.a_verification_keys)
             result = LLMExecutor(
                 plan.provider if plan else self.provider, RetryPolicy() if plan else self.retry_policy,
                 job_id=job.job_id, profile_id=route.execution_profile_id if route else self.execution_profile_id,

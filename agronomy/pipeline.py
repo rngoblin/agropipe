@@ -10,8 +10,11 @@ def signed_inputs(case):
  from server_boundary.security import canonical_json_bytes,sha256_bytes
  from server_boundary.contracts import RemoteJobStatus
  store=AJobStore(case);found={}
+ from reasoning_only_recovery import accepted_selection
+ selected=accepted_selection(case)
  for directory in store.root.glob('job_*'):
   if not directory.is_dir():continue
+  if selected is not None and directory.name not in selected:continue
   job=store.load_remote_job(directory.name);result=store.accepted_result(directory.name)
   if result is None:raise AssessmentStop('unfinished signed job')
   stage=job.stage.value
