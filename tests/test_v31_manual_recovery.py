@@ -39,16 +39,18 @@ class FakeMAX:
         self.deliveries.append((user_id,token));return {'message':{'body':{'mid':'fake-delivery'}}}
 
 
-@pytest.mark.parametrize('scenario',['success_backup_failure_restart','provider_timeout','ambiguous_usage','pre_dispatch_reauthorization','accounting_expired','reasoning_recovery','reasoning_recovery_timeout','reasoning_recovery_privacy'])
+@pytest.mark.parametrize('scenario',['success_backup_failure_restart','provider_timeout','ambiguous_usage','pre_dispatch_reauthorization','accounting_expired','reasoning_recovery','reasoning_recovery_timeout','reasoning_recovery_privacy','manual_semantic_success','manual_semantic_repeat','manual_semantic_timeout'])
 def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request):
+    manual = scenario.startswith("manual_semantic_")
     recovery_variant = scenario
     recovery = scenario.startswith('reasoning_recovery')
-    accounting = scenario == 'accounting_expired' or recovery
+    accounting = scenario == 'accounting_expired' or recovery or manual
     if accounting:
         monkeypatch.setenv('AGROPIPE_COST_ACCOUNTING_MODE', 'observe-v1')
-        scenario = 'pre_dispatch_reauthorization' if recovery else 'success_backup_failure_restart'
+        if not manual:scenario = 'pre_dispatch_reauthorization' if recovery else 'success_backup_failure_restart'
     cases=tmp_path/'cases';cases.mkdir()
     config,hmac_file=_configuration(tmp_path);_trust(monkeypatch,cases)
+    monkeypatch.setenv('OWNER_USER_ID',str(OWNER))
     monkeypatch.setenv('AGROPIPE_OWNER_WORKFLOW_ROUTE_CONFIG',str(config))
     monkeypatch.setenv('AGROPIPE_PILOT_ENABLED','1');monkeypatch.delenv('AGROPIPE_R10_CASE_ID',raising=False)
     monkeypatch.setenv('AGROPIPE_PILOT_SENDER_IDS',str(OWNER))
@@ -96,13 +98,16 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
     responses=[]
     import copy
     rejected=copy.deepcopy(r);rejected['gaps']['items']=['Адрес: ул. Ленина, дом 12.']
+    if manual:rejected['gaps']['items']=r['gaps']['items'];rejected['plant_health']=[{'component':'лист','status':'NO_DEVIATION_OBSERVED','refs':['obs_99'],'uncertainty':'Только видимый лист','missing':''}]
     if recovery:r['gaps']['items'].append('Не указан район выращивания.')
-    for value in ([e,rejected,r] if recovery else [e,r]):
+    for value in ([e,rejected,r] if recovery or manual else [e,r]):
         x=_success(value);x.model=MODEL;x.usage.cache_read_input_tokens=0;responses.append(x)
     if scenario=='provider_timeout':responses=[TimeoutError('synthetic unknown outcome')]
     if scenario=='ambiguous_usage':responses[0].usage=None
     if recovery_variant=='reasoning_recovery_timeout':responses[-1]=TimeoutError('synthetic ambiguous recovery')
     if recovery_variant=='reasoning_recovery_privacy':responses[-1]=_success(rejected);responses[-1].model=MODEL;responses[-1].usage.cache_read_input_tokens=0
+    if manual and scenario.endswith('repeat'):responses[-1]=_success(rejected);responses[-1].model=MODEL;responses[-1].usage.cache_read_input_tokens=0
+    if manual and scenario.endswith('timeout'):responses[-1]=TimeoutError('synthetic unknown recovery outcome')
     sdk=_FakeClient(*responses);provider=AnthropicProvider(replace(_config(),model=MODEL),client=sdk)
     generations={s:GenerationRequirements(temperature=None,max_output_tokens=t,timeout_seconds=timeout) for s,t,timeout in [('extraction',16000,120),('reasoning',48000,600)]}
     route=describe_route('manual-pilot','manual-pilot',provider,profile_examples(generations),release=RELEASE,compatibility=Compatibility(job_protocol='1.3'))
@@ -116,11 +121,13 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
         from datetime import datetime, timezone
         from server_boundary.cost_accounting import prepare_schema, AccountingLedger
         prepare_schema(ledger.path)
-        with sqlite3.connect(ledger.path) as db:
-            db.execute("UPDATE policy SET valid_until='2000-01-01'")
-            db.execute("INSERT INTO cases VALUES('cost-history',?,40000000,0,'COMPLETE')", ('b'*64,))
-        stale=pricing();stale['verified_at_utc']=(datetime.now(timezone.utc)-timedelta(days=3)).isoformat()
-        evidence.write_text(json.dumps(stale));ledger=AccountingLedger(ledger.path)
+        if not manual:
+            with sqlite3.connect(ledger.path) as db:
+                db.execute("UPDATE policy SET valid_until='2000-01-01'")
+                db.execute("INSERT INTO cases VALUES('cost-history',?,40000000,0,'COMPLETE')", ('b'*64,))
+            stale=pricing();stale['verified_at_utc']=(datetime.now(timezone.utc)-timedelta(days=3)).isoformat()
+            evidence.write_text(json.dumps(stale))
+        ledger=AccountingLedger(ledger.path)
     signing=owner_test_e2e.load_signing_material(hmac_file);bkey,bsecret=next(iter(signing.b_keys.items()))
     def server():return ServerBService(a_verification_keys={signing.key_id:signing.secret},signing_key_id=bkey,signing_secret=bsecret,temporary_root=tmp_path/'b-tmp',provider=provider,state_store=SQLiteBJobStore(tmp_path/'b-jobs.sqlite3'),routes={route.route_id:bound},release=RELEASE,pilot_budget=RoutedPilotBudget(ledger.path,evidence,'a'*64),limits=BoundaryLimits(max_provider_timeout_seconds=600,execution_timeout_seconds=615,max_concurrent_jobs=1,max_pending_jobs=0))
     service=server()
@@ -136,6 +143,67 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
     running=start_network()
     request.addfinalizer(lambda:running.stop())
     def tick():return asyncio.run(owner_workflow.run_owner_workflow_once(api,policy=policy,activation=activation,owner_user_id=OWNER,release=RELEASE))
+    if manual:
+        import sqlite3,copy
+        import reasoning_only_recovery as rr
+        from server_boundary.reasoning_recovery_budget import prepare_schema as recovery_schema,register
+        monkeypatch.setattr(owner_workflow,'load_policy',lambda:replace(policy,enabled=False))
+        with pytest.raises(owner_test_e2e.OwnerTestE2EError):owner_test_e2e.process(case.name,OPERATOR,config_path=config,authorize_live_openai=True)
+        assert len(sdk.messages.calls)==2
+        assert not (case/'owner_workflow.json').exists() and not (case/'pre_dispatch_execution.json').exists()
+        newrelease='c'*40
+        monkeypatch.setattr(__import__('sys').modules[__name__],'RELEASE',newrelease)
+        monkeypatch.setattr(owner_test_e2e,'_release_head',lambda:newrelease)
+        config.write_text(config.read_text().replace('AGROPIPE_OWNER_TEST_EXPECTED_RELEASE='+route.release,'AGROPIPE_OWNER_TEST_EXPECTED_RELEASE='+newrelease))
+        route=route.model_copy(update={'release':newrelease,'route_id':'manual-semantic-new'})
+        bound=BoundRoute(route,provider,True);store.install(route)
+        store.switch(route.route_id,readiness=lambda _:bound.verify(release=newrelease,database_schema=2),release=newrelease)
+        running.stop();service=server();running=start_network()
+        source_evidence=rr.source(case);request_r=owner_test_e2e._request(owner_test_e2e.load_route_config(config),__import__('llm_execution.contracts',fromlist=['StageName']).StageName.REASONING,case)
+        with sqlite3.connect(tmp_path/'b-jobs.sqlite3') as db:
+            failure=bytes(db.execute('SELECT signed_result FROM jobs WHERE job_id=?',(source_evidence['failed_job_id'],)).fetchone()[0])
+        decision=dict(action='reasoning_once',case_id=case.name,release=RELEASE,route_sha256=route.sha256,owner_approval_sha256='sha256:'+'d'*64,failure_category='semantic_validation',failed_job_id=source_evidence['failed_job_id'],extraction_job_id=source_evidence['extraction_job_id'],case_revision=request_r.case_revision,case_limit_micro=5000000,global_limit_micro=30000000)
+        preserved={n:(case/n).read_bytes() for n in source_evidence['preserved']}
+        tampered=json.loads(failure);tampered['signature']='invalid'
+        with pytest.raises(Exception):rr.prepare(case.name,OPERATOR,config_path=config,owner_decision=decision,original_failure=json.dumps(tampered).encode())
+        with pytest.raises(rr.RecoveryStop):rr.prepare(case.name,OPERATOR,config_path=config,owner_decision={**decision,'case_id':'wrong'},original_failure=failure)
+        with pytest.raises(rr.RecoveryStop):rr.prepare(case.name,OPERATOR,config_path=config,owner_decision={**decision,'case_revision':'sha256:'+'f'*64},original_failure=failure)
+        extraction=(case/'extraction.json').read_bytes();(case/'extraction.json').write_text('{}')
+        with pytest.raises(Exception):rr.prepare(case.name,OPERATOR,config_path=config,owner_decision=decision,original_failure=failure)
+        (case/'extraction.json').write_bytes(extraction)
+        record=rr.prepare(case.name,OPERATOR,config_path=config,owner_decision=decision,original_failure=failure)
+        assert rr.prepare(case.name,OPERATOR,config_path=config,owner_decision=decision,original_failure=failure)==record
+        with pytest.raises(rr.RecoveryStop):rr.prepare(case.name,OPERATOR,config_path=config,owner_decision={**decision,'owner_approval_sha256':'sha256:'+'e'*64},original_failure=failure)
+        recovery_schema(ledger.path)
+        with sqlite3.connect(ledger.path) as db:old={t:list(db.execute('SELECT * FROM '+t+' ORDER BY rowid')) for t in ['cases','stages','policy','audit']}
+        enrollment=dict(ledger_path=ledger.path,jobs_path=tmp_path/'b-jobs.sqlite3',a_keys={signing.key_id:signing.secret},release=RELEASE,route=route,b_key_id=bkey,b_key=bsecret)
+        receipt=register(record,**enrollment)
+        assert register(record,**enrollment)['record_sha256']==receipt['record_sha256']
+        running.stop();service=server();running=start_network() # Restart before execution; no repeated initial reasoning.
+        if scenario.endswith('success'):
+            done=rr.execute(case.name,OPERATOR,config_path=config,record=record,b_receipt=receipt)
+            assert done['status']=='APPROVAL_REQUIRED'
+            from dashboard.data import case_summary
+            assert case_summary(case).technical_stage=='APPROVAL_REQUIRED'
+            assert rr.execute(case.name,OPERATOR,config_path=config,record=record,b_receipt=receipt)==done
+            from pypdf import PdfReader
+            pub=case_state.load_publication(case,verify_files=True)
+            assert len(PdfReader(case/next(x['filename'] for x in pub['artifacts'] if x['role']=='report_pdf')).pages)==1
+        else:
+            with pytest.raises(Exception):rr.execute(case.name,OPERATOR,config_path=config,record=record,b_receipt=receipt)
+            with pytest.raises(rr.RecoveryStop):rr.execute(case.name,OPERATOR,config_path=config,record=record,b_receipt=receipt)
+            assert case_state.load_publication(case,verify_files=True) is None
+        assert len(sdk.messages.calls)==3 and not api.deliveries
+        assert not (case/'owner_workflow.json').exists() and not (case/'pre_dispatch_execution.json').exists()
+        assert all((case/n).read_bytes()==value for n,value in preserved.items())
+        with sqlite3.connect(tmp_path/'b-jobs.sqlite3') as db:assert bytes(db.execute('SELECT signed_result FROM jobs WHERE job_id=?',(source_evidence['failed_job_id'],)).fetchone()[0])==failure
+        with sqlite3.connect(ledger.path) as db:
+            assert all(list(db.execute('SELECT * FROM '+t+' ORDER BY rowid'))==old[t] for t in ['cases','stages','policy'])
+            assert list(db.execute('SELECT * FROM audit ORDER BY rowid'))[:len(old['audit'])]==old['audit']
+            assert db.execute('SELECT state FROM reasoning_recoveries').fetchone()[0]==('ACCEPTED' if scenario.endswith('success') else 'AMBIGUOUS' if scenario.endswith('timeout') else 'FAILED')
+        status=ledger.status(pricing_evidence=pricing())
+        assert (status['reserved_micro']>0)==scenario.endswith('timeout')
+        return
     if scenario=='pre_dispatch_reauthorization':
         import pre_dispatch_reauthorization as reauth
         from server_boundary.pre_dispatch_evidence import attest

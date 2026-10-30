@@ -53,13 +53,15 @@ class AccountingLedger(PilotLedger):
         result = super().status(pricing_evidence=pricing_evidence)
         with self._db() as db:
             observations = [dict(r) for r in db.execute('SELECT * FROM cost_observations ORDER BY rowid')]
-        from .reasoning_recovery_budget import rows
+        from .reasoning_recovery_budget import rows,reservation_amount
         with self._db() as db: recoveries = rows(db)
+        result['reserved_micro'] += sum(reservation_amount(r,observations) for r in recoveries)
         extra = sum(r['actual_micro'] or 0 for r in recoveries)
         result['spent_micro'] += extra
         result['unresolved_stages'] += sum(r['state'] in ('RESERVED','DISPATCHING','AMBIGUOUS') for r in recoveries)
         for case in result['cases']:
             case['spent_micro'] += sum(r['actual_micro'] or 0 for r in recoveries if r['case_id']==case['case_id'])
+            case['reserved_micro'] += sum(reservation_amount(r,observations) for r in recoveries if r['case_id']==case['case_id'])
         unknown = sum(r['cost_status']=='unknown' for r in observations)
         pending = sum(r['cost_status']=='pending' for r in observations)
         for case in result['cases']:

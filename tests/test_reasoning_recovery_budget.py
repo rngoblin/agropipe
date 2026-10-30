@@ -54,3 +54,56 @@ def test_enrollment_signature_and_job_binding_rechecked(tmp_path):
     with pytest.raises(ValueError):for_job(ledger,job,a_keys={'A':b'x'*32})
     job.request_checksum='sha256:'+'f'*64
     with pytest.raises(PilotBudgetStop):for_job(ledger,job,a_keys={'A':KEY})
+
+
+def bounded_enrolled(tmp_path):
+    ledger,job=enrolled(tmp_path)
+    with ledger._db() as db:
+        record=json.loads(db.execute('SELECT record_json FROM reasoning_recoveries').fetchone()[0])
+        record.pop('signature');record.update(source_kind='manual-semantic-v1',owner_decision={'case_limit_micro':5000000,'global_limit_micro':30000000})
+        db.execute('UPDATE reasoning_recoveries SET record_json=?',(json.dumps(sign(record,KEY)),));db.commit()
+    return ledger,job
+
+
+@pytest.mark.parametrize('failure',['case','global','pricing','validity','unknown_cost'])
+def test_bounded_recovery_rejects_before_sdk(tmp_path,failure):
+    ledger,job=bounded_enrolled(tmp_path);evidence=pricing()
+    with ledger._db() as db:
+        if failure=='case':db.execute('UPDATE cases SET spent_micro=4999999')
+        if failure=='global':db.execute('UPDATE policy SET global_micro=1')
+        if failure=='validity':db.execute("UPDATE policy SET valid_until='2000-01-01'")
+        if failure=='unknown_cost':db.execute("UPDATE cost_observations SET cost_status='unknown',actual_micro=NULL")
+        db.commit()
+    if failure=='pricing':evidence['verified_at_utc']=(datetime.now(timezone.utc)-timedelta(days=2)).isoformat()
+    sdk=FakeSDK();client=RoutedPilotClient(sdk,for_job(ledger,job,a_keys={'A':KEY}),job,evidence)
+    with pytest.raises(Exception):client.create(**payload('reasoning'))
+    assert sdk.calls==0
+    with ledger._db() as db:assert db.execute('SELECT state FROM reasoning_recoveries').fetchone()[0]=='PREPARED'
+
+
+def test_bounded_atomic_reservation_settlement_and_no_history_reset(tmp_path):
+    ledger,job=bounded_enrolled(tmp_path)
+    with ledger._db() as db:before={t:list(map(tuple,db.execute('SELECT * FROM '+t))) for t in ['cases','stages','policy']}
+    r=for_job(ledger,job,a_keys={'A':KEY});p=payload('reasoning');sdk=FakeSDK()
+    class Inspect(FakeSDK):
+        def create(self,**kw):
+            assert AccountingLedger(ledger.path).status(pricing_evidence=pricing())['reserved_micro']>0
+            return super().create(**kw)
+    sdk=Inspect();client=RoutedPilotClient(sdk,r,job,pricing());client.create(**p)
+    assert ledger.status(pricing_evidence=pricing())['reserved_micro']>0
+    client.finish(True)
+    status=ledger.status(pricing_evidence=pricing());assert status['reserved_micro']==0
+    assert sdk.calls==1
+    with pytest.raises(PilotBudgetStop):RoutedPilotClient(sdk,for_job(ledger,job,a_keys={'A':KEY}),job,pricing()).create(**p)
+    with ledger._db() as db:assert before=={t:list(map(tuple,db.execute('SELECT * FROM '+t))) for t in before}
+
+
+def test_bounded_ambiguity_keeps_reservation_across_restart(tmp_path):
+    ledger,job=bounded_enrolled(tmp_path)
+    class Broken(FakeSDK):
+        def create(self,**kw):self.calls+=1;raise TimeoutError()
+    sdk=Broken();client=RoutedPilotClient(sdk,for_job(ledger,job,a_keys={'A':KEY}),job,pricing())
+    with pytest.raises(TimeoutError):client.create(**payload('reasoning'))
+    status=AccountingLedger(ledger.path).status(pricing_evidence=pricing());assert status['reserved_micro']>0 and not status['ready']
+    with pytest.raises(PilotBudgetStop):RoutedPilotClient(sdk,for_job(ledger,job,a_keys={'A':KEY}),job,pricing()).create(**payload('reasoning'))
+    assert sdk.calls==1

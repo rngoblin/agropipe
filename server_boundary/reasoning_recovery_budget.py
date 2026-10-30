@@ -13,6 +13,39 @@ TABLE = 'reasoning_recoveries'
 ACTIVE = ('PREPARED', 'RESERVED', 'DISPATCHING', 'AMBIGUOUS')
 
 
+def bounded(record):
+    return record.get('source_kind')=='manual-semantic-v1'
+
+
+def validate_manual_scope(v,a_keys):
+    from .security import canonical_json_bytes,sha256_bytes
+    import hmac
+    decision=v['owner_decision'];auth=v.get('manual_authorization',{})
+    material={k:x for k,x in auth.items() if k not in ('signature','authorization_sha256')}
+    key=a_keys.get(auth.get('a_signing_key_id'))
+    if (key is None or auth.get('authorization_sha256')!=sha256_bytes(canonical_json_bytes(material))
+        or not hmac.compare_digest(str(auth.get('signature')),sign({**material,'authorization_sha256':auth.get('authorization_sha256')},key)['signature'])
+        or auth.get('case_id')!=v['case_id'] or auth.get('authorization_mode')!='explicit-per-case'
+        or auth.get('owner_bound') is not True
+        or not re.fullmatch(r'sha256:[0-9a-f]{64}',str(auth.get('owner_reference_sha256')))
+        or auth.get('authorized_by')!=v['operator'] or v.get('claim_sha256') is not None
+        or decision.get('failure_category')!='semantic_validation'
+        or decision.get('failed_job_id')!=v['failed_job_id'] or decision.get('extraction_job_id')!=v['extraction_job_id']
+        or type(decision.get('case_limit_micro')) is not int or decision['case_limit_micro']!=5000000
+        or type(decision.get('global_limit_micro')) is not int or decision['global_limit_micro']!=30000000
+        or not re.fullmatch(r'sha256:[0-9a-f]{64}',str(decision.get('case_revision')))):
+        raise PilotBudgetStop('manual semantic recovery scope invalid')
+
+
+def reservation_amount(row,observations):
+    """Durable upper bound in existing recovery row; unknown outcome retains it."""
+    record=json.loads(row['record_json'])
+    if not bounded(record) or row['state'] not in ('RESERVED','DISPATCHING','AMBIGUOUS'):return 0
+    obs=next((o for o in observations if o['job_id']==row['job_id']),None)
+    if obs is None or obs['input_rate'] is None or obs['output_rate'] is None:raise PilotBudgetStop('bounded reservation evidence missing')
+    return row['input_upper']*obs['input_rate']+row['output_max']*obs['output_rate']
+
+
 def prepare_schema(path):
     """Explicit deployment migration; never called by admission or startup."""
     ledger = AccountingLedger(path)
@@ -45,6 +78,7 @@ def register(record, *, ledger_path, jobs_path, a_keys, release, route,
             or not re.fullmatch(r'sha256:[0-9a-f]{64}',str(v['owner_decision'].get('owner_approval_sha256')))
             or v['owner_decision']['owner_approval_sha256']=='sha256:'+'0'*64):
         raise PilotBudgetStop('recovery authorization scope invalid')
+    if bounded(v):validate_manual_scope(v,a_keys)
     # Validate historical B signatures at issuance only, never for replay.
     from .security import verify_envelope, verify_result_integrity
     from .contracts import parse_remote_result
@@ -62,8 +96,9 @@ def register(record, *, ledger_path, jobs_path, a_keys, release, route,
             envelope=json.loads(raw)
             payload=verify_envelope(raw,expected_direction='b_to_a',expected_payload_type=envelope['payload_type'],keyring={b_key_id:b_key},now=utc(envelope['issued_at'])).payload
             result=parse_remote_result(payload);verify_result_integrity(result)
-            if prefix=='failed' and (result.validated_structured_output is not None or not (result.error_category or '').startswith('result_privacy_rejected_')):
-                raise PilotBudgetStop('not a terminal privacy rejection')
+            if bounded(v) and result.route.release!=v['manual_authorization']['application_release']:raise PilotBudgetStop('manual authorization release history mismatch')
+            if prefix=='failed' and (result.validated_structured_output is not None or not (result.error_category=='semantic_validation' if bounded(v) else (result.error_category or '').startswith('result_privacy_rejected_'))):
+                raise PilotBudgetStop('unsupported terminal recovery failure')
             attempts=list(db.execute('SELECT * FROM attempts WHERE job_id=?',(row['job_id'],)))
             if len(attempts)!=1 or attempts[0]['finished_at'] is None:
                 raise PilotBudgetStop('ambiguous historical attempts')
@@ -111,6 +146,11 @@ class RecoveryLedger(AccountingLedger):
                 or identity_sha256!=self.record['sender_commitment'].removeprefix('sha256:')
                 or datetime.now(timezone.utc)>utc(self.record['expires_at'])):
             raise PilotBudgetStop('recovery reservation identity expired or invalid')
+        reserve_micro=0
+        if bounded(self.record):
+            from .first_case_budget import _pricing_evidence
+            _pricing_evidence(pricing_evidence)
+            self._bounded_pricing=dict(pricing_evidence)
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
             row=db.execute('SELECT * FROM reasoning_recoveries WHERE job_id=?',(job_id,)).fetchone()
@@ -121,14 +161,29 @@ class RecoveryLedger(AccountingLedger):
                 if old is None or old['job_id']!=self.record[prefix+'_job_id'] or old['state']!=state or old['actual_micro'] is None:raise PilotBudgetStop('historical stage drift')
             if row['state']!='PREPARED' or db.execute("SELECT 1 FROM stages WHERE state IN ('RESERVED','DISPATCHING','AMBIGUOUS')").fetchone() or any(r['job_id']!=job_id and r['state'] in ACTIVE for r in rows(db)):
                 raise PilotBudgetStop('recovery consumed or concurrent operation')
+            if bounded(self.record):
+                policy=self._policy(db)
+                if price['status']!='fresh':raise PilotBudgetStop('fresh pricing required')
+                if db.execute("SELECT 1 FROM cost_observations WHERE cost_status!='known' OR actual_micro IS NULL").fetchone():raise PilotBudgetStop('unknown or pending cost')
+                prior=rows(db)
+                total=db.execute('SELECT coalesce(sum(spent_micro),0) FROM cases').fetchone()[0]+sum(r['actual_micro'] or 0 for r in prior)
+                case_spent=case['spent_micro']+sum(r['actual_micro'] or 0 for r in prior if r['case_id']==case_id)
+                reserve_micro=upper*price['input']+maximum*price['output']
+                if (case_spent+reserve_micro>min(policy['per_case_micro'],self.record['owner_decision']['case_limit_micro'])
+                    or total+reserve_micro>min(policy['global_micro'],self.record['owner_decision']['global_limit_micro'])):
+                    raise PilotBudgetStop('bounded recovery allowance exhausted')
             db.execute("UPDATE reasoning_recoveries SET state='RESERVED',payload_sha256=?,input_upper=?,output_max=? WHERE job_id=?",(h,upper,maximum,job_id))
             db.execute('INSERT INTO cost_observations VALUES(?,?,?,?,?,?,?,?,?,?)',(job_id,case_id,stage,price['status'],price['sha'],price['input'],price['output'],None,None,'pending'))
             db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',(case_id,stage,job_id,'RECOVERY_RESERVED',h));db.commit()
-        return dict(job_id=job_id,payload_sha256=h,reserve_micro=0)
+        return dict(job_id=job_id,payload_sha256=h,reserve_micro=reserve_micro)
 
     def mark_dispatch(self,*,job_id,payload_sha256):
+        if bounded(self.record):
+            from .first_case_budget import _pricing_evidence
+            _pricing_evidence(getattr(self,'_bounded_pricing',{}))
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
+            if bounded(self.record):self._policy(db)
             n=db.execute("UPDATE reasoning_recoveries SET state='DISPATCHING' WHERE job_id=? AND state='RESERVED' AND payload_sha256=?",(job_id,payload_sha256)).rowcount
             if n!=1:raise PilotBudgetStop('recovery dispatch consumed')
             db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',(self.record['case_id'],'reasoning',job_id,'RECOVERY_DISPATCHING',payload_sha256));db.commit()
@@ -145,6 +200,8 @@ class RecoveryLedger(AccountingLedger):
         u=field(response,'usage');usage={k:field(u,k) for k in ['input_tokens','output_tokens','cache_read_input_tokens','cache_creation_input_tokens']}
         if type(accepted) is not bool or any(type(usage[k]) is not int or usage[k]<0 for k in ['input_tokens','output_tokens']):
             self.ambiguous(job_id=job_id,reason='usage_unknown');raise PilotBudgetStop('recovery usage unknown')
+        if bounded(self.record) and any(usage[k] not in (None,0) for k in ['cache_read_input_tokens','cache_creation_input_tokens']):
+            self.ambiguous(job_id=job_id,reason='unpriced_usage');raise PilotBudgetStop('bounded recovery usage unknown')
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE');row=db.execute('SELECT * FROM reasoning_recoveries WHERE job_id=?',(job_id,)).fetchone();obs=db.execute('SELECT * FROM cost_observations WHERE job_id=?',(job_id,)).fetchone()
             if row is None or obs is None or row['state']!='DISPATCHING':raise PilotBudgetStop('recovery duplicate settlement')
