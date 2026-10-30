@@ -505,11 +505,11 @@ def _verify_readiness(
             raise OwnerTestE2EError('pilot route must carry signed case identity')
         pilot_budget = readiness.get('pilot_budget')
         mode = os.environ.get('AGROPIPE_COST_ACCOUNTING_MODE', 'pilot')
-        if mode not in {'pilot', 'observe-v1'}:
+        if mode not in {'pilot', 'observe-v1', 'production-v1'}:
             raise OwnerTestE2EError('unknown accounting mode')
         if not isinstance(pilot_budget, dict) or pilot_budget.get('ready') is not True:
             raise OwnerTestE2EError('independent pilot budget is not ready')
-        if mode == 'observe-v1':
+        if mode in {'observe-v1', 'production-v1'}:
             if pilot_budget.get('accounting_mode') != mode or pilot_budget.get('unresolved_stages') != 0:
                 raise OwnerTestE2EError('A/B accounting mode or unresolved operation mismatch')
         elif (pilot_budget.get('accounting_mode') is not None

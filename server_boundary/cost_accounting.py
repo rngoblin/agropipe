@@ -41,13 +41,19 @@ def price_observation(evidence):
 
 
 class AccountingLedger(PilotLedger):
-    def __init__(self, path):
+    def __init__(self, path, *, production=False):
+        self.production = production
         super().__init__(path)
         with self._db() as db:
             columns = [r[1] for r in db.execute('PRAGMA table_info(cost_observations)')]
             if columns != ['job_id','case_id','stage','pricing_status','evidence_sha256',
                            'input_rate','output_rate','actual_micro','usage_json','cost_status']:
                 raise PilotBudgetStop('explicit accounting migration required')
+
+    def _policy(self, db):
+        if not self.production:return super()._policy(db)
+        from .production_policy import policy
+        return policy(db)
 
     def status(self, *, pricing_evidence=None):
         result = super().status(pricing_evidence=pricing_evidence)
@@ -72,7 +78,10 @@ class AccountingLedger(PilotLedger):
             case['stage_costs'] = {stage: (sum(r['actual_micro'] for r in costs if r['stage']==stage) if all(r['actual_micro'] is not None for r in costs if r['stage']==stage) else None) for stage in {r['stage'] for r in costs}}
             case['calls'] = costs
         price = price_observation(pricing_evidence)
-        result.update(accounting_mode=MODE, ready=result['unresolved_stages']==0 and result['policy_valid'] and price['status']=='fresh' and unknown==0 and result['spent_micro']+result['reserved_micro']<result['global_micro'],
+        if self.production:
+            with self._db() as db:p=self._policy(db)
+            result.update(policy_valid=True,valid_until=None,per_case_micro=None,global_micro=p['global_micro'],production_policy_version=p['version'])
+        result.update(accounting_mode='production-v1' if self.production else MODE, ready=result['unresolved_stages']==0 and result['policy_valid'] and price['status']=='fresh' and unknown==0 and result['spent_micro']+result['reserved_micro']<result['global_micro'],
                       cost_complete=unknown==pending==result['unresolved_stages']==0,
                       total_cost_micro=result['spent_micro'] if unknown==pending==result['unresolved_stages']==0 else None,
                       known_subtotal_micro=result['spent_micro'],
@@ -83,6 +92,8 @@ class AccountingLedger(PilotLedger):
                       warnings=([price['status']] if price['status']!='fresh' else [])+
                       (['legacy_validity_expired'] if not result['policy_valid'] else [])+
                       (['unknown_cost'] if unknown else []))
+        if self.production:
+            result['warnings'] += [f'cumulative_spend_{n}_usd' for n in (200,270) if result['spent_micro']>=n*1000000]
         return result
 
     def reserve(self, *, case_id, identity_sha256, stage, job_id, payload, pricing_evidence):
@@ -96,6 +107,8 @@ class AccountingLedger(PilotLedger):
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
             policy=self._policy(db)
+            if self.production and case_id in json.loads(policy['legacy_case_ids']):
+                raise PilotBudgetStop('historical case replay forbidden')
             from .reasoning_recovery_budget import rows, ACTIVE
             recoveries=rows(db)
             if any(r['state'] in ACTIVE for r in recoveries):
@@ -107,7 +120,9 @@ class AccountingLedger(PilotLedger):
             case_extra=sum(r['actual_micro'] or 0 for r in recoveries if r['case_id']==case_id)
             global_used=db.execute('SELECT COALESCE(SUM(spent_micro+reserved_micro),0) FROM cases').fetchone()[0]+sum(r['actual_micro'] or 0 for r in recoveries)
             commitment=maximum_cost+FUTURE_REASONING_MAX if stage=='extraction' else maximum_cost
-            if (case_extra+(existing['spent_micro'] if existing else 0)+commitment>min(policy['per_case_micro'],5000000) or global_used-(existing['reserved_micro'] if existing else 0)+commitment>min(policy['global_micro'],30000000)):
+            cap=policy['global_micro'] if self.production else min(policy['global_micro'],30000000)
+            case_exceeded=not self.production and case_extra+(existing['spent_micro'] if existing else 0)+commitment>min(policy['per_case_micro'],5000000)
+            if case_exceeded or global_used-(existing['reserved_micro'] if existing else 0)+commitment>cap:
                 raise PilotBudgetStop('bounded pilot allowance exhausted')
             if stage=='extraction':
                 if existing is not None:

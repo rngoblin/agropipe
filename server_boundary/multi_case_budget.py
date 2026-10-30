@@ -337,19 +337,19 @@ class RoutedPilotBudget:
     def __init__(self, path: Path | str, pricing_evidence_path: Path | str,
                  owner_decision_sha256: str):
         self.accounting_mode = os.environ.get('AGROPIPE_COST_ACCOUNTING_MODE', 'pilot')
-        if self.accounting_mode not in {'pilot', 'observe-v1'}:
+        if self.accounting_mode not in {'pilot', 'observe-v1', 'production-v1'}:
             raise PilotBudgetStop('unknown accounting mode')
-        if self.accounting_mode == 'observe-v1':
+        if self.accounting_mode in {'observe-v1', 'production-v1'}:
             from .cost_accounting import AccountingLedger
-            self.ledger = AccountingLedger(path)
+            self.ledger = AccountingLedger(path, production=self.accounting_mode == 'production-v1')
         else:
             self.ledger = PilotLedger(path)
         self.pricing_evidence_path = Path(pricing_evidence_path)
         if not SHA_RE.fullmatch(owner_decision_sha256):
             raise PilotBudgetStop('approved pilot decision digest required')
         with self.ledger._db() as db:
-            row = db.execute('SELECT owner_decision_sha256 FROM policy WHERE id=1').fetchone()
-            if row is None or row[0] != owner_decision_sha256:
+            row = (self.ledger._policy(db) if self.accounting_mode == 'production-v1' else db.execute('SELECT owner_decision_sha256 FROM policy WHERE id=1').fetchone())
+            if row is None or row['owner_decision_sha256'] != owner_decision_sha256:
                 raise PilotBudgetStop('pilot decision digest mismatch')
         # Startup validates identity/shape; expiry is an admission condition.
         self._pricing_evidence(allow_expired=True)
@@ -359,7 +359,7 @@ class RoutedPilotBudget:
 
     def _pricing_evidence(self, *, allow_expired=False) -> dict:
         path = self.pricing_evidence_path
-        if self.accounting_mode == 'observe-v1':
+        if self.accounting_mode in {'observe-v1', 'production-v1'}:
             # Missing/unparseable prices are explicit unknown cost, not free calls.
             if not path.is_absolute() or path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_mode & 0o077 or path.stat().st_size > 4096)):
                 raise PilotBudgetStop('unsafe pricing evidence')
