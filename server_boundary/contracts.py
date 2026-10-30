@@ -367,7 +367,7 @@ class SignedEnvelopeV1(FrozenModel):
     )
     protocol_version: Literal["1.0"] = "1.0"
     direction: Literal["a_to_b", "b_to_a"]
-    payload_type: Literal["remote_job", "remote_result"]
+    payload_type: Literal["remote_job", "remote_result", "reasoning_review"]
     key_id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,64}$")
     nonce: Nonce
     issued_at: datetime

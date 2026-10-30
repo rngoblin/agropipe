@@ -846,6 +846,10 @@ def _routed_readiness(config, state_store, routes, case_budget=None, pilot_budge
         'routes':statuses,
         'provider_timeout_seconds':config.limits.max_provider_timeout_seconds,
         'execution_timeout_seconds':config.limits.execution_timeout_seconds}
+    from .reasoning_crypto import ReasoningKeys, EncryptionError
+    try:result['protected_reasoning'] = ReasoningKeys().check()
+    except EncryptionError:result['protected_reasoning'] = {'ready': False, 'reason': 'reasoning_key_unavailable'}
+    result['ok'] = result['ok'] and result['protected_reasoning']['ready']
     if case_budget is not None:
         result['first_case_budget'] = case_budget.readiness()
         if pilot_budget is None:

@@ -156,6 +156,8 @@ def eligible_cases(
         if (case_dir / 'first_case_continuation.json').exists():
             # A recovery case is resumed only by the explicit operator path.
             continue
+        if any((case_dir / name).exists() for name in ("REASONING_MANUAL_REVIEW.json", "RENDER_MANUAL_REVIEW.json")):
+            continue
         assembly = _assembly(case_dir)
         if assembly is None or str(assembly.get("user_id")) != str(owner_user_id):
             continue
@@ -400,12 +402,18 @@ async def run_owner_workflow_once(
             detail=str(exc),
             privacy_review_required=privacy_review,
         )
-        alert = await send_failure_notification(
-            api,
-            case_dir,
-            owner_user_id=owner_user_id,
-            privacy_review=privacy_review,
-        )
+        try:
+            alert = await send_failure_notification(
+                api, case_dir, owner_user_id=owner_user_id, privacy_review=privacy_review,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as notification_error:
+            # The durable blocked case remains actionable even if notification fails.
+            alert = {'state': 'FAILED'}
+            log('owner_workflow_notification_failed', {
+                'case_id': case_dir.name, 'category': type(notification_error).__name__,
+            })
         log("owner_workflow_blocked", {
             "case_id": case_dir.name,
             "category": type(exc).__name__,

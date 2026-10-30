@@ -139,6 +139,10 @@ class ServerBService:
             terminal_retention_days=self.terminal_retention_days,
             tombstone_retention_days=self.tombstone_retention_days,
         )
+        from .protected_reasoning import ProtectedReasoning
+        protected_root = (self.state_store.path.parent / 'protected-reasoning'
+                          if isinstance(self.state_store, SQLiteBJobStore) else self.temporary_root / 'protected-reasoning')
+        ProtectedReasoning(protected_root).purge(current.timestamp())
         replay_removed = self.replay_store.cleanup(current, skew_seconds=60)
         return {
             "expired": expired,
@@ -317,15 +321,33 @@ class ServerBService:
                 if plan is None:
                     raise ProtocolError('pilot budget requires a routed execution')
                 pilot_binding = self.pilot_budget.bind(plan, job, a_keys=self.a_verification_keys)
+            from .protected_reasoning import ProtectedReasoning
+            vault_root = (self.state_store.path.parent / 'protected-reasoning'
+                          if isinstance(self.state_store, SQLiteBJobStore)
+                          else self.temporary_root / 'protected-reasoning')
+            vault = ProtectedReasoning(vault_root)
+            if route and job.stage.value == "reasoning":vault.keys.check()
+            privacy_rejection = []
+            def protected_validate(raw, output, response, inputs):
+                try:return vault.preserve(job, self.release, raw, output, None, response, inputs)
+                except PrivacyError as exc:
+                    privacy_rejection.append(exc)
+                    return ['result_privacy_rejected']
             result = LLMExecutor(
                 plan.provider if plan else self.provider, RetryPolicy() if plan else self.retry_policy,
                 job_id=job.job_id, profile_id=route.execution_profile_id if route else self.execution_profile_id,
                 prepared_plan=plan, route_id=route.route_id if route else None,
+                memory_outputs=job.stage.value == "reasoning",
+                reasoning_validator=protected_validate if route else None,
                 telemetry_sink=(self.state_store.save_telemetry
                                 if isinstance(self.state_store, SQLiteBJobStore) else None),
             ).execute(request, case_dir)
             self._verify_execution_result(request, result)
             privacy_failure = None
+            if privacy_rejection:
+                exc = privacy_rejection[0]
+                privacy_failure = exc.evidence if isinstance(exc, ResultPrivacyError) else None
+                result = result.model_copy(update={'error_category': 'result_privacy_rejected_' + privacy_error_code(exc), 'error_message': None})
             if result.validated_structured_output is not None:
                 try:
                     assert_result_privacy(job.stage, result.validated_structured_output)
@@ -505,6 +527,34 @@ class ServerBService:
         if record.state in TERMINAL_RESULT_STATES and record.signed_result is not None:
             return self._cached_transport_result(record, current, refresh=True)
         raise RemoteJobPending(record.state.value)
+
+    def reasoning_review(self, serialized: bytes, *, now=None) -> bytes:
+        """Authenticated read-only retrieval; never dispatches or changes a job."""
+        current = now or datetime.now(timezone.utc)
+        self.limits.validate_request_bytes(serialized)
+        job, _, _, envelope = self._open_job(serialized, now=now, content=False)
+        record = self._accept_existing_envelope(job, envelope, current)
+        result, _ = self._durable_result(record)
+        if result.status != RemoteJobStatus.FAILED or result.error_category != 'semantic_validation':
+            raise ProtocolError('not a semantic failure')
+        from .protected_reasoning import ProtectedReasoning
+        root = (self.state_store.path.parent / 'protected-reasoning'
+                if isinstance(self.state_store, SQLiteBJobStore) else self.temporary_root / 'protected-reasoning')
+        value = ProtectedReasoning(root).load(job)
+        if value['release'] != self.release or value['route_sha256'] != job.route.route_sha256:
+            raise ProtocolError('review release mismatch')
+        # No raw or rejected original crosses this endpoint. Only the signed
+        # derivation certificate and fully revalidated candidate are returned.
+        value.pop('raw_output')
+        value.pop('original')
+        value['validation_errors'] = ['semantic_validation']
+        value['repair_validation_errors'] = ['local_validation_failed'] if value.get('repair_validation_errors') else []
+        value['repair_version'] = 'refs-only-v1'
+        value['failure_result_checksum'] = result.result_checksum
+        response = sign_payload(value, direction='b_to_a', payload_type='reasoning_review',
+                                key_id=self.signing_key_id, secret=self.signing_secret, now=current)
+        self.limits.validate_response_bytes(response)
+        return response
 
     def cancel_pending(self, serialized: bytes, *, now: datetime | None = None) -> str:
         from .reasoning_successor import require_b_context
@@ -741,6 +791,10 @@ class ServerBService:
             "started_at": started_at.isoformat(),
             "finished_at": finished_at.isoformat(),
         }
+        if job.stage.value == 'reasoning' and result.status != ExecutionStatus.SUCCESS:
+            # Detailed validator messages stay inside the encrypted artifact.
+            # Keep the signed failure contract, without rejected text fragments.
+            payload['validation']['errors'] = ['reasoning_validation_failed'] if result.validation.errors else []
         if getattr(job, 'route', None) is not None:
             payload.update(schema='agro.remote_llm.result/v1.1', protocol_version='1.1',
                            route=job.route.model_dump(mode='json'))

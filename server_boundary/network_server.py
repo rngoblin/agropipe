@@ -227,6 +227,10 @@ class BoundaryRequestHandler(BaseHTTPRequestHandler):
                 response = self.application.service.reconcile(body)
                 self._send_bytes(200, response, "application/agro+json")
                 return
+            if self.path == "/v1/jobs/reasoning-review":
+                response = self.application.service.reasoning_review(body)
+                self._send_bytes(200, response, "application/agro+json")
+                return
             if self.path == "/v1/jobs/cancel":
                 state = self.application.service.cancel_pending(body)
                 self._send_bytes(204, b"", "application/json", state=state)

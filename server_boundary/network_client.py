@@ -75,6 +75,10 @@ class HTTPSRemoteTransport:
         self.limits.validate_request_bytes(serialized)
         return self._post_with_retry("/v1/jobs/reconcile", serialized)
 
+    def reasoning_review(self, serialized: bytes) -> bytes:
+        self.limits.validate_request_bytes(serialized)
+        return self._post_with_retry("/v1/jobs/reasoning-review", serialized)
+
     def cancel(self, serialized: bytes) -> str:
         self.limits.validate_request_bytes(serialized)
         _, state = self._request_once("POST", "/v1/jobs/cancel", serialized)

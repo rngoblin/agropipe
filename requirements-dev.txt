@@ -1,3 +1,4 @@
 -r requirements.txt
 pytest==8.4.2
 pypdf==6.16.2
+cryptography==50.0.2

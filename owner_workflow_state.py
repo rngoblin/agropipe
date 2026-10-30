@@ -38,6 +38,7 @@ EVENT_STAGES = {
     "reasoning_failed": "REASONING_RUNNING",
     "reasoning_reconciliation_started": "REASONING_RECONCILING",
     "reasoning_succeeded": "REASONING_ACCEPTED",
+    "reasoning_locally_repaired": "REASONING_ACCEPTED",
     "case_built": "BUILDING",
     "publication_rendered": "PUBLICATION_RENDERED",
     "publication_committed": "PUBLICATION_COMMITTED",
@@ -170,7 +171,7 @@ def record_event(
             })
         elif event == "workflow_failed":
             updated.update({
-                "status": "BLOCKED",
+                "status": "MANUAL_REVIEW" if any((case_dir / name).exists() for name in ("REASONING_MANUAL_REVIEW.json", "RENDER_MANUAL_REVIEW.json")) else "BLOCKED",
                 "blocked_at": occurred_at,
                 "blocker": {
                     "category": details.get("failure_type", "workflow_failure"),
@@ -196,8 +197,8 @@ def set_blocked(
             raise ValueError("owner workflow state is invalid")
         return {
             **current,
-            "status": "PRIVACY_REVIEW_REQUIRED" if privacy_review_required else "BLOCKED",
-            "current_stage": "PRIVACY_REVIEW_REQUIRED" if privacy_review_required else "BLOCKED",
+            "status": "MANUAL_REVIEW" if any((case_dir / name).exists() for name in ("REASONING_MANUAL_REVIEW.json", "RENDER_MANUAL_REVIEW.json")) else "PRIVACY_REVIEW_REQUIRED" if privacy_review_required else "BLOCKED",
+            "current_stage": "MANUAL_REVIEW" if any((case_dir / name).exists() for name in ("REASONING_MANUAL_REVIEW.json", "RENDER_MANUAL_REVIEW.json")) else "PRIVACY_REVIEW_REQUIRED" if privacy_review_required else "BLOCKED",
             "updated_at": now,
             "blocked_at": now,
             "blocker": {"category": category, "detail": detail[:500]},

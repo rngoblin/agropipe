@@ -39,15 +39,18 @@ class FakeMAX:
         self.deliveries.append((user_id,token));return {'message':{'body':{'mid':'fake-delivery'}}}
 
 
-@pytest.mark.parametrize('scenario',['success_backup_failure_restart','provider_timeout','ambiguous_usage','pre_dispatch_reauthorization','accounting_expired','reasoning_recovery','reasoning_recovery_timeout','reasoning_recovery_privacy','manual_semantic_success','manual_semantic_repeat','manual_semantic_timeout'])
-def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request):
-    manual = scenario.startswith("manual_semantic_")
+@pytest.mark.parametrize('scenario',['success_backup_failure_restart','success_corn','success_sunflower','provider_timeout','ambiguous_usage','pre_dispatch_reauthorization','accounting_expired','reasoning_recovery','reasoning_recovery_timeout','reasoning_recovery_privacy','manual_semantic_success','manual_semantic_repeat','manual_semantic_timeout','semantic_repair','semantic_manual','semantic_privacy','semantic_conflict','semantic_diagnosis'])
+def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request,reasoning_keys):
+    crop_name,phase_name=({'success_corn':('кукуруза','вегетативная фаза'),'success_sunflower':('подсолнечник','вегетативная фаза')}.get(scenario,('озимая пшеница','кущение')))
+    manual = scenario.startswith('manual_semantic_')
+    semantic = scenario.startswith('semantic_')
     recovery_variant = scenario
     recovery = scenario.startswith('reasoning_recovery')
-    accounting = scenario == 'accounting_expired' or recovery or manual
+    accounting = scenario == 'accounting_expired' or recovery or manual or semantic
     if accounting:
         monkeypatch.setenv('AGROPIPE_COST_ACCOUNTING_MODE', 'observe-v1')
-        if not manual:scenario = 'pre_dispatch_reauthorization' if recovery else 'success_backup_failure_restart'
+        if not manual and not semantic:scenario = 'pre_dispatch_reauthorization' if recovery else 'success_backup_failure_restart'
+
     cases=tmp_path/'cases';cases.mkdir()
     config,hmac_file=_configuration(tmp_path);_trust(monkeypatch,cases)
     monkeypatch.setenv('OWNER_USER_ID',str(OWNER))
@@ -76,15 +79,15 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
     e['evidence_flags']['angles_count']=5;e['media_meta']['photo_count']=5
     names=sorted(p.name for p in (case/'photos').glob('*.jpg'));assert len(names)==5
     for f,n in zip(e['frames'],names):f['file']='media_'+n
-    e['identification']['crop'].update(value='озимая пшеница',latin=None)
+    e['identification']['crop'].update(value=crop_name,latin=None)
     e['identification']['cultivar'].update(value=None,source=None,confidence=0)
-    e['identification']['phase'].update(value='кущение',bbch=None)
+    e['identification']['phase'].update(value=phase_name,bbch=None)
     e['field_context']['treatments']=[];e['counts']=[];e['evidence_flags']['counts_provided']=False
     o=e['observations'][0];e['observations']=[o]
     o.update(source='photo',locus='лист',what='зелёная листовая пластинка',appearance='зелёная листовая пластинка',polarity={'value':'норма','feature':'зелёная листовая пластинка','comparison_kind':'ожидаемый_вид','comparison':'видимый зелёный цвет'})
     for f in e['frames']:f['contains']=[o['id']] if f['slot'] in o['frames'] else []
     r=json.loads((root/'fixtures/reasoning_kukuruza_zerno.json').read_text())
-    r['crop']=[{'param':'Культура','value':'озимая пшеница','basis':'наблюдение','src':'extraction'}, {'param':'Фаза','value':'кущение','basis':'ограниченная оценка','src':'extraction'}, {'param':'Видимый признак','value':o['what'],'basis':o['appearance'],'src':o['id']}]
+    r['crop']=[{'param':'Культура','value':crop_name,'basis':'наблюдение','src':'extraction'}, {'param':'Фаза','value':phase_name,'basis':'ограниченная оценка','src':'extraction'}, {'param':'Видимый признак','value':o['what'],'basis':o['appearance'],'src':o['id']}]
     r['observed']={'left':[o['what']],'right':['Оценка только видимых растений.']}
     r['objects']=[];r['conflicts']=[];r['harvest_readiness']=None;r['yield_potential']=None
     r['verdict']={'diagnosis':'Видимая зелёная пластинка; оценка ограничена снимком.','risk':'Состояние поля не установлено.','action':'Осмотр репрезентативных растений.','window':'После осмотра.'}
@@ -95,6 +98,25 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
     r['gaps']={'lead':'Нужно обследование нескольких участков поля.','items':['Снимки не показывают всё поле.']}
     r['vegetation']['note']='Не хватает погодных данных и даты сева для расчёта.'
     r['consistency'][-1]['text']='Видимый зелёный цвет листа не доказывает состояние всего поля.'
+    if semantic:
+        r['plant_health']=[{'component':'лист','status':'NO_DEVIATION_OBSERVED','refs':['obs_99'],
+                            'uncertainty':'Только видимая пластинка; состояние поля не установлено.','missing':''}]
+        if scenario=='semantic_manual':r['plant_health'][0].update(component='корневая_система',refs=['obs_01'])
+        if scenario=='semantic_privacy':r['gaps']['items']=['Адрес: ул. Ленина, дом 12.']
+        if scenario=='semantic_conflict':r['plant_health'][0]['refs']=['obs_99','obs_01']
+        if scenario=='semantic_diagnosis':r['verdict']['diagnosis']='Диагноз подтверждён: фузариоз.'
+    if semantic:
+        r['gaps']['lead']='Оценка ограничена синтетическими снимками шифротест321.'
+        # Observe writes while B is running, not merely after TemporaryDirectory cleanup.
+        import llm_execution.storage as execution_storage
+        write_original=execution_storage.write_json_exclusive
+        def guarded_write(path,payload):
+            if any(part.startswith('remote_job_') for part in Path(path).parts):
+                from llm_execution.contracts import model_payload
+                value=model_payload(payload) if hasattr(payload,'model_dump') else payload
+                assert 'шифротест321' not in json.dumps(value,ensure_ascii=False)
+            return write_original(path,payload)
+        monkeypatch.setattr(execution_storage,'write_json_exclusive',guarded_write)
     responses=[]
     import copy
     rejected=copy.deepcopy(r);rejected['gaps']['items']=['Адрес: ул. Ленина, дом 12.']
@@ -121,7 +143,7 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
         from datetime import datetime, timezone
         from server_boundary.cost_accounting import prepare_schema, AccountingLedger
         prepare_schema(ledger.path)
-        if not manual:
+        if recovery_variant=='accounting_expired':
             with sqlite3.connect(ledger.path) as db:
                 db.execute("UPDATE policy SET valid_until='2000-01-01'")
                 db.execute("INSERT INTO cases VALUES('cost-history',?,40000000,0,'COMPLETE')", ('b'*64,))
@@ -143,11 +165,20 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
     running=start_network()
     request.addfinalizer(lambda:running.stop())
     def tick():return asyncio.run(owner_workflow.run_owner_workflow_once(api,policy=policy,activation=activation,owner_user_id=OWNER,release=RELEASE))
+    if recovery_variant=='accounting_expired':
+        assert tick()
+        assert len(sdk.messages.calls)==0
+        assert not tick()
+        assert (case/'owner_workflow.json').exists()
+        return
     if manual:
         import sqlite3,copy
         import reasoning_only_recovery as rr
         from server_boundary.reasoning_recovery_budget import prepare_schema as recovery_schema,register
         monkeypatch.setattr(owner_workflow,'load_policy',lambda:replace(policy,enabled=False))
+        import server_boundary.reasoning_review as review
+        def legacy_failure(*args):raise owner_test_e2e.OwnerTestE2EError('legacy terminal semantic failure')
+        monkeypatch.setattr(review,'apply',legacy_failure)
         with pytest.raises(owner_test_e2e.OwnerTestE2EError):owner_test_e2e.process(case.name,OPERATOR,config_path=config,authorize_live_openai=True)
         assert len(sdk.messages.calls)==2
         assert not (case/'owner_workflow.json').exists() and not (case/'pre_dispatch_execution.json').exists()
@@ -309,7 +340,68 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
         return
     assert tick()
     wf=owner_workflow_state.load(case)
-    if scenario!='success_backup_failure_restart':
+    if semantic:
+        import sqlite3
+        from server_boundary.store import AJobStore
+        ast=AJobStore(case);jobs=[ast.load_remote_job(p.name) for p in ast.root.glob('job_*') if p.is_dir()]
+        j=next(j for j in jobs if j.stage.value=='reasoning');failure=ast.accepted_result(j.job_id)
+        assert failure.status.value=='failed' and failure.validated_structured_output is None
+        with sqlite3.connect(tmp_path/'b-jobs.sqlite3') as db:
+            original=bytes(db.execute('SELECT signed_result FROM jobs WHERE job_id=?',(j.job_id,)).fetchone()[0])
+            assert db.execute('SELECT state FROM jobs WHERE job_id=?',(j.job_id,)).fetchone()[0]=='failed'
+            assert db.execute('SELECT count(*) FROM attempts WHERE job_id=?',(j.job_id,)).fetchone()[0]==1
+        assert len(sdk.messages.calls)==2 and not api.deliveries
+        with sqlite3.connect(ledger.path) as db:
+            assert db.execute('SELECT count(*) FROM cost_observations').fetchone()[0]==2
+            assert db.execute('SELECT count(*) FROM cost_observations WHERE actual_micro IS NULL').fetchone()[0]==0
+        if scenario=='semantic_repair':
+            assert wf['status']=='APPROVAL_REQUIRED',wf
+            from server_boundary.reasoning_review import apply
+            client=owner_test_e2e._client(signing)
+            transport=owner_test_e2e._transport(owner_test_e2e.load_route_config(config))
+            apply(client,j,case,transport);apply(client,j,case,transport)
+            from server_boundary.reasoning_review import validate,ReviewRequired
+            from server_boundary.security import sign_payload
+            proof_raw=(case/'reasoning_review'/(j.job_id+'.json')).read_bytes()
+            envelope=json.loads(proof_raw)
+            envelope['signature']='0'*64
+            with pytest.raises(Exception):validate(case,j,json.dumps(envelope).encode(),client.b_verification_keys)
+            for field,value in [('release','f'*40),('request_checksum','sha256:'+'0'*64),('candidate_sha256','sha256:'+'0'*64)]:
+                payload=copy.deepcopy(json.loads(proof_raw)['payload']);payload[field]=value
+                bad=sign_payload(payload,direction='b_to_a',payload_type='reasoning_review',key_id=bkey,secret=bsecret)
+                with pytest.raises(ReviewRequired):validate(case,j,bad,client.b_verification_keys)
+            assert len(sdk.messages.calls)==2
+            publication=case_state.load_publication(case,verify_files=True)
+            from pypdf import PdfReader
+            assert len(PdfReader(case/next(a['filename'] for a in publication['artifacts'] if a['role']=='report_pdf')).pages)==1
+            running.stop();service=server();running=start_network()
+            assert owner_test_e2e.process_automated(case.name,OPERATOR,policy_version=policy.version,config_path=config)['recovered']
+            assert len(sdk.messages.calls)==2
+            commands=CaseCommandService(cases,AuditLog(tmp_path/'review-audit.jsonl'),trusted_admin_operator=OPERATOR,trusted_owner_max_user_id=OWNER)
+            before=observe_case(case)
+            commands.approve_and_request_test_owner_send(operator=OPERATOR,case_id=case.name,expected_state_token=before.state_token,expected_revision=before.revision or '',expected_artifact_sha256=before.artifact_sha256 or '')
+            asyncio.run(intake._deliver_once(api,lambda *_:None));intake._last_attempt.clear()
+            asyncio.run(intake._deliver_once(api,lambda *_:None));assert len(api.deliveries)==1
+
+        else:
+            assert wf['status'] in ({'BLOCKED','PRIVACY_REVIEW_REQUIRED'} if scenario=='semantic_privacy' else {'MANUAL_REVIEW'}),wf
+            assert case_state.load_publication(case,verify_files=True) is None
+            assert not tick()
+        from server_boundary.protected_reasoning import ProtectedReasoning
+        vault=ProtectedReasoning(tmp_path/'protected-reasoning')
+        if scenario=='semantic_privacy':
+            with pytest.raises(ValueError):vault.load(j)
+        else:
+            record=vault.load(j);assert record['privacy']=='PASS'
+            stored=(vault.root/'evidence.sqlite3').read_bytes()
+            assert record['raw_output'].encode() not in stored and record['original']['verdict']['diagnosis'].encode() not in stored
+            # Restart/read retrieval cannot execute or change the failed signed job.
+            assert ProtectedReasoning(tmp_path/'protected-reasoning').load(j)==record
+        with sqlite3.connect(tmp_path/'b-jobs.sqlite3') as db:
+            assert bytes(db.execute('SELECT signed_result FROM jobs WHERE job_id=?',(j.job_id,)).fetchone()[0])==original
+        assert (history/'SENT').read_bytes()==b'preserved historical delivery'
+        return
+    if not scenario.startswith('success_'):
         assert wf['status']=='BLOCKED',wf
         assert len(sdk.messages.calls)==1,wf
         assert ledger.status()['reserved_micro']>0

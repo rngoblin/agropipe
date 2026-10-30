@@ -13,6 +13,7 @@ COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 SHA256_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 PROTOCOL_VERSIONS = {
+    "reasoning_storage": "agro.reasoning-ciphertext/v1",
     "remote_job_schema": "agro.remote_llm.job/v1.1",
     "remote_job_protocol": "1.1",
     "remote_result_schema": "agro.remote_llm.result/v1.0",
@@ -25,6 +26,7 @@ PROTOCOL_VERSIONS = {
     "routed_result_schema": "agro.remote_llm.result/v1.1",
     "route_contract": "agro.execution-route/v1.0",
     "routed_telemetry": "agro.llm.telemetry/v1.1",
+    "reasoning_review": "agro.protected-reasoning/v1",
 }
 
 

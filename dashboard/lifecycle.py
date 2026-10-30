@@ -10,11 +10,14 @@ import case_state
 
 TECHNICAL_STAGES = {
     "INTAKE_READY",
+    "PROCESSING",
+    "HOLD",
     "ANALYSIS_PENDING",
     "ANALYSIS_READY",
     "REPORT_PENDING",
     "REPORT_READY",
     "PRIVACY_REVIEW_REQUIRED",
+    "MANUAL_REVIEW",
     "APPROVAL_REQUIRED",
     "READY_TO_SEND",
     "READY_TO_SEND_TEST",
@@ -169,6 +172,11 @@ def derive_case_lifecycle(
 ) -> CaseLifecycle:
     """Compute technical state without persisting a mutable workflow status."""
     case_dir = Path(case_dir)
+    import owner_workflow_state
+    try:
+        workflow = owner_workflow_state.load(case_dir) or {}
+    except (OSError, ValueError):
+        workflow = {"status": "BLOCKED", "blocker": {"category": "workflow_state_invalid"}}
     classification = "corrupt"
     operator_state = "ACTIVE"
     last_operator = None
@@ -275,7 +283,7 @@ def derive_case_lifecycle(
         ),
         ReadinessPredicate(
             "manual_review_clear",
-            review_clear,
+            review_clear and not any((case_dir / name).exists() for name in ("REASONING_MANUAL_REVIEW.json", "RENDER_MANUAL_REVIEW.json")),
             "Обязательная ручная review завершена",
         ),
         ReadinessPredicate(
@@ -304,7 +312,7 @@ def derive_case_lifecycle(
             "Scanner не нашёл CRITICAL или HIGH",
         ),
     )
-    ready = all(item.satisfied for item in readiness)
+    ready = all(item.satisfied for item in readiness) and not any((case_dir / name).exists() for name in ("REASONING_MANUAL_REVIEW.json", "RENDER_MANUAL_REVIEW.json"))
 
     if sent_current:
         sent = case_state.load_workflow_marker(case_dir / "SENT", "sent")
@@ -327,8 +335,16 @@ def derive_case_lifecycle(
         technical_stage = delivery_state
     else:
         delivery_state = "NOT_READY"
-        if state_errors:
+        if any((case_dir / name).exists() for name in ("REASONING_MANUAL_REVIEW.json", "RENDER_MANUAL_REVIEW.json")):
+            technical_stage = "MANUAL_REVIEW"
+        elif workflow.get("ambiguity") is True:
+            technical_stage = "HOLD"
+        elif workflow.get("status") == "BLOCKED":
             technical_stage = "ERROR"
+        elif state_errors:
+            technical_stage = "ERROR"
+        elif workflow.get("status") == "RUNNING":
+            technical_stage = "PROCESSING"
         elif not (case_dir / "intake.md").is_file():
             technical_stage = "ERROR"
         elif publication is None:
@@ -348,6 +364,10 @@ def derive_case_lifecycle(
             technical_stage = "REPORT_READY"
 
     attention_reasons = list(dict.fromkeys(state_errors))
+    if workflow.get("status") == "BLOCKED":
+        attention_reasons.append("workflow_failed_no_automatic_retry")
+    if (case_dir / "RENDER_MANUAL_REVIEW.json").exists():
+        attention_reasons.append("render_requires_manual_review")
     if not report_privacy_clear:
         attention_reasons.append("privacy_review_required")
     if not remote_privacy_clear:

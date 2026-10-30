@@ -909,6 +909,8 @@ def render_publication(src: str, out_dir: Path, *, include_legacy: bool = False)
         return full_pages, list_pages
 
     with case_operation_lock(case_dir):
+        if (case_dir / "REASONING_MANUAL_REVIEW.json").exists():
+            raise ValueError("manual review blocks publication")
         begin_case_mutation(case_dir, "render_publication")
         staging = case_dir / f".render_{uuid.uuid4().hex}"
         staging.mkdir(mode=0o700)
@@ -944,6 +946,17 @@ def render_publication(src: str, out_dir: Path, *, include_legacy: bool = False)
                 finish_case_mutation(case_dir)
                 _clear_analysis_started(case_dir)
             return full_pages, list_pages
+        except Exception as exc:
+            from agronomy.standard import AssessmentStop
+            if isinstance(exc, AssessmentStop):
+                from state_atomicity import atomic_write_json
+                atomic_write_json(case_dir / 'RENDER_MANUAL_REVIEW.json', {
+                    'schema': 'agro.render-review/v1',
+                    'reason': 'a4_overflow' if 'exceeds one A4' in str(exc) else 'assessment_review_required',
+                    'action': 'Review source-bound assessment and layout; no provider retry.',
+                }, expected_sha256=None)
+                finish_case_mutation(case_dir)
+            raise
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 

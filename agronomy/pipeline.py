@@ -20,7 +20,13 @@ def signed_inputs(case):
   stage=job.stage.value
   if stage not in {'extraction','reasoning'}:continue
   mapping=store.load_mapping(job.job_id)
-  if result.status!=RemoteJobStatus.SUCCEEDED:raise AssessmentStop('signed stage did not succeed')
+  if result.status!=RemoteJobStatus.SUCCEEDED:
+   if stage=='reasoning' and result.error_category=='semantic_validation':
+    from server_boundary.reasoning_review import accepted_binding
+    if stage in found:raise AssessmentStop('multiple reasoning identities')
+    found[stage]=accepted_binding(case,job)
+    continue
+   raise AssessmentStop('signed stage did not succeed')
   data=json.loads((case/(stage+'.json')).read_text())
   from server_boundary.server_a import ServerAClient,validate_structure
   binding=store.authoritative_output_binding(job.job_id)

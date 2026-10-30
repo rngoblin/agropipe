@@ -21,6 +21,9 @@ def presentation(a):
  else:
   conclusion='Видимые органы поддерживают положительную оценку развития на снятом участке. Нового основания для вмешательства не выявлено.'
  diagnostics=[dict(d,plausibility_ru='Согласуется с локальностью' if d['plausibility']=='СОГЛАСУЕТСЯ_С_ЛОКАЛЬНОСТЬЮ' else 'Возможная версия') for d in a['diagnostics']]
+ # Coalesce only byte-identical visible diagnostic rows; source chains remain intact.
+ fields=('name','plausibility_ru','support','contradiction','field_check')
+ diagnostics=list({tuple(d[k] for k in fields):d for d in reversed(diagnostics)}.values())[::-1]
  triggered=[n for n in a['nutrition'] if n['level']>0]
  decision=('Сначала наблюдать динамику' if triggered and all(n['level']==1 for n in triggered) else 'Сначала проверить потребность' if triggered else 'Дополнительное внесение не обосновано')
  # Crop-stage physiology is conditional context, not a diagnosis or a dose.
@@ -43,6 +46,7 @@ def photo_caption(frame,e):
  rows=[o for o in e['observations'] if o['id'] in frame['contains']]
  import json
  text=json.dumps(rows,ensure_ascii=False).casefold()
+ if frame['slot']=='ВПЛОТНУЮ' and any(o.get('locus')=='корень' for o in rows):return 'Корни вблизи'
  if frame['slot']=='ПОЛЕ':return 'Общий вид посева'
  if frame['slot'] in {'ВПЛОТНУЮ','РЯДОК'}:return 'Листовой покров вблизи' if any(o.get('locus') in {'лист','рядок_массив'} for o in rows) else 'Органы растения вблизи'
  if frame['slot']=='РАСТЕНИЕ' and any(o.get('locus')=='корень' for o in rows):return 'Выкопанные растения и корни' if 'выкоп' in text else 'Растения и видимые корни'

@@ -18,6 +18,8 @@ from pathlib import Path, PurePosixPath
 SCHEMA = "agro.server-b.release/v1.0"
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 PROTOCOLS = {
+    "reasoning_storage": "agro.reasoning-ciphertext/v1",
+    "reasoning_review": "agro.protected-reasoning/v1",
     "remote_job_schema": "agro.remote_llm.job/v1.1",
     "remote_job_protocol": "1.1",
     "remote_result_schema": "agro.remote_llm.result/v1.0",

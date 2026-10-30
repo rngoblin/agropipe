@@ -1094,6 +1094,11 @@ def _run_command(case_dir: Path, event: str, arguments: list[str]) -> None:
     )
     duration_ms = round((time.monotonic() - started) * 1000, 3)
     if completed.returncode != 0:
+        if (case_dir / 'reasoning_review').is_dir():
+            from server_boundary.reasoning_review import MARKER
+            from state_atomicity import atomic_write_json
+            marker=case_dir / MARKER
+            if not marker.exists():atomic_write_json(marker,{'schema':'agro.reasoning-manual-review/v1','reason':event+'_failed','paid_retry':False},expected_sha256=None)
         raise OwnerTestE2EError(
             f"{event} failed with exit code {completed.returncode}"
         )
@@ -1167,6 +1172,11 @@ def _remote_stage(
         output = client.run_remote(job, case_dir, transport)
     duration_ms = round((time.monotonic() - started) * 1000, 3)
     accepted = AJobStore(case_dir).accepted_result(job.job_id)
+    if accepted is not None and stage == StageName.REASONING and accepted.error_category == 'semantic_validation':
+        from server_boundary.reasoning_review import apply
+        output, proof = apply(client, job, case_dir, transport)
+        _event(case_dir, 'reasoning_locally_repaired', **proof)
+        return {'job_id': job.job_id, 'output': output.name, **proof}
     if output is None or accepted is None or accepted.status.value != "succeeded":
         category = accepted.error_category if accepted is not None else "no_accepted_result"
         if accepted is not None:

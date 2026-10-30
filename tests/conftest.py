@@ -365,3 +365,16 @@ def artifact_cases_root(sandbox_root: Path) -> Path:
     _stage_render_case(root, "buguruslan_corn", "buguruslan_corn.json")
     _stage_render_case(root, "kurgan_sunflower", "kurgan_sunflower.json")
     return root
+
+
+@pytest.fixture
+def reasoning_keys(tmp_path, monkeypatch):
+    """Synthetic credentials only, outside repository/release/case trees."""
+    directory=tmp_path/'credentials';directory.mkdir(mode=0o700)
+    path=directory/'reasoning-test1'
+    fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+    with os.fdopen(fd,'wb') as f:f.write(os.urandom(32))
+    monkeypatch.setenv('CREDENTIALS_DIRECTORY',str(directory))
+    monkeypatch.setenv('AGROPIPE_REASONING_KEY_ID','test1')
+    from server_boundary.reasoning_crypto import ReasoningKeys
+    return ReasoningKeys()

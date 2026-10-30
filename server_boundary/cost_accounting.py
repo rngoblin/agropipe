@@ -1,12 +1,12 @@
 """Opt-in expense accounting on the existing one-shot pilot SDK path.
 
 The old ledger rows/policy are never rewritten by migration. Monetary caps and
-calendar expiry are advisory here; identity, sequence and ambiguity guards stay.
+calendar expiry are enforced for new dispatch; historical accounting is preserved.
 Unknown costs are NULL, never zero, and totals explicitly report incompleteness.
 """
 import json
 from datetime import datetime, timezone
-from .multi_case_budget import PilotLedger, PilotBudgetStop, CASE_RE, SHA_RE, OUTPUTS
+from .multi_case_budget import PilotLedger, PilotBudgetStop, CASE_RE, SHA_RE, OUTPUTS, FUTURE_REASONING_MAX, cost
 from .first_case_budget import payload_bound, _pricing_evidence, INPUT_MICRO, OUTPUT_MICRO
 
 MODE = 'observe-v1'
@@ -72,7 +72,7 @@ class AccountingLedger(PilotLedger):
             case['stage_costs'] = {stage: (sum(r['actual_micro'] for r in costs if r['stage']==stage) if all(r['actual_micro'] is not None for r in costs if r['stage']==stage) else None) for stage in {r['stage'] for r in costs}}
             case['calls'] = costs
         price = price_observation(pricing_evidence)
-        result.update(accounting_mode=MODE, ready=result['unresolved_stages']==0,
+        result.update(accounting_mode=MODE, ready=result['unresolved_stages']==0 and result['policy_valid'] and price['status']=='fresh' and unknown==0 and result['spent_micro']+result['reserved_micro']<result['global_micro'],
                       cost_complete=unknown==pending==result['unresolved_stages']==0,
                       total_cost_micro=result['spent_micro'] if unknown==pending==result['unresolved_stages']==0 else None,
                       known_subtotal_micro=result['spent_micro'],
@@ -91,33 +91,42 @@ class AccountingLedger(PilotLedger):
             raise PilotBudgetStop('invalid accounting identity')
         upper, maximum, digest = payload_bound(payload, stage)
         price = price_observation(pricing_evidence)
+        if price['status']!='fresh':raise PilotBudgetStop('fresh model and pricing evidence required')
+        maximum_cost=cost(upper,maximum)
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
+            policy=self._policy(db)
             from .reasoning_recovery_budget import rows, ACTIVE
-            if any(r['state'] in ACTIVE for r in rows(db)):
+            recoveries=rows(db)
+            if any(r['state'] in ACTIVE for r in recoveries):
                 raise PilotBudgetStop('explicit recovery pending; normal dispatch blocked')
             if db.execute("SELECT 1 FROM stages WHERE state IN ('RESERVED','DISPATCHING','AMBIGUOUS')").fetchone():
                 raise PilotBudgetStop('unresolved paid operation')
+            if db.execute("SELECT 1 FROM cost_observations WHERE cost_status='unknown'").fetchone():raise PilotBudgetStop('unknown historical cost requires review')
             existing = db.execute('SELECT * FROM cases WHERE case_id=?',(case_id,)).fetchone()
+            case_extra=sum(r['actual_micro'] or 0 for r in recoveries if r['case_id']==case_id)
+            global_used=db.execute('SELECT COALESCE(SUM(spent_micro+reserved_micro),0) FROM cases').fetchone()[0]+sum(r['actual_micro'] or 0 for r in recoveries)
+            commitment=maximum_cost+FUTURE_REASONING_MAX if stage=='extraction' else maximum_cost
+            if (case_extra+(existing['spent_micro'] if existing else 0)+commitment>min(policy['per_case_micro'],5000000) or global_used-(existing['reserved_micro'] if existing else 0)+commitment>min(policy['global_micro'],30000000)):
+                raise PilotBudgetStop('bounded pilot allowance exhausted')
             if stage=='extraction':
                 if existing is not None:
                     raise PilotBudgetStop('case already admitted; automatic retry forbidden')
-                db.execute('INSERT INTO cases VALUES(?,?,?,?,?)',(case_id,identity_sha256,0,0,'EXTRACTION_RESERVED'))
+                db.execute('INSERT INTO cases VALUES(?,?,?,?,?)',(case_id,identity_sha256,0,commitment,'EXTRACTION_RESERVED'))
             else:
                 if (existing is None or existing['identity_sha256']!=identity_sha256
                         or existing['state']!='EXTRACTION_ACCEPTED'):
                     raise PilotBudgetStop('reasoning requires accepted extraction and same recipient')
-                db.execute("UPDATE cases SET reserved_micro=0,state='REASONING_RESERVED' WHERE case_id=?",(case_id,))
-            # No financial reservation in observation mode. Durable state, not
-            # a fictitious zero price, represents the unresolved one-shot call.
+                db.execute("UPDATE cases SET reserved_micro=?,state='REASONING_RESERVED' WHERE case_id=?",(maximum_cost,case_id))
+            # Atomic hard reservation includes previous recovery charges.
             db.execute('INSERT INTO stages VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                       (case_id,stage,job_id,digest,upper,maximum,0,None,None,None,'RESERVED'))
+                       (case_id,stage,job_id,digest,upper,maximum,maximum_cost,None,None,None,'RESERVED'))
             db.execute('INSERT INTO cost_observations VALUES(?,?,?,?,?,?,?,?,?,?)',
                        (job_id,case_id,stage,price['status'],price['sha'],price['input'],price['output'],None,None,'pending'))
             db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',
                        (case_id,stage,job_id,'RESERVED',digest))
             db.commit()
-        return dict(case_id=case_id,stage=stage,job_id=job_id,payload_sha256=digest,reserve_micro=0)
+        return dict(case_id=case_id,stage=stage,job_id=job_id,payload_sha256=digest,reserve_micro=maximum_cost)
 
     def settle(self, *, job_id, input_tokens, output_tokens, accepted, usage_unknown=False, usage=None):
         if type(accepted) is not bool or any(type(n) is not int or n<0 for n in (input_tokens,output_tokens)):
@@ -132,11 +141,13 @@ class AccountingLedger(PilotLedger):
                 raise PilotBudgetStop('provider usage exceeds technical profile')
             actual=(input_tokens*obs['input_rate']+output_tokens*obs['output_rate']
                     if not usage_unknown and obs['input_rate'] is not None else None)
+            if actual is not None and actual>row['reserved_micro']:raise PilotBudgetStop('usage exceeds reserved bound')
+            remaining=FUTURE_REASONING_MAX if row['stage']=='extraction' and accepted else 0
             state='EXTRACTION_ACCEPTED' if row['stage']=='extraction' and accepted else 'COMPLETE' if accepted else 'STOPPED'
             db.execute('UPDATE stages SET actual_micro=?,input_actual=?,output_actual=?,state=? WHERE job_id=?',
                        (actual,input_tokens,output_tokens,'ACCEPTED' if accepted else 'FAILED',job_id))
-            db.execute('UPDATE cases SET spent_micro=spent_micro+?,reserved_micro=0,state=? WHERE case_id=?',
-                       (actual if actual is not None else 0,state,row['case_id']))
+            db.execute('UPDATE cases SET spent_micro=spent_micro+?,reserved_micro=?,state=? WHERE case_id=?',
+                       (actual if actual is not None else 0,remaining,state,row['case_id']))
             db.execute('UPDATE cost_observations SET actual_micro=?,usage_json=?,cost_status=? WHERE job_id=?',
                        (actual,json.dumps(usage or dict(input_tokens=input_tokens,output_tokens=output_tokens),sort_keys=True),
                         'known' if actual is not None else 'unknown',job_id))

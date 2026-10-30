@@ -15,7 +15,7 @@ from server_boundary.network_server import BoundaryApplication, BoundaryRequestH
 from test_multi_case_budget import pricing, payload
 
 @pytest.mark.parametrize('failure', ['pricing', 'validity', 'healthy', 'sensitive_error'])
-def test_http_readiness_budget_admission(tmp_path, monkeypatch, failure):
+def test_http_readiness_budget_admission(tmp_path, monkeypatch, failure, reasoning_keys):
     ledger = PilotLedger.initialize(tmp_path/'pilot.sqlite3', per_case_micro=5_000_000,
         global_micro=30_000_000, valid_until=(date.today()+timedelta(days=1)).isoformat(),
         owner_decision_sha256='a'*64)
