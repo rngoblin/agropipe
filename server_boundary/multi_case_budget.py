@@ -365,7 +365,15 @@ class RoutedPilotBudget:
                 raise PilotBudgetStop('unsafe pricing evidence')
             try:
                 import json
-                value = json.loads(path.read_text(encoding='utf-8'))
+                raw = path.read_bytes()
+                value = json.loads(raw)
+                required = os.environ.get('AGROPIPE_PRICING_REFRESH_REQUIRED', '0')
+                if required not in {'0', '1'}:
+                    return {}
+                if required == '1' and not allow_expired:
+                    from .pricing_refresh import admission
+                    if not admission(path, raw):
+                        return {}
                 return value if isinstance(value, dict) else {}
             except (FileNotFoundError, ValueError):
                 return {}
@@ -396,7 +404,8 @@ class RoutedPilotBudget:
         if self.accounting_mode == 'observe-v1':
             from .reasoning_recovery_budget import for_job
             ledger = for_job(ledger, job, a_keys=a_keys)
-        binding = RoutedPilotClient(client, ledger, job, self._pricing_evidence())
+        binding = RoutedPilotClient(client, ledger, job, self._pricing_evidence(),
+                                    pricing_loader=self._pricing_evidence)
         plan.provider._client_holder = [binding]
         return binding
 
@@ -405,7 +414,8 @@ class RoutedPilotClient:
     """One shared state across Anthropic with_options wrappers for this job."""
 
     def __init__(self, client, ledger: PilotLedger, job, pricing_evidence,
-                 state=None):
+                 state=None, pricing_loader=None):
+        self.pricing_loader = pricing_loader
         self.client = client
         self.ledger = ledger
         self.job = job
@@ -417,11 +427,13 @@ class RoutedPilotClient:
         if options.get('max_retries') != 0 or set(options) - {'timeout', 'max_retries'}:
             raise PilotBudgetStop('SDK retries or options differ from reviewed profile')
         return RoutedPilotClient(self.client.with_options(**options), self.ledger,
-                                 self.job, self.pricing_evidence, self.state)
+                                 self.job, self.pricing_evidence, self.state, self.pricing_loader)
 
     def create(self, **payload):
         if self.state['dispatched']:
             raise PilotBudgetStop('duplicate pilot SDK dispatch')
+        if self.pricing_loader is not None:
+            self.pricing_evidence = self.pricing_loader()
         reservation = self.ledger.reserve(
             case_id=self.job.pilot_case_id,
             identity_sha256=self.job.pilot_sender_commitment.removeprefix('sha256:'),

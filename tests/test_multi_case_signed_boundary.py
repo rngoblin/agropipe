@@ -19,7 +19,7 @@ from test_r06_routes import setup, RELEASE
 pytestmark = pytest.mark.fast
 
 
-def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch):
+def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch, reasoning_keys):
     from test_multi_case_budget import pricing
 
     store, client, service, routes, _, providers = setup(tmp_path)

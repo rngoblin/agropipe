@@ -1,6 +1,8 @@
 """Committed case revisions, workflow bindings and corruption inspection."""
 from __future__ import annotations
 
+from pipeline_timing import timed
+
 import json
 import os
 import sqlite3
@@ -566,6 +568,7 @@ def _supersede_active_approval(case_dir: Path, new_revision: str) -> None:
     atomic_unlink(approval_path)
 
 
+@timed("publication")
 def _write_publication_manifest_locked(
     case_dir: Path,
     case_path: Path,
@@ -931,6 +934,7 @@ def _write_test_owner_approval_locked(
     return payload
 
 
+@timed("approval")
 def write_test_owner_approval(
     case_dir: Path,
     *,
@@ -955,6 +959,7 @@ def write_test_owner_approval(
         )
 
 
+@timed("approval")
 def write_approval(
     case_dir: Path,
     *,
@@ -1049,6 +1054,7 @@ def write_send_request(
         )
 
 
+@timed("approval")
 def write_test_owner_approval_and_send_request(
     case_dir: Path,
     *,

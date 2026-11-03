@@ -49,7 +49,7 @@ CASES_ROOT = Path(os.environ.get("AGROPIPE_CASES_DIR", REPOSITORY_ROOT / "cases"
 DEFAULT_CONFIG = Path.home() / ".config" / "agropipe-owner-test" / "owner-test.env"
 AUTHORIZATION_FILENAME = "owner_test_openai_authorization.json"
 AUTO_CLASSIFICATION_FILENAME = "AUTO_CLASSIFIED_TEST_OWNER.json"
-TIMELINE_FILENAME = "owner_test_e2e_timeline.jsonl"
+from pipeline_timing import TIMELINE_FILENAME
 LEGACY_AUTH_SCHEMA = "agro.owner-test-openai-authorization/v1.1"
 AUTH_SCHEMA = "agro.owner-test-authorization/v1.2"
 ROUTE_BINDING_SCHEMA = "agro.owner-test-openai-route-binding/v1.0"
@@ -931,17 +931,19 @@ def _process_with_policy(
     if voice_manifest is not None:
         _event(case_dir, "voice_transcription_completed",
                voice_count=len(voice_manifest["inputs"]), policy=voice_manifest["policy"])
-    prepared = prepare(case_id, operator, config_path)
-    config = load_route_config(config_path)
-    signing = load_signing_material(config.hmac_file)
-    request = _request(config, StageName.EXTRACTION, case_dir)
-    clearance = _client(signing).approve_owner_test_automated_clearance(
-        request,
-        case_dir,
-        actor="owner-test-automated-privacy-gate",
-    )
-    if clearance.review_type not in {"owner-test-automated", "human-reviewed"}:
-        raise OwnerTestE2EError("automatic owner-test privacy clearance was not accepted")
+    from pipeline_timing import span
+    with span(case_dir, "privacy"):
+        prepared = prepare(case_id, operator, config_path)
+        config = load_route_config(config_path)
+        signing = load_signing_material(config.hmac_file)
+        request = _request(config, StageName.EXTRACTION, case_dir)
+        clearance = _client(signing).approve_owner_test_automated_clearance(
+            request,
+            case_dir,
+            actor="owner-test-automated-privacy-gate",
+        )
+        if clearance.review_type not in {"owner-test-automated", "human-reviewed"}:
+            raise OwnerTestE2EError("automatic owner-test privacy clearance was not accepted")
     _event(
         case_dir,
         "privacy_auto_cleared",
@@ -1085,6 +1087,10 @@ def _bind_job(case_dir: Path, authorization: dict[str, Any], job, signing: Signi
 
 def _run_command(case_dir: Path, event: str, arguments: list[str]) -> None:
     started = time.monotonic()
+    from pipeline_timing import record, now
+    timing_stage = {"agronomic_assessment_built": "assessment", "publication_rendered": "pdf_render"}.get(event)
+    timing_start = now()
+    if timing_stage: record(case_dir, timing_stage, "RUNNING", started_at=timing_start)
     completed = subprocess.run(
         [sys.executable, *arguments],
         cwd=REPOSITORY_ROOT,
@@ -1093,6 +1099,9 @@ def _run_command(case_dir: Path, event: str, arguments: list[str]) -> None:
         stderr=subprocess.PIPE,
     )
     duration_ms = round((time.monotonic() - started) * 1000, 3)
+    if timing_stage:
+        record(case_dir, timing_stage, "SUCCEEDED" if completed.returncode == 0 else "FAILED",
+               started_at=timing_start, ended_at=now(), category="processing_failed" if completed.returncode else None)
     if completed.returncode != 0:
         if (case_dir / 'reasoning_review').is_dir():
             from server_boundary.reasoning_review import MARKER

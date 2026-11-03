@@ -1620,6 +1620,8 @@ async def assemble_case(
     *,
     fault_hook=None,
 ) -> tuple[str, str]:
+    from pipeline_timing import now as timing_now, record as timing_record
+    timing_started = timing_now()
     log = log or (lambda kind, payload: None)
     d = draft_dir(user_id)
 
@@ -1772,6 +1774,16 @@ async def assemble_case(
     finalize_intake_session(user_id, case_id)
     if fault_hook is not None:
         fault_hook("after_last_case", _last_case_marker_path(user_id))
+    timing_record(case_dir, "assembly", "SUCCEEDED", started_at=timing_started, ended_at=timing_now())
+    # Session start is a local wall time recorded by this same host.
+    try:
+        session = _load_intake_session(user_id) or {}
+        intake_start = session.get("started_at")
+        if intake_start:
+            intake_start = datetime.fromisoformat(intake_start).astimezone().isoformat()
+    except (OSError, ValueError, CorruptStateError):
+        intake_start = None
+    timing_record(case_dir, "max_intake", "SUCCEEDED", started_at=intake_start, ended_at=timing_started)
     log("case_assembled", {"case_id": case_id, "user_id": user_id,
                             "photos": photos_n, "voice": voice_n, "comment": comment_present})
 
@@ -2760,8 +2772,16 @@ async def _deliver_once(api: MaxAPI, log):
             # доставки остальных кейсов. Ошибка бэкапа не должна выглядеть
             # как ошибка доставки – документ уже ушёл клиенту к этому месту.
             try:
-                await asyncio.to_thread(backup_cases.run_once)
+                from pipeline_timing import now as timing_now, record as timing_record
+                backup_started = timing_now()
+                timing_record(case_dir, "post_delivery_backup", "RUNNING", started_at=backup_started)
+                backup_result = await asyncio.to_thread(backup_cases.run_once)
+                backup_ok = isinstance(backup_result, tuple) and backup_result[0] == 0
+                timing_record(case_dir, "post_delivery_backup", "SUCCEEDED" if backup_ok else "FAILED",
+                              started_at=backup_started, ended_at=timing_now(),
+                              category=None if backup_ok else "backup_failed")
             except Exception:
+                timing_record(case_dir, "post_delivery_backup", "FAILED", started_at=backup_started, ended_at=timing_now(), category="backup_failed")
                 log("backup_after_sent_error", {"case_id": case_dir.name, "trace": traceback.format_exc()})
         except Exception as e:
             if _definitely_not_sent(e):

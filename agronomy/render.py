@@ -1,5 +1,6 @@
 """One fixed-size A4; overflow fails rather than truncating or shrinking text."""
 from pathlib import Path
+import re
 from jinja2 import Environment,FileSystemLoader,StrictUndefined
 from weasyprint import HTML
 from .standard import validate,AssessmentStop,CONDITION_RU,DIMS
@@ -43,7 +44,8 @@ def presentation(a):
  return {'conclusion':conclusion,'diagnostics':diagnostics,'concerns':concerns,'nutrition':decision+'. '+strategy,'nutrition_evidence':evidence,'outlook':a['outlook']['conditions']}
 
 def photo_caption(frame,e):
- rows=[o for o in e['observations'] if o['id'] in frame['contains']]
+ rows=[o for o in e['observations'] if o['id'] in frame['contains'] and o.get('source')=='photo'
+       and not re.search(r'не\s+(?:видн|различим|показан)',o.get('what','')+' '+o.get('appearance',''),re.I)]
  import json
  text=json.dumps(rows,ensure_ascii=False).casefold()
  if frame['slot']=='ВПЛОТНУЮ' and any(o.get('locus')=='корень' for o in rows):return 'Корни вблизи'
@@ -62,6 +64,10 @@ def render_assessment(a,e,r,*,photos,automatic=True):
  for f in files:
   p=Path(photos[f['file']])
   if p.is_symlink() or not p.is_file():raise AssessmentStop('unsafe photo')
+  from PIL import Image
+  try:
+   with Image.open(p) as image:image.verify()
+  except (OSError,ValueError):raise AssessmentStop('unreadable photograph; render refused') from None
  env=Environment(loader=FileSystemLoader(HERE),autoescape=True,undefined=StrictUndefined)
  html=env.get_template('report_v3.html.j2').render(a=a,v=presentation(a),dims=DIMS,short=SHORT,
    photos=[{'id':'F'+str(i+1),'uri':Path(photos[f['file']]).resolve().as_uri(),'slot':f['slot'],'caption':photo_caption(f,e)} for i,f in enumerate(files)],fonts=(HERE.parent/'template/fonts').as_uri())

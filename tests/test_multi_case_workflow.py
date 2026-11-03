@@ -61,7 +61,7 @@ def test_six_owner_cases_sequential_failed_case_does_not_block_next(tmp_path, mo
     assert owner_workflow_state.load(cases[0])['status'] == 'BLOCKED'
 
 
-def test_six_cases_through_existing_owner_workflow_and_signed_fake_b(tmp_path, monkeypatch):
+def test_six_cases_through_existing_owner_workflow_and_signed_fake_b(tmp_path, monkeypatch, reasoning_keys):
     """No direct stage commands, paid network calls or delivery before approval."""
     import case_state
     import dashboard.config
@@ -237,3 +237,21 @@ def test_six_cases_through_existing_owner_workflow_and_signed_fake_b(tmp_path, m
     asyncio.run(intake._deliver_once(api, lambda *_: None))
     assert len(api.deliveries) == 6
     assert PilotLedger(ledger.path).status(pricing_evidence=pricing())['spent_micro'] > 0
+
+    # Timing observes existing work; it cannot create a provider or delivery action.
+    from pipeline_timing import report
+    timings = []
+    for case in cases:
+        timing = report(case)
+        timing['synthetic'] = True
+        timings.append(timing)
+        assert timing['provider_jobs'] == 2 and timing['provider_attempts_observed'] == 2
+        assert timing['time_to_pdf_ready_seconds'] is not None
+        assert timing['time_to_approval_required_seconds'] >= timing['time_to_pdf_ready_seconds']
+        for stage in ('max_intake', 'assembly', 'privacy', 'assessment', 'pdf_render', 'publication', 'approval', 'max_delivery'):
+            assert any(row['stage'] == stage and row['status'] == 'SUCCEEDED'
+                       and row['duration_seconds'] is not None for row in timing['stages']), stage
+
+    import os
+    if output := os.environ.get('AGROPIPE_OFFLINE_TIMING_OUTPUT'):
+        Path(output).write_text(json.dumps({'synthetic': True, 'real_provider_calls': 0, 'cases': timings}, indent=2))
