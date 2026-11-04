@@ -998,12 +998,19 @@ def main(argv: list[str] | None = None) -> int:
         server_private_key=config.tls_private_key,
         client_ca_certificate=config.tls_client_ca,
     )
+    lifecycle = getattr(pilot_budget, 'pricing_lifecycle', None)
     try:
+        if lifecycle is not None:
+            # Uses this service's existing UID/environment/credentials; no new
+            # service or credential loader. check-config returned before here.
+            lifecycle.start(key=os.environ.get('ANTHROPIC_API_KEY'))
         idle_timeout = _nonnegative_int("AGROPIPE_B_IDLE_SHUTDOWN_SECONDS", 0)
         if idle_timeout and not routes and not PROVIDERS[config.provider_name].idle_shutdown:
             raise RuntimeError("idle shutdown is allowed only for the scoped owner-test profile")
         serve_until_idle(server, idle_timeout_seconds=idle_timeout)
     finally:
+        if lifecycle is not None:
+            lifecycle.stop()
         server.server_close()
         _metadata_log({"status": "stopped", "reason": "idle_or_signal"})
     return 0

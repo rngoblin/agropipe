@@ -14,13 +14,16 @@ import json
 import os
 from pathlib import Path
 import re
+import threading
+import uuid
+from contextlib import contextmanager
 import urllib.request
 import urllib.error
 from state_atomicity import atomic_write_json, atomic_write_bytes
 from .first_case_budget import (MODEL, WORKSPACE_ID, PRICING_SOURCE, INPUT_MICRO,
-                               OUTPUT_MICRO, MODEL_MAX_INPUT, _pricing_evidence)
+                               OUTPUT_MICRO, MODEL_MAX_INPUT, _pricing_evidence, BudgetStop)
 
-SCHEMA = 'agro.pricing-refresh/v1'
+SCHEMA = 'agro.pricing-refresh/v2'
 MODEL_URL = 'https://api.anthropic.com/v1/models/' + MODEL
 MAX_BYTES = 2_000_000
 HOLD = {'pricing_changed', 'workspace_mismatch', 'model_contract_changed'}
@@ -109,70 +112,226 @@ def safe_file(path):
     if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
         raise RefreshStop('unsafe_evidence')
 
-def admission(path, raw):
-    """No exception/raw error leakage into readiness; caller retains price validator."""
-    try:
-        side=status_path(Path(path));safe_file(side)
-        state=json.loads(side.read_bytes())
-        return (state['schema']==SCHEMA and state['status']=='READY'
-                and state['evidence_sha256']==digest(raw))
-    except (OSError,ValueError,KeyError,TypeError,RefreshStop): return False
+class PricingLifecycle:
+    """Process-owned admission gate. Durable READY alone never authorizes dispatch.
 
-def refresh(path, *, key, workspace=WORKSPACE_ID, get=get_once, fault=None):
-    path=Path(path)
-    if not path.is_absolute(): raise RefreshStop('unsafe_evidence')
-    safe_file(path)
-    metadata=path.stat()
-    if (metadata.st_uid,metadata.st_gid)!=(os.geteuid(),os.getegid()):
-        raise RefreshStop('evidence_owner_mismatch')
-    lock=path.with_name(path.name+'.refresh.lock')
-    fd=os.open(lock,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
-    try:
-        try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError: return {'schema':SCHEMA,'status':'BLOCKED','category':'refresh_busy'}
-        side=status_path(path)
-        if side.exists():
-            safe_file(side);previous=json.loads(side.read_bytes())
-            if previous.get('category') in HOLD: return previous
-        state={'schema':SCHEMA,'status':'REFRESHING','category':'refresh_in_progress',
-               'started_at':datetime.now(timezone.utc).isoformat()}
-        atomic_write_json(side,state)
+    The same instance performs refresh and protects the final SDK boundary. A
+    new process/session starts closed, including when persistence is unavailable.
+    The scheduler uses this instance inside B, never an out-of-process cron writer.
+    """
+    def __init__(self, path, *, snapshot_path=None, approved_snapshot_sha256=None):
+        self.path = Path(path)
+        self.snapshot_path = snapshot_path
+        self.approved_snapshot_sha256 = approved_snapshot_sha256
+        self.pid = os.getpid()
+        self.session = uuid.uuid4().hex
+        self._lock = threading.RLock()
+        self._state = 'FAILED'
+        self._category = 'refresh_required'
+        self._stop = threading.Event()
+        self._thread = None
+
+    def _admitted(self, raw):
+        if self.pid != os.getpid() or self._state != 'READY':
+            return False
         try:
-            original=path.read_bytes(); evidence=json.loads(original)
-            _pricing_evidence(evidence,allow_expired=True)
-            proof=verify_once(key,workspace,get=get)
+            safe_file(self.path)
+            side = status_path(self.path)
+            safe_file(side)
+            state = json.loads(side.read_bytes())
+            evidence = json.loads(raw)
+            _pricing_evidence(evidence)  # UTC/frozen policy/24h check at admission.
+            if self.snapshot_path:
+                from .pricing_snapshot import load
+                snapshot, snapshot_hash = load(self.snapshot_path, self.approved_snapshot_sha256)
+                if (state.get('snapshot_sha256') != snapshot_hash
+                        or evidence['verified_at_utc'] != snapshot['verified_at_utc']):
+                    return False
+            return (state['schema'] == SCHEMA and state['status'] == 'READY'
+                    and state['session'] == self.session
+                    and state['evidence_sha256'] == digest(raw)
+                    and self.path.read_bytes() == raw)
+        except (OSError, ValueError, KeyError, TypeError, RefreshStop, BudgetStop):
+            return False
+
+    def admission(self, raw):
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            return self._admitted(raw)
+        finally:
+            self._lock.release()
+
+    @contextmanager
+    def dispatch_guard(self):
+        # Do not wait for network verification in the dispatch/health path.
+        if not self._lock.acquire(blocking=False):
+            raise RefreshStop('pricing_refresh_in_progress')
+        fd = None
+        try:
+            try:
+                fd = os.open(self.path.with_name(self.path.name+'.refresh.lock'), os.O_RDONLY | os.O_NOFOLLOW)
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                raw = self.path.read_bytes()
+            except OSError:
+                raise RefreshStop('pricing_not_ready') from None
+            if not self._admitted(raw):
+                raise RefreshStop('pricing_not_ready')
+            # Held through reserve, mark_dispatch and the one SDK invocation.
+            yield json.loads(raw)
+        finally:
+            if fd is not None:
+                os.close(fd)
+            self._lock.release()
+
+    def status(self):
+        return {'schema': SCHEMA, 'status': self._state, 'category': self._category}
+
+    def refresh(self, *, key, workspace=WORKSPACE_ID, get=get_once, fault=None,
+                recover_interrupted=False):
+        if self.pid != os.getpid():
+            raise RefreshStop('process_changed')
+        if not self._lock.acquire(blocking=False):
+            return {'schema': SCHEMA, 'status': 'FAILED', 'category': 'refresh_busy'}
+        fd = None
+        locked = False
+        state = {'schema': SCHEMA, 'session': self.session, 'status': 'REFRESHING',
+                 'category': 'refresh_in_progress',
+                 'started_at': datetime.now(timezone.utc).isoformat()}
+        # Revoke in memory BEFORE any filesystem operation, including open/lock.
+        self._state, self._category = 'REFRESHING', 'refresh_in_progress'
+        path, side = self.path, status_path(self.path)
+        try:
+            if not path.is_absolute():
+                raise RefreshStop('unsafe_evidence')
+            safe_file(path)
+            metadata = path.stat()
+            if (metadata.st_uid, metadata.st_gid) != (os.geteuid(), os.getegid()):
+                raise RefreshStop('evidence_owner_mismatch')
+            fd = os.open(path.with_name(path.name+'.refresh.lock'),
+                         os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+            if side.exists():
+                safe_file(side)
+                previous = json.loads(side.read_bytes())
+                if previous.get('category') in HOLD:
+                    raise RefreshStop(previous['category'])
+                if ((previous.get('status') == 'REFRESHING'
+                     or previous.get('category') == 'interrupted_refresh')
+                        and not recover_interrupted):
+                    raise RefreshStop('interrupted_refresh')
+            atomic_write_json(side, state)
+            if fault: fault('refreshing')
+            original = path.read_bytes()
+            evidence = json.loads(original)
+            _pricing_evidence(evidence, allow_expired=True)
+            if self.snapshot_path:
+                from .pricing_snapshot import load
+                snapshot, snapshot_hash = load(self.snapshot_path, self.approved_snapshot_sha256)
+                proof = {'snapshot_sha256': snapshot_hash, 'mechanism': 'owner-approved-snapshot'}
+                verified_at = snapshot['verified_at_utc']
+                state['snapshot_sha256'] = snapshot_hash
+            else:
+                proof = verify_once(key, workspace, get=get)
+                verified_at = datetime.now(timezone.utc).isoformat()
             if fault: fault('verified')
-            evidence['verified_at_utc']=datetime.now(timezone.utc).isoformat()
+            evidence['verified_at_utc'] = verified_at
             _pricing_evidence(evidence)
-            # Preserve exact previous evidence, including its timestamp, content addressed.
-            archive=path.with_name(path.name+'.history');archive.mkdir(mode=0o700,exist_ok=True)
-            if archive.is_symlink(): raise RefreshStop('unsafe_evidence')
-            old=archive/(digest(original)+'.json')
-            if not old.exists(): atomic_write_bytes(old,original,expected_sha256=None)
-            record={'schema':SCHEMA,'previous_sha256':digest(original),**proof,
-                    'verified_at_utc':evidence['verified_at_utc']}
-            receipt=archive/(digest(json.dumps(record,sort_keys=True).encode())+'.receipt.json')
-            atomic_write_json(receipt,record,expected_sha256=None)
+            archive = path.with_name(path.name+'.history')
+            archive.mkdir(mode=0o700, exist_ok=True)
+            if archive.is_symlink():
+                raise RefreshStop('unsafe_evidence')
+            old = archive/(digest(original)+'.json')
+            if not old.exists():
+                atomic_write_bytes(old, original, expected_sha256=None)
+            elif old.read_bytes() != original:
+                raise RefreshStop('history_conflict')
+            record = {'schema': SCHEMA, 'session': self.session,
+                      'previous_sha256': digest(original), **proof,
+                      'verified_at_utc': evidence['verified_at_utc']}
+            receipt = archive/(digest(json.dumps(record, sort_keys=True).encode())+'.receipt.json')
+            atomic_write_json(receipt, record, expected_sha256=None)
             if fault: fault('archived')
-            atomic_write_json(path,evidence,expected_sha256=digest(original),mode=0o600)
+            atomic_write_json(path, evidence, expected_sha256=digest(original), mode=0o600)
             if fault: fault('replaced')
-            state.update(status='READY',category=None,evidence_sha256=digest(path.read_bytes()),
+            state.update(status='READY', category=None,
+                         evidence_sha256=digest(path.read_bytes()),
                          completed_at=datetime.now(timezone.utc).isoformat())
+            atomic_write_json(side, state)
+            if fault: fault('ready_persisted')
+            self._state, self._category = 'READY', None
+            return state
         except Exception as exc:
-            # Only fixed local categories. Never persist provider bodies/exception strings.
-            category=str(exc) if isinstance(exc,RefreshStop) else 'refresh_failed'
-            state.update(status='BLOCKED',category=category,
+            allowed = HOLD | {'interrupted_refresh', 'unsafe_evidence', 'evidence_owner_mismatch',
+                              'provider_unavailable', 'model_unavailable', 'credential_unavailable',
+                              'source_contract_changed', 'history_conflict', 'snapshot_unapproved',
+                              'snapshot_invalid', 'snapshot_expired_or_invalid_time'}
+            category = str(exc) if isinstance(exc, RefreshStop) and str(exc) in allowed else 'refresh_failed'
+            self._state, self._category = 'FAILED', category
+            state.update(status='FAILED', category=category,
                          completed_at=datetime.now(timezone.utc).isoformat())
-        atomic_write_json(side,state)
-        return state
-    finally: os.close(fd)
+            # Diagnostic persistence is best-effort; admission stays closed even
+            # if this write fails as well. Never fall back to an old READY file.
+            try:
+                if locked:
+                    atomic_write_json(side, state)
+            except Exception:
+                pass
+            return state
+        finally:
+            if self._state == 'REFRESHING':  # BaseException/process interruption
+                self._state, self._category = 'FAILED', 'interrupted_refresh'
+            if fd is not None:
+                os.close(fd)
+            self._lock.release()
+
+    def start(self, *, key, interval_seconds=21600, get=get_once):
+        """One worker in the existing B process; disabled unless admission opts in."""
+        if self.pid != os.getpid() or self._thread is not None:
+            raise RefreshStop('worker_already_started_or_process_changed')
+        if not 60 <= interval_seconds <= 43200:
+            raise ValueError('refresh interval outside bounded range')
+        def work():
+            while not self._stop.is_set():
+                self.refresh(key=key, get=get)
+                if self._stop.wait(interval_seconds):
+                    break
+        self._thread = threading.Thread(target=work, name='pricing-refresh', daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1)
+
+
+# CLI/test helper instances are process-local. B owns its explicit lifecycle;
+# a successful standalone command cannot open B's in-memory admission gate.
+_LOCAL = {}
+def lifecycle_for(path):
+    key = (os.getpid(), str(Path(path).absolute()))
+    if key not in _LOCAL:
+        _LOCAL[key] = PricingLifecycle(path)
+    return _LOCAL[key]
+
+def admission(path, raw):
+    return lifecycle_for(path).admission(raw)
+
+def refresh(path, *, key, workspace=WORKSPACE_ID, get=get_once, fault=None,
+            recover_interrupted=False):
+    return lifecycle_for(path).refresh(key=key, workspace=workspace, get=get,
+                                       fault=fault, recover_interrupted=recover_interrupted)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--evidence',type=Path,required=True)
+    parser.add_argument('--recover-interrupted', action='store_true',
+                        help='Explicit reviewed recovery; never clears tariff/identity HOLD')
     args=parser.parse_args()
-    try: result=refresh(args.evidence,key=os.environ.get('ANTHROPIC_API_KEY'))
-    except Exception: result={'schema':SCHEMA,'status':'BLOCKED','category':'refresh_failed'}
+    try: result=refresh(args.evidence,key=os.environ.get('ANTHROPIC_API_KEY'),
+                        recover_interrupted=args.recover_interrupted)
+    except Exception: result={'schema':SCHEMA,'status':'FAILED','category':'refresh_failed'}
     print(json.dumps(result))
     return 0 if result['status']=='READY' else 1
 

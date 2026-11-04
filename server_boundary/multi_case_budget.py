@@ -6,7 +6,7 @@ admission bound, not an Anthropic organization hard spending cap.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timezone
 from pathlib import Path
 import os
@@ -345,6 +345,20 @@ class RoutedPilotBudget:
         else:
             self.ledger = PilotLedger(path)
         self.pricing_evidence_path = Path(pricing_evidence_path)
+        required = os.environ.get('AGROPIPE_PRICING_REFRESH_REQUIRED', '0')
+        if required not in {'0', '1'}:
+            raise PilotBudgetStop('invalid pricing refresh configuration')
+        self.pricing_lifecycle = None
+        if required == '1':
+            if self.accounting_mode != 'production-v1':
+                raise PilotBudgetStop('pricing lifecycle requires production-v1')
+            from .pricing_refresh import PricingLifecycle
+            snapshot_path = os.environ.get('AGROPIPE_PRICING_SNAPSHOT')
+            snapshot_sha = os.environ.get('AGROPIPE_PRICING_SNAPSHOT_APPROVED_SHA256')
+            if bool(snapshot_path) != bool(snapshot_sha):
+                raise PilotBudgetStop('incomplete approved snapshot binding')
+            self.pricing_lifecycle = PricingLifecycle(self.pricing_evidence_path,
+                snapshot_path=snapshot_path, approved_snapshot_sha256=snapshot_sha)
         if not SHA_RE.fullmatch(owner_decision_sha256):
             raise PilotBudgetStop('approved pilot decision digest required')
         with self.ledger._db() as db:
@@ -371,11 +385,11 @@ class RoutedPilotBudget:
                 if required not in {'0', '1'}:
                     return {}
                 if required == '1' and not allow_expired:
-                    from .pricing_refresh import admission
-                    if not admission(path, raw):
+                    lifecycle = getattr(self, 'pricing_lifecycle', None)
+                    if lifecycle is None or not lifecycle.admission(raw):
                         return {}
                 return value if isinstance(value, dict) else {}
-            except (FileNotFoundError, ValueError):
+            except (OSError, ValueError):
                 return {}
         if (not path.is_absolute() or path.is_symlink() or not path.is_file()
                 or path.stat().st_mode & 0o077 or path.stat().st_size > 4096):
@@ -405,7 +419,9 @@ class RoutedPilotBudget:
             from .reasoning_recovery_budget import for_job
             ledger = for_job(ledger, job, a_keys=a_keys)
         binding = RoutedPilotClient(client, ledger, job, self._pricing_evidence(),
-                                    pricing_loader=self._pricing_evidence)
+                                    pricing_loader=self._pricing_evidence,
+                                    pricing_guard=(self.pricing_lifecycle.dispatch_guard
+                                                   if self.pricing_lifecycle is not None else None))
         plan.provider._client_holder = [binding]
         return binding
 
@@ -414,7 +430,8 @@ class RoutedPilotClient:
     """One shared state across Anthropic with_options wrappers for this job."""
 
     def __init__(self, client, ledger: PilotLedger, job, pricing_evidence,
-                 state=None, pricing_loader=None):
+                 state=None, pricing_loader=None, pricing_guard=None):
+        self.pricing_guard = pricing_guard
         self.pricing_loader = pricing_loader
         self.client = client
         self.ledger = ledger
@@ -427,29 +444,31 @@ class RoutedPilotClient:
         if options.get('max_retries') != 0 or set(options) - {'timeout', 'max_retries'}:
             raise PilotBudgetStop('SDK retries or options differ from reviewed profile')
         return RoutedPilotClient(self.client.with_options(**options), self.ledger,
-                                 self.job, self.pricing_evidence, self.state, self.pricing_loader)
+                                 self.job, self.pricing_evidence, self.state, self.pricing_loader, self.pricing_guard)
 
     def create(self, **payload):
-        if self.state['dispatched']:
-            raise PilotBudgetStop('duplicate pilot SDK dispatch')
-        if self.pricing_loader is not None:
-            self.pricing_evidence = self.pricing_loader()
-        reservation = self.ledger.reserve(
-            case_id=self.job.pilot_case_id,
-            identity_sha256=self.job.pilot_sender_commitment.removeprefix('sha256:'),
-            stage=self.job.stage.value, job_id=self.job.job_id,
-            payload=payload, pricing_evidence=self.pricing_evidence,
-        )
-        self.ledger.mark_dispatch(job_id=self.job.job_id,
-                                  payload_sha256=reservation['payload_sha256'])
-        self.state['dispatched'] = True
-        try:
-            response = self.client.messages.create(**payload)
-        except BaseException:
-            self.ledger.ambiguous(job_id=self.job.job_id, reason='sdk_outcome_unknown')
-            raise
-        self.state['response'] = response
-        return response
+        guard = self.pricing_guard() if self.pricing_guard is not None else nullcontext()
+        with guard:
+            if self.state['dispatched']:
+                raise PilotBudgetStop('duplicate pilot SDK dispatch')
+            if self.pricing_loader is not None:
+                self.pricing_evidence = self.pricing_loader()
+            reservation = self.ledger.reserve(
+                case_id=self.job.pilot_case_id,
+                identity_sha256=self.job.pilot_sender_commitment.removeprefix('sha256:'),
+                stage=self.job.stage.value, job_id=self.job.job_id,
+                payload=payload, pricing_evidence=self.pricing_evidence,
+            )
+            self.ledger.mark_dispatch(job_id=self.job.job_id,
+                                      payload_sha256=reservation['payload_sha256'])
+            self.state['dispatched'] = True
+            try:
+                response = self.client.messages.create(**payload)
+            except BaseException:
+                self.ledger.ambiguous(job_id=self.job.job_id, reason='sdk_outcome_unknown')
+                raise
+            self.state['response'] = response
+            return response
 
     def finish(self, accepted: bool) -> None:
         if not self.state['dispatched']:

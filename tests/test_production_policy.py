@@ -122,3 +122,33 @@ def test_existing_routed_sdk_single_dispatch(ledger,ambiguous):
  assert sdk.calls==1
  if ambiguous:assert ledger.status(pricing_evidence=pricing())['reserved_micro']>0
  else:assert ledger.status(pricing_evidence=pricing())['ready']
+
+
+def test_lifecycle_at_real_production_admission_boundary(ledger,tmp_path,monkeypatch):
+ from types import SimpleNamespace as NS
+ from server_boundary import pricing_refresh as refresh
+ from test_pricing_refresh import get
+ from test_multi_case_budget import FakeSDK
+ price=tmp_path/'pricing.json';price.write_text(json.dumps(pricing()));price.chmod(0o600)
+ monkeypatch.setenv('AGROPIPE_COST_ACCOUNTING_MODE','production-v1')
+ monkeypatch.setenv('AGROPIPE_PRICING_REFRESH_REQUIRED','1')
+ budget=RoutedPilotBudget(ledger.path,price,DECISION)
+ from llm_execution.anthropic_provider import AnthropicProvider,AnthropicProviderConfig
+ from server_boundary.first_case_budget import MODEL,case_correlation
+ sdk=FakeSDK();provider=AnthropicProvider(AnthropicProviderConfig(api_key=None,model=MODEL,timeout_seconds=30,max_output_tokens=100),client=sdk)
+ plan=NS(provider=provider,profile=NS(retry_max_attempts=1,sdk_max_retries=0,sdk_timeout_seconds=30))
+ job=NS(pilot_case_id='new',pilot_sender_commitment='sha256:'+'b'*64,stage=NS(value='extraction'),job_id='job_lifecycle',attempt_number=1,correlation_id=case_correlation('new'),route=NS(compatibility=NS(job_protocol='1.3')))
+ before=history(ledger.path)
+ bound=budget.bind(plan,job)
+ with pytest.raises(refresh.RefreshStop):bound.create(**payload('extraction'))
+ assert sdk.calls==0 and history(ledger.path)==before
+ assert not budget.readiness()['ready']
+ assert budget.pricing_lifecycle.refresh(key='synthetic',get=get)['status']=='READY'
+ assert budget.readiness()['ready']
+ bound.create(**payload('extraction'));bound.finish(accepted=False)
+ assert sdk.calls==1
+ state=ledger.status(pricing_evidence=pricing())
+ assert state['global_micro']==300_000_000 and state['spent_micro']>=5996715 and state['reserved_micro']==0
+ restarted=RoutedPilotBudget(ledger.path,price,DECISION)
+ assert not restarted.readiness()['ready']
+ with sqlite3.connect(ledger.path) as db:assert db.execute('SELECT count(*) FROM production_policy_audit').fetchone()[0]==1
