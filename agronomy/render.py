@@ -59,7 +59,7 @@ def render_assessment(a,e,r,*,photos,automatic=True):
  if any(x.startswith('unverified_numeric_claim:') for x in a['publication']['blockers']):raise AssessmentStop('unverified numerical claim cannot be rendered')
  files=[f for f in e['frames'] if f['usable']]
  if set(photos)!={f['file'] for f in files}:raise AssessmentStop('render photo set mismatch')
- # Retain all supplied usable photos, never silently discard a fourth image.
+ # Validate every analyzed usable frame; only PDF display is limited.
  if not files:raise AssessmentStop('no usable photographs')
  for f in files:
   p=Path(photos[f['file']])
@@ -68,9 +68,11 @@ def render_assessment(a,e,r,*,photos,automatic=True):
   try:
    with Image.open(p) as image:image.verify()
   except (OSError,ValueError):raise AssessmentStop('unreadable photograph; render refused') from None
+ from .photo_selection import select_frames
+ selected=select_frames(e)
  env=Environment(loader=FileSystemLoader(HERE),autoescape=True,undefined=StrictUndefined)
  html=env.get_template('report_v3.html.j2').render(a=a,v=presentation(a),dims=DIMS,short=SHORT,
-   photos=[{'id':'F'+str(i+1),'uri':Path(photos[f['file']]).resolve().as_uri(),'slot':f['slot'],'caption':photo_caption(f,e)} for i,f in enumerate(files)],fonts=(HERE.parent/'template/fonts').as_uri())
+   photos=[{'id':'F'+str(i),'uri':Path(photos[f['file']]).resolve().as_uri(),'slot':f['slot'],'caption':photo_caption(f,e)} for i,f in selected],analyzed_photo_count=len(files),fonts=(HERE.parent/'template/fonts').as_uri())
  doc=HTML(string=html,base_url=str(HERE)).render()
  if len(doc.pages)!=1:raise AssessmentStop('V3 report exceeds one A4; review wording, no font shrink')
  return html,doc

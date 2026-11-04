@@ -65,6 +65,13 @@ def prepare(case):
   if path.exists():
    if json.loads(path.read_text())!=payload:raise AssessmentStop('existing assessment drift')
   else:atomic_write_json(path,payload,expected_sha256=None)
+  from v6.decision_trace import project
+  trace=project(a,e,r)
+  trace_path=case/'decision_trace.json'
+  if trace_path.exists():
+   if trace_path.is_symlink() or json.loads(trace_path.read_text())!=trace:
+    raise AssessmentStop('decision trace drift')
+  else:atomic_write_json(trace_path,trace,expected_sha256=None)
   return payload
 
 def read_for_render(case):

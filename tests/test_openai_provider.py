@@ -746,7 +746,7 @@ def test_usage_and_provider_request_id_reach_provider_neutral_provenance(tmp_pat
     assert result.provenance.usage.cached_input_tokens == 20
 
     remote = ServerBService._build_result(
-        SimpleNamespace(
+        SimpleNamespace(stage=SimpleNamespace(value="extraction"),
             job_id="job_" + "a" * 32,
             correlation_id="corr_" + "b" * 32,
             request_checksum="sha256:" + "c" * 64,

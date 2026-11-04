@@ -1471,6 +1471,8 @@ def _assert_media_ready_for_commit(
     voice: int,
 ) -> dict:
     try:
+        if os.environ.get('AGROPIPE_V63_INTAKE') == '1' and not 4 <= photos <= 6:
+            raise ValueError('V6.3 requires 4–6 photographs; draft preserved')
         report = media_retention.validate_media_invariants(
             case_dir,
             expected_photos=photos,

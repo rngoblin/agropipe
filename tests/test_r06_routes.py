@@ -401,7 +401,7 @@ SQLiteBJobStore(sys.argv[1]).initialize()
     assert logical_snapshot(route_store.path) == routes_before
 
 
-def test_runtime_readiness_is_provider_blind(tmp_path):
+def test_runtime_readiness_is_provider_blind(tmp_path,reasoning_keys):
     from types import SimpleNamespace
     from server_boundary.b_service import _routed_readiness
     from server_boundary.network_server import BoundaryApplication
@@ -531,7 +531,7 @@ def test_full_B_restart_preserves_completed_and_ambiguous(tmp_path):
 
 
 @pytest.mark.parametrize('index',[0,1])
-def test_both_routed_adapters_reasoning_preserves_evidence(tmp_path,index):
+def test_both_routed_adapters_reasoning_preserves_evidence(tmp_path,index,reasoning_keys):
     from test_server_boundary import _reasoning_case
     from test_openai_provider import _success,_payload
     from test_anthropic_provider import _success as a_success
@@ -573,7 +573,7 @@ def test_new_jobs_use_default_within_pre_authorized_catalog(tmp_path):
         new_job(tmp_path,client,'unapproved_default')
 
 
-def test_owner_workflow_switch_between_stages(tmp_path,monkeypatch):
+def test_owner_workflow_switch_between_stages(tmp_path,monkeypatch,reasoning_keys):
     import test_owner_test_e2e as owner_tests
     from server_boundary.routes import RouteStore
     from server_boundary.b_routes import BoundRoute
