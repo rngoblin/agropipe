@@ -1,5 +1,6 @@
 """Explicit, signed, one-shot reasoning recovery. No legacy stage is rewritten."""
 import json
+import os
 import re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -141,6 +142,8 @@ class RecoveryLedger(AccountingLedger):
             raise PilotBudgetStop('recovery job binding mismatch')
 
     def reserve(self,*,case_id,identity_sha256,stage,job_id,payload,pricing_evidence):
+        if os.environ.get('AGROPIPE_V63_RUNTIME')=='1':
+            raise PilotBudgetStop('V6.3 paid recovery requires separately approved bounded recovery scope')
         upper,maximum,h=payload_bound(payload,stage);price=price_observation(pricing_evidence)
         if (case_id!=self.record['case_id'] or stage!='reasoning' or job_id!=self.job.job_id
                 or identity_sha256!=self.record['sender_commitment'].removeprefix('sha256:')
@@ -178,6 +181,8 @@ class RecoveryLedger(AccountingLedger):
         return dict(job_id=job_id,payload_sha256=h,reserve_micro=reserve_micro)
 
     def mark_dispatch(self,*,job_id,payload_sha256):
+        if os.environ.get('AGROPIPE_V63_RUNTIME')=='1':
+            raise PilotBudgetStop('V6.3 paid recovery requires separately approved bounded recovery scope')
         if bounded(self.record):
             from .first_case_budget import _pricing_evidence
             _pricing_evidence(getattr(self,'_bounded_pricing',{}))

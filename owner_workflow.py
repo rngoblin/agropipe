@@ -168,7 +168,7 @@ def eligible_cases(
         if assembly_mtime <= cutoff:
             continue
         state = owner_workflow_state.load(case_dir)
-        if state is not None and state.get("status") in {"BLOCKED", "PRIVACY_REVIEW_REQUIRED"}:
+        if state is not None and state.get("status") in {"BLOCKED", "PRIVACY_REVIEW_REQUIRED", "MANUAL_REVIEW", "AUTO_APPROVED"}:
             continue
         if (
             state is not None
@@ -211,12 +211,33 @@ def process_case(
     settings = load_auth_settings()
     if not settings.configured or settings.username is None:
         raise RuntimeError("trusted dashboard operator is not configured")
-    return owner_test_e2e.process_automated(
+    completed = owner_test_e2e.process_automated(
         case_dir.name,
         settings.username,
         policy_version=policy.version,
         config_path=policy.route_config,
     )
+
+    if os.environ.get('AGROPIPE_V63_RUNTIME')=='1':
+        completed['quality_closure']=review_case_quality(case_dir,policy=policy)
+    return completed
+
+
+def review_case_quality(case_dir, *, policy=None):
+    if os.environ.get('AGROPIPE_V63_RUNTIME')!='1':raise ValueError('V6.3 runtime disabled')
+    from v6.runtime_gate import close,financial_check_from_status
+    policy=policy or load_policy()
+    activation=json.loads(_activation_path(policy).read_bytes())
+    if activation.get('schema')!=ACTIVATION_SCHEMA or activation.get('policy_version')!=policy.version:
+        raise ValueError('activation binding mismatch')
+    config=owner_test_e2e.load_route_config(policy.route_config)
+    def financial(case,proof):
+        status=owner_test_e2e._transport(config).health_status('ready')
+        owner_test_e2e._verify_readiness(config,status,config.expected_release,case.name)
+        return financial_check_from_status(status,case,proof)
+    decision=close(case_dir,cutoff_ns=activation['cutoff_mtime_ns'],excluded=policy.excluded_case_ids,financial_check=financial)
+    owner_workflow_state.set_quality_decision(case_dir,decision)
+    return decision
 
 
 def _safe_message_id(response: Any) -> str | None:
@@ -376,6 +397,10 @@ async def run_owner_workflow_once(
             policy=policy,
             release=release,
         )
+        state=owner_workflow_state.load(case_dir) or {}
+        if state.get('status')=='AUTO_APPROVED':
+            log('owner_workflow_auto_approved',{'case_id':case_dir.name})
+            return True
         result = await send_ready_notification(
             api,
             case_dir,

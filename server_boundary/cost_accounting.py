@@ -5,6 +5,7 @@ calendar expiry are enforced for new dispatch; historical accounting is preserve
 Unknown costs are NULL, never zero, and totals explicitly report incompleteness.
 """
 import json
+import os
 from datetime import datetime, timezone
 from .multi_case_budget import PilotLedger, PilotBudgetStop, CASE_RE, SHA_RE, OUTPUTS, FUTURE_REASONING_MAX, cost
 from .first_case_budget import payload_bound, _pricing_evidence, INPUT_MICRO, OUTPUT_MICRO
@@ -47,6 +48,7 @@ def price_observation(evidence, approved_validator=None):
 
 class AccountingLedger(PilotLedger):
     def __init__(self, path, *, production=False):
+        self.v63 = production and os.environ.get("AGROPIPE_V63_RUNTIME") == "1"
         self.production = production
         self.approved_pricing_validator = None
         super().__init__(path)
@@ -100,6 +102,10 @@ class AccountingLedger(PilotLedger):
                       (['unknown_cost'] if unknown else []))
         if self.production:
             result['warnings'] += [f'cumulative_spend_{n}_usd' for n in (200,270) if result['spent_micro']>=n*1000000]
+        if self.v63:
+            from v6.financial_runtime import status
+            result['financial_admission']=status()
+            result['ready']=result['ready'] and result['financial_admission']['ready']
         return result
 
     def reserve(self, *, case_id, identity_sha256, stage, job_id, payload, pricing_evidence):
@@ -109,10 +115,18 @@ class AccountingLedger(PilotLedger):
         upper, maximum, digest = payload_bound(payload, stage)
         price = price_observation(pricing_evidence, self.approved_pricing_validator if self.production else None)
         if price['status'] not in {'fresh','approved_snapshot'}:raise PilotBudgetStop('fresh model and pricing evidence required')
-        maximum_cost=cost(upper,maximum)
+        bound=None
+        if self.v63:
+            from v6.financial_runtime import authorized_bound,FinancialHold
+            try:bound=authorized_bound()
+            except FinancialHold as exc:raise PilotBudgetStop(str(exc)) from None
+        maximum_cost=(upper*bound.input_micro_per_token+maximum*bound.output_micro_per_token
+                      if bound else cost(upper,maximum))
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
             policy=self._policy(db)
+            if self.v63 and policy['global_micro']!=300_000_000:
+                raise PilotBudgetStop('V6.3 requires the approved cumulative $300 policy')
             if self.production and case_id in json.loads(policy['legacy_case_ids']):
                 raise PilotBudgetStop('historical case replay forbidden')
             from .reasoning_recovery_budget import rows, ACTIVE
@@ -126,6 +140,16 @@ class AccountingLedger(PilotLedger):
             case_extra=sum(r['actual_micro'] or 0 for r in recoveries if r['case_id']==case_id)
             global_used=db.execute('SELECT COALESCE(SUM(spent_micro+reserved_micro),0) FROM cases').fetchone()[0]+sum(r['actual_micro'] or 0 for r in recoveries)
             commitment=maximum_cost+FUTURE_REASONING_MAX if stage=='extraction' else maximum_cost
+            if self.v63:
+                from v6.financial_plan import plan_case
+                previous=db.execute("SELECT input_upper,output_max FROM stages WHERE case_id=? AND stage='extraction'",(case_id,)).fetchone()
+                stages={'extraction':(upper,maximum) if stage=='extraction' else tuple(previous) if previous else (200000,16000),
+                        'reasoning':(200000,48000) if stage=='extraction' else (upper,maximum)}
+                try:plan_case(bound,stages=stages,spent_micro=global_used-(existing['reserved_micro'] if existing else 0),reserved_micro=0)
+                except ValueError:raise PilotBudgetStop('case or cumulative planned allowance exhausted') from None
+                commitment=5_000_000 if stage=='extraction' else maximum_cost
+                if existing and existing['spent_micro']+case_extra+maximum_cost>5_000_000:
+                    raise PilotBudgetStop('case planned allowance exhausted')
             cap=policy['global_micro'] if self.production else min(policy['global_micro'],30000000)
             case_exceeded=not self.production and case_extra+(existing['spent_micro'] if existing else 0)+commitment>min(policy['per_case_micro'],5000000)
             if case_exceeded or global_used-(existing['reserved_micro'] if existing else 0)+commitment>cap:
@@ -146,8 +170,24 @@ class AccountingLedger(PilotLedger):
                        (job_id,case_id,stage,price['status'],price['sha'],price['input'],price['output'],None,None,'pending'))
             db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',
                        (case_id,stage,job_id,'RESERVED',digest))
+            if self.v63:
+                db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',
+                    (case_id,stage,job_id,'V63_FINANCIAL_BOUND',json.dumps({'approval_reference':bound.approval_reference,
+                    'upper_input_micro':bound.input_micro_per_token,'upper_output_micro':bound.output_micro_per_token,
+                    'planned_case_micro':5_000_000,'stage_upper_cost_micro':maximum_cost},sort_keys=True)))
             db.commit()
         return dict(case_id=case_id,stage=stage,job_id=job_id,payload_sha256=digest,reserve_micro=maximum_cost)
+
+    def mark_dispatch(self, *, job_id, payload_sha256):
+        if self.v63:
+            from v6.financial_runtime import authorized_bound,FinancialHold
+            try:bound=authorized_bound()
+            except FinancialHold as exc:raise PilotBudgetStop(str(exc)) from None
+            with self._db() as db:
+                row=db.execute("SELECT detail FROM audit WHERE job_id=? AND event='V63_FINANCIAL_BOUND'",(job_id,)).fetchone()
+            if row is None or json.loads(row['detail'])['approval_reference']!=bound.approval_reference:
+                raise PilotBudgetStop('reserved financial authority changed; reconciliation required')
+        return super().mark_dispatch(job_id=job_id,payload_sha256=payload_sha256)
 
     def settle(self, *, job_id, input_tokens, output_tokens, accepted, usage_unknown=False, usage=None):
         if type(accepted) is not bool or any(type(n) is not int or n<0 for n in (input_tokens,output_tokens)):
@@ -163,7 +203,9 @@ class AccountingLedger(PilotLedger):
             actual=(input_tokens*obs['input_rate']+output_tokens*obs['output_rate']
                     if not usage_unknown and obs['input_rate'] is not None else None)
             if actual is not None and actual>row['reserved_micro']:raise PilotBudgetStop('usage exceeds reserved bound')
-            remaining=FUTURE_REASONING_MAX if row['stage']=='extraction' and accepted else 0
+            remaining=(5_000_000-actual if self.v63 and actual is not None else FUTURE_REASONING_MAX) if row['stage']=='extraction' and accepted else 0
+            if self.v63 and actual is None:
+                remaining=db.execute('SELECT reserved_micro FROM cases WHERE case_id=?',(row['case_id'],)).fetchone()[0]
             state='EXTRACTION_ACCEPTED' if row['stage']=='extraction' and accepted else 'COMPLETE' if accepted else 'STOPPED'
             db.execute('UPDATE stages SET actual_micro=?,input_actual=?,output_actual=?,state=? WHERE job_id=?',
                        (actual,input_tokens,output_tokens,'ACCEPTED' if accepted else 'FAILED',job_id))

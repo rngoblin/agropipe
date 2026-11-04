@@ -811,6 +811,18 @@ def create_app(
             f"/cases?view=archived&notice={result.code}", status_code=303
         )
 
+    @application.post('/cases/{case_id}/retry-quality')
+    async def retry_quality(request: Request,case_id: str):
+        values=await _form(request)
+        csrf_or_error(request,values.get('csrf_token',''))
+        if values.get('confirm')!='retry_quality':raise HTTPException(422,'Explicit quality retry required')
+        try:
+            result=commands.retry_quality(operator=request.state.session.operator,case_id=case_id,
+                expected_state_token=values.get('expected_state_token',''))
+        except CommandError as exc:return command_error(request,case_id,exc)
+        if result.audit_incomplete:return state_changed_audit_incomplete(request,target=case_id)
+        return RedirectResponse(f'/cases/{case_id}?notice={result.code}',status_code=303)
+
     @application.post("/cases/{case_id}/approve")
     async def approve_case(request: Request, case_id: str):
         values = await _form(request)

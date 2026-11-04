@@ -756,6 +756,7 @@ def case_detail(case_id: str) -> dict | None:
         "lifecycle": lifecycle,
         "workflow": workflow,
         "owner_workflow": owner_workflow,
+        "quality_gate": __import__("v6.runtime_gate",fromlist=["read"]).read(case_dir),
         "ready_notification": ready_notification,
         "approval_history": case_state.approval_history(case_dir),
         "history": case_history(case_dir),

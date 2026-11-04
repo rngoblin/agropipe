@@ -25,6 +25,7 @@ from test_anthropic_provider import _FakeClient, _config, _success
 from test_multi_case_budget import pricing
 from test_owner_test_e2e import _configuration,_trust,OPERATOR,OWNER,RELEASE
 from test_server_boundary_network import mtls_material, _start_thread_b
+from test_v63_runtime import bound
 
 
 class FakeMAX:
@@ -39,8 +40,16 @@ class FakeMAX:
         self.deliveries.append((user_id,token));return {'message':{'body':{'mid':'fake-delivery'}}}
 
 
-@pytest.mark.parametrize('scenario',['success_backup_failure_restart','success_corn','success_sunflower','provider_timeout','ambiguous_usage','pre_dispatch_reauthorization','accounting_expired','reasoning_recovery','reasoning_recovery_timeout','reasoning_recovery_privacy','manual_semantic_success','manual_semantic_repeat','manual_semantic_timeout','semantic_repair','semantic_manual','semantic_privacy','semantic_conflict','semantic_diagnosis'])
+@pytest.mark.parametrize('scenario',['success_v63_auto','success_v63_runtime','success_backup_failure_restart','success_corn','success_sunflower','provider_timeout','ambiguous_usage','pre_dispatch_reauthorization','accounting_expired','reasoning_recovery','reasoning_recovery_timeout','reasoning_recovery_privacy','manual_semantic_success','manual_semantic_repeat','manual_semantic_timeout','semantic_repair','semantic_manual','semantic_privacy','semantic_conflict','semantic_diagnosis'])
 def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request,reasoning_keys):
+    v63 = scenario.startswith('success_v63_')
+    auto = scenario=='success_v63_auto'
+    if auto:
+        from test_v63_runtime import allow
+        allow(tmp_path,monkeypatch)
+    if v63:
+        request.getfixturevalue('bound')
+        monkeypatch.setenv('AGROPIPE_COST_ACCOUNTING_MODE','production-v1')
     crop_name,phase_name=({'success_corn':('кукуруза','вегетативная фаза'),'success_sunflower':('подсолнечник','вегетативная фаза')}.get(scenario,('озимая пшеница','кущение')))
     manual = scenario.startswith('manual_semantic_')
     semantic = scenario.startswith('semantic_')
@@ -150,6 +159,14 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
             stale=pricing();stale['verified_at_utc']=(datetime.now(timezone.utc)-timedelta(days=3)).isoformat()
             evidence.write_text(json.dumps(stale))
         ledger=AccountingLedger(ledger.path)
+    if v63:
+        import sqlite3
+        from server_boundary.cost_accounting import prepare_schema
+        from server_boundary.production_policy import migrate
+        prepare_schema(ledger.path)
+        with sqlite3.connect(ledger.path) as db:
+            db.execute("INSERT INTO cases VALUES('history',?,5996715,0,'COMPLETE')",('b'*64,))
+        migrate(ledger.path,owner_decision_sha256='a'*64)
     signing=owner_test_e2e.load_signing_material(hmac_file);bkey,bsecret=next(iter(signing.b_keys.items()))
     def server():return ServerBService(a_verification_keys={signing.key_id:signing.secret},signing_key_id=bkey,signing_secret=bsecret,temporary_root=tmp_path/'b-tmp',provider=provider,state_store=SQLiteBJobStore(tmp_path/'b-jobs.sqlite3'),routes={route.route_id:bound},release=RELEASE,pilot_budget=RoutedPilotBudget(ledger.path,evidence,'a'*64),limits=BoundaryLimits(max_provider_timeout_seconds=600,execution_timeout_seconds=615,max_concurrent_jobs=1,max_pending_jobs=0))
     service=server()
@@ -409,7 +426,22 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
         assert not api.deliveries
         print('MANUAL_PILOT',scenario,'BLOCKED; one dispatch; uncertain reservation retained')
         return
-    assert wf['status']=='APPROVAL_REQUIRED',wf
+    if auto:
+        from v6.runtime_gate import read
+        assert wf['status']=='AUTO_APPROVED',read(case)
+        assert len(sdk.messages.calls)==2 and not api.deliveries
+        asyncio.run(intake._deliver_once(api,lambda *_:None))
+        assert len(api.deliveries)==1
+        intake._last_attempt.clear()
+        asyncio.run(intake._deliver_once(api,lambda *_:None))
+        assert len(api.deliveries)==1 and not tick() and len(sdk.messages.calls)==2
+        assert (history/'SENT').read_bytes()==b'preserved historical delivery'
+        return
+    assert wf['status']==('MANUAL_REVIEW' if v63 else 'APPROVAL_REQUIRED'),wf
+    if v63:
+        from v6.runtime_gate import read
+        assert read(case)['financial']['ready'] is True,read(case)
+        assert read(case)['reasons']==['crop_scenario_not_allowlisted'],read(case)
     assert len(sdk.messages.calls)==2 and not (case/'APPROVED').exists()
     asyncio.run(intake._deliver_once(api,lambda *_:None));assert not api.deliveries
     # Restart B and ledger, then recover A's committed publication with no SDK retry.
@@ -428,6 +460,14 @@ def test_actual_manual_pilot(tmp_path,monkeypatch,scenario,mtls_material,request
     from pypdf import PdfReader
     pdf=case/next(a['filename'] for a in publication['artifacts'] if a['role']=='report_pdf')
     assert len(PdfReader(pdf).pages)==1
+    # Exercise actual V6.3 source/privacy/PDF collection before existing manual delivery.
+    from v6 import runtime_gate
+    collected=runtime_gate.collect(case,lambda *_:{'ready':True,'reason':None,'approval_reference':'synthetic-only'})
+    assert collected[6:8]==(1,True)
+    decision=runtime_gate.close(case,cutoff_ns=0,excluded=(),financial_check=lambda *_:collected[5])
+    assert decision['status']=='MANUAL_REVIEW'
+    assert 'crop_scenario_not_allowlisted' in decision['reasons']
+    assert 'durable_safety_evidence_invalid' not in decision['reasons']
     commands=CaseCommandService(cases,AuditLog(tmp_path/'audit.jsonl'),trusted_admin_operator=OPERATOR,trusted_owner_max_user_id=OWNER)
     before=observe_case(case)
     command=commands.approve_and_request_test_owner_send(operator=OPERATOR,case_id=case.name,expected_state_token=before.state_token,expected_revision=before.revision or '',expected_artifact_sha256=before.artifact_sha256 or '')

@@ -15,6 +15,15 @@
 {% endif %}
 {% if detail.summary.stuck_reason %}<div class="alert alert-error"><strong>DELIVERY AMBIGUOUS · автоповтор запрещён</strong><span>{{ detail.summary.stuck_reason }}</span><span>Допустима только внешняя сверка и MARK_DELIVERED для разрешённой категории.</span></div>{% endif %}
 
+{% if detail.quality_gate %}
+<section class="panel"><h2>Quality gate · {{ detail.quality_gate.status }}</h2>
+<p>Approval: {% if detail.workflow.approval %}{{ 'automatic' if detail.workflow.approval.approval_method == 'automatic-v63' else 'manual' }}{% else %}manual review required{% endif %}</p>
+<p>Financial admission: {% if detail.quality_gate.financial is defined and detail.quality_gate.financial.ready %}READY{% elif detail.quality_gate.financial is defined %}{{ detail.quality_gate.financial.reason }}{% else %}not verified{% endif %}</p>
+<ul>{% for reason in detail.quality_gate.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+<form method="post" action="/cases/{{ case_id|urlencode }}/retry-quality">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="expected_state_token" value="{{ detail.observation.state_token }}"><input type="hidden" name="confirm" value="retry_quality">
+<button type="submit">Повторить проверку готового PDF</button><p>Без повторного inference. Неоднозначная доставка требует отдельной сверки.</p></form></section>
+{% endif %}
 <section class="panel primary-action">
   <p class="eyebrow">NEXT SAFE ACTION</p>
   {% if detail.lifecycle.operator_state == 'ARCHIVED' %}
