@@ -359,6 +359,8 @@ class RoutedPilotBudget:
                 raise PilotBudgetStop('incomplete approved snapshot binding')
             self.pricing_lifecycle = PricingLifecycle(self.pricing_evidence_path,
                 snapshot_path=snapshot_path, approved_snapshot_sha256=snapshot_sha)
+            if snapshot_path:
+                self.ledger.approved_pricing_validator = self.pricing_lifecycle.approved_evidence
         if not SHA_RE.fullmatch(owner_decision_sha256):
             raise PilotBudgetStop('approved pilot decision digest required')
         with self.ledger._db() as db:
@@ -403,7 +405,12 @@ class RoutedPilotBudget:
         return evidence
 
     def readiness(self) -> dict:
-        return self.ledger.status(pricing_evidence=self._pricing_evidence())
+        result = self.ledger.status(pricing_evidence=self._pricing_evidence())
+        if self.pricing_lifecycle is not None:
+            result['pricing_lifecycle'] = self.pricing_lifecycle.status()
+            if not result.get('pricing_evidence_ready'):
+                result['pricing_action'] = 'Review approved snapshot deadline, identity and Models access; paid dispatch remains blocked.'
+        return result
 
     def bind(self, plan, job, *, a_keys=None):
         from llm_execution.anthropic_provider import AnthropicProvider

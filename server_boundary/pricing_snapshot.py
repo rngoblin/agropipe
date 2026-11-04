@@ -10,7 +10,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from .first_case_budget import MODEL, WORKSPACE_ID, PRICING_SOURCE, INPUT_MICRO, OUTPUT_MICRO
 
-SCHEMA = 'agro.approved-pricing-snapshot/v1'
+SCHEMA = 'agro.approved-pricing-snapshot/v2'
 
 def checksum(value):
     return hashlib.sha256(json.dumps({k:v for k,v in value.items() if k!='evidence_checksum'},
@@ -43,10 +43,14 @@ def load(path, approved_sha256, *, now=None):
         raise RefreshStop('snapshot_unapproved')
     try:
         verified=datetime.fromisoformat(value['verified_at_utc'])
-        expires=datetime.fromisoformat(value['expires_at_utc'])
+        approved=datetime.fromisoformat(value['approved_at_utc'])
+        expires=datetime.fromisoformat(value['review_deadline_utc'])
+        interval=value['review_interval_days']
         now=now or datetime.now(timezone.utc)
-        if (verified.utcoffset()!=timedelta(0) or expires.utcoffset()!=timedelta(0)
-            or not verified<=now<expires or not verified<expires<=verified+timedelta(hours=24)):
+        if (any(t.utcoffset()!=timedelta(0) for t in (verified,approved,expires))
+            or type(interval) is not int or not 1<=interval<=365
+            or not verified<=approved<=now<expires
+            or expires!=approved+timedelta(days=interval)):
             raise ValueError()
     except (ValueError,TypeError,KeyError):
         raise RefreshStop('snapshot_expired_or_invalid_time') from None

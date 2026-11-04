@@ -6,7 +6,7 @@ The existing 24h validator remains authoritative. No new pricing policy is defin
 """
 from __future__ import annotations
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import fcntl
 import hashlib
 from html.parser import HTMLParser
@@ -90,7 +90,7 @@ def get_once(url, headers, opener=None):
     except (urllib.error.URLError,TimeoutError,OSError):
         raise RefreshStop('provider_unavailable') from None
 
-def verify_once(key, workspace, *, get=get_once):
+def verify_model_access(key, workspace, *, get=get_once):
     # Same approved GET /models mechanism and workspace header as the previous helper.
     if workspace!=WORKSPACE_ID: raise RefreshStop('workspace_mismatch')
     if not isinstance(key,str) or not key or any(c in key for c in '\r\n'):
@@ -98,13 +98,17 @@ def verify_once(key, workspace, *, get=get_once):
     metadata=json.loads(get(MODEL_URL,{'x-api-key':key,'anthropic-version':'2023-06-01',
                                      'anthropic-workspace-id':WORKSPACE_ID}))
     if metadata.get('workspace_id',WORKSPACE_ID)!=WORKSPACE_ID: raise RefreshStop('workspace_mismatch')
-    if metadata.get('id')!=MODEL: raise RefreshStop('model_unavailable')
+    if metadata.get('id')!=MODEL: raise RefreshStop('model_contract_changed')
     if (metadata.get('type')!='model' or metadata.get('max_input_tokens')!=MODEL_MAX_INPUT
             or metadata.get('max_tokens')!=128000): raise RefreshStop('model_contract_changed')
+    return {'model_metadata_sha256':hashlib.sha256(json.dumps(metadata,sort_keys=True).encode()).hexdigest(),
+            'access_verified_at_utc':datetime.now(timezone.utc).isoformat()}
+
+def verify_once(key, workspace, *, get=get_once):
+    access = verify_model_access(key, workspace, get=get)
     document=get(PRICING_SOURCE,{'Accept':'text/html'})
     official_rates(document)
-    return {'source_sha256':hashlib.sha256(document).hexdigest(),
-            'model_metadata_sha256':hashlib.sha256(json.dumps(metadata,sort_keys=True).encode()).hexdigest()}
+    return {**access, 'source_sha256':hashlib.sha256(document).hexdigest()}
 
 def status_path(path): return path.with_name(path.name+'.refresh.json')
 def digest(raw): return hashlib.sha256(raw).hexdigest()
@@ -140,10 +144,13 @@ class PricingLifecycle:
             safe_file(side)
             state = json.loads(side.read_bytes())
             evidence = json.loads(raw)
-            _pricing_evidence(evidence)  # UTC/frozen policy/24h check at admission.
+            _pricing_evidence(evidence, allow_expired=bool(self.snapshot_path))
             if self.snapshot_path:
                 from .pricing_snapshot import load
                 snapshot, snapshot_hash = load(self.snapshot_path, self.approved_snapshot_sha256)
+                access = datetime.fromisoformat(state['access_verified_at_utc'])
+                if not timedelta(0)<=datetime.now(timezone.utc)-access<=timedelta(hours=24):
+                    return False
                 if (state.get('snapshot_sha256') != snapshot_hash
                         or evidence['verified_at_utc'] != snapshot['verified_at_utc']):
                     return False
@@ -184,7 +191,24 @@ class PricingLifecycle:
                 os.close(fd)
             self._lock.release()
 
+    def approved_evidence(self, evidence):
+        try:
+            raw = self.path.read_bytes()
+            return bool(self.snapshot_path) and json.loads(raw)==evidence and self.admission(raw)
+        except (OSError, ValueError):
+            return False
+
     def status(self):
+        if self._state == 'READY':
+            try:
+                if self.snapshot_path:
+                    from .pricing_snapshot import load
+                    load(self.snapshot_path, self.approved_snapshot_sha256)
+                if not self.admission(self.path.read_bytes()):
+                    return {'schema': SCHEMA, 'status': 'FAILED', 'category': 'admission_recheck_required'}
+            except (OSError, ValueError, RefreshStop) as exc:
+                category = str(exc) if isinstance(exc, RefreshStop) else 'admission_recheck_required'
+                return {'schema': SCHEMA, 'status': 'FAILED', 'category': category}
         return {'schema': SCHEMA, 'status': self._state, 'category': self._category}
 
     def refresh(self, *, key, workspace=WORKSPACE_ID, get=get_once, fault=None,
@@ -229,7 +253,9 @@ class PricingLifecycle:
             if self.snapshot_path:
                 from .pricing_snapshot import load
                 snapshot, snapshot_hash = load(self.snapshot_path, self.approved_snapshot_sha256)
-                proof = {'snapshot_sha256': snapshot_hash, 'mechanism': 'owner-approved-snapshot'}
+                access = verify_model_access(key, workspace, get=get)
+                proof = {**access, 'snapshot_sha256': snapshot_hash, 'mechanism': 'owner-approved-snapshot'}
+                state['access_verified_at_utc'] = access['access_verified_at_utc']
                 verified_at = snapshot['verified_at_utc']
                 state['snapshot_sha256'] = snapshot_hash
             else:
@@ -237,7 +263,7 @@ class PricingLifecycle:
                 verified_at = datetime.now(timezone.utc).isoformat()
             if fault: fault('verified')
             evidence['verified_at_utc'] = verified_at
-            _pricing_evidence(evidence)
+            _pricing_evidence(evidence, allow_expired=bool(self.snapshot_path))
             archive = path.with_name(path.name+'.history')
             archive.mkdir(mode=0o700, exist_ok=True)
             if archive.is_symlink():

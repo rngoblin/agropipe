@@ -25,13 +25,18 @@ def prepare_schema(path):
         db.commit()
 
 
-def price_observation(evidence):
+def price_observation(evidence, approved_validator=None):
     import hashlib
     digest = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
     try:
         _pricing_evidence(evidence, allow_expired=True)
     except Exception:
         return dict(status='unknown', sha=digest, input=None, output=None)
+    if approved_validator is not None:
+        try:approved = approved_validator(evidence)
+        except Exception:approved = False
+        return dict(status='approved_snapshot' if approved else 'unknown', sha=digest,
+                    input=INPUT_MICRO if approved else None, output=OUTPUT_MICRO if approved else None)
     try:
         _pricing_evidence(evidence)
         status = 'fresh'
@@ -43,6 +48,7 @@ def price_observation(evidence):
 class AccountingLedger(PilotLedger):
     def __init__(self, path, *, production=False):
         self.production = production
+        self.approved_pricing_validator = None
         super().__init__(path)
         with self._db() as db:
             columns = [r[1] for r in db.execute('PRAGMA table_info(cost_observations)')]
@@ -77,19 +83,19 @@ class AccountingLedger(PilotLedger):
             case['high_cost_warning'] = case['spent_micro'] > WARNING_MICRO
             case['stage_costs'] = {stage: (sum(r['actual_micro'] for r in costs if r['stage']==stage) if all(r['actual_micro'] is not None for r in costs if r['stage']==stage) else None) for stage in {r['stage'] for r in costs}}
             case['calls'] = costs
-        price = price_observation(pricing_evidence)
+        price = price_observation(pricing_evidence, self.approved_pricing_validator if self.production else None)
         if self.production:
             with self._db() as db:p=self._policy(db)
             result.update(policy_valid=True,valid_until=None,per_case_micro=None,global_micro=p['global_micro'],production_policy_version=p['version'])
-        result.update(accounting_mode='production-v1' if self.production else MODE, ready=result['unresolved_stages']==0 and result['policy_valid'] and price['status']=='fresh' and unknown==0 and result['spent_micro']+result['reserved_micro']<result['global_micro'],
+        result.update(accounting_mode='production-v1' if self.production else MODE, ready=result['unresolved_stages']==0 and result['policy_valid'] and price['status'] in {'fresh','approved_snapshot'} and unknown==0 and result['spent_micro']+result['reserved_micro']<result['global_micro'],
                       cost_complete=unknown==pending==result['unresolved_stages']==0,
                       total_cost_micro=result['spent_micro'] if unknown==pending==result['unresolved_stages']==0 else None,
                       known_subtotal_micro=result['spent_micro'],
-                      cost_estimated=any(r['pricing_status']!='fresh' for r in observations),
+                      cost_estimated=any(r['pricing_status'] not in {'fresh','approved_snapshot'} for r in observations),
                       cost_observations=observations,
                       unknown_cost_jobs=unknown, pending_cost_jobs=pending,
-                      pricing_status=price['status'], warning_threshold_micro=WARNING_MICRO,
-                      warnings=([price['status']] if price['status']!='fresh' else [])+
+                      pricing_status=price['status'], pricing_evidence_ready=price['status'] in {'fresh','approved_snapshot'}, warning_threshold_micro=WARNING_MICRO,
+                      warnings=([price['status']] if price['status'] not in {'fresh','approved_snapshot'} else [])+
                       (['legacy_validity_expired'] if not result['policy_valid'] else [])+
                       (['unknown_cost'] if unknown else []))
         if self.production:
@@ -101,8 +107,8 @@ class AccountingLedger(PilotLedger):
                 or not CASE_RE.fullmatch(job_id) or stage not in OUTPUTS):
             raise PilotBudgetStop('invalid accounting identity')
         upper, maximum, digest = payload_bound(payload, stage)
-        price = price_observation(pricing_evidence)
-        if price['status']!='fresh':raise PilotBudgetStop('fresh model and pricing evidence required')
+        price = price_observation(pricing_evidence, self.approved_pricing_validator if self.production else None)
+        if price['status'] not in {'fresh','approved_snapshot'}:raise PilotBudgetStop('fresh model and pricing evidence required')
         maximum_cost=cost(upper,maximum)
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')

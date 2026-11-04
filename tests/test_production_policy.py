@@ -152,3 +152,47 @@ def test_lifecycle_at_real_production_admission_boundary(ledger,tmp_path,monkeyp
  restarted=RoutedPilotBudget(ledger.path,price,DECISION)
  assert not restarted.readiness()['ready']
  with sqlite3.connect(ledger.path) as db:assert db.execute('SELECT count(*) FROM production_policy_audit').fetchone()[0]==1
+
+@pytest.mark.parametrize('outcome',['settled','ambiguous','exhausted'])
+def test_approved_old_tariff_financial_admission(ledger,tmp_path,monkeypatch,outcome):
+ from types import SimpleNamespace as NS
+ from datetime import datetime,timedelta,timezone
+ from test_pricing_snapshot import approved,model_only
+ from test_multi_case_budget import FakeSDK
+ from server_boundary.multi_case_budget import RoutedPilotClient
+ path,sha,value=approved(tmp_path,verified_at_utc=(datetime.now(timezone.utc)-timedelta(days=90)).isoformat())
+ evidence=tmp_path/'evidence.json';evidence.write_text(json.dumps(pricing()));evidence.chmod(0o600)
+ monkeypatch.setenv('AGROPIPE_COST_ACCOUNTING_MODE','production-v1')
+ monkeypatch.setenv('AGROPIPE_PRICING_REFRESH_REQUIRED','1')
+ monkeypatch.setenv('AGROPIPE_PRICING_SNAPSHOT',str(path))
+ monkeypatch.setenv('AGROPIPE_PRICING_SNAPSHOT_APPROVED_SHA256',sha)
+ budget=RoutedPilotBudget(ledger.path,evidence,DECISION)
+ before=history(ledger.path)
+ assert budget.pricing_lifecycle.refresh(key='synthetic',get=model_only)['status']=='READY'
+ assert history(ledger.path)==before
+ assert budget.readiness()['pricing_status']=='approved_snapshot'
+ assert budget.readiness()['ready']
+ if outcome=='exhausted':
+  with sqlite3.connect(ledger.path) as db:db.execute("INSERT INTO cases VALUES('spent',?,?,0,'COMPLETE')",('b'*64,CEILING-5996715))
+ class SDK(FakeSDK):
+  def create(self,**kwargs):
+   if outcome=='ambiguous':self.calls+=1;raise TimeoutError('synthetic')
+   return super().create(**kwargs)
+ sdk=SDK();job=NS(pilot_case_id='new',pilot_sender_commitment='sha256:'+'b'*64,stage=NS(value='extraction'),job_id='approved_old')
+ client=RoutedPilotClient(sdk,budget.ledger,job,{},pricing_loader=budget._pricing_evidence,pricing_guard=budget.pricing_lifecycle.dispatch_guard)
+ if outcome=='exhausted':
+  with pytest.raises(PilotBudgetStop):client.create(**payload('extraction'))
+  assert sdk.calls==0
+ else:
+  if outcome=='ambiguous':
+   with pytest.raises(TimeoutError):client.create(**payload('extraction'))
+  else:client.create(**payload('extraction'));client.finish(accepted=False)
+  with pytest.raises(PilotBudgetStop):client.create(**payload('extraction'))
+  assert sdk.calls==1
+ restarted=RoutedPilotBudget(ledger.path,evidence,DECISION)
+ assert not restarted.readiness()['ready']
+ assert restarted.pricing_lifecycle.refresh(key='synthetic',get=model_only)['status']=='READY'
+ if outcome in {'exhausted','ambiguous'}:assert not restarted.readiness()['ready']
+ with sqlite3.connect(ledger.path) as db:
+  assert db.execute("SELECT spent_micro FROM cases WHERE case_id='history'").fetchone()[0]==5996715
+  assert db.execute('SELECT count(*) FROM production_policy_audit').fetchone()[0]==1
