@@ -19,7 +19,8 @@ from test_r06_routes import setup, RELEASE
 pytestmark = pytest.mark.fast
 
 
-def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch, reasoning_keys):
+@pytest.mark.parametrize('scoped',[False,True])
+def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch, reasoning_keys, scoped):
     from test_multi_case_budget import pricing
 
     store, client, service, routes, _, providers = setup(tmp_path)
@@ -62,6 +63,19 @@ def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch
     evidence_path = ledger_dir / 'pricing.json'
     evidence_path.write_text(json.dumps(pricing()))
     evidence_path.chmod(0o600)
+    if scoped:
+        import hmac,hashlib
+        from server_boundary.cost_accounting import prepare_schema,AccountingLedger
+        from server_boundary.production_policy import migrate
+        from server_boundary.test_authorization_budget import prepare_schema as scope_schema,authorize
+        prepare_schema(ledger.path)
+        migrate(ledger.path,owner_decision_sha256='a'*64,expected_spent_micro=0)
+        scope_schema(ledger.path)
+        commitment=hmac.new(client.signing_secret,b'agro.pilot.sender/v1:900000001',hashlib.sha256).hexdigest()
+        authorize(ledger.path,authorization_id='signed_test_10',owner_decision_sha256='d'*64,
+            cases={f'auth_test_{i}':commitment for i in range(6)})
+        monkeypatch.setenv('AGROPIPE_COST_ACCOUNTING_MODE','production-v1')
+        ledger=AccountingLedger(ledger.path,production=True)
     service.pilot_budget = RoutedPilotBudget(ledger.path, evidence_path, 'a' * 64)
     monkeypatch.setenv('AGROPIPE_PILOT_SENDER_IDS', '900000001')
     correlations = set()
@@ -70,7 +84,7 @@ def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch
     pdfs = set()
     cases = []
     for index in range(6):
-        case_id = f'2026-10-22_{index+1:03}'
+        case_id = f'auth_test_{index}' if scoped else f'2026-10-22_{index+1:03}'
         case = build_intake_case(
             tmp_path / 'cases', case_id,
             photos=[(name, solid_jpeg((24, 24), (10, 20, 30))) for name in
@@ -143,6 +157,23 @@ def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch
     assert len(pdfs) == 6
     assert len(status['cases']) == 6
     assert all(row['state'] == 'COMPLETE' for row in status['cases'])
+    if scoped:
+        with ledger._db() as db:
+            rows=list(db.execute('SELECT job_id,authorization_id,request_checksum FROM test_authorization_jobs'))
+            assert len(rows)==12 and {r['authorization_id'] for r in rows}=={'signed_test_10'}
+        from server_boundary.multi_case_budget import PilotBudgetStop
+        unauthorized=build_intake_case(tmp_path/'cases','auth_test_not_enrolled',
+            photos=[('field.jpg',solid_jpeg((24,24),(10,20,30)))],
+            files={'intake.md':'max_user_id: 900000001\nкультура: кукуруза\n'})
+        req=build_request('extraction',unauthorized)
+        clear=client.approve_privacy_clearance(req,unauthorized,actor='offline-pilot-test')
+        denied_job=client.create_job(req,unauthorized,privacy_clearance_id=clear.clearance_id,
+            pilot_case_id=unauthorized.name)
+        with pytest.raises(PilotBudgetStop,match='no matching owner authorization'):
+            service.handle(client.serialize_job(denied_job))
+        assert service.state_store.get(denied_job.job_id) is None
+        totals=ledger.status(pricing_evidence=pricing())['test_authorizations'][0]
+        assert totals['spent_micro']==status['spent_micro'] and totals['reserved_micro']==0
     assert len(provider._client.messages.calls) == 12
     assert status['unresolved_stages'] == 0
     assert status['spent_micro'] == 12 * (120 * 5 + 80 * 25)

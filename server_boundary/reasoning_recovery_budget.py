@@ -70,6 +70,9 @@ def register(record, *, ledger_path, jobs_path, a_keys, release, route,
     """Owner-invoked B enrollment, fresh signed receipt; no provider operation."""
     now = now or datetime.now(timezone.utc)
     v = verify(record, a_keys)
+    from .test_authorization_budget import is_test
+    if is_test(v.get('case_id')):
+        raise PilotBudgetStop('test authorization does not permit paid recovery')
     if (v.get('schema') != 'agro.reasoning-only-recovery/v1'
             or v.get('release') != release or v.get('route') != route.model_dump(mode='json')
             or not route.enabled or not timedelta(0) <= utc(v['expires_at'])-now <= timedelta(hours=24)
@@ -144,6 +147,9 @@ class RecoveryLedger(AccountingLedger):
     def reserve(self,*,case_id,identity_sha256,stage,job_id,payload,pricing_evidence):
         if os.environ.get('AGROPIPE_V63_RUNTIME')=='1':
             raise PilotBudgetStop('V6.3 paid recovery requires separately approved bounded recovery scope')
+        from .test_authorization_budget import is_test
+        if is_test(case_id) or is_test(self.record['case_id']):
+            raise PilotBudgetStop('test authorization cannot switch during paid recovery')
         upper,maximum,h=payload_bound(payload,stage);price=price_observation(pricing_evidence)
         if (case_id!=self.record['case_id'] or stage!='reasoning' or job_id!=self.job.job_id
                 or identity_sha256!=self.record['sender_commitment'].removeprefix('sha256:')
@@ -183,6 +189,9 @@ class RecoveryLedger(AccountingLedger):
     def mark_dispatch(self,*,job_id,payload_sha256):
         if os.environ.get('AGROPIPE_V63_RUNTIME')=='1':
             raise PilotBudgetStop('V6.3 paid recovery requires separately approved bounded recovery scope')
+        from .test_authorization_budget import is_test
+        if is_test(self.record['case_id']):
+            raise PilotBudgetStop('test authorization cannot switch during paid recovery')
         if bounded(self.record):
             from .first_case_budget import _pricing_evidence
             _pricing_evidence(getattr(self,'_bounded_pricing',{}))

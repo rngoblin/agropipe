@@ -412,6 +412,13 @@ class RoutedPilotBudget:
                 result['pricing_action'] = 'Review approved snapshot deadline, identity and Models access; paid dispatch remains blocked.'
         return result
 
+    def bind_test_authorization(self, job, *, already_registered):
+        from .test_authorization_budget import is_test,bind_job
+        if is_test(job.pilot_case_id):
+            if self.accounting_mode!='production-v1':
+                raise PilotBudgetStop('test authorization requires production-v1')
+            bind_job(self.ledger,job,already_registered=already_registered)
+
     def bind(self, plan, job, *, a_keys=None):
         from llm_execution.anthropic_provider import AnthropicProvider
         from .first_case_budget import MODEL, case_correlation
@@ -420,6 +427,7 @@ class RoutedPilotBudget:
                 or job.attempt_number != 1 or job.correlation_id != case_correlation(job.pilot_case_id)
                 or job.route.compatibility.job_protocol != '1.3'):
             raise PilotBudgetStop('pilot route, case identity or retry profile mismatch')
+        self.bind_test_authorization(job,already_registered=True)
         client = plan.provider._client_for_request(plan.profile.sdk_timeout_seconds)
         ledger = self.ledger
         if self.accounting_mode == 'observe-v1':

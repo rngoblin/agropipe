@@ -102,6 +102,9 @@ class AccountingLedger(PilotLedger):
                       (['unknown_cost'] if unknown else []))
         if self.production:
             result['warnings'] += [f'cumulative_spend_{n}_usd' for n in (200,270) if result['spent_micro']>=n*1000000]
+        from .test_authorization_budget import status as authorization_status
+        with self._db() as db:
+            result['test_authorizations'] = authorization_status(db)
         if self.v63:
             from v6.financial_runtime import status
             result['financial_admission']=status()
@@ -125,6 +128,10 @@ class AccountingLedger(PilotLedger):
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
             policy=self._policy(db)
+            from . import test_authorization_budget as tests
+            authorization_id=tests.job_grant(db,case_id=case_id,job_id=job_id,stage=stage,identity_sha256=identity_sha256)
+            if authorization_id and not self.production:
+                raise PilotBudgetStop('test authorization requires production-v1')
             if self.v63 and policy['global_micro']!=300_000_000:
                 raise PilotBudgetStop('V6.3 requires the approved cumulative $300 policy')
             if self.production and case_id in json.loads(policy['legacy_case_ids']):
@@ -150,6 +157,14 @@ class AccountingLedger(PilotLedger):
                 commitment=5_000_000 if stage=='extraction' else maximum_cost
                 if existing and existing['spent_micro']+case_extra+maximum_cost>5_000_000:
                     raise PilotBudgetStop('case planned allowance exhausted')
+            if authorization_id:
+                # Both this scope check and the global check hold the SAME write lock.
+                commitment=tests.CASE_CEILING if stage=='extraction' else maximum_cost
+                if ((maximum_cost+FUTURE_REASONING_MAX if stage=='extraction' else maximum_cost)
+                        +(existing['spent_micro'] if existing else 0)+case_extra > tests.CASE_CEILING):
+                    raise PilotBudgetStop('authorized test case allowance exhausted')
+                tests.check_reservation(db,authorization_id,
+                    old_reserved=existing['reserved_micro'] if existing else 0,commitment=commitment)
             cap=policy['global_micro'] if self.production else min(policy['global_micro'],30000000)
             case_exceeded=not self.production and case_extra+(existing['spent_micro'] if existing else 0)+commitment>min(policy['per_case_micro'],5000000)
             if case_exceeded or global_used-(existing['reserved_micro'] if existing else 0)+commitment>cap:
@@ -170,6 +185,9 @@ class AccountingLedger(PilotLedger):
                        (job_id,case_id,stage,price['status'],price['sha'],price['input'],price['output'],None,None,'pending'))
             db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',
                        (case_id,stage,job_id,'RESERVED',digest))
+            if authorization_id:
+                db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',
+                    (case_id,stage,job_id,'TEST_AUTHORIZATION_RESERVED',authorization_id))
             if self.v63:
                 db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',
                     (case_id,stage,job_id,'V63_FINANCIAL_BOUND',json.dumps({'approval_reference':bound.approval_reference,
@@ -187,7 +205,25 @@ class AccountingLedger(PilotLedger):
                 row=db.execute("SELECT detail FROM audit WHERE job_id=? AND event='V63_FINANCIAL_BOUND'",(job_id,)).fetchone()
             if row is None or json.loads(row['detail'])['approval_reference']!=bound.approval_reference:
                 raise PilotBudgetStop('reserved financial authority changed; reconciliation required')
-        return super().mark_dispatch(job_id=job_id,payload_sha256=payload_sha256)
+        with self._db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute('SELECT * FROM stages WHERE job_id=?',(job_id,)).fetchone()
+            if row is None or row['state']!='RESERVED' or row['payload_sha256']!=payload_sha256:
+                raise PilotBudgetStop('dispatch was already consumed or identity changed')
+            from . import test_authorization_budget as tests
+            authorization_id=tests.job_grant(db,case_id=row['case_id'],job_id=job_id,stage=row['stage'])
+            if authorization_id:
+                if not self.production or tests.balance(db,authorization_id)['available_micro']<0:
+                    raise PilotBudgetStop('authorization accounting inconsistent')
+                self._policy(db)
+                total=db.execute('SELECT coalesce(sum(spent_micro+reserved_micro),0) FROM cases').fetchone()[0]
+                from .reasoning_recovery_budget import rows
+                if total+sum(r['actual_micro'] or 0 for r in rows(db))>300_000_000:
+                    raise PilotBudgetStop('global accounting inconsistent')
+            db.execute("UPDATE stages SET state='DISPATCHING' WHERE job_id=?",(job_id,))
+            db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',
+                (row['case_id'],row['stage'],job_id,'DISPATCHING',payload_sha256))
+            db.commit()
 
     def settle(self, *, job_id, input_tokens, output_tokens, accepted, usage_unknown=False, usage=None):
         if type(accepted) is not bool or any(type(n) is not int or n<0 for n in (input_tokens,output_tokens)):
@@ -200,11 +236,13 @@ class AccountingLedger(PilotLedger):
                 raise PilotBudgetStop('unknown or duplicate settlement')
             if input_tokens>row['input_upper'] or output_tokens>row['output_max']:
                 raise PilotBudgetStop('provider usage exceeds technical profile')
+            from . import test_authorization_budget as tests
+            authorization_id=tests.job_grant(db,case_id=row['case_id'],job_id=job_id,stage=row['stage'])
             actual=(input_tokens*obs['input_rate']+output_tokens*obs['output_rate']
                     if not usage_unknown and obs['input_rate'] is not None else None)
             if actual is not None and actual>row['reserved_micro']:raise PilotBudgetStop('usage exceeds reserved bound')
-            remaining=(5_000_000-actual if self.v63 and actual is not None else FUTURE_REASONING_MAX) if row['stage']=='extraction' and accepted else 0
-            if self.v63 and actual is None:
+            remaining=(5_000_000-actual if (self.v63 or authorization_id) and actual is not None else FUTURE_REASONING_MAX) if row['stage']=='extraction' and accepted else 0
+            if (self.v63 or authorization_id) and actual is None:
                 remaining=db.execute('SELECT reserved_micro FROM cases WHERE case_id=?',(row['case_id'],)).fetchone()[0]
             state='EXTRACTION_ACCEPTED' if row['stage']=='extraction' and accepted else 'COMPLETE' if accepted else 'STOPPED'
             db.execute('UPDATE stages SET actual_micro=?,input_actual=?,output_actual=?,state=? WHERE job_id=?',
