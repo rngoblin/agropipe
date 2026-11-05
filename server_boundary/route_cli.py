@@ -14,6 +14,7 @@ def main(argv=None):
     parser.add_argument('--projection',type=Path)
     parser.add_argument('--config',type=Path)
     parser.add_argument('--release')
+    parser.add_argument('--deployment-hold', action='store_true')
     parser.add_argument('--rollback',action='store_true')
     parser.add_argument('--dry-run',action='store_true')
     args = parser.parse_args(argv)
@@ -40,15 +41,31 @@ def main(argv=None):
             config = load_route_config(args.config,route_id=args.route)
             if config.route_store_path.resolve() != args.store.resolve():
                 raise ValueError('route store does not match transport configuration')
-            readiness = _transport(config).health_status('ready')
-            _verify_readiness(config,readiness,args.release)
+            transport = _transport(config)
+            def fetch_verified():
+                response = transport.health_status('deployment' if args.deployment_hold else 'ready')
+                if args.deployment_hold:
+                    from .deployment_readiness import verify
+                    verify(config, response, args.release)
+                else:
+                    _verify_readiness(config, response, args.release)
+                return response
+            readiness = fetch_verified()
+            if args.deployment_hold:
+                # A durable previous pointer is mandatory for transactional rollback.
+                store.status()
+
             check = lambda route: readiness.get('routes',{}).get(route.route_id)
             verify_readiness(config.route,check(config.route),args.release)
             if args.action == 'verify' or args.dry_run:
                 value = dict(route_id=config.route.route_id,verified=True,activated=False)
             else:
                 value = store.switch(args.route,readiness=check,release=args.release,
-                    reason='operator-rollback' if args.rollback else 'operator-switch')
+                    reason='operator-rollback' if args.rollback else 'operator-switch',
+                    post_verify=fetch_verified if args.deployment_hold else None,
+                    deployment=readiness['deployment'] if args.deployment_hold else None)
+        if args.deployment_hold and args.action in {'verify','switch'}:
+            value['deployment'] = readiness['deployment']
         print(json.dumps(value,sort_keys=True))
         return 0
     except Exception:

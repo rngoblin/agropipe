@@ -518,7 +518,12 @@ def _verify_readiness(
                 or pilot_budget.get('policy_valid') is not True
                 or pilot_budget.get('pricing_evidence_ready') is not True):
             raise OwnerTestE2EError('independent pilot budget is not ready')
-    expected = {"status":"ready", "release":release}
+    return _verify_route_infrastructure(config, readiness, release)
+
+
+def _verify_route_infrastructure(config, readiness, release, *, expected_status='ready'):
+    """Shared route, protocol and timeout validation; not paid admission."""
+    expected = {"status": expected_status, "release": release}
     route_status = readiness.get('routes', {}).get(config.route.route_id)
     if (any(readiness.get(k) != v for k,v in expected.items())
             or route_status != config.route.readiness()

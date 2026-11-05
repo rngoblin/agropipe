@@ -145,6 +145,8 @@ class RecoveryLedger(AccountingLedger):
             raise PilotBudgetStop('recovery job binding mismatch')
 
     def reserve(self,*,case_id,identity_sha256,stage,job_id,payload,pricing_evidence):
+        from .deployment_readiness import reject_paid_dispatch
+        reject_paid_dispatch()
         if os.environ.get('AGROPIPE_V63_RUNTIME')=='1':
             raise PilotBudgetStop('V6.3 paid recovery requires separately approved bounded recovery scope')
         from .test_authorization_budget import is_test
@@ -187,6 +189,8 @@ class RecoveryLedger(AccountingLedger):
         return dict(job_id=job_id,payload_sha256=h,reserve_micro=reserve_micro)
 
     def mark_dispatch(self,*,job_id,payload_sha256):
+        from .deployment_readiness import reject_paid_dispatch
+        reject_paid_dispatch()
         if os.environ.get('AGROPIPE_V63_RUNTIME')=='1':
             raise PilotBudgetStop('V6.3 paid recovery requires separately approved bounded recovery scope')
         from .test_authorization_budget import is_test

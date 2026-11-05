@@ -462,6 +462,8 @@ class RoutedPilotClient:
                                  self.job, self.pricing_evidence, self.state, self.pricing_loader, self.pricing_guard)
 
     def create(self, **payload):
+        from .deployment_readiness import reject_paid_dispatch
+        reject_paid_dispatch()
         guard = self.pricing_guard() if self.pricing_guard is not None else nullcontext()
         with guard:
             if self.state['dispatched']:

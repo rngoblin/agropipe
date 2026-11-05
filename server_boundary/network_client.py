@@ -96,8 +96,8 @@ class HTTPSRemoteTransport:
             return False
 
     def health_status(self, kind: str = "ready") -> dict:
-        if kind not in {"live", "ready"}:
-            raise ValueError("health kind must be live or ready")
+        if kind not in {"live", "ready", "deployment"}:
+            raise ValueError("health kind must be live, ready or deployment")
         body, _ = self._request_once("GET", f"/health/{kind}", None)
         value = json.loads(body)
         if not isinstance(value, dict):

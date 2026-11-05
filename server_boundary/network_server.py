@@ -186,6 +186,15 @@ class BoundaryRequestHandler(BaseHTTPRequestHandler):
         if self.path == "/health/live":
             self._send_json(200, {"status": "live", **self.application.diagnostics})
             return
+        if self.path == "/health/deployment":
+            from .deployment_readiness import STATE
+            details = self.application.readiness()
+            details.pop('ok', None)
+            allowed = details.get('deployment', {}).get('state') == STATE
+            self._send_json(200 if allowed else 503, {
+                **self.application.diagnostics, **details,
+                'status': STATE if allowed else 'not_deployable'})
+            return
         if self.path == "/health/ready":
             details = self.application.readiness()
             ready = bool(details.pop("ok"))

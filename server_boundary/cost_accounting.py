@@ -109,9 +109,15 @@ class AccountingLedger(PilotLedger):
             from v6.financial_runtime import status
             result['financial_admission']=status()
             result['ready']=result['ready'] and result['financial_admission']['ready']
+        from .deployment_readiness import hold_reason
+        if hold_reason() is not None:
+            result['ready'] = False
+            result['deployment_financial_hold'] = hold_reason()
         return result
 
     def reserve(self, *, case_id, identity_sha256, stage, job_id, payload, pricing_evidence):
+        from .deployment_readiness import reject_paid_dispatch
+        reject_paid_dispatch()
         if (not CASE_RE.fullmatch(case_id) or not SHA_RE.fullmatch(identity_sha256)
                 or not CASE_RE.fullmatch(job_id) or stage not in OUTPUTS):
             raise PilotBudgetStop('invalid accounting identity')
@@ -197,6 +203,8 @@ class AccountingLedger(PilotLedger):
         return dict(case_id=case_id,stage=stage,job_id=job_id,payload_sha256=digest,reserve_micro=maximum_cost)
 
     def mark_dispatch(self, *, job_id, payload_sha256):
+        from .deployment_readiness import reject_paid_dispatch
+        reject_paid_dispatch()
         if self.v63:
             from v6.financial_runtime import authorized_bound,FinancialHold
             try:bound=authorized_bound()

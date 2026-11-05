@@ -102,7 +102,7 @@ class RouteStore:
         with self.connect() as db:
             return self._route(db, route_id)
 
-    def switch(self, route_id, *, readiness, release, reason='operator-switch'):
+    def switch(self, route_id, *, readiness, release, reason='operator-switch', post_verify=None, deployment=None):
         if reason not in {'operator-switch','operator-rollback'}:
             raise ValueError('unsupported route action')
         target = self.route(route_id)
@@ -114,6 +114,8 @@ class RouteStore:
             row = db.execute('SELECT route FROM active WHERE id=1').fetchone()
             old = self._route(db,row[0]) if row else None
             if old == target:
+                if post_verify is not None:
+                    post_verify()
                 return self._status(db)
             if db.execute('SELECT count(*) FROM audit').fetchone()[0] >= self.MAX_AUDIT:
                 raise ValueError('route audit full')
@@ -123,6 +125,8 @@ class RouteStore:
                 new_route_id=target.route_id,new_route_sha256=target.sha256,
                 release=release, compatibility=target.compatibility.model_dump(),
                 outcome='activated',action=reason)
+            if deployment is not None:
+                event['deployment'] = deployment
             db.execute('INSERT OR REPLACE INTO active VALUES (1,?)',(route_id,))
             self.checkpoint('after_update')
             db.execute('INSERT INTO audit(body) VALUES (?)',(canonical_json_bytes(event),))
@@ -130,6 +134,8 @@ class RouteStore:
             if self._route(db) != target:
                 raise ValueError('route activation verification failed')
             result = self._status(db)
+            if post_verify is not None:
+                post_verify()  # Failure rolls back active pointer and audit in this transaction.
         return result
 
     def bind(self, job_id, stage, *, authorized_route=None, allowed_routes=None):
