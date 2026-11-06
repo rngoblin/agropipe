@@ -69,18 +69,8 @@ BOT_VERSION = "1.3"
 
 
 def _startup_release_sha() -> str:
-    try:
-        value = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=HERE,
-            text=True,
-            capture_output=True,
-            check=True,
-            timeout=5,
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-    return value if re.fullmatch(r"[0-9a-f]{40}", value) else "unknown"
+    from release_identity import startup_release_sha
+    return startup_release_sha(HERE)
 
 
 STARTUP_RELEASE_SHA = _startup_release_sha()
