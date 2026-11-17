@@ -46,3 +46,39 @@ def test_missing_git_remains_unknown(tmp_path,monkeypatch):
     def missing(*a,**k):raise FileNotFoundError()
     monkeypatch.setattr(subprocess,'run',missing)
     assert startup_release_sha(tmp_path)=='unknown'
+
+@pytest.fixture
+def installed_archive(release,tmp_path):
+    import tarfile
+    (release/'bot.py').write_text('synthetic bot')
+    (release/'owner_test_e2e.py').write_text('synthetic workflow')
+    archive=tmp_path/'release.tar.gz'
+    with tarfile.open(archive,'w:gz') as tf:
+        for name in ['requirements-server-b.txt','bot.py','owner_test_e2e.py']:
+            tf.add(release/name,arcname='agropipe-server-b/'+name)
+    p=release/'release-manifest.json';v=json.loads(p.read_bytes())
+    v['archive_sha256']='sha256:'+hashlib.sha256(archive.read_bytes()).hexdigest()
+    p.write_text(json.dumps(v));return release,archive
+
+
+def test_workflow_archive_identity_no_git(installed_archive,monkeypatch):
+    import owner_test_e2e as e
+    root,archive=installed_archive
+    monkeypatch.setattr(e,'REPOSITORY_ROOT',root)
+    monkeypatch.setenv('AGROPIPE_A_RELEASE_ARCHIVE',str(archive))
+    monkeypatch.setattr(subprocess,'run',lambda *a,**kw:pytest.fail('archive release must not invoke git'))
+    assert e._release_head()==COMMIT
+
+
+@pytest.mark.parametrize('damage',['source','archive','missing_archive','symlink_source'])
+def test_workflow_archive_integrity_fails_closed(installed_archive,monkeypatch,damage):
+    import owner_test_e2e as e
+    root,archive=installed_archive
+    monkeypatch.setattr(e,'REPOSITORY_ROOT',root)
+    monkeypatch.setenv('AGROPIPE_A_RELEASE_ARCHIVE',str(archive))
+    if damage=='source':(root/'bot.py').write_text('changed')
+    elif damage=='archive':archive.write_bytes(b'changed')
+    elif damage=='missing_archive':monkeypatch.delenv('AGROPIPE_A_RELEASE_ARCHIVE')
+    else:
+        p=root/'bot.py';p.unlink();p.symlink_to(root/'owner_test_e2e.py')
+    with pytest.raises(e.OwnerTestE2EError,match='verification failed'):e._release_head()

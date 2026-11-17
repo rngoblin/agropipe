@@ -430,6 +430,12 @@ def record_automatic_owner_classification(
 
 
 def _release_head() -> str:
+    if (REPOSITORY_ROOT / 'release-manifest.json').exists():
+        from release_identity import verified_archive_release
+        try:
+            return verified_archive_release(REPOSITORY_ROOT, os.environ.get('AGROPIPE_A_RELEASE_ARCHIVE', ''))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise OwnerTestE2EError('Server A installed release verification failed') from exc
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=REPOSITORY_ROOT,

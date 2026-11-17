@@ -443,7 +443,7 @@ def test_production_shaped_mock_pipeline_reaches_exact_pdf_publication(tmp_path)
 
 @pytest.mark.integration
 def test_autonomous_owner_workflow_mock_replay_reaches_dashboard_delivery_sent(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, reasoning_keys
 ):
     case = p1_1_acceptance._extraction_case(tmp_path / "cases")
     intake_text = (case / "intake.md").read_text(encoding="utf-8")
@@ -577,7 +577,7 @@ def test_autonomous_owner_workflow_mock_replay_reaches_dashboard_delivery_sent(
 
 @pytest.mark.integration
 def test_max_shaped_intake_runs_autonomously_to_ready_and_mocked_sent(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, reasoning_keys
 ):
     cases = tmp_path / "cases"
     cases.mkdir()
