@@ -506,6 +506,9 @@ def _verify_readiness(
     # Authenticated not_ready diagnostics are never global READY. Only the exact
     # immutable case scope may proceed; route/privacy/signed-job checks remain.
     if case_id is not None and readiness.get('status')=='not_ready':
+        from showcase_runtime import accept_admission
+        if accept_admission(case_id,readiness,release):
+            return _verify_route_infrastructure(config,readiness,release,expected_status='not_ready')
         scoped=readiness.get('pilot_budget',{}).get('single_case_admission',{})
         if (scoped.get('ready') is not True or scoped.get('case_id')!=case_id
                 or scoped.get('release')!=release or scoped.get('reserve_micro')!=12_000_000
@@ -962,6 +965,8 @@ def _process_with_policy(
         config = load_route_config(config_path)
         signing = load_signing_material(config.hmac_file)
         request = _request(config, StageName.EXTRACTION, case_dir)
+        from showcase_runtime import verify_media
+        verify_media(case_dir,OutboundBundleStore(case_dir).load(prepared['bundle_sha256']))
         clearance = _client(signing).approve_owner_test_automated_clearance(
             request,
             case_dir,

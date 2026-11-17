@@ -131,6 +131,8 @@ class AccountingLedger(PilotLedger):
                             and db.execute('SELECT 1 FROM cases WHERE case_id=?',(scope['case_id'],)).fetchone() is None)
                         result['single_case_admission']={**scope,'authorization_id':grants[0]['authorization_id'],'ready':bool(ready)}
                     except (ValueError,KeyError,TypeError,PilotBudgetStop):pass
+        from .showcase_budget import status as showcase_status
+        with self._db() as db:result['showcase_admission']=showcase_status(db)
         return result
 
     def scoped_admission(self, case_id, *, check_time=True):
@@ -144,6 +146,9 @@ class AccountingLedger(PilotLedger):
             if (not scope or not self.production or not self.v63
                     or hold_reason()!='token_cost_bound_unverified'):
                 raise PilotBudgetStop('ordinary dispatch blocked by single-case authority')
+            from .showcase_budget import KIND,runtime_bound
+            if scope['kind']==KIND and not runtime_bound(scope):
+                raise PilotBudgetStop('showcase disabled')
             return scope
         reject_paid_dispatch()
         return None

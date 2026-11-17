@@ -779,13 +779,15 @@ def render_report(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     # V3 is bound to accepted sources and the existing build manifest.
     # Legacy artifacts retain their existing rendering; no silent downgrade.
     from agronomy.pipeline import read_for_render
-    assessment_input = read_for_render(Path(case_path).resolve().parent)
+    from showcase_runtime import record as showcase_record
+    showcase = showcase_record(Path(case_path).resolve().parent) is not None
+    assessment_input = read_for_render(Path(case_path).resolve().parent,allow_unmapped=showcase)
     if assessment_input is not None:
         if lang != "ru":
             raise ReportDataError("assessment V3 currently requires Russian")
         from agronomy.render import render_assessment
         assessment, extraction, reasoning, photos = assessment_input
-        html, doc = render_assessment(assessment, extraction, reasoning, photos=photos)
+        html, doc = render_assessment(assessment, extraction, reasoning, photos=photos,automatic=not showcase)
         _publish_rendered(html, doc, out_pdf)
         return 1
     _check_src_values(case_path, base_data.get("objects", []))

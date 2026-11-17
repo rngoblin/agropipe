@@ -23,7 +23,8 @@ def describe(*, infrastructure_ok, budget, ledger, state_store):
     """Read-only checks; unknown evidence is never deployment permission."""
     result = {'state': 'NOT_DEPLOYABLE', 'financial_hold': hold_reason(),
               'paid_dispatch_disabled': hold_reason() is not None}
-    if budget.get('single_case_admission', {}).get('ready') is True:
+    if (budget.get('single_case_admission', {}).get('ready') is True
+            or budget.get('showcase_admission', {}).get('ready') is True):
         result['paid_dispatch_disabled'] = False
         return result
     if (hold_reason() not in REASONS or not infrastructure_ok

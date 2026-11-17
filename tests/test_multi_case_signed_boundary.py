@@ -19,7 +19,7 @@ from test_r06_routes import setup, RELEASE
 pytestmark = pytest.mark.fast
 
 
-@pytest.mark.parametrize('scoped',[False,True])
+@pytest.mark.parametrize('scoped',[False,True,'showcase'])
 def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch, reasoning_keys, scoped):
     from test_multi_case_budget import pricing
 
@@ -32,8 +32,9 @@ def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch
     extraction['evidence_flags']['angles_count'] = 5
     extraction['media_meta']['photo_count'] = 5
     reasoning = json.loads((root / 'fixtures/reasoning_kukuruza_zerno.json').read_text())
+    count = 2 if scoped=='showcase' else 6
     responses = []
-    for _ in range(6):
+    for _ in range(count):
         for value in (extraction, reasoning):
             response = _success(value)
             response.model = MODEL
@@ -72,8 +73,26 @@ def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch
         migrate(ledger.path,owner_decision_sha256='a'*64,expected_spent_micro=0)
         scope_schema(ledger.path)
         commitment=hmac.new(client.signing_secret,b'agro.pilot.sender/v1:900000001',hashlib.sha256).hexdigest()
-        authorize(ledger.path,authorization_id='signed_test_10',owner_decision_sha256='d'*64,
-            cases={f'auth_test_{i}':commitment for i in range(6)})
+        if scoped=='showcase':
+            from server_boundary.test_authorization_budget import prepare_single_case_schema
+            from server_boundary.showcase_budget import enroll
+            from server_boundary.privacy import sanitize_image
+            from test_showcase_budget import policy
+            prepare_single_case_schema(ledger.path)
+            p=policy();p.update(sender_sha256=commitment,release=RELEASE,reviewed_media_sha256=['sha256:'+hashlib.sha256(sanitize_image(solid_jpeg((24,24),(10+i*30,20,30)))).hexdigest() for i in range(5)])
+            enroll(ledger.path,authorization_id='showcase_signed',owner_decision_sha256='d'*64,scope=p)
+            from server_boundary.first_case_budget import WORKSPACE_ID
+            monkeypatch.setenv('ANTHROPIC_CUSTOM_HEADERS','anthropic-workspace-id: '+WORKSPACE_ID)
+            monkeypatch.setenv('AGROPIPE_SHOWCASE_ENABLED','1')
+            # This test exercises signed B admission; A policy/auto-delivery is tested separately.
+            import showcase_runtime
+            monkeypatch.setattr(showcase_runtime,'policy',lambda:None)
+            monkeypatch.setenv('AGROPIPE_V63_RUNTIME','1')
+            monkeypatch.setenv('AGROPIPE_DEPLOYMENT_FINANCIAL_HOLD','1')
+            monkeypatch.setenv('AGROPIPE_DEPLOYMENT_HOLD_REASON','token_cost_bound_unverified')
+        else:
+            authorize(ledger.path,authorization_id='signed_test_10',owner_decision_sha256='d'*64,
+                cases={f'auth_test_{i}':commitment for i in range(6)})
         monkeypatch.setenv('AGROPIPE_COST_ACCOUNTING_MODE','production-v1')
         ledger=AccountingLedger(ledger.path,production=True)
     service.pilot_budget = RoutedPilotBudget(ledger.path, evidence_path, 'a' * 64)
@@ -83,12 +102,12 @@ def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch
     reasoning_jobs = set()
     pdfs = set()
     cases = []
-    for index in range(6):
-        case_id = f'auth_test_{index}' if scoped else f'2026-10-22_{index+1:03}'
+    for index in range(count):
+        case_id = f'auth_test_{index}' if scoped is True else f'2026-10-22_{index+1:03}'
         case = build_intake_case(
             tmp_path / 'cases', case_id,
-            photos=[(name, solid_jpeg((24, 24), (10, 20, 30))) for name in
-                    ('paper.jpg', 'field.jpg', 'row.jpg', 'split.jpg', 'ruler.jpg')],
+            photos=[(name, solid_jpeg((24, 24), (10+i*30 if scoped=='showcase' else 10, 20, 30))) for i,name in enumerate(
+                    ('paper.jpg', 'field.jpg', 'row.jpg', 'split.jpg', 'ruler.jpg'))],
             files={'intake.md': 'max_user_id: 900000001\nкультура: кукуруза\n'},
         )
         cases.append(case)
@@ -153,11 +172,11 @@ def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch
         service.pilot_budget = RoutedPilotBudget(ledger.path, evidence_path, 'a' * 64)
 
     status = PilotLedger(ledger.path).status(pricing_evidence=pricing())
-    assert len(correlations) == len(extraction_jobs) == len(reasoning_jobs) == 6
-    assert len(pdfs) == 6
-    assert len(status['cases']) == 6
+    assert len(correlations) == len(extraction_jobs) == len(reasoning_jobs) == count
+    assert len(pdfs) == count
+    assert len(status['cases']) == count
     assert all(row['state'] == 'COMPLETE' for row in status['cases'])
-    if scoped:
+    if scoped is True:
         with ledger._db() as db:
             rows=list(db.execute('SELECT job_id,authorization_id,request_checksum FROM test_authorization_jobs'))
             assert len(rows)==12 and {r['authorization_id'] for r in rows}=={'signed_test_10'}
@@ -174,9 +193,9 @@ def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch
         assert service.state_store.get(denied_job.job_id) is None
         totals=ledger.status(pricing_evidence=pricing())['test_authorizations'][0]
         assert totals['spent_micro']==status['spent_micro'] and totals['reserved_micro']==0
-    assert len(provider._client.messages.calls) == 12
+    assert len(provider._client.messages.calls) == 2*count
     assert status['unresolved_stages'] == 0
-    assert status['spent_micro'] == 12 * (120 * 5 + 80 * 25)
+    assert status['spent_micro'] == 2*count * (120 * 5 + 80 * 25)
 
     import intake
     import dashboard.config
@@ -218,7 +237,7 @@ def test_six_signed_cases_and_two_stages_without_sdk_retry(tmp_path, monkeypatch
             expected_artifact_sha256=before.artifact_sha256 or '',
         )
     asyncio.run(intake._deliver_once(api, lambda *_: None))
-    assert len(api.deliveries) == 6
+    assert len(api.deliveries) == count
     assert {recipient for recipient, _ in api.deliveries} == {900000001}
     asyncio.run(intake._deliver_once(api, lambda *_: None))
-    assert len(api.deliveries) == 6
+    assert len(api.deliveries) == count

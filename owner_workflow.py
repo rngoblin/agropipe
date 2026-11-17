@@ -211,6 +211,8 @@ def process_case(
     settings = load_auth_settings()
     if not settings.configured or settings.username is None:
         raise RuntimeError("trusted dashboard operator is not configured")
+    from showcase_runtime import start
+    showcase = start(case_dir)
     completed = owner_test_e2e.process_automated(
         case_dir.name,
         settings.username,
@@ -218,7 +220,12 @@ def process_case(
         config_path=policy.route_config,
     )
 
-    if os.environ.get('AGROPIPE_V63_RUNTIME')=='1':
+    if showcase:
+        from showcase_runtime import close
+        decision=close(case_dir)
+        owner_workflow_state.set_quality_decision(case_dir,decision)
+        completed['quality_closure']=decision
+    elif os.environ.get('AGROPIPE_V63_RUNTIME')=='1':
         completed['quality_closure']=review_case_quality(case_dir,policy=policy)
     return completed
 

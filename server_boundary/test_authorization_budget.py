@@ -133,7 +133,7 @@ def bind_job(ledger, job, *, already_registered):
                 raise PilotBudgetStop('single-case sender changed')
             if job.attempt_number != 1 or job.route.release != scoped['release']:
                 raise PilotBudgetStop('single-case release or attempt changed')
-            if job.stage.value == 'extraction' and (job.outbound_bundle.bundle_sha256 != scoped['extraction_bundle_sha256']
+            if scoped['kind']==SINGLE_CASE_KIND and job.stage.value == 'extraction' and (job.outbound_bundle.bundle_sha256 != scoped['extraction_bundle_sha256']
                     or job.privacy_clearance.clearance_sha256 != scoped['privacy_clearance_sha256']):
                 raise PilotBudgetStop('single-case reviewed bundle changed')
         desired = (job.job_id, job.pilot_case_id, grant['authorization_id'], job.stage.value, job.request_checksum)
@@ -168,7 +168,7 @@ def job_grant(db, *, case_id, job_id, stage, identity_sha256=None):
 
 def balance(db, authorization_id):
     row = db.execute('SELECT ceiling_micro FROM test_authorizations WHERE authorization_id=?', (authorization_id,)).fetchone()
-    if row is None or row['ceiling_micro'] not in (CEILING, 15_000_000):
+    if row is None or row['ceiling_micro'] not in (CEILING, 15_000_000, 24_000_000):
         raise PilotBudgetStop('invalid authorization ceiling')
     spent,reserved = db.execute('''SELECT coalesce(sum(c.spent_micro),0),coalesce(sum(c.reserved_micro),0)
         FROM cases c JOIN test_authorization_cases a ON a.case_id=c.case_id
@@ -207,24 +207,25 @@ def prepare_single_case_schema(path):
         require_schema(db)
         db.execute('PRAGMA foreign_keys=OFF')
         db.execute('BEGIN IMMEDIATE')
-        if 'scope_json' not in {r[1] for r in db.execute('PRAGMA table_info(test_authorizations)')}:
+        if '24000000' not in db.execute("SELECT sql FROM sqlite_master WHERE name='test_authorizations'").fetchone()[0]:
+            has_scope = 'scope_json' in {r[1] for r in db.execute('PRAGMA table_info(test_authorizations)')}
             old = [tuple(r) for r in db.execute('SELECT * FROM test_authorizations ORDER BY authorization_id')]
             db.execute("""CREATE TABLE test_authorizations_next(
                 authorization_id TEXT PRIMARY KEY,
-                ceiling_micro INTEGER NOT NULL CHECK(ceiling_micro IN (10000000,15000000)),
+                ceiling_micro INTEGER NOT NULL CHECK(ceiling_micro IN (10000000,15000000,24000000)),
                 owner_decision_sha256 TEXT NOT NULL UNIQUE,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 scope_json TEXT,
                 CHECK((ceiling_micro=10000000 AND scope_json IS NULL) OR
-                      (ceiling_micro=15000000 AND scope_json IS NOT NULL)))""")
-            db.execute('INSERT INTO test_authorizations_next SELECT *,NULL FROM test_authorizations')
+                      (ceiling_micro IN (15000000,24000000) AND scope_json IS NOT NULL)))""")
+            db.execute('INSERT INTO test_authorizations_next SELECT '+('*' if has_scope else '*,NULL')+' FROM test_authorizations')
             db.execute('DROP TABLE test_authorizations')
             db.execute('ALTER TABLE test_authorizations_next RENAME TO test_authorizations')
             for op in ('update','delete'):
                 db.execute(f"""CREATE TRIGGER test_authorizations_immutable_{op}
                     BEFORE {op.upper()} ON test_authorizations
                     BEGIN SELECT RAISE(ABORT,'immutable test authorization'); END""")
-            assert old == [tuple(r) for r in db.execute('SELECT authorization_id,ceiling_micro,owner_decision_sha256,created_at FROM test_authorizations ORDER BY authorization_id')]
+            assert old == [tuple(r) for r in db.execute('SELECT '+('*' if has_scope else 'authorization_id,ceiling_micro,owner_decision_sha256,created_at')+' FROM test_authorizations ORDER BY authorization_id')]
         require_schema(db)
         if list(db.execute('PRAGMA foreign_key_check')):
             raise PilotBudgetStop('authorization migration foreign key violation')
@@ -233,6 +234,8 @@ def prepare_single_case_schema(path):
 
 
 def validate_single_case(scope, *, check_time=True):
+    from .showcase_budget import KIND, validate
+    if isinstance(scope,dict) and scope.get('kind')==KIND:return validate(scope,check_time=check_time)
     from .first_case_budget import MODEL
     required = {'kind','provider','model','case_id','sender_sha256','release','extraction_bundle_sha256',
                 'privacy_clearance_sha256','reserve_micro','ceiling_micro','global_micro',
@@ -272,7 +275,10 @@ def single_case(db, case_id, *, check_time=False):
         JOIN test_authorization_cases c ON c.authorization_id=a.authorization_id
         WHERE c.case_id=? AND a.scope_json IS NOT NULL""",(case_id,)).fetchone()
     if row is None:return None
-    scope=json.loads(row[0]);validate_single_case(scope,check_time=check_time)
+    scope=json.loads(row[0])
+    from .showcase_budget import KIND
+    if scope.get('kind')==KIND:scope={**scope,'case_id':case_id}
+    validate_single_case(scope,check_time=check_time)
     if scope['case_id']!=case_id:raise PilotBudgetStop('single-case binding corrupt')
     return scope
 

@@ -731,7 +731,7 @@ def originating_recipient_reference(case_dir: Path) -> str | None:
 def _policy_context(approval: dict[str, Any]) -> dict[str, str]:
     keys = ("approval_id", "classification", "delivery_policy", "destination_reference")
     context={key: approval[key] for key in keys if isinstance(approval.get(key), str) and approval[key]}
-    if approval.get('approval_method')=='automatic-v63':
+    if approval.get('approval_method') in {'automatic-v63','automatic-showcase'}:
         context.update({k:approval[k] for k in ('approval_method','quality_decision_id','recipient_binding')})
     return context
 
@@ -744,14 +744,17 @@ def validate_delivery_policy(
     _quality_evidence: bool = True,
 ) -> str:
     """Recheck classification and recipient policy at the spool boundary."""
-    if approval.get('approval_method')=='automatic-v63':
+    if approval.get('approval_method') in {'automatic-v63','automatic-showcase'}:
         from v6.runtime_gate import recipient_binding,read,allowlisted,validate_delivery_evidence
+        showcase=approval.get('approval_method')=='automatic-showcase'
+        if showcase:
+            from showcase_runtime import recipient_binding,read,validate_delivery_evidence
         current=recipient_binding(case_dir)
         decision=read(case_dir)
         if (current!=approval.get('recipient_binding') or not decision
             or decision.get('status')!='AUTO_APPROVED'
             or decision.get('decision_id')!=approval.get('quality_decision_id')
-            or not allowlisted(decision.get('crop'),decision.get('scenario'))
+            or (not showcase and not allowlisted(decision.get('crop'),decision.get('scenario')))
             or (recipient_reference is not None and recipient_reference!=current['recipient'])):
             raise AtomicValidationError('automatic recipient/quality binding changed')
         if _quality_evidence:validate_delivery_evidence(case_dir,decision)
@@ -2049,9 +2052,12 @@ def quarantine_artifact(path: Path, cases_root: Path, reason: str) -> Path:
     return destination
 
 
-def _write_v63_approval_and_send_locked(case_dir, decision):
+def _write_v63_approval_and_send_locked(case_dir, decision, *, showcase=False):
     """Called only after durable runtime gate under the existing case lock."""
     from v6.runtime_gate import read,recipient_binding,ACTOR
+    if showcase:
+        from showcase_runtime import read,recipient_binding,ACTOR,validate_delivery_evidence
+        validate_delivery_evidence(case_dir,decision)
     if decision!=read(case_dir) or decision['status']!='AUTO_APPROVED' or decision['reasons']:
         raise AtomicValidationError('durable automatic decision required')
     if decision['binding']!=current_case_binding(case_dir) or decision['recipient_binding']!=recipient_binding(case_dir):
@@ -2071,7 +2077,7 @@ def _write_v63_approval_and_send_locked(case_dir, decision):
             'delivery_policy':TEST_OWNER_ONLY_POLICY if classification=='test' else CLIENT_DELIVERY_POLICY,
             'destination_reference':decision['recipient_binding']['recipient'],
             'approved_at':utc_now(),'approved_by':ACTOR,'delivery_mode':'operator_hold',
-            'operation_action_id':'quality_'+decision['decision_id'],'approval_method':'automatic-v63',
+            'operation_action_id':'quality_'+decision['decision_id'],'approval_method':'automatic-showcase' if showcase else 'automatic-v63',
             'quality_decision_id':decision['decision_id'],'recipient_binding':decision['recipient_binding']}
         validate_workflow_marker(approval,'<automatic>','approved')
         _record_approval_event(case_dir,approval,status='approved',at=approval['approved_at'])

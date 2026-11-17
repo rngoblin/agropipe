@@ -8,7 +8,7 @@ def select_frames(extraction, limit=4):
     while frames and len(selected)<limit:
         def score(item):
             i,f=item;new=set(f['contains'])-covered
-            concerns=sum(observations.get(k,{}).get('polarity',{}).get('value')=='отклонение' for k in new)
+            concerns=sum((observations.get(k,{}).get('polarity') or {}).get('value')=='отклонение' for k in new)
             return (concerns,len(new),f['slot'] not in slots,-i)
         chosen=max(frames,key=score);frames.remove(chosen);selected.append(chosen)
         covered.update(chosen[1]['contains']);slots.add(chosen[1]['slot'])

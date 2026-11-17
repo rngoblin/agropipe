@@ -74,7 +74,7 @@ def prepare(case):
   else:atomic_write_json(trace_path,trace,expected_sha256=None)
   return payload
 
-def read_for_render(case):
+def read_for_render(case, *, allow_unmapped=False):
  case=Path(case);p=case/FILE
  manifest=case/'build_input_manifest.json'
  rows=json.loads(manifest.read_text()).get('inputs',[]) if manifest.exists() else []
@@ -88,7 +88,9 @@ def read_for_render(case):
  if any((case/n).is_symlink() or sha256_file(case/n)!=h for n,h in value['input_hashes'].items()):raise AssessmentStop('assessment input drift')
  if signed_inputs(case)!=value['accepted_jobs']:raise AssessmentStop('accepted job identity drift')
  e=json.loads((case/'extraction.json').read_text());r=json.loads((case/'reasoning.json').read_text())
- validate(value['assessment'],e,r,case_id=case.name,automatic=True)
+ validate(value['assessment'],e,r,case_id=case.name,automatic=not allow_unmapped)
+ if allow_unmapped and any(not x.startswith('unmapped_observation:') for x in value['assessment']['publication']['blockers']):
+  raise AssessmentStop('critical assessment review required')
  from v6.evidence import project_extraction,trusted_photo_sources
  paths,hashes=trusted_photo_sources(case,project_extraction(e))
  if hashes!=value['photo_hashes']:raise AssessmentStop('photo hash drift')
