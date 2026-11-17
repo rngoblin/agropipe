@@ -601,5 +601,5 @@ def test_owner_workflow_switch_between_stages(tmp_path,monkeypatch,reasoning_key
         return result
     monkeypatch.setattr(ServerBService,'handle',handle)
     # Existing complete intake/authorization/publication/exact-approval/delivery test.
-    owner_tests.test_autonomous_owner_workflow_mock_replay_reaches_dashboard_delivery_sent(tmp_path,monkeypatch)
+    owner_tests.test_autonomous_owner_workflow_mock_replay_reaches_dashboard_delivery_sent(tmp_path,monkeypatch,reasoning_keys)
     assert seen==[('extraction','route-primary'),('reasoning','route-reserve')]
