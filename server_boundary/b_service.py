@@ -855,6 +855,7 @@ def _routed_readiness(config, state_store, routes, case_budget=None, pilot_budge
         if pilot_budget is None:
             result['ok'] = result['ok'] and result['first_case_budget']['ready']
     infrastructure_ok = result['ok'] and all(v.get('available') is True and v.get('compatible') is True for v in statuses.values())
+    result['infrastructure_ok'] = bool(infrastructure_ok)
     if pilot_budget is not None:
         result['pilot_budget'] = _pilot_readiness(pilot_budget)
         result['ok'] = result['ok'] and result['pilot_budget']['ready']

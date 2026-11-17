@@ -47,7 +47,7 @@ from .privacy_evidence import (
 from .security import canonical_json_bytes, sha256_bytes
 
 
-TEXT_SANITIZER_VERSION = "outbound-deterministic-redaction-v3"
+TEXT_SANITIZER_VERSION = "outbound-deterministic-redaction-v4"
 JSON_SANITIZER_VERSION = "structured-redaction-v2"
 IMAGE_SANITIZER_VERSION = "pillow-jpeg-reencode-v2"
 MAX_IMAGE_SOURCE_BYTES = 20 * 1024 * 1024
@@ -947,6 +947,10 @@ def redact_privacy_text(
     _add_candidates(candidates, normalized, _COORDINATE_VALUE_RE, placeholder="[LOCATION]", category="coordinates", rule_id="coordinate_label", priority=95)
     _add_coordinate_pair_candidates(candidates, normalized)
     _add_candidates(candidates, normalized, _PATH_VALUE_RE, placeholder="[LOCAL_PATH]", category="absolute_path", rule_id="absolute_path", priority=95)
+    # Intake metadata may occur after a blank line, outside the parsed header.
+    _add_candidates(candidates, normalized,
+        re.compile(r"(?im)^\s*отправитель\s*:\s*[^\n]+"),
+        placeholder="[CLIENT]", category="identity_metadata", rule_id="sender_metadata_line", priority=100)
     _add_candidates(candidates, normalized, _IDENTITY_VALUE_RE, placeholder="[A_ONLY_ID]", category="identity_metadata", rule_id="identity_metadata", priority=95)
     _add_candidates(candidates, normalized, _SECRET_VALUE_RE, placeholder="[SENSITIVE_VALUE]", category="secret_metadata", rule_id="secret_value", priority=100)
     _add_candidates(candidates, normalized, _SECRET_RE, placeholder="[SENSITIVE_VALUE]", category="secret_metadata", rule_id="secret_marker", priority=80)

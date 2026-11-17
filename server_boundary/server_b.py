@@ -218,7 +218,7 @@ class ServerBService:
                 and self.routes[job.route.route_id].provider.provider_name == 'anthropic'):
             raise BudgetStop('routed case has no authorized budget identity')
         from .test_authorization_budget import is_test
-        if pilot and is_test(job.pilot_case_id):
+        if pilot:
             self.pilot_budget.bind_test_authorization(job,already_registered=self.state_store.get(job.job_id) is not None)
         replay_disposition = self._begin_replay(envelope, current)
         if replay_disposition != ReplayDisposition.NEW:

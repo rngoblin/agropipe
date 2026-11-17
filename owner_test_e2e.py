@@ -503,6 +503,20 @@ def _verify_readiness(
     case_id: str | None = None,
 ) -> dict[str, Any]:
     from server_boundary.first_case_budget import configured_case, required_case, verify_budget_readiness, pilot_mode, PROTECTED_CASE_ID
+    # Authenticated not_ready diagnostics are never global READY. Only the exact
+    # immutable case scope may proceed; route/privacy/signed-job checks remain.
+    if case_id is not None and readiness.get('status')=='not_ready':
+        scoped=readiness.get('pilot_budget',{}).get('single_case_admission',{})
+        if (scoped.get('ready') is not True or scoped.get('case_id')!=case_id
+                or scoped.get('release')!=release or scoped.get('reserve_micro')!=12_000_000
+                or scoped.get('ceiling_micro')!=15_000_000 or scoped.get('global_micro')!=300_000_000):
+            raise OwnerTestE2EError('single-case financial authority is not ready')
+        if (readiness.get('infrastructure_ok') is not True
+                or readiness.get('pilot_budget',{}).get('deployment_financial_hold')!='token_cost_bound_unverified'
+                or readiness.get('pilot_budget',{}).get('ready') is not False
+                or config.route.compatibility.job_protocol!='1.3'):
+            raise OwnerTestE2EError('single-case infrastructure or HOLD mismatch')
+        return _verify_route_infrastructure(config,readiness,release,expected_status='not_ready')
     budget_case = required_case(case_id, configured_case())
     if budget_case is not None:
         verify_budget_readiness(readiness.get('first_case_budget'), budget_case)
@@ -1338,7 +1352,11 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG,
         }
 
     transport = _transport(config)
-    readiness = transport.health_status("ready")
+    from server_boundary.network_client import CapacityError
+    try:
+        readiness = transport.health_status("ready")
+    except CapacityError:
+        readiness = transport.admission_status()
     expected = _verify_readiness(config, readiness, release, case_id)
     if continuation is not None:
         from first_case_continuation import verify_recovery_readiness

@@ -104,6 +104,14 @@ class HTTPSRemoteTransport:
             raise MalformedNetworkResponse("health response is not an object")
         return value
 
+    def admission_status(self) -> dict:
+        """Read authenticated 503 diagnostics; never reinterpret them as READY."""
+        body, _ = self._request_once("GET", "/health/ready", None, inspect_not_ready=True)
+        value = json.loads(body)
+        if not isinstance(value, dict):
+            raise MalformedNetworkResponse("health response is not an object")
+        return value
+
     def _post_with_retry(self, path: str, serialized: bytes) -> bytes:
         last_error: Exception | None = None
         for attempt in range(1, self.max_delivery_attempts + 1):
@@ -129,6 +137,7 @@ class HTTPSRemoteTransport:
         method: str,
         path: str,
         serialized: bytes | None,
+        *, inspect_not_ready: bool = False,
     ) -> tuple[bytes, str | None]:
         connection = http.client.HTTPSConnection(
             self.server_name,
@@ -161,6 +170,10 @@ class HTTPSRemoteTransport:
             if len(body) != expected:
                 raise MalformedNetworkResponse("HTTP response body is truncated")
             state = response.getheader("X-Agro-State")
+            if (inspect_not_ready and method == "GET" and path == "/health/ready"
+                    and serialized is None and response.status == 503):
+                self.limits.validate_response_bytes(body)
+                return body, state
             if response.status == 200:
                 self.limits.validate_response_bytes(body)
                 return body, state

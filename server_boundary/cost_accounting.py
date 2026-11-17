@@ -113,19 +113,55 @@ class AccountingLedger(PilotLedger):
         if hold_reason() is not None:
             result['ready'] = False
             result['deployment_financial_hold'] = hold_reason()
+        # Restricted case admission is separate from global readiness/HOLD.
+        result['single_case_admission']={'ready':False}
+        from . import test_authorization_budget as tests
+        with self._db() as db:
+            if 'scope_json' in {r[1] for r in db.execute('PRAGMA table_info(test_authorizations)')}:
+                grants=db.execute('SELECT authorization_id,scope_json FROM test_authorizations WHERE scope_json IS NOT NULL').fetchall()
+                if len(grants)==1:
+                    try:
+                        scope=tests.validate_single_case(json.loads(grants[0]['scope_json']))
+                        balance=tests.balance(db,grants[0]['authorization_id'])
+                        ready=(self.production and self.v63 and hold_reason()=='token_cost_bound_unverified'
+                            and result['cost_complete'] and result['unresolved_stages']==0
+                            and result['global_micro']==300_000_000
+                            and result['spent_micro']+result['reserved_micro']+scope['reserve_micro']<=300_000_000
+                            and balance['available_micro']>=scope['reserve_micro']
+                            and db.execute('SELECT 1 FROM cases WHERE case_id=?',(scope['case_id'],)).fetchone() is None)
+                        result['single_case_admission']={**scope,'authorization_id':grants[0]['authorization_id'],'ready':bool(ready)}
+                    except (ValueError,KeyError,TypeError,PilotBudgetStop):pass
         return result
 
-    def reserve(self, *, case_id, identity_sha256, stage, job_id, payload, pricing_evidence):
-        from .deployment_readiness import reject_paid_dispatch
+    def scoped_admission(self, case_id, *, check_time=True):
+        from . import test_authorization_budget as tests
+        from .deployment_readiness import hold_reason, reject_paid_dispatch
+        with self._db() as db:
+            columns={r[1] for r in db.execute('PRAGMA table_info(test_authorizations)')}
+            mode=('scope_json' in columns and db.execute('SELECT 1 FROM test_authorizations WHERE scope_json IS NOT NULL').fetchone() is not None)
+            scope=tests.single_case(db,case_id,check_time=check_time)
+        if mode:
+            if (not scope or not self.production or not self.v63
+                    or hold_reason()!='token_cost_bound_unverified'):
+                raise PilotBudgetStop('ordinary dispatch blocked by single-case authority')
+            return scope
         reject_paid_dispatch()
+        return None
+
+    def reserve(self, *, case_id, identity_sha256, stage, job_id, payload, pricing_evidence):
+        scope=self.scoped_admission(case_id)
         if (not CASE_RE.fullmatch(case_id) or not SHA_RE.fullmatch(identity_sha256)
                 or not CASE_RE.fullmatch(job_id) or stage not in OUTPUTS):
             raise PilotBudgetStop('invalid accounting identity')
         upper, maximum, digest = payload_bound(payload, stage)
-        price = price_observation(pricing_evidence, self.approved_pricing_validator if self.production else None)
-        if price['status'] not in {'fresh','approved_snapshot'}:raise PilotBudgetStop('fresh model and pricing evidence required')
+        if scope:
+            upper=scope['input_token_ceiling']
+            price=dict(status='approved_standard_assumption',sha=scope['rate_evidence_sha256'],input=scope['input_micro'],output=scope['output_micro'])
+        else:
+            price = price_observation(pricing_evidence, self.approved_pricing_validator if self.production else None)
+            if price['status'] not in {'fresh','approved_snapshot'}:raise PilotBudgetStop('fresh model and pricing evidence required')
         bound=None
-        if self.v63:
+        if self.v63 and not scope:
             from v6.financial_runtime import authorized_bound,FinancialHold
             try:bound=authorized_bound()
             except FinancialHold as exc:raise PilotBudgetStop(str(exc)) from None
@@ -135,6 +171,7 @@ class AccountingLedger(PilotLedger):
             db.execute('BEGIN IMMEDIATE')
             policy=self._policy(db)
             from . import test_authorization_budget as tests
+            if scope:tests.validate_single_case(scope)
             authorization_id=tests.job_grant(db,case_id=case_id,job_id=job_id,stage=stage,identity_sha256=identity_sha256)
             if authorization_id and not self.production:
                 raise PilotBudgetStop('test authorization requires production-v1')
@@ -148,12 +185,12 @@ class AccountingLedger(PilotLedger):
                 raise PilotBudgetStop('explicit recovery pending; normal dispatch blocked')
             if db.execute("SELECT 1 FROM stages WHERE state IN ('RESERVED','DISPATCHING','AMBIGUOUS')").fetchone():
                 raise PilotBudgetStop('unresolved paid operation')
-            if db.execute("SELECT 1 FROM cost_observations WHERE cost_status='unknown'").fetchone():raise PilotBudgetStop('unknown historical cost requires review')
+            if db.execute("SELECT 1 FROM cost_observations WHERE cost_status!='known'").fetchone():raise PilotBudgetStop('unknown or pending historical cost requires review')
             existing = db.execute('SELECT * FROM cases WHERE case_id=?',(case_id,)).fetchone()
             case_extra=sum(r['actual_micro'] or 0 for r in recoveries if r['case_id']==case_id)
             global_used=db.execute('SELECT COALESCE(SUM(spent_micro+reserved_micro),0) FROM cases').fetchone()[0]+sum(r['actual_micro'] or 0 for r in recoveries)
             commitment=maximum_cost+FUTURE_REASONING_MAX if stage=='extraction' else maximum_cost
-            if self.v63:
+            if self.v63 and not scope:
                 from v6.financial_plan import plan_case
                 previous=db.execute("SELECT input_upper,output_max FROM stages WHERE case_id=? AND stage='extraction'",(case_id,)).fetchone()
                 stages={'extraction':(upper,maximum) if stage=='extraction' else tuple(previous) if previous else (200000,16000),
@@ -163,7 +200,13 @@ class AccountingLedger(PilotLedger):
                 commitment=5_000_000 if stage=='extraction' else maximum_cost
                 if existing and existing['spent_micro']+case_extra+maximum_cost>5_000_000:
                     raise PilotBudgetStop('case planned allowance exhausted')
-            if authorization_id:
+            if scope:
+                if not authorization_id:raise PilotBudgetStop('single-case grant not bound')
+                commitment=scope['reserve_micro'] if stage=='extraction' else maximum_cost
+                if (existing['spent_micro'] if existing else 0)+case_extra+maximum_cost>scope['reserve_micro']:
+                    raise PilotBudgetStop('single-case commitment exhausted')
+                tests.check_reservation(db,authorization_id,old_reserved=existing['reserved_micro'] if existing else 0,commitment=commitment)
+            elif authorization_id:
                 # Both this scope check and the global check hold the SAME write lock.
                 commitment=tests.CASE_CEILING if stage=='extraction' else maximum_cost
                 if ((maximum_cost+FUTURE_REASONING_MAX if stage=='extraction' else maximum_cost)
@@ -194,7 +237,11 @@ class AccountingLedger(PilotLedger):
             if authorization_id:
                 db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',
                     (case_id,stage,job_id,'TEST_AUTHORIZATION_RESERVED',authorization_id))
-            if self.v63:
+            if scope:
+                import hashlib
+                db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',
+                    (case_id,stage,job_id,'SINGLE_CASE_SCOPE',hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest()))
+            elif self.v63:
                 db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',
                     (case_id,stage,job_id,'V63_FINANCIAL_BOUND',json.dumps({'approval_reference':bound.approval_reference,
                     'upper_input_micro':bound.input_micro_per_token,'upper_output_micro':bound.output_micro_per_token,
@@ -203,9 +250,11 @@ class AccountingLedger(PilotLedger):
         return dict(case_id=case_id,stage=stage,job_id=job_id,payload_sha256=digest,reserve_micro=maximum_cost)
 
     def mark_dispatch(self, *, job_id, payload_sha256):
-        from .deployment_readiness import reject_paid_dispatch
-        reject_paid_dispatch()
-        if self.v63:
+        with self._db() as db:
+            prior=db.execute('SELECT case_id FROM stages WHERE job_id=?',(job_id,)).fetchone()
+        if prior is None:raise PilotBudgetStop('unreserved dispatch')
+        scope=self.scoped_admission(prior['case_id'])
+        if self.v63 and not scope:
             from v6.financial_runtime import authorized_bound,FinancialHold
             try:bound=authorized_bound()
             except FinancialHold as exc:raise PilotBudgetStop(str(exc)) from None
@@ -220,6 +269,19 @@ class AccountingLedger(PilotLedger):
                 raise PilotBudgetStop('dispatch was already consumed or identity changed')
             from . import test_authorization_budget as tests
             authorization_id=tests.job_grant(db,case_id=row['case_id'],job_id=job_id,stage=row['stage'])
+            if scope:
+                tests.validate_single_case(scope)
+                import hashlib
+                saved=db.execute("SELECT detail FROM audit WHERE job_id=? AND event='SINGLE_CASE_SCOPE'",(job_id,)).fetchone()
+                if saved is None or saved[0]!=hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest():
+                    raise PilotBudgetStop('reserved single-case authority changed')
+                if db.execute("SELECT 1 FROM cost_observations WHERE job_id!=? AND cost_status!='known'",(job_id,)).fetchone():
+                    raise PilotBudgetStop('unknown cost blocks dispatch')
+                from .reasoning_recovery_budget import rows, ACTIVE
+                if any(r['state'] in ACTIVE for r in rows(db)):
+                    raise PilotBudgetStop('recovery obligation blocks dispatch')
+                if db.execute("SELECT 1 FROM stages WHERE job_id!=? AND state IN ('RESERVED','DISPATCHING','AMBIGUOUS')",(job_id,)).fetchone():
+                    raise PilotBudgetStop('concurrent paid obligation')
             if authorization_id:
                 if not self.production or tests.balance(db,authorization_id)['available_micro']<0:
                     raise PilotBudgetStop('authorization accounting inconsistent')
@@ -249,7 +311,9 @@ class AccountingLedger(PilotLedger):
             actual=(input_tokens*obs['input_rate']+output_tokens*obs['output_rate']
                     if not usage_unknown and obs['input_rate'] is not None else None)
             if actual is not None and actual>row['reserved_micro']:raise PilotBudgetStop('usage exceeds reserved bound')
-            remaining=(5_000_000-actual if (self.v63 or authorization_id) and actual is not None else FUTURE_REASONING_MAX) if row['stage']=='extraction' and accepted else 0
+            scope=tests.single_case(db,row['case_id'])
+            case_cap=scope['reserve_micro'] if scope else 5_000_000
+            remaining=(case_cap-actual if (self.v63 or authorization_id) and actual is not None else FUTURE_REASONING_MAX) if row['stage']=='extraction' and accepted else 0
             if (self.v63 or authorization_id) and actual is None:
                 remaining=db.execute('SELECT reserved_micro FROM cases WHERE case_id=?',(row['case_id'],)).fetchone()[0]
             state='EXTRACTION_ACCEPTED' if row['stage']=='extraction' and accepted else 'COMPLETE' if accepted else 'STOPPED'

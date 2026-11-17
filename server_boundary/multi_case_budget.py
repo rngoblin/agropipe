@@ -413,8 +413,9 @@ class RoutedPilotBudget:
         return result
 
     def bind_test_authorization(self, job, *, already_registered):
-        from .test_authorization_budget import is_test,bind_job
-        if is_test(job.pilot_case_id):
+        from .test_authorization_budget import is_test,bind_job,single_case
+        with self.ledger._db() as db: scoped=single_case(db,job.pilot_case_id)
+        if is_test(job.pilot_case_id) or scoped:
             if self.accounting_mode!='production-v1':
                 raise PilotBudgetStop('test authorization requires production-v1')
             bind_job(self.ledger,job,already_registered=already_registered)
@@ -463,8 +464,9 @@ class RoutedPilotClient:
 
     def create(self, **payload):
         from .deployment_readiness import reject_paid_dispatch
-        reject_paid_dispatch()
-        guard = self.pricing_guard() if self.pricing_guard is not None else nullcontext()
+        scope=(self.ledger.scoped_admission(self.job.pilot_case_id) if hasattr(self.ledger,'scoped_admission') else None)
+        if not scope:reject_paid_dispatch()
+        guard = self.pricing_guard() if self.pricing_guard is not None and not scope else nullcontext()
         with guard:
             if self.state['dispatched']:
                 raise PilotBudgetStop('duplicate pilot SDK dispatch')

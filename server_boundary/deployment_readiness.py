@@ -23,6 +23,9 @@ def describe(*, infrastructure_ok, budget, ledger, state_store):
     """Read-only checks; unknown evidence is never deployment permission."""
     result = {'state': 'NOT_DEPLOYABLE', 'financial_hold': hold_reason(),
               'paid_dispatch_disabled': hold_reason() is not None}
+    if budget.get('single_case_admission', {}).get('ready') is True:
+        result['paid_dispatch_disabled'] = False
+        return result
     if (hold_reason() not in REASONS or not infrastructure_ok
             or os.environ.get('AGROPIPE_V63_RUNTIME') != '1'
             or ledger is None or not ledger.production or not ledger.v63

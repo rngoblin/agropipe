@@ -103,7 +103,7 @@ def authorize(path, *, authorization_id, owner_decision_sha256, cases):
 
 
 def case_grant(db, case_id, identity_sha256=None):
-    if not is_test(case_id):
+    if not is_test(case_id) and not single_case(db, case_id):
         return None
     require_schema(db)
     row = db.execute('SELECT * FROM test_authorization_cases WHERE case_id=?', (case_id,)).fetchone()
@@ -118,13 +118,24 @@ def bind_job(ledger, job, *, already_registered):
     Orphan grants after an interrupted registration stay pinned. An existing B job
     without a grant is never backfilled. Case/stage uniqueness forbids paid recovery.
     """
-    if not is_test(job.pilot_case_id):
+    with ledger._db() as db:
+        scoped = single_case(db, job.pilot_case_id)
+    if not is_test(job.pilot_case_id) and not scoped:
         return
     if not getattr(ledger, 'production', False):
         raise PilotBudgetStop('test authorization requires production-v1 accounting')
     with ledger._db() as db:
         db.execute('BEGIN IMMEDIATE')
         grant = case_grant(db, job.pilot_case_id, job.pilot_sender_commitment.removeprefix('sha256:'))
+        if scoped:
+            validate_single_case(scoped)
+            if scoped['sender_sha256'] != job.pilot_sender_commitment.removeprefix('sha256:'):
+                raise PilotBudgetStop('single-case sender changed')
+            if job.attempt_number != 1 or job.route.release != scoped['release']:
+                raise PilotBudgetStop('single-case release or attempt changed')
+            if job.stage.value == 'extraction' and (job.outbound_bundle.bundle_sha256 != scoped['extraction_bundle_sha256']
+                    or job.privacy_clearance.clearance_sha256 != scoped['privacy_clearance_sha256']):
+                raise PilotBudgetStop('single-case reviewed bundle changed')
         desired = (job.job_id, job.pilot_case_id, grant['authorization_id'], job.stage.value, job.request_checksum)
         row = db.execute('SELECT job_id,case_id,authorization_id,stage,request_checksum FROM test_authorization_jobs WHERE job_id=?', (job.job_id,)).fetchone()
         if row:
@@ -157,7 +168,7 @@ def job_grant(db, *, case_id, job_id, stage, identity_sha256=None):
 
 def balance(db, authorization_id):
     row = db.execute('SELECT ceiling_micro FROM test_authorizations WHERE authorization_id=?', (authorization_id,)).fetchone()
-    if row is None or row['ceiling_micro'] != CEILING:
+    if row is None or row['ceiling_micro'] not in (CEILING, 15_000_000):
         raise PilotBudgetStop('invalid authorization ceiling')
     spent,reserved = db.execute('''SELECT coalesce(sum(c.spent_micro),0),coalesce(sum(c.reserved_micro),0)
         FROM cases c JOIN test_authorization_cases a ON a.case_id=c.case_id
@@ -179,3 +190,116 @@ def status(db):
         return []
     require_schema(db)
     return [balance(db, r[0]) for r in db.execute('SELECT authorization_id FROM test_authorizations ORDER BY authorization_id')]
+
+
+SINGLE_CASE_KIND = 'single-case-context-envelope/v1'
+
+
+def prepare_single_case_schema(path):
+    """Explicit same-ledger migration; never runs at startup or creates grants.
+
+    Rebuild ONLY the authorization metadata table to widen its CHECK. Existing
+    financial rows, case/job bindings and their immutable triggers are untouched.
+    """
+    from .cost_accounting import AccountingLedger
+    ledger = AccountingLedger(path, production=True)
+    with ledger._db() as db:
+        require_schema(db)
+        db.execute('PRAGMA foreign_keys=OFF')
+        db.execute('BEGIN IMMEDIATE')
+        if 'scope_json' not in {r[1] for r in db.execute('PRAGMA table_info(test_authorizations)')}:
+            old = [tuple(r) for r in db.execute('SELECT * FROM test_authorizations ORDER BY authorization_id')]
+            db.execute("""CREATE TABLE test_authorizations_next(
+                authorization_id TEXT PRIMARY KEY,
+                ceiling_micro INTEGER NOT NULL CHECK(ceiling_micro IN (10000000,15000000)),
+                owner_decision_sha256 TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                scope_json TEXT,
+                CHECK((ceiling_micro=10000000 AND scope_json IS NULL) OR
+                      (ceiling_micro=15000000 AND scope_json IS NOT NULL)))""")
+            db.execute('INSERT INTO test_authorizations_next SELECT *,NULL FROM test_authorizations')
+            db.execute('DROP TABLE test_authorizations')
+            db.execute('ALTER TABLE test_authorizations_next RENAME TO test_authorizations')
+            for op in ('update','delete'):
+                db.execute(f"""CREATE TRIGGER test_authorizations_immutable_{op}
+                    BEFORE {op.upper()} ON test_authorizations
+                    BEGIN SELECT RAISE(ABORT,'immutable test authorization'); END""")
+            assert old == [tuple(r) for r in db.execute('SELECT authorization_id,ceiling_micro,owner_decision_sha256,created_at FROM test_authorizations ORDER BY authorization_id')]
+        require_schema(db)
+        if list(db.execute('PRAGMA foreign_key_check')):
+            raise PilotBudgetStop('authorization migration foreign key violation')
+        db.commit()
+        db.execute('PRAGMA foreign_keys=ON')
+
+
+def validate_single_case(scope, *, check_time=True):
+    from .first_case_budget import MODEL
+    required = {'kind','provider','model','case_id','sender_sha256','release','extraction_bundle_sha256',
+                'privacy_clearance_sha256','reserve_micro','ceiling_micro','global_micro',
+                'input_token_ceiling','output_caps','input_micro','output_micro',
+                'rate_basis','rate_evidence_sha256','approved_at','expires_at'}
+    if (not isinstance(scope,dict) or set(scope)!=required or scope['kind']!=SINGLE_CASE_KIND
+        or scope['case_id']!='2026-11-17_001'
+        or scope['provider']!='anthropic' or scope['model']!=MODEL
+        or is_test(scope['case_id']) or scope['reserve_micro']!=12_000_000
+        or scope['ceiling_micro']!=15_000_000 or scope['global_micro']!=300_000_000
+        or scope['input_token_ceiling']!=1_000_000 or scope['input_micro']!=5 or scope['output_micro']!=25
+        or scope['output_caps']!={'extraction':16000,'reasoning':48000}
+        or scope['rate_basis']!='owner-approved-standard-rate-assumption'):
+        raise PilotBudgetStop('invalid single-case financial scope')
+    for key in ('reserve_micro','ceiling_micro','global_micro','input_token_ceiling','input_micro','output_micro'):
+        if type(scope[key]) is not int:raise PilotBudgetStop('non-integer single-case monetary bound')
+    if any(type(v) is not int for v in scope['output_caps'].values()):raise PilotBudgetStop('invalid output caps')
+    import re
+    if not re.fullmatch('[0-9a-f]{40}',str(scope['release'])) or not SHA_RE.fullmatch(str(scope['sender_sha256'])):
+        raise PilotBudgetStop('invalid single-case identity')
+    for key in ('extraction_bundle_sha256','privacy_clearance_sha256','rate_evidence_sha256'):
+        if not re.fullmatch('sha256:[0-9a-f]{64}',str(scope[key])):
+            raise PilotBudgetStop('missing single-case reviewed evidence')
+    try:
+        start=datetime.fromisoformat(scope['approved_at']);end=datetime.fromisoformat(scope['expires_at'])
+        if start.tzinfo is None or end.tzinfo is None or not 0<(end-start).total_seconds()<=86400:
+            raise ValueError()
+        if check_time and not start<=datetime.now(timezone.utc)<end:raise ValueError()
+    except (ValueError,TypeError):raise PilotBudgetStop('single-case authority expired or invalid') from None
+    return scope
+
+
+def single_case(db, case_id, *, check_time=False):
+    if not installed(db) or 'scope_json' not in {r[1] for r in db.execute('PRAGMA table_info(test_authorizations)')}:
+        return None
+    row=db.execute("""SELECT a.scope_json FROM test_authorizations a
+        JOIN test_authorization_cases c ON c.authorization_id=a.authorization_id
+        WHERE c.case_id=? AND a.scope_json IS NOT NULL""",(case_id,)).fetchone()
+    if row is None:return None
+    scope=json.loads(row[0]);validate_single_case(scope,check_time=check_time)
+    if scope['case_id']!=case_id:raise PilotBudgetStop('single-case binding corrupt')
+    return scope
+
+
+def authorize_single_case(path, *, authorization_id, owner_decision_sha256, scope):
+    """No grants for existing paid jobs. Immutable enrollment, not network dispatch."""
+    from .cost_accounting import AccountingLedger
+    validate_single_case(scope)
+    if not CASE_RE.fullmatch(authorization_id) or not SHA_RE.fullmatch(owner_decision_sha256):
+        raise PilotBudgetStop('invalid scoped owner decision')
+    ledger=AccountingLedger(path,production=True);case=scope['case_id']
+    with ledger._db() as db:
+        db.execute('BEGIN IMMEDIATE');policy=ledger._policy(db);require_schema(db)
+        if policy['global_micro']!=300_000_000 or case in json.loads(policy['legacy_case_ids']):
+            raise PilotBudgetStop('historical case or global policy mismatch')
+        if 'scope_json' not in {r[1] for r in db.execute('PRAGMA table_info(test_authorizations)')}:
+            raise PilotBudgetStop('explicit single-case migration required')
+        if db.execute('SELECT 1 FROM test_authorizations WHERE scope_json IS NOT NULL').fetchone():
+            raise PilotBudgetStop('single-case authorization already consumed; cannot renew')
+        if any(db.execute('SELECT 1 FROM '+t+' WHERE case_id=?',(case,)).fetchone()
+               for t in ('cases','stages','test_authorization_cases','test_authorization_jobs')):
+            raise PilotBudgetStop('cannot retroactively authorize financial history')
+        if db.execute("SELECT 1 FROM stages WHERE state IN ('RESERVED','DISPATCHING','AMBIGUOUS')").fetchone():
+            raise PilotBudgetStop('outstanding operation blocks enrollment')
+        if db.execute("SELECT 1 FROM cost_observations WHERE cost_status!='known'").fetchone():
+            raise PilotBudgetStop('unknown accounting blocks enrollment')
+        db.execute('INSERT INTO test_authorizations(authorization_id,ceiling_micro,owner_decision_sha256,created_at,scope_json) VALUES(?,?,?,?,?)',
+                   (authorization_id,15_000_000,owner_decision_sha256,datetime.now(timezone.utc).isoformat(),json.dumps(scope,sort_keys=True)))
+        db.execute('INSERT INTO test_authorization_cases VALUES(?,?,?)',(case,authorization_id,scope['sender_sha256']))
+        db.commit()
