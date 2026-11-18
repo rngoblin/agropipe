@@ -168,7 +168,7 @@ def job_grant(db, *, case_id, job_id, stage, identity_sha256=None):
 
 def balance(db, authorization_id):
     row = db.execute('SELECT ceiling_micro FROM test_authorizations WHERE authorization_id=?', (authorization_id,)).fetchone()
-    if row is None or row['ceiling_micro'] not in (CEILING, 15_000_000, 24_000_000):
+    if row is None or row['ceiling_micro'] not in (CEILING, 15_000_000, 24_000_000, 300_000_000):
         raise PilotBudgetStop('invalid authorization ceiling')
     spent,reserved = db.execute('''SELECT coalesce(sum(c.spent_micro),0),coalesce(sum(c.reserved_micro),0)
         FROM cases c JOIN test_authorization_cases a ON a.case_id=c.case_id
@@ -207,17 +207,17 @@ def prepare_single_case_schema(path):
         require_schema(db)
         db.execute('PRAGMA foreign_keys=OFF')
         db.execute('BEGIN IMMEDIATE')
-        if '24000000' not in db.execute("SELECT sql FROM sqlite_master WHERE name='test_authorizations'").fetchone()[0]:
+        if '300000000' not in db.execute("SELECT sql FROM sqlite_master WHERE name='test_authorizations'").fetchone()[0]:
             has_scope = 'scope_json' in {r[1] for r in db.execute('PRAGMA table_info(test_authorizations)')}
             old = [tuple(r) for r in db.execute('SELECT * FROM test_authorizations ORDER BY authorization_id')]
             db.execute("""CREATE TABLE test_authorizations_next(
                 authorization_id TEXT PRIMARY KEY,
-                ceiling_micro INTEGER NOT NULL CHECK(ceiling_micro IN (10000000,15000000,24000000)),
+                ceiling_micro INTEGER NOT NULL CHECK(ceiling_micro IN (10000000,15000000,24000000,300000000)),
                 owner_decision_sha256 TEXT NOT NULL UNIQUE,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 scope_json TEXT,
                 CHECK((ceiling_micro=10000000 AND scope_json IS NULL) OR
-                      (ceiling_micro IN (15000000,24000000) AND scope_json IS NOT NULL)))""")
+                      (ceiling_micro IN (15000000,24000000,300000000) AND scope_json IS NOT NULL)))""")
             db.execute('INSERT INTO test_authorizations_next SELECT '+('*' if has_scope else '*,NULL')+' FROM test_authorizations')
             db.execute('DROP TABLE test_authorizations')
             db.execute('ALTER TABLE test_authorizations_next RENAME TO test_authorizations')
@@ -234,6 +234,8 @@ def prepare_single_case_schema(path):
 
 
 def validate_single_case(scope, *, check_time=True):
+    from .beta_budget import KIND as BETA, validate as validate_beta
+    if isinstance(scope,dict) and scope.get("kind")==BETA:return validate_beta(scope,check_time=check_time)
     from .showcase_budget import KIND, validate
     if isinstance(scope,dict) and scope.get('kind')==KIND:return validate(scope,check_time=check_time)
     from .first_case_budget import MODEL
@@ -271,13 +273,15 @@ def validate_single_case(scope, *, check_time=True):
 def single_case(db, case_id, *, check_time=False):
     if not installed(db) or 'scope_json' not in {r[1] for r in db.execute('PRAGMA table_info(test_authorizations)')}:
         return None
-    row=db.execute("""SELECT a.scope_json FROM test_authorizations a
+    row=db.execute("""SELECT a.scope_json,c.identity_sha256 FROM test_authorizations a
         JOIN test_authorization_cases c ON c.authorization_id=a.authorization_id
         WHERE c.case_id=? AND a.scope_json IS NOT NULL""",(case_id,)).fetchone()
     if row is None:return None
     scope=json.loads(row[0])
     from .showcase_budget import KIND
     if scope.get('kind')==KIND:scope={**scope,'case_id':case_id}
+    from .beta_budget import KIND as BETA
+    if scope.get('kind')==BETA:scope={**scope,'case_id':case_id,'sender_sha256':row[1]}
     validate_single_case(scope,check_time=check_time)
     if scope['case_id']!=case_id:raise PilotBudgetStop('single-case binding corrupt')
     return scope

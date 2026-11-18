@@ -1,0 +1,3 @@
+# Optional until V6.6 premium is enabled; required for its automatic privacy gate.
+# Also install Tesseract 5 and eng/rus language data on Server A.
+opencv-python-headless==4.13.0.92

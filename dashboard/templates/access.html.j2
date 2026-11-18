@@ -1,0 +1,37 @@
+{% extends 'base.html.j2' %}
+{% block title %}Доступ клиентов · Agropipe{% endblock %}
+{% block content %}
+<h1>Доступ клиентов</h1>
+<p>Приглашение действует только для указанного MAX ID. Клиент увидит свой ID в ответе бота и активирует доступ командой /activate КОД.</p>
+{% if issued %}
+<section><h2>Приглашение создано</h2>
+{% if issued.code %}<p>Скопируйте код сейчас: повторно получить его нельзя.</p><code>/activate {{ issued.code }}</code>
+{% else %}<p>Эта выдача уже выполнена. Код повторно не показывается. Если он потерян, отзовите приглашение и создайте новое.</p>{% endif %}</section>
+{% endif %}
+<h2>Новое приглашение</h2>
+<form method="post" action="/access/invitations">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="action_id" value="{{ action_id }}">
+<input type="hidden" name="form_time" value="{{ form_time }}">
+<label>MAX ID <input name="target_id" required pattern="[1-9][0-9]{0,19}"></label>
+<label>Режим доступа <select name="mode"><option value="quota">По квоте</option><option value="premium_unlimited">Премиум — без ограничения обращений</option></select></label>
+<label>Обращений (только для квоты) <input name="quota" type="number" min="1" max="10000" value="2" required></label>
+<label>Срок доступа от выдачи, дней <input name="days" type="number" min="1" max="366" value="30" required></label>
+<label>Срок активации, часов <input name="hours" type="number" min="1" max="168" value="24" required></label>
+<button type="submit">Создать одноразовый код</button>
+</form>
+<h2>Приглашения</h2>
+<table><thead><tr><th>MAX ID</th><th>Квота</th><th>Активация до</th><th>Статус</th><th>Действие</th></tr></thead><tbody>
+{% for row in invitations %}<tr><td>{{ row.target_id }}</td><td>{{ 'Без ограничения' if row.mode == 'premium_unlimited' else row.quota }}</td><td>{{ row.activate_before|epoch }}</td>
+<td>{{ 'Отозвано' if row.revoked_at else 'Активировано' if row.redeemed_at else 'Ожидает активации / проверить срок' }}</td>
+<td>{% if not row.revoked_at and not row.redeemed_at %}<form method="post" action="/access/revoke"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="invitation"><input type="hidden" name="id" value="{{ row.id }}"><button>Отозвать код</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table>
+<h2>Доступ и квоты</h2>
+<p>Резерв создаётся на обращение, расход подтверждается после доставки. Отзыв premium немедленно запрещает новые обращения, запуск следующих стадий и новые отправки. Уже начатое внешнее действие нельзя отменить задним числом; его исход сохраняется и сверяется. Для доступа по квоте сохраняются прежние права принятых обращений.</p>
+<table><thead><tr><th>MAX ID</th><th>До</th><th>Статус</th><th>Использовано</th><th>Резерв</th><th>Осталось</th><th>Действие</th></tr></thead><tbody>
+{% for row in entitlements %}<tr><td>{{ row.user_id }}</td><td>{{ row.expires|epoch }}</td><td>{{ 'Отозван' if row.revoked_at else 'Истёк' if row.expires <= form_time else 'Активен' }}</td><td>{{ row.used }}</td><td>{{ row.reserved }}</td><td>{{ 'Без ограничения' if row.mode == 'premium_unlimited' else row.remaining }}</td><td>{% if not row.revoked_at %}<form method="post" action="/access/revoke"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="entitlement"><input type="hidden" name="id" value="{{ row.id }}"><button>Отозвать доступ</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table>
+<h2>Обращения</h2>
+<p>Возврат доступен только до начала jobs и окончательно отменяет обработку этого обращения. При неизвестном исходе резерв сохраняется до ручной сверки.</p>
+<table><tr><th>Обращение</th><th>Состояние</th><th>Действие</th></tr>{% for row in admissions %}<tr><td><a href="/cases/{{ row.case_id }}">{{ row.case_id }}</a></td><td>{{ row.state }}</td><td>{% if row.state == 'RESERVED' %}<form method="post" action="/access/release"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="case_id" value="{{ row.case_id }}"><button>Отменить и вернуть квоту</button></form>{% endif %}</td></tr>{% endfor %}</table>
+<h2>История (последние 500 событий)</h2>
+<table><tr><th>Время</th><th>Кто</th><th>Событие</th><th>Объект</th></tr>{% for row in history %}<tr><td>{{ row.created_at|epoch }}</td><td>{{ row.actor }}</td><td>{{ row.event }}</td><td>{{ row.reference }}</td></tr>{% endfor %}</table>
+{% endblock %}

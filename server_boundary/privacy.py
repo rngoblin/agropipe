@@ -1503,7 +1503,7 @@ def verify_remote_job_privacy(
     if any(item.sanitizer_version != IMAGE_SANITIZER_VERSION for item in job.ordered_media):
         raise PrivacyError("Server B does not support the media sanitizer version")
     if job.ordered_media and job.privacy_clearance.review_type not in {
-        "human-reviewed", "owner-test-automated"
+        "human-reviewed", "owner-test-automated", "client-policy-automated"
     }:
         raise PrivacyError("Server B requires human or scoped owner-test clearance for media")
     artifact_bytes = tuple(

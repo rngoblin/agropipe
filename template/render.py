@@ -55,9 +55,9 @@ from urllib.parse import unquote, urlparse
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from PIL import Image
-from weasyprint import HTML
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from template.pdf_worker import render_html
 from i18n.loader import load_lang  # noqa: E402
 from template.artifacts import clean_case  # noqa: E402
 from template.case_schema import Case  # noqa: E402
@@ -481,7 +481,7 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
             **overrides,
         }
         html = template.render(**data)
-        doc = HTML(string=html, base_url=str(HERE)).render()
+        doc = render_html(html, HERE)
         return html, doc
 
     overrides: dict = {}
@@ -723,7 +723,7 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
 
     def attempt(font_pt: float):
         html = template.render(**{**context, "base_font_pt": font_pt})
-        doc = HTML(string=html, base_url=str(HERE)).render()
+        doc = render_html(html, HERE)
         return html, doc
 
     font = LIST_BASE_FONT_PT
@@ -779,9 +779,13 @@ def render_report(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     # V3 is bound to accepted sources and the existing build manifest.
     # Legacy artifacts retain their existing rendering; no silent downgrade.
     from agronomy.pipeline import read_for_render
+    import client_access
     from showcase_runtime import record as showcase_record
-    showcase = showcase_record(Path(case_path).resolve().parent) is not None
-    assessment_input = read_for_render(Path(case_path).resolve().parent,allow_unmapped=showcase)
+    case_dir = Path(case_path).resolve().parent
+    showcase = not client_access.is_client_case(case_dir) and showcase_record(case_dir) is not None
+    assessment_input = read_for_render(case_dir,allow_unmapped=showcase)
+    if assessment_input is None and client_access.is_client_case(case_dir):
+        raise ReportDataError('client publication requires verified V3 assessment')
     if assessment_input is not None:
         if lang != "ru":
             raise ReportDataError("assessment V3 currently requires Russian")
@@ -809,7 +813,7 @@ def render_report(case_path: str, out_pdf: str, lang: str = "ru") -> int:
 
     def attempt(font_pt: float, photo_mm: float):
         html = template.render(**context, base_font_pt=font_pt, photo_h_mm=photo_mm)
-        doc = HTML(string=html, base_url=str(HERE)).render()
+        doc = render_html(html, HERE)
         return html, doc
 
     font, photo_mm = REPORT_BASE_FONT_PT, REPORT_PHOTO_BASE_MM
@@ -870,7 +874,7 @@ def render_screening(data: dict, out_pdf: str, lang: str = "ru") -> int:
 
     def attempt(font_pt: float):
         html = template.render(**{**data, "t": t, "base_font_pt": font_pt})
-        doc = HTML(string=html, base_url=str(HERE)).render()
+        doc = render_html(html, HERE)
         return html, doc
 
     font = SCREENING_BASE_FONT_PT

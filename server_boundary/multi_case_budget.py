@@ -414,8 +414,12 @@ class RoutedPilotBudget:
 
     def bind_test_authorization(self, job, *, already_registered):
         from .test_authorization_budget import is_test,bind_job,single_case
-        from .showcase_budget import claim
-        claim(self.ledger,job,already_registered=already_registered)
+        from . import beta_budget
+        with self.ledger._db() as db:beta=beta_budget.grant(db,check_time=False)
+        if beta:beta_budget.claim(self.ledger,job,already_registered=already_registered)
+        else:
+            from .showcase_budget import claim
+            claim(self.ledger,job,already_registered=already_registered)
         with self.ledger._db() as db: scoped=single_case(db,job.pilot_case_id)
         if is_test(job.pilot_case_id) or scoped:
             if self.accounting_mode!='production-v1':

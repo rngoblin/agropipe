@@ -362,6 +362,15 @@ async def notify_owner(api: MaxAPI, text: str, log=None, buttons=None):
     log = log or (lambda kind, payload: None)
     if not OWNER_USER_ID:
         return
+    import autonomous
+    if autonomous.enabled():
+        import dashboard.config as config
+        root=Path(os.environ.get('AGROPIPE_STATE_DIR',config.STATE_DIR))/'owner-notifications'
+        try:
+            await autonomous.notice(api,root,'operational',int(OWNER_USER_ID),
+                text='AGROSCAN: требуется внимание к обработке или доставке. Материалы сохранены; автоматический повтор неопределённой отправки запрещён.')
+        except Exception:log('notify_error',{'category':'durable_notification_unavailable'})
+        return
     try:
         now = time.monotonic()
         _notify_send_times[:] = [t for t in _notify_send_times if now - t < 1.0]
@@ -1602,7 +1611,11 @@ def _finish_assembly_recovery(user_id, case_dir: Path, payload: dict) -> tuple[s
         "committed_at": payload.get("committed_at") or datetime.now().isoformat(),
         "media_invariants": media_invariants,
     }
-    atomic_write_json(case_dir / "assembly.json", committed)
+    if payload.get('status') != 'committed':
+        atomic_write_json(case_dir / "assembly.json", committed)
+    import client_access
+    if client_access.requires_client_admission(user_id):
+        client_access.reserve_case(case_dir)
     atomic_write_json(_assembly_index_path(payload["assembly_id"]), committed, expected_sha256=None)
     atomic_write_json(_assembly_user_path(user_id), committed)
     draft = draft_dir(user_id)
@@ -1637,6 +1650,13 @@ async def assemble_case(
                 return _finish_assembly_recovery(user_id, case_dir, payload)
         raise FileNotFoundError(f"draft is missing for user {user_id}")
 
+    import client_access
+    if client_access.requires_client_admission(user_id) and not client_access.store().can_start(user_id):
+        # Existing committed assembly can be recovered even when all quota is held.
+        existing = _find_assembled_case(_assembly_identity(user_id, meta, d))
+        if existing is not None:
+            return _finish_assembly_recovery(user_id, *existing)
+        raise client_access.AccessDenied('access_unavailable_or_quota_exhausted')
     assembly_id = _assembly_identity(user_id, meta, d)
     existing = _find_assembled_case(assembly_id)
     if existing is not None:
@@ -1764,6 +1784,8 @@ async def assemble_case(
     atomic_write_json(case_dir / "assembly.json", committed)
     atomic_write_json(_assembly_index_path(assembly_id), committed, expected_sha256=None)
     atomic_write_json(_assembly_user_path(user_id), committed)
+    if client_access.requires_client_admission(user_id):
+        client_access.reserve_case(case_dir)
 
     if fault_hook is not None:
         fault_hook("after_mapping", _assembly_index_path(assembly_id))
@@ -1791,7 +1813,7 @@ async def assemble_case(
 
     # Для собственного owner TEST обычный callback в bot.py уже подтверждает
     # приём. Отдельная служебная нотификация нужна только о чужом ingress.
-    if api is not None and str(user_id) != str(OWNER_USER_ID):
+    if api is not None and str(user_id) != str(OWNER_USER_ID) and not __import__('autonomous').enabled():
         atomic_write_text(case_dir / "NOTIFIED_ASSEMBLED", datetime.now().isoformat())
         await notify_owner(
             api,
@@ -1859,6 +1881,7 @@ def _bump_attempts(case_dir: Path, stage: str, error: BaseException | str) -> in
             raise TypeError("delivery_attempts.json.count должен быть integer")
         return {
             "count": current.get("count", 0) + 1,
+            "retry_at": time.time()+min(300,5*2**current.get('count',0)),
             "stage": stage,
             "last_at": datetime.now().isoformat(),
             "last_error": safe_error,
@@ -2173,7 +2196,7 @@ def _is_attachment_not_ready(exc: httpx.HTTPStatusError) -> bool:
         return False
 
 
-async def _send_file_when_ready(api: MaxAPI, user_id, token: str, text: str, log):
+async def _send_file_when_ready(api: MaxAPI, user_id, token: str, text: str, log, before_send=None):
     """Повторяет send_file, пока MAX не закончит асинхронную обработку
     вложения. Токен не перезапрашивается – он уже валиден, ждём готовности
     самого файла на стороне платформы. Эти внутренние повторы не считаются
@@ -2191,6 +2214,7 @@ async def _send_file_when_ready(api: MaxAPI, user_id, token: str, text: str, log
             await asyncio.sleep(delay)
             waited += delay
         try:
+            if before_send: before_send()
             resp = await api.send_file(user_id, token, text=text)
             if attempt:
                 log("attachment_ready_after_wait",
@@ -2473,7 +2497,14 @@ async def _deliver_once(api: MaxAPI, log):
     for case_dir in sorted(p for p in CASES_DIR.iterdir() if p.is_dir()):
         if case_dir.name.startswith(("_", ".")):
             continue
-        if not (case_dir / "APPROVED").is_file() or (case_dir / "SENT").is_file():
+        if (case_dir / "SENT").is_file():
+            try:
+                import client_access
+                client_access.settle_case(case_dir)
+            except Exception as exc:
+                log('access_settlement_pending', {'case_id':case_dir.name, 'category':type(exc).__name__})
+            continue
+        if not (case_dir / "APPROVED").is_file():
             continue
         if (case_dir / "STUCK").is_file():
             continue
@@ -2489,6 +2520,11 @@ async def _deliver_once(api: MaxAPI, log):
 
         try:
             approval = load_workflow_marker(case_dir / "APPROVED", "approved")
+            import client_access
+            import autonomous
+            from v6.runtime_gate import read as read_quality
+            if client_access.is_client_case(case_dir) and approval.get('approval_method') == 'automatic-v63' and not autonomous.permitted(case_dir,read_quality(case_dir) or {}):
+                raise AtomicWriteConflict('automatic approval is not valid for client delivery')
             metadata = load_operator_metadata(case_dir / "operator_metadata.json")
             if approval.get("delivery_mode") != "operator_hold":
                 raise AtomicWriteConflict(
@@ -2638,6 +2674,14 @@ async def _deliver_once(api: MaxAPI, log):
             })
             continue
 
+        import autonomous
+        if autonomous.enabled() and _attempts_path(case_dir).is_file():
+            count=_read_attempts(case_dir)
+            if count>=MAX_DELIVERY_ATTEMPTS:
+                await _give_up_if_exhausted(case_dir,count,api,log)
+                continue
+            attempt_state=json.loads(_attempts_path(case_dir).read_bytes())
+            if attempt_state.get('retry_at',0)>time.time():continue
         last = _last_attempt.get(case_dir.name)
         if last is not None and (time.monotonic() - last) < RETRY_BACKOFF:
             continue
@@ -2697,9 +2741,14 @@ async def _deliver_once(api: MaxAPI, log):
             continue
 
         try:
+            def require_current_access():
+                if client_access.is_client_case(case_dir) and not client_access.admitted(case_dir):
+                    raise AtomicWriteConflict('client access revoked before MAX delivery')
             resp = await _send_file_when_ready(
-                api, user_id, token, text="Готовое агрономическое заключение по вашему обращению.", log=log)
+                api, user_id, token, text="Готовое агрономическое заключение по вашему обращению.", log=log, before_send=require_current_access)
             mid = resp.get("message", {}).get("body", {}).get("mid")
+            if autonomous.enabled() and (type(mid) not in (str,int) or not str(mid)):
+                raise RuntimeError('MAX delivery acknowledgement lacks message identity')
             try:
                 with recovery_snapshot_lock(CASES_DIR.parent, exclusive=False):
                     write_sent(case_dir, sending, mid)

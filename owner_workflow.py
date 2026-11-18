@@ -159,7 +159,14 @@ def eligible_cases(
         if any((case_dir / name).exists() for name in ("REASONING_MANUAL_REVIEW.json", "RENDER_MANUAL_REVIEW.json")):
             continue
         assembly = _assembly(case_dir)
-        if assembly is None or str(assembly.get("user_id")) != str(owner_user_id):
+        if assembly is None:
+            continue
+        import client_access
+        try:
+            client = client_access.admitted(case_dir)
+        except (ValueError, OSError):
+            continue
+        if str(assembly.get('user_id')) != str(owner_user_id) and not client:
             continue
         if budget_case is not None:
             from first_case_binding import require_bound_case
@@ -168,8 +175,12 @@ def eligible_cases(
         if assembly_mtime <= cutoff:
             continue
         state = owner_workflow_state.load(case_dir)
+        import autonomous
+        if state and autonomous.enabled() and not autonomous.due(state):continue
         if state is not None and state.get("status") in {"BLOCKED", "PRIVACY_REVIEW_REQUIRED", "MANUAL_REVIEW", "AUTO_APPROVED"}:
-            continue
+            if not (client and (state.get('blocker') or {}).get('category') == 'ClientPrivacyRequired'
+                    and owner_test_e2e.client_privacy_ready(case_dir, policy.route_config)):
+                continue
         if (
             state is not None
             and state.get("status") == "APPROVAL_REQUIRED"
@@ -212,7 +223,8 @@ def process_case(
     if not settings.configured or settings.username is None:
         raise RuntimeError("trusted dashboard operator is not configured")
     from showcase_runtime import start
-    showcase = start(case_dir)
+    import client_access
+    showcase = False if client_access.is_client_case(case_dir) else start(case_dir)
     completed = owner_test_e2e.process_automated(
         case_dir.name,
         settings.username,
@@ -220,18 +232,21 @@ def process_case(
         config_path=policy.route_config,
     )
 
+    import client_access
+    import autonomous
     if showcase:
         from showcase_runtime import close
         decision=close(case_dir)
         owner_workflow_state.set_quality_decision(case_dir,decision)
         completed['quality_closure']=decision
-    elif os.environ.get('AGROPIPE_V63_RUNTIME')=='1':
+    elif autonomous.client(case_dir) or (os.environ.get('AGROPIPE_V63_RUNTIME')=='1' and not client_access.is_client_case(case_dir)):
         completed['quality_closure']=review_case_quality(case_dir,policy=policy)
     return completed
 
 
 def review_case_quality(case_dir, *, policy=None):
-    if os.environ.get('AGROPIPE_V63_RUNTIME')!='1':raise ValueError('V6.3 runtime disabled')
+    import autonomous
+    if os.environ.get('AGROPIPE_V63_RUNTIME')!='1' and not autonomous.client(case_dir):raise ValueError('V6.3 runtime disabled')
     from v6.runtime_gate import close,financial_check_from_status
     policy=policy or load_policy()
     activation=json.loads(_activation_path(policy).read_bytes())
@@ -239,8 +254,16 @@ def review_case_quality(case_dir, *, policy=None):
         raise ValueError('activation binding mismatch')
     config=owner_test_e2e.load_route_config(policy.route_config)
     def financial(case,proof):
-        status=owner_test_e2e._transport(config).health_status('ready')
-        owner_test_e2e._verify_readiness(config,status,config.expected_release,case.name)
+        transport=owner_test_e2e._transport(config)
+        from server_boundary.errors import CapacityError
+        try:status=transport.health_status('ready')
+        except CapacityError:status=transport.admission_status()
+        if autonomous.client(case):autonomous.remember_financial(status)
+        import closed_beta,client_access
+        if closed_beta.enabled() and client_access.is_client_case(case):
+            closed_beta.eligible(case)
+            owner_test_e2e._verify_route_infrastructure(config,status,config.expected_release,expected_status=status.get('status'))
+        else:owner_test_e2e._verify_readiness(config,status,config.expected_release,case.name)
         return financial_check_from_status(status,case,proof)
     decision=close(case_dir,cutoff_ns=activation['cutoff_mtime_ns'],excluded=policy.excluded_case_ids,financial_check=financial)
     owner_workflow_state.set_quality_decision(case_dir,decision)
@@ -251,6 +274,7 @@ def _safe_message_id(response: Any) -> str | None:
     if not isinstance(response, dict):
         return None
     candidates = [
+        ((response.get('message') or {}).get('body') or {}).get('mid'),
         response.get("message_id"),
         response.get("id"),
         (response.get("message") or {}).get("id")
@@ -263,7 +287,17 @@ def _safe_message_id(response: Any) -> str | None:
     return None
 
 
-async def _send_once(
+async def _send_once(api, *, case_dir, marker_name, schema, recipient, text, binding, retry_safe=False):
+    if not retry_safe:
+        return await _send_once_unlocked(api,case_dir=case_dir,marker_name=marker_name,schema=schema,
+            recipient=recipient,text=text,binding=binding)
+    from state_atomicity import bounded_file_lock
+    with bounded_file_lock(Path(case_dir)/('.'+marker_name+'.lock'),timeout_seconds=0):
+        return await _send_once_unlocked(api,case_dir=case_dir,marker_name=marker_name,schema=schema,
+            recipient=recipient,text=text,binding=binding,retry_safe=True)
+
+
+async def _send_once_unlocked(
     api,
     *,
     case_dir: Path,
@@ -272,8 +306,10 @@ async def _send_once(
     recipient: int,
     text: str,
     binding: dict[str, Any],
+    retry_safe: bool = False,
 ) -> dict[str, Any]:
     path = case_dir / marker_name
+    existing = None
     if path.is_file():
         try:
             existing = json.loads(path.read_text(encoding="utf-8"))
@@ -290,7 +326,10 @@ async def _send_once(
             }
             atomic_write_json(path, ambiguous, expected_sha256=sha256_file(path))
             return ambiguous
-        return existing if isinstance(existing, dict) else {"state": "AMBIGUOUS"}
+        if not (retry_safe and isinstance(existing,dict) and existing.get('state')=='RETRY_WAIT'
+                and existing.get('retry_at',0)<=time.time()):
+            return existing if isinstance(existing, dict) else {"state": "AMBIGUOUS"}
+        text=existing['text']
 
     attempt = {
         "schema": schema,
@@ -300,11 +339,20 @@ async def _send_once(
         "state": "SENDING",
         "started_at": _utc_now(),
         **binding,
+        **({'text':text,'attempts':(existing or {}).get('attempts',0)+1} if retry_safe else {}),
     }
-    atomic_write_json(path, attempt, expected_sha256=None)
+    atomic_write_json(path, attempt, expected_sha256=sha256_file(path) if retry_safe and existing else None)
     try:
         response = await api.send_text(recipient, text)
-    except Exception:
+    except Exception as exc:
+        if retry_safe:
+            import autonomous, intake
+            if intake._definitely_not_sent(exc):
+                count=attempt['attempts']
+                pending={**attempt,'state':'RETRY_WAIT' if count<=len(autonomous.BACKOFF) else 'FAILED',
+                    'retry_at':time.time()+autonomous.BACKOFF[min(count-1,len(autonomous.BACKOFF)-1)]}
+                atomic_write_json(path,pending,expected_sha256=sha256_file(path))
+                return pending
         ambiguous = {
             **attempt,
             "state": "AMBIGUOUS",
@@ -313,6 +361,10 @@ async def _send_once(
         }
         atomic_write_json(path, ambiguous, expected_sha256=sha256_file(path))
         return ambiguous
+    if retry_safe and _safe_message_id(response) is None:
+        unknown={**attempt,'state':'AMBIGUOUS','reason':'MAX acknowledgement has no message identity'}
+        atomic_write_json(path,unknown,expected_sha256=sha256_file(path))
+        return unknown
     sent = {
         **attempt,
         "state": "SENT",
@@ -378,7 +430,44 @@ async def send_failure_notification(
     )
 
 
-async def run_owner_workflow_once(
+async def run_owner_workflow_once(api, *, policy, activation, owner_user_id, release, log=None):
+    import autonomous
+    if not autonomous.enabled():
+        return await _run_owner_workflow_once(api,policy=policy,activation=activation,
+            owner_user_id=owner_user_id,release=release,log=log)
+    from contextlib import ExitStack
+    from state_atomicity import bounded_file_lock
+    with ExitStack() as stack:
+        try:stack.enter_context(bounded_file_lock(policy.state_dir/'.owner-workflow.lock',timeout_seconds=0))
+        except AtomicWriteConflict:return False
+        path=policy.state_dir/'workflow_retry.json'
+        prior={}
+        try:
+            await autonomous.retry_notices(api,policy.state_dir/'owner-notifications')
+            try:
+                prior=json.loads(path.read_bytes()) if path.is_file() else {}
+                if not isinstance(prior,dict):raise ValueError('invalid checkpoint')
+            except (ValueError,UnicodeError):
+                await autonomous.notice(api,policy.state_dir/'owner-notifications','integrity',owner_user_id)
+                return False
+            if prior.get('status')=='NEEDS_ATTENTION' or prior.get('retry_at',0)>time.time():return False
+            result=await _run_owner_workflow_once(api,policy=policy,activation=activation,
+                owner_user_id=owner_user_id,release=release,log=log)
+            if prior:atomic_write_json(path,{})
+            return result
+        except asyncio.CancelledError:raise
+        except Exception:
+            count=prior.get('count',0)+1
+            try:
+                atomic_write_json(path,{'count':count,'status':'RETRY_WAIT' if count<=3 else 'NEEDS_ATTENTION',
+                    'retry_at':time.time()+autonomous.BACKOFF[min(count-1,2)]})
+                await autonomous.notice(api,policy.state_dir/'owner-notifications','integrity',owner_user_id)
+            except Exception:pass
+            if log:log('workflow_storage_or_notification_unavailable',{'category':'integrity'})
+            return False
+
+
+async def _run_owner_workflow_once(
     api,
     *,
     policy: OwnerWorkflowPolicy,
@@ -389,6 +478,9 @@ async def run_owner_workflow_once(
 ) -> bool:
     """Process at most one case; return whether a candidate was claimed."""
     log = log or (lambda kind, payload: None)
+    import autonomous
+    if autonomous.enabled():
+        await autonomous.maintain(api,policy,owner_user_id)
     candidates = eligible_cases(
         policy,
         activation,
@@ -398,13 +490,24 @@ async def run_owner_workflow_once(
         return False
     case_dir = candidates[0]
     try:
-        await asyncio.to_thread(
-            process_case,
-            case_dir,
-            policy=policy,
-            release=release,
-        )
+        work=asyncio.create_task(asyncio.to_thread(process_case,case_dir,policy=policy,release=release))
+        try:
+            if autonomous.enabled():
+                try:await asyncio.wait_for(asyncio.shield(work),autonomous.PROCESSING_NOTICE_SECONDS)
+                except asyncio.TimeoutError:
+                    await autonomous.notice(api,case_dir,'slow',owner_user_id)
+                    await asyncio.shield(work)
+            else:await work
+        except BaseException:
+            # Neither cancellation nor a failed slow-alert write stops a Python
+            # worker thread. Hold the process lock until that thread has ended.
+            try:await asyncio.shield(work)
+            except BaseException:pass
+            raise
         state=owner_workflow_state.load(case_dir) or {}
+        if autonomous.enabled() and state.get('status')=='MANUAL_REVIEW':
+            await autonomous.notice(api,case_dir,'needs_attention',owner_user_id)
+            return True
         if state.get('status')=='AUTO_APPROVED':
             log('owner_workflow_auto_approved',{'case_id':case_dir.name})
             return True
@@ -434,6 +537,10 @@ async def run_owner_workflow_once(
             detail=str(exc),
             privacy_review_required=privacy_review,
         )
+        if autonomous.enabled():
+            state=autonomous.on_failure(case_dir,exc)
+            await autonomous.notice(api,case_dir,state['blocker']['category'],owner_user_id)
+            return True
         try:
             alert = await send_failure_notification(
                 api, case_dir, owner_user_id=owner_user_id, privacy_review=privacy_review,
@@ -470,12 +577,13 @@ async def run_owner_workflow_loop(api, *, release: str, log=None) -> None:
         "activation": activation["activated_at"],
     })
     while True:
-        await run_owner_workflow_once(
-            api,
-            policy=policy,
-            activation=activation,
-            owner_user_id=owner_user_id,
-            release=release,
-            log=log,
-        )
+        try:
+            await run_owner_workflow_once(api,policy=policy,activation=activation,
+                owner_user_id=owner_user_id,release=release,log=log)
+        except asyncio.CancelledError:raise
+        except Exception:
+            import autonomous
+            if not autonomous.enabled():raise
+            log('workflow_storage_unavailable',{'category':'integrity'})
+            await asyncio.sleep(30)
         await asyncio.sleep(policy.poll_seconds)

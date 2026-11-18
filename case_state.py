@@ -751,6 +751,9 @@ def validate_delivery_policy(
             from showcase_runtime import recipient_binding,read,validate_delivery_evidence
         current=recipient_binding(case_dir)
         decision=read(case_dir)
+        import autonomous, client_access
+        if client_access.is_client_case(case_dir) and not autonomous.permitted(case_dir,decision or {}):
+            raise AtomicValidationError('automatic client policy disabled or not admitted')
         if (current!=approval.get('recipient_binding') or not decision
             or decision.get('status')!='AUTO_APPROVED'
             or decision.get('decision_id')!=approval.get('quality_decision_id')
@@ -2054,6 +2057,10 @@ def quarantine_artifact(path: Path, cases_root: Path, reason: str) -> Path:
 
 def _write_v63_approval_and_send_locked(case_dir, decision, *, showcase=False):
     """Called only after durable runtime gate under the existing case lock."""
+    import client_access
+    import autonomous
+    if client_access.is_client_case(case_dir) and not autonomous.permitted(case_dir,decision):
+        raise AtomicValidationError('client requires manual owner approval')
     from v6.runtime_gate import read,recipient_binding,ACTOR
     if showcase:
         from showcase_runtime import read,recipient_binding,ACTOR,validate_delivery_evidence

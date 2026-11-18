@@ -307,6 +307,22 @@ class ServerAClient:
             now=now,
         )
 
+    def approve_client_automated_clearance(self, request, case_dir):
+        import autonomous
+        if not autonomous.client(case_dir):
+            raise PrivacyError('automatic client admission required')
+        # _bundle_for_request enforces provenance, text AUTO_CLEAR and metadata removal.
+        resolved, bundle = self._bundle_for_request(request, case_dir)
+        from .privacy_evidence import PrivacyEvidenceStore, PRIVACY_REVIEW_REQUIRED
+        if any(row.get('disposition') == PRIVACY_REVIEW_REQUIRED for row in PrivacyEvidenceStore(resolved).list()):
+            raise PrivacyError('unresolved privacy evidence')
+        import client_access
+        if client_access.premium_enabled():
+            from .pixel_privacy import require_bundle
+            require_bundle(resolved,bundle)
+        return OutboundBundleStore(resolved).approve(bundle, actor='client-auto-privacy-v1',
+            review_type='client-policy-automated', note='existing redaction/media provenance policy; V6.5 admitted client')
+
     def approve_owner_test_automated_clearance(
         self,
         request: LLMRequest,
@@ -316,6 +332,9 @@ class ServerAClient:
         now: datetime | None = None,
     ) -> PrivacyClearanceRecordV1:
         """Scoped clearance after deterministic AUTO_CLEAR for an owner TEST."""
+        import client_access
+        if client_access.is_client_case(case_dir):
+            raise PrivacyError('client media requires human-reviewed clearance')
         if not self.signing_key_id.startswith("a-owner-test-"):
             raise PrivacyError(
                 "owner-test automated clearance requires isolated owner-test signing"
@@ -345,6 +364,12 @@ class ServerAClient:
         recovery_identity_sha256: str | None = None,
     ) -> RemoteLLMJobV1:
         from .first_case_budget import required_case
+        import client_access
+        client_case = client_access.is_client_case(case_dir)
+        if client_case:
+            if not client_access.enabled() or pilot_case_id != request.case_id:
+                raise CorrelationError('client access requires enabled pilot admission')
+            client_access.begin_execution(case_dir)
         if pilot_case_id is not None:
             if budget_case_id is not None or pilot_case_id != request.case_id:
                 raise CorrelationError('pilot identity differs from local case')
@@ -361,8 +386,8 @@ class ServerAClient:
             sender = read_max_user_id(intake_path)
             configured_senders = os.environ.get('AGROPIPE_PILOT_SENDER_IDS', '')
             allowed = configured_senders.split(',')
-            if (sender is None or not allowed or any(not x.isdecimal() for x in allowed)
-                    or str(sender) not in allowed or not isinstance(assembly, dict)
+            if (sender is None or (not client_case and (not allowed or any(not x.isdecimal() for x in allowed)
+                    or str(sender) not in allowed)) or not isinstance(assembly, dict)
                     or assembly.get('status') != 'committed'
                     or assembly.get('case_id') != pilot_case_id
                     or str(assembly.get('user_id')) != str(sender)):
@@ -878,6 +903,9 @@ class ServerAClient:
                 raise CorrelationError("succeeded job is missing its accepted result")
             mapping = store.load_mapping(job.job_id)
             return self._recover_accepted_output(store, mapping, accepted, case_dir)
+        import client_access
+        if client_access.is_client_case(case_dir) and not client_access.admitted(case_dir):
+            raise PrivacyError('client access revoked before dispatch')
         serialized = self.serialize_job(job, now=now)
         store.append_event(job.job_id, RemoteJobStatus.SENT, now=now)
         try:

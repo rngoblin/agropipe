@@ -833,6 +833,7 @@ async def handle_message_created(
             if (
                 awaiting_paper_sheet
                 or intake.explicit_intake_session_active(user_id)
+                or __import__("client_access").enabled()
                 or intake.is_owner(user_id)
             )
             else intake.recent_case_dir(user_id)
@@ -1220,6 +1221,35 @@ async def _dispatch_durable_event(
     store: webhook_ingress.IngressStore | None = None,
     event_key: str | None = None,
 ):
+    import client_access
+    uid = _durable_event_user_id(body)
+    import autonomous
+    if autonomous.enabled():
+        import dashboard.config as config
+        root=Path(os.environ.get('AGROPIPE_STATE_DIR',config.STATE_DIR))
+        if autonomous.notification_echo(body,intake.CASES_DIR,root):return
+    if '_agroscan_access' in body:
+        result = 'activation_denied'
+        if client_access.enabled():
+            result = client_access.store().activate(event_key=event_key, uid=uid,
+                                                     code_hash=body['_agroscan_access'])
+        if result == 'activated' and autonomous.enabled() and intake.OWNER_USER_ID:
+            await autonomous.notice(api,root/'owner-notifications','activation_'+event_key.removeprefix('max:'),
+                int(intake.OWNER_USER_ID),text='AGROSCAN: новый участник активировал приглашение. Доступен в разделе доступа.')
+        await api.send_text(uid, 'Доступ активирован. Отправьте материалы обращения.' if result == 'activated'
+                            else 'Активация не выполнена. Проверьте приглашение у владельца.')
+        return
+    if client_access.enabled() and not intake.is_owner(uid):
+        resume = (body['update_type'] == 'message_callback'
+                  and body['callback'].get('payload') in {SUBMIT_PAYLOAD, SUBMIT_ASIS_PAYLOAD}
+                  and client_access.can_resume_intake(uid))
+        if not resume and not client_access.store().can_start(uid):
+            if autonomous.enabled() and intake.OWNER_USER_ID:
+                await autonomous.notice(api,root/'owner-notifications','quota',int(intake.OWNER_USER_ID))
+            if body['update_type'] == 'message_callback':
+                await api.answer_callback(body['callback']['callback_id'], 'Доступ недоступен или квота исчерпана.')
+            await api.send_text(uid, f'Для доступа получите приглашение у владельца и отправьте /activate КОД. Ваш MAX ID: {uid}')
+            return
     update_type = body["update_type"]
     if update_type == "bot_started":
         await handle_bot_started(body, api)
@@ -1392,9 +1422,12 @@ async def webhook(request: Request):
     except (UnicodeDecodeError, json.JSONDecodeError):
         return _json_error(400, "invalid_json")
 
+    import client_access
     try:
         event = webhook_ingress.normalize_event(body)
-    except webhook_ingress.PayloadValidationError:
+        body = client_access.sanitize_activation(body)
+        event = webhook_ingress.normalize_event(body)
+    except (webhook_ingress.PayloadValidationError, client_access.AccessDenied):
         return _json_error(422, "invalid_update")
 
     store: webhook_ingress.IngressStore = request.app.state.ingress_store

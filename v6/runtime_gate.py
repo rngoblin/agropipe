@@ -69,6 +69,10 @@ def collect(case,financial_check):
     if not publication:raise ValueError('publication_missing')
     binding=case_state.current_case_binding(case);pdf=PdfReader(case/binding['artifact'])
     a4=len(pdf.pages)==1 and abs(float(pdf.pages[0].mediabox.width)-595.28)<2 and abs(float(pdf.pages[0].mediabox.height)-841.89)<2
+    import client_access
+    if client_access.premium_enabled() and client_access.is_client_case(case):
+        from server_boundary.pixel_privacy import require_delivery
+        require_delivery(case,bundle,case/binding['artifact'])
     financial=financial_check(case,proof)
     scenario='no_action' if all(n['level']==0 for n in a['nutrition']) else 'preliminary'
     return a,e,r,proof,binding,financial,len(pdf.pages),a4,scenario
@@ -80,6 +84,10 @@ def safety_digest(collected):
 
 def validate_delivery_evidence(case,decision):
     current=collect(Path(case),lambda *_:decision['financial'])
+    import autonomous
+    if decision.get('automation_policy')==autonomous.POLICY:
+        if not autonomous.permitted(case,decision) or autonomous.strict_reasons(current):
+            raise ValueError('automatic client safety policy no longer satisfied')
     if safety_digest(current)!=decision.get('safety_sha256'):
         raise ValueError('automatic_safety_evidence_changed')
 
@@ -89,6 +97,17 @@ def financial_check_from_status(status,case,proof):
     rows=[c for c in budget.get('cases',[]) if c.get('case_id')==case.name]
     jobs={v['job_id'] for v in proof.values()}
     costs=[r for r in budget.get('cost_observations',[]) if r.get('job_id') in jobs]
+    import closed_beta,client_access
+    if closed_beta.enabled() and client_access.is_client_case(case):
+        policy=closed_beta.eligible(case);scope=budget.get('beta_admission',{})
+        ok=(scope.get('authorization_id')==policy['authorization_id']
+            and all(scope.get(k)==v for k,v in policy['scope'].items())
+            and case.name in scope.get('case_ids',[]) and budget.get('accounting_mode')=='production-v1'
+            and budget.get('global_micro')==300000000 and len(rows)==1 and rows[0].get('cost_complete') is True
+            and rows[0].get('reserved_micro')==0 and type(rows[0].get('spent_micro')) is int
+            and 0<=rows[0]['spent_micro']<=12000000 and len(costs)==2 and {r['job_id'] for r in costs}==jobs
+            and all(r.get('case_id')==case.name and r.get('cost_status')=='known' and type(r.get('actual_micro')) is int for r in costs))
+        return {'ready':ok,'reason':None if ok else 'financial_reconciliation_required','approval_reference':policy['authorization_id']}
     ok=(admission.get('ready') is True and budget.get('accounting_mode')=='production-v1'
         and budget.get('global_micro')==300_000_000 and len(rows)==1
         and rows[0].get('cost_complete') is True and rows[0].get('reserved_micro')==0
@@ -98,6 +117,10 @@ def financial_check_from_status(status,case,proof):
     return {'ready':ok,'reason':None if ok else 'financial_reconciliation_required','approval_reference':admission.get('approval_reference')}
 
 def close(case,*,cutoff_ns,excluded,financial_check):
+    import client_access
+    import autonomous
+    if client_access.is_client_case(case) and not autonomous.client(case):
+        raise ValueError('client requires manual owner approval')
     import case_state
     case=Path(case)
     if case.is_symlink():raise ValueError('unsafe case')
@@ -121,10 +144,12 @@ def close(case,*,cutoff_ns,excluded,financial_check):
                 True,True,tuple(f['file'] for f in e['frames']),pages,a4,True,financial.get('ready') is True,
                 financial.get('ready') is True,'NOT_REQUESTED')
             quality=evaluate(evidence,a,e,r);reasons.extend(quality['reasons'])
+            if autonomous.client(case):reasons.extend(autonomous.strict_reasons(collected))
             if not allowlisted(a['crop'],scenario):reasons.append('crop_scenario_not_allowlisted')
         except Exception:
             reasons.append('durable_safety_evidence_invalid')
         material={'safety_sha256':safety,'case_id':case.name,'binding':binding,'recipient_binding':recipient,'financial':financial,'scenario':scenario,'crop':crop,'reasons':sorted(set(reasons))}
+        if autonomous.client(case):material['automation_policy']=autonomous.POLICY
         decision_id=hashlib.sha256(json.dumps(material,sort_keys=True).encode()).hexdigest()
         value={'schema':'agro.v63-runtime-gate/v1',**material,'decision_id':decision_id,'quality_gate':quality,
                'status':'MANUAL_REVIEW' if reasons else 'AUTO_APPROVED','evaluated_at':datetime.now(timezone.utc).isoformat()}

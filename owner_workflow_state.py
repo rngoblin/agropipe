@@ -165,6 +165,7 @@ def record_event(
         if event in {"workflow_completed", "workflow_recovered_complete"}:
             updated.update({
                 "status": "APPROVAL_REQUIRED",
+                "ambiguity": False,
                 "completed_at": occurred_at,
                 "blocker": None,
                 "blocked_at": None,

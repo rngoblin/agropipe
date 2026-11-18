@@ -152,7 +152,7 @@ def verify_clearance(
     if proof != expected_proof:
         raise IntegrityError("privacy clearance public proof is corrupt")
     if bundle.ordered_media and clearance.review_type not in {
-        "human-reviewed", "owner-test-automated"
+        "human-reviewed", "owner-test-automated", "client-policy-automated"
     }:
         raise PrivacyError("media bundle requires human or scoped owner-test privacy clearance")
 
@@ -281,11 +281,11 @@ class OutboundBundleStore:
         if not actor.strip():
             raise PrivacyError("privacy clearance requires an A-side actor")
         if review_type not in {
-            "automated-only", "human-reviewed", "owner-test-automated"
+            "automated-only", "human-reviewed", "owner-test-automated", "client-policy-automated"
         }:
             raise PrivacyError("unsupported privacy clearance review type")
         if bundle.ordered_media and review_type not in {
-            "human-reviewed", "owner-test-automated"
+            "human-reviewed", "owner-test-automated", "client-policy-automated"
         }:
             raise PrivacyError("media bundle cannot receive unscoped automated clearance")
         persisted = self.materialize(bundle)

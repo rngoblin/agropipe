@@ -177,6 +177,15 @@ class HTTPSRemoteTransport:
             if response.status == 200:
                 self.limits.validate_response_bytes(body)
                 return body, state
+            # Health 503 is an observation, never paid admission. Preserve the
+            # bounded body so callers can see HOLD and reconcile existing jobs.
+            if method == "GET" and path in {"/health/ready", "/health/deployment"} and response.status == 503:
+                self.limits.validate_response_bytes(body)
+                value = json.loads(body)
+                expected = "not_ready" if path == "/health/ready" else "not_deployable"
+                if not isinstance(value, dict) or value.get("status") != expected:
+                    raise MalformedNetworkResponse("invalid unavailable health response")
+                return body, state
             if response.status == 204:
                 return body, state
             if response.status == 202:

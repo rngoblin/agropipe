@@ -151,7 +151,8 @@ def remote_privacy_state(case_dir: Path) -> tuple[str, bool]:
                 continue
             clearance = store.load_clearance(bundle.manifest.bundle_sha256)
             verify_clearance(bundle, clearance)
-            if clearance.review_type == "human-reviewed" or (
+            import autonomous
+            if (clearance.review_type == "client-policy-automated" and autonomous.client(case_dir)) or clearance.review_type == "human-reviewed" or (
                 clearance.review_type == "owner-test-automated"
                 and scoped_owner_test
             ):

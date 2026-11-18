@@ -133,6 +133,8 @@ class AccountingLedger(PilotLedger):
                     except (ValueError,KeyError,TypeError,PilotBudgetStop):pass
         from .showcase_budget import status as showcase_status
         with self._db() as db:result['showcase_admission']=showcase_status(db)
+        from .beta_budget import status as beta_status
+        with self._db() as db:result['beta_admission']=beta_status(db)
         return result
 
     def scoped_admission(self, case_id, *, check_time=True):
@@ -149,6 +151,8 @@ class AccountingLedger(PilotLedger):
             from .showcase_budget import KIND,runtime_bound
             if scope['kind']==KIND and not runtime_bound(scope):
                 raise PilotBudgetStop('showcase disabled')
+            from .beta_budget import KIND as BETA,runtime_bound as beta_bound
+            if scope['kind']==BETA and not beta_bound(scope):raise PilotBudgetStop('beta disabled')
             return scope
         reject_paid_dispatch()
         return None
@@ -211,6 +215,8 @@ class AccountingLedger(PilotLedger):
                 if (existing['spent_micro'] if existing else 0)+case_extra+maximum_cost>scope['reserve_micro']:
                     raise PilotBudgetStop('single-case commitment exhausted')
                 tests.check_reservation(db,authorization_id,old_reserved=existing['reserved_micro'] if existing else 0,commitment=commitment)
+                from .beta_budget import KIND as BETA,check_reservation as beta_check
+                if scope['kind']==BETA:beta_check(db,authorization_id,scope,old_reserved=existing['reserved_micro'] if existing else 0,commitment=commitment)
             elif authorization_id:
                 # Both this scope check and the global check hold the SAME write lock.
                 commitment=tests.CASE_CEILING if stage=='extraction' else maximum_cost
@@ -287,6 +293,9 @@ class AccountingLedger(PilotLedger):
                     raise PilotBudgetStop('recovery obligation blocks dispatch')
                 if db.execute("SELECT 1 FROM stages WHERE job_id!=? AND state IN ('RESERVED','DISPATCHING','AMBIGUOUS')",(job_id,)).fetchone():
                     raise PilotBudgetStop('concurrent paid obligation')
+            if scope:
+                from .beta_budget import KIND as BETA,check_reservation as beta_check
+                if scope['kind']==BETA:beta_check(db,authorization_id,scope,old_reserved=0,commitment=0)
             if authorization_id:
                 if not self.production or tests.balance(db,authorization_id)['available_micro']<0:
                     raise PilotBudgetStop('authorization accounting inconsistent')
