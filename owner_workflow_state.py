@@ -369,7 +369,7 @@ def set_quality_decision(case_dir,decision):
         if current is None:raise ValueError('existing workflow checkpoint required')
         current=dict(current)
         if decision['status'] in ('MANUAL_REVIEW','AUTO_APPROVED'):
-            current.update(status=decision['status'],current_stage=decision['status'],updated_at=utc_now(),
+            current.update(status=decision['status'],current_stage='NEEDS_ATTENTION' if decision['status']=='MANUAL_REVIEW' else decision['status'],updated_at=utc_now(),
                 quality_decision_id=decision.get('decision_id'),quality_reasons=decision.get('reasons',[]))
         return current
     return atomic_update_json(path_for(case_dir),update,default=None)

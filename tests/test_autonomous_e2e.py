@@ -239,8 +239,9 @@ def run_signed_e2e(tmp_path, monkeypatch, reasoning_keys, bound, scenario, premi
     def record_failure(case,exc):
         failures.append((type(exc).__name__,str(exc)));return original_failure(case,exc)
     monkeypatch.setattr(autonomous,'on_failure',record_failure)
-    proof=tmp_path/'allow-proof.json';proof.write_text(json.dumps(dict(crop='sunflower',scenario='no_action',reproducible=True,quality_safety_pass=True)))
-    allow=tmp_path/'allow.json';allow.write_text(json.dumps({'schema':'agro.v63-autoapproval/v1','entries':[dict(crop='sunflower',scenario='no_action',approved_by='synthetic-owner',validation_path=str(proof),validation_sha256=hashlib.sha256(proof.read_bytes()).hexdigest())]}))
+    allow_scenario='bounded_diagnostic' if beta_mode else 'no_action'
+    proof=tmp_path/'allow-proof.json';proof.write_text(json.dumps(dict(crop='sunflower',scenario=allow_scenario,reproducible=True,quality_safety_pass=True)))
+    allow=tmp_path/'allow.json';allow.write_text(json.dumps({'schema':'agro.v63-autoapproval/v1','entries':[dict(crop='sunflower',scenario=allow_scenario,approved_by='synthetic-owner',validation_path=str(proof),validation_sha256=hashlib.sha256(proof.read_bytes()).hexdigest())]}))
     monkeypatch.setenv('AGROPIPE_V63_ALLOWLIST',str(allow));monkeypatch.setenv('AGROPIPE_V63_ALLOWLIST_SHA256',hashlib.sha256(allow.read_bytes()).hexdigest())
     def submit(body,duplicate=False):
         for _ in range(3 if duplicate else 1):assert _post(http,body).status_code==200

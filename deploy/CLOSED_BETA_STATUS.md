@@ -1,44 +1,73 @@
-# Closed beta integration — NOT APPROVED FOR DEPLOYMENT
+# Closed beta final gate — NO-GO (2026-11-18)
 
-Production remains 0a0a53e; this branch is an offline integration checkpoint.
-No beta authorization has been enrolled and no beta invitation has been issued.
+Production A/B8444 remains 0a0a53e; workflow and ordinary financial HOLD preserved.
+This successor is an offline checkpoint, not an approved deployment artifact.
+No new provider calls, live-canary, customer delivery or invitations were performed.
 
-Implemented: existing Dashboard invitation/activation and revocation, maximum ten
-active users, signed client flow, existing-ledger beta admission and configurable
-operating ceiling, durable WAIT_BUDGET before paid admission, recovery and privacy
-integration. Defaults remain disabled. Global cumulative ceiling remains $300;
-full per-case reserve is $12 under the documented standard-rate/context assumptions.
-Neither account-specific invoice prices nor arbitrary-image privacy are guaranteed.
+## Implemented publication policy
 
-Validation on 2026-11-18: 119 focused beta/access/privacy/recovery tests and 110
-existing financial/release/deployment safety tests passed, zero failures/errors.
-All provider and delivery operations in these tests are mocked. These results do
-not constitute Linux, production migration, deployment or live-canary acceptance.
+For entitled closed-beta cases only, the existing signed quality gate supports
+`bounded_diagnostic`. Privacy clearance, signed stage results, immutable recipient,
+source/schema validation, reconciled finances and one-page PDF remain mandatory.
+Source-bound diagnostic alternatives and nutrition verification levels 0–2 are
+permitted; application recommendations, critical contradictions, missing evidence,
+unverified numbers and unsafe observation directives require attention.
+The PDF uses deterministic existing assessment wording, not raw reasoning advice
+or an untrusted phase label. Approved crop/scenario evidence is still mandatory;
+no synthetic qualification was installed in the production allowlist.
 
-## Blocking acceptance conditions
+Only unused `unmapped_observation` rows may be excluded from client conclusions.
+Significant deviations, contradictory or numeric evidence cannot be hidden this
+way. Extraction, reasoning and assessment remain unchanged, and the PDF discloses
+the exclusion. Review keeps durable MANUAL_REVIEW status and exposes
+NEEDS_ATTENTION as the operational stage; existing owner notification/dedup and
+next-case selection remain in place. UNKNOWN financial operations still stop
+new spending rather than being treated as harmless review failures.
 
-* Effective production and repository automatic approval policies have zero entries.
-  The successful mock E2E supplies synthetic qualification explicitly unsuitable
-  for production. Real reproducible crop/scenario quality evidence is required.
-* Existing automated quality policy only accepts favorable, no-intervention cases.
-  Diagnostic/intervention scenarios and unmapped-observation client rendering are
-  not qualified for unconditional automatic delivery.
-* Server A lacks the required local OCR runtime/data. Pinned Linux dependency
-  acceptance, production-copy migration and forward-recovery rehearsal remain due.
-* API credit must be refreshed before enrolling a beta scope; the old $32.98
-  observation is not current activation evidence. Proposed initial configurable
-  operating ceiling is $24, conditional on sufficient verified account credit.
+## Evidence and exact blockers
 
-## Safe continuation
+* 150 focused tests PASS, including signed mock beta E2E, financial concurrency,
+  access, source immutability, unsafe publication rejection and delivery safeguards.
+* Linux isolated source smoke: 12 PASS (synthetic; not real agronomic qualification).
+* Fresh read-only production ledger/ingress snapshots migrated twice on local
+  copies. Historical rows and six financial protective triggers preserved.
+  Disposable-copy restoration and fresh-process ledger read under HOLD passed.
+* Real wheat 2026-11-17_001 replay produced one page with obs_02 safely omitted,
+  without new inference or modifying signed sources. However all three real images
+  were flagged REVIEW by the automated pixel scanner (face/text findings, including
+  apparently spurious findings in vegetation). It is NOT a real beta acceptance PASS.
+* Six historical corn/sunflower source pairs were tested without changing them.
+  They failed evidence/schema validation (photo membership, paths, date or missing
+  supported observations). They are negative regression evidence, not qualified
+  positive scenarios. Do not repair these historical outputs into supposed truth.
+* Server A lacks the required OCR/OpenCV runtime; its failure is closed. Positive
+  Linux privacy acceptance and a full deployed forward-recovery rehearsal remain
+  incomplete. No beta release archive was approved or deployed.
 
-Qualify a narrow real crop/scenario acceptance corpus; bind its actual validation
-artifact in the existing approval policy, without inventing validation or bypassing
-review. Finish pinned Linux privacy acceptance and copy-only migration/recovery.
-Only then package a coherent A/B candidate, back up current data, deploy with HOLD,
-refresh account evidence and arm owner-only canary. Open invitations to others only
-after real owner MAX SENT and reconciled ledger. Never restore an old financial
-snapshot over newer valid transactions. This checkpoint is not a deployment runbook.
+Minimum correction: qualify the existing pixel scanner on reviewed real plant and
+PII examples without bypassing privacy, and obtain source-consistent anonymized
+positive corn/sunflower cases if those crops are to be enabled. Then pin genuine
+crop/scenario evidence, complete Linux privacy/deployment gates and run one owner
+canary. Open client invitations only after automatic SENT and reconciled ledger.
 
-Emergency stop after a future activation: disable AGROPIPE_CLOSED_BETA_ENABLED on
-A and B through reviewed service configuration and stop new admission; preserve
-reservations, reconciliation and delivery evidence. Do not reset the ledger.
+## Financial state
+
+Authenticated Anthropic Console refreshed on 2026-11-18: $32.98 organization credit.
+Ledger snapshot: $6.906240 spent, $0 reserved, no pending financial liability;
+global remaining $293.093760. Proposed beta operating ceiling remains $24,
+configurable through AGROPIPE_BETA_OPERATING_CAP_MICRO; no beta grant enrolled.
+Full $12 per-case reserve is conditional on documented standard-rate/model-context
+assumptions, not an unconditional account invoice guarantee. Refresh credit again
+at activation; never reset cumulative history or auto-renew expired authorization.
+
+## Invitation steps AFTER production GO (unavailable for beta now)
+
+Existing Dashboard → Доступ клиентов → MAX ID → Премиум — без ограничения обращений
+→ access expiry and activation expiry → Создать одноразовый код. Privately give the
+recipient the displayed /activate CODE command. The code is shown once and binds
+to the specified MAX ID. Отозвать доступ stops new stages/delivery for that client.
+Maximum ten active users; ordinary client cases consume the shared bounded budget.
+
+Emergency beta stop: disable AGROPIPE_CLOSED_BETA_ENABLED in reviewed A/B service
+configuration; preserve ledger reservations, reconciliation and delivery evidence.
+Never restore old financial snapshots over newer valid transactions.

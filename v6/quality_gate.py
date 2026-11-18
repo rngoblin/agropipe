@@ -23,7 +23,7 @@ class GateEvidence:
     delivery_state: str
 
 
-def evaluate(evidence, assessment, extraction, reasoning):
+def evaluate(evidence, assessment, extraction, reasoning, *, bounded_beta=False):
     reasons=[]
     def require(condition, reason):
         if condition is not True:reasons.append(reason)
@@ -31,9 +31,10 @@ def evaluate(evidence, assessment, extraction, reasoning):
     require(evidence.eligible_after_cutoff is True and evidence.excluded is False,'historical_exclusion')
     require(evidence.privacy_pass,'privacy')
     require(evidence.signed_stages_complete,'signed_processing')
-    require(4<=len(evidence.photo_names)<=6 and len(set(evidence.photo_names))==len(evidence.photo_names),'photo_count')
+    require((1<=len(evidence.photo_names)<=5 if bounded_beta else 4<=len(evidence.photo_names)<=6) and len(set(evidence.photo_names))==len(evidence.photo_names),'photo_count')
     try:
-        validate(assessment,extraction,reasoning,case_id=evidence.case_id,automatic=True)
+        from agronomy.standard import validate_publication
+        validate_publication(assessment,extraction,reasoning,case_id=evidence.case_id,allow_unmapped=bounded_beta)
         names=[f['file'] for f in extraction['frames']]
         require(set(names)==set(evidence.photo_names) and len(names)==len(evidence.photo_names),'all_photos_analyzed')
         require(bool(assessment['actions']) and all(a.get('decision_change') for a in assessment['actions']),'decision_conditions')

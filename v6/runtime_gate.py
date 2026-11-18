@@ -43,6 +43,10 @@ def allowlisted(crop,scenario):
                 and v.get('reproducible') is True and v.get('quality_safety_pass') is True)
     return False
 
+def bounded_beta(case):
+    import closed_beta,client_access
+    return closed_beta.enabled() and client_access.is_client_case(case)
+
 def collect(case,financial_check):
     import case_state
     from agronomy.pipeline import read_for_render,signed_inputs
@@ -53,7 +57,7 @@ def collect(case,financial_check):
         raise ValueError('unresolved_safety_review')
     if any(i.severity in {'HIGH','CRITICAL'} for i in case_state.validate_case_state(case, _quality_evidence=False)):
         raise ValueError('case_integrity_review_required')
-    value=read_for_render(case)
+    value=read_for_render(case,allow_unmapped=True) if bounded_beta(case) else read_for_render(case)
     if value is None:raise ValueError('assessment_missing')
     a,e,r,photos=value;proof=signed_inputs(case)
     import media_retention
@@ -74,7 +78,7 @@ def collect(case,financial_check):
         from server_boundary.pixel_privacy import require_delivery
         require_delivery(case,bundle,case/binding['artifact'])
     financial=financial_check(case,proof)
-    scenario='no_action' if all(n['level']==0 for n in a['nutrition']) else 'preliminary'
+    scenario='bounded_diagnostic' if bounded_beta(case) else 'no_action' if all(n['level']==0 for n in a['nutrition']) else 'preliminary'
     return a,e,r,proof,binding,financial,len(pdf.pages),a4,scenario
 
 def safety_digest(collected):
@@ -86,7 +90,7 @@ def validate_delivery_evidence(case,decision):
     current=collect(Path(case),lambda *_:decision['financial'])
     import autonomous
     if decision.get('automation_policy')==autonomous.POLICY:
-        if not autonomous.permitted(case,decision) or autonomous.strict_reasons(current):
+        if not autonomous.permitted(case,decision) or autonomous.strict_reasons(current,bounded_beta=bounded_beta(case)):
             raise ValueError('automatic client safety policy no longer satisfied')
     if safety_digest(current)!=decision.get('safety_sha256'):
         raise ValueError('automatic_safety_evidence_changed')
@@ -143,8 +147,8 @@ def close(case,*,cutoff_ns,excluded,financial_check):
             evidence=GateEvidence(case.name,json.loads((case/'assembly.json').read_bytes())['case_id'],eligible,case.name in excluded,
                 True,True,tuple(f['file'] for f in e['frames']),pages,a4,True,financial.get('ready') is True,
                 financial.get('ready') is True,'NOT_REQUESTED')
-            quality=evaluate(evidence,a,e,r);reasons.extend(quality['reasons'])
-            if autonomous.client(case):reasons.extend(autonomous.strict_reasons(collected))
+            quality=evaluate(evidence,a,e,r,bounded_beta=True) if bounded_beta(case) else evaluate(evidence,a,e,r);reasons.extend(quality['reasons'])
+            if autonomous.client(case):reasons.extend(autonomous.strict_reasons(collected,bounded_beta=bounded_beta(case)))
             if not allowlisted(a['crop'],scenario):reasons.append('crop_scenario_not_allowlisted')
         except Exception:
             reasons.append('durable_safety_evidence_invalid')

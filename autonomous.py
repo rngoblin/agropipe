@@ -31,10 +31,25 @@ def permitted(case, decision):
     return client(case) and decision.get('automation_policy') == POLICY
 
 
-def strict_reasons(collected):
+def strict_reasons(collected, *, bounded_beta=False):
     """Only bounded, no-intervention reports may leave without human review."""
     a,e,r,*_ = collected
     reasons = []
+    if bounded_beta:
+        from agronomy.standard import validate_publication, AssessmentStop
+        try:validate_publication(a,e,r,case_id=a['case_id'],allow_unmapped=True)
+        except (ValueError,KeyError,TypeError,AssessmentStop):return ['assessment_invalid_or_unsafe']
+        if (a['condition']['overall']=='INSUFFICIENT_EVIDENCE' or not a['chains']
+            or any(n['level']>2 or n['application_justified_now'] for n in a['nutrition'])):
+            reasons.append('unsafe_intervention_or_insufficient_evidence')
+        # Renderer uses the deterministic source-bound assessment, never raw
+        # reasoning recommendations. Free-text observation headings still need
+        # review if they contain treatment directives or dosage claims.
+        import re
+        text=a['stage']['label']+' '+' '.join(o['what']+' '+o['appearance'] for o in e['observations'])
+        if re.search(r'(?i)внести|вносить|опрыск|обработать|применить|доз[аыу]|пестицид|гербицид|фунгицид|инсектицид|кг/га|л/га',text):
+            reasons.append('unverified_treatment_in_observation')
+        return reasons
     if (a['condition']['overall'] != 'FAVORABLE' or a['diagnostics']
             or a['stage']['value'] == 'unknown' or a['outlook']['category'] != 'FAVORABLE_INDICATORS'
             or any(n['level'] != 0 for n in a['nutrition'])):

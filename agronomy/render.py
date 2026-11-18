@@ -54,8 +54,12 @@ def photo_caption(frame,e):
  if frame['slot']=='РАСТЕНИЕ' and any(o.get('locus')=='корень' for o in rows):return 'Выкопанные растения и корни' if 'выкоп' in text else 'Растения и видимые корни'
  return frame['slot'].capitalize()
 
-def render_assessment(a,e,r,*,photos,automatic=True):
- validate(a,e,r,case_id=a['case_id'],automatic=automatic)
+def render_assessment(a,e,r,*,photos,automatic=True,allow_unmapped=False):
+ validate(a,e,r,case_id=a['case_id'],automatic=automatic and not allow_unmapped)
+ omitted=()
+ if allow_unmapped:
+  from .standard import validate_publication
+  omitted=validate_publication(a,e,r,case_id=a['case_id'],allow_unmapped=True)
  if any(x.startswith('unverified_numeric_claim:') for x in a['publication']['blockers']):raise AssessmentStop('unverified numerical claim cannot be rendered')
  files=[f for f in e['frames'] if f['usable']]
  if set(photos)!={f['file'] for f in files}:raise AssessmentStop('render photo set mismatch')
@@ -71,7 +75,7 @@ def render_assessment(a,e,r,*,photos,automatic=True):
  from .photo_selection import select_frames
  selected=select_frames(e)
  env=Environment(loader=FileSystemLoader(HERE),autoescape=True,undefined=StrictUndefined)
- html=env.get_template('report_v3.html.j2').render(a=a,v=presentation(a),dims=DIMS,short=SHORT,
+ html=env.get_template('report_v3.html.j2').render(bounded_diagnostic=allow_unmapped,omitted_observations=omitted,a=a,v=presentation(a),dims=DIMS,short=SHORT,
    photos=[{'id':'F'+str(i),'uri':Path(photos[f['file']]).resolve().as_uri(),'slot':f['slot'],'caption':photo_caption(f,e)} for i,f in selected],analyzed_photo_count=len(files),fonts=(HERE.parent/'template/fonts').as_uri())
  doc=HTML(string=html,base_url=str(HERE)).render()
  if len(doc.pages)!=1:raise AssessmentStop('V3 report exceeds one A4; review wording, no font shrink')

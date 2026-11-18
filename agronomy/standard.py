@@ -176,3 +176,27 @@ def validate(value,extraction,reasoning,*,case_id,automatic=False):
  if value!=expected:raise AssessmentStop('assessment differs from source-bound V3 projection')
  if automatic and not value['publication']['automatic_allowed']:raise AssessmentStop('manual review: '+','.join(value['publication']['blockers']))
  return value
+
+
+def validate_publication(value, extraction, reasoning, *, case_id, allow_unmapped=False):
+ """Validate immutable sources before permitting only unused observation omission.
+
+ No assessment/reasoning rewrite. Contradictions, numeric claims, unclassified
+ concerns and insufficient evidence always retain their original stop condition.
+ """
+ validate(value, extraction, reasoning, case_id=case_id)
+ blockers=value['publication']['blockers']
+ if not allow_unmapped:
+  if blockers:raise AssessmentStop('critical assessment review required')
+  return ()
+ omitted=[]
+ for reason in blockers:
+  if not reason.startswith('unmapped_observation:'):
+   raise AssessmentStop('critical assessment review required')
+  oid=reason.split(':',1)[1]
+  rows=[o for o in extraction['observations'] if o['id']==oid]
+  if (len(rows)!=1 or (rows[0].get('polarity') or {}).get('value')=='отклонение'
+      or any(oid in c['observation_ids'] for c in value['chains'])):
+   raise AssessmentStop('cannot omit significant evidence')
+  omitted.append(oid)
+ return tuple(sorted(omitted))

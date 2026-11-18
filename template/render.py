@@ -783,7 +783,9 @@ def render_report(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     from showcase_runtime import record as showcase_record
     case_dir = Path(case_path).resolve().parent
     showcase = not client_access.is_client_case(case_dir) and showcase_record(case_dir) is not None
-    assessment_input = read_for_render(case_dir,allow_unmapped=showcase)
+    import closed_beta
+    beta = closed_beta.enabled() and client_access.is_client_case(case_dir)
+    assessment_input = read_for_render(case_dir,allow_unmapped=showcase or beta)
     if assessment_input is None and client_access.is_client_case(case_dir):
         raise ReportDataError('client publication requires verified V3 assessment')
     if assessment_input is not None:
@@ -791,7 +793,7 @@ def render_report(case_path: str, out_pdf: str, lang: str = "ru") -> int:
             raise ReportDataError("assessment V3 currently requires Russian")
         from agronomy.render import render_assessment
         assessment, extraction, reasoning, photos = assessment_input
-        html, doc = render_assessment(assessment, extraction, reasoning, photos=photos,automatic=not showcase)
+        html, doc = render_assessment(assessment, extraction, reasoning, photos=photos,automatic=not showcase,allow_unmapped=beta)
         _publish_rendered(html, doc, out_pdf)
         return 1
     _check_src_values(case_path, base_data.get("objects", []))
