@@ -168,7 +168,7 @@ def job_grant(db, *, case_id, job_id, stage, identity_sha256=None):
 
 def balance(db, authorization_id):
     row = db.execute('SELECT ceiling_micro FROM test_authorizations WHERE authorization_id=?', (authorization_id,)).fetchone()
-    if row is None or row['ceiling_micro'] not in (CEILING, 15_000_000, 24_000_000, 300_000_000):
+    if row is None or row['ceiling_micro'] not in (5_000_000, CEILING, 15_000_000, 24_000_000, 300_000_000):
         raise PilotBudgetStop('invalid authorization ceiling')
     spent,reserved = db.execute('''SELECT coalesce(sum(c.spent_micro),0),coalesce(sum(c.reserved_micro),0)
         FROM cases c JOIN test_authorization_cases a ON a.case_id=c.case_id
@@ -207,17 +207,17 @@ def prepare_single_case_schema(path):
         require_schema(db)
         db.execute('PRAGMA foreign_keys=OFF')
         db.execute('BEGIN IMMEDIATE')
-        if '300000000' not in db.execute("SELECT sql FROM sqlite_master WHERE name='test_authorizations'").fetchone()[0]:
+        if 'IN (5000000,' not in db.execute("SELECT sql FROM sqlite_master WHERE name='test_authorizations'").fetchone()[0]:
             has_scope = 'scope_json' in {r[1] for r in db.execute('PRAGMA table_info(test_authorizations)')}
             old = [tuple(r) for r in db.execute('SELECT * FROM test_authorizations ORDER BY authorization_id')]
             db.execute("""CREATE TABLE test_authorizations_next(
                 authorization_id TEXT PRIMARY KEY,
-                ceiling_micro INTEGER NOT NULL CHECK(ceiling_micro IN (10000000,15000000,24000000,300000000)),
+                ceiling_micro INTEGER NOT NULL CHECK(ceiling_micro IN (5000000,10000000,15000000,24000000,300000000)),
                 owner_decision_sha256 TEXT NOT NULL UNIQUE,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 scope_json TEXT,
                 CHECK((ceiling_micro=10000000 AND scope_json IS NULL) OR
-                      (ceiling_micro IN (15000000,24000000,300000000) AND scope_json IS NOT NULL)))""")
+                      (ceiling_micro IN (5000000,15000000,24000000,300000000) AND scope_json IS NOT NULL)))""")
             db.execute('INSERT INTO test_authorizations_next SELECT '+('*' if has_scope else '*,NULL')+' FROM test_authorizations')
             db.execute('DROP TABLE test_authorizations')
             db.execute('ALTER TABLE test_authorizations_next RENAME TO test_authorizations')

@@ -433,3 +433,33 @@ def test_COST_P17_P18_native_tier_to_pricing(tmp_path, monkeypatch, tier, expect
         assert telemetry.usage.output_reasoning_tokens == 30
     finally:
         http.close()
+
+
+# Reuse the existing production ledger fixture; never touch a live database.
+from test_openai_financial import live, ledger
+
+def test_openai_financial_native_count_and_settlement(live,tmp_path,monkeypatch):
+    from test_openai_financial import claim,payload
+    from server_boundary.openai_financial import OpenAIPilotClient,MODEL
+    from harness import NativeHTTP,KEY
+    from openai import OpenAI
+    seen=[]
+    def handler(request):
+        seen.append(request.url.path)
+        if request.url.path.endswith('/input_tokens'):
+            return httpx.Response(200,json={'object':'response.input_tokens','input_tokens':120},request=request)
+        value=fixture('openai','extraction');value['model']=MODEL;value['service_tier']='default'
+        value['usage']['input_tokens_details']['cache_write_tokens']=0
+        return httpx.Response(200,json=value,request=request)
+    wire=NativeHTTP(monkeypatch,'openai',handler=handler)
+    import openai
+    sdk=openai.OpenAI(api_key=KEY,max_retries=0)
+    j=claim(live);gate=OpenAIPilotClient(sdk,live,j)
+    try:
+        gate.create(**payload());gate.finish(True)
+        assert seen==['/v1/responses/input_tokens','/v1/responses']
+        assert wire.requests[1]['body']['service_tier']=='default'
+        assert live.status()['reserved_micro']>0
+        with pytest.raises(ValueError):gate.create(**payload())
+        assert len(seen)==2
+    finally:wire.close()

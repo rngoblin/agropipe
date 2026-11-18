@@ -429,6 +429,21 @@ class RoutedPilotBudget:
     def bind(self, plan, job, *, a_keys=None):
         from llm_execution.anthropic_provider import AnthropicProvider
         from .first_case_budget import MODEL, case_correlation
+        from llm_execution.openai_provider import OpenAIProvider
+        if type(plan.provider) is OpenAIProvider:
+            from .openai_financial import MODEL as OPENAI_MODEL,OpenAIPilotClient
+            if (self.accounting_mode!='production-v1' or plan.provider.model_name!=OPENAI_MODEL
+                or plan.profile.retry_max_attempts!=1 or plan.profile.sdk_max_retries!=0
+                or job.attempt_number!=1 or job.correlation_id!=case_correlation(job.pilot_case_id)
+                or job.route.compatibility.job_protocol!='1.3'):
+                raise PilotBudgetStop('OpenAI production route/retry mismatch')
+            self.bind_test_authorization(job,already_registered=True)
+            scope=self.ledger.scoped_admission(job.pilot_case_id)
+            if not scope or scope['provider']!='openai':raise PilotBudgetStop('OpenAI scoped grant required')
+            client=plan.provider._client_for_request(plan.profile.sdk_timeout_seconds)
+            binding=OpenAIPilotClient(client,self.ledger,job)
+            plan.provider._client_holder=[binding]
+            return binding
         if (type(plan.provider) is not AnthropicProvider or plan.provider.model_name != MODEL
                 or plan.profile.retry_max_attempts != 1 or plan.profile.sdk_max_retries != 0
                 or job.attempt_number != 1 or job.correlation_id != case_correlation(job.pilot_case_id)

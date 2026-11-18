@@ -191,6 +191,7 @@ def test_runtime_openai_occurrences_are_confined_to_server_b_adapter_and_config(
         Path("evals/live_openai.py"),
         Path("llm_execution/openai_provider.py"),
         Path("server_boundary/b_service.py"),
+        Path("server_boundary/openai_financial.py"),
         Path("server_boundary/b_routes.py"),  # B-only catalog resolves credential references.
         Path("deploy/server-b/one_job_guard.py"),  # B-only operator endpoint guard; no SDK import.
     }

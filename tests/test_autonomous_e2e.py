@@ -11,7 +11,7 @@ from test_v63_runtime import bound
 def test_autonomous_signed_e2e(tmp_path, monkeypatch, reasoning_keys, bound, scenario):
     run_signed_e2e(tmp_path, monkeypatch, reasoning_keys, bound, scenario)
 
-def run_signed_e2e(tmp_path, monkeypatch, reasoning_keys, bound, scenario, premium=False, beta_mode=False):
+def run_signed_e2e(tmp_path, monkeypatch, reasoning_keys, bound, scenario, premium=False, beta_mode=False, openai_mode=False):
     """No direct stage commands, paid network calls or delivery before approval."""
     import case_state
     import dashboard.config
@@ -37,6 +37,7 @@ def run_signed_e2e(tmp_path, monkeypatch, reasoning_keys, bound, scenario, premi
 
     cases_root = tmp_path / 'cases'
     config, hmac_file = _configuration(tmp_path)
+    if openai_mode:monkeypatch.setattr(owner_test_e2e,'DEFAULT_CONFIG',config)
     _trust(monkeypatch, cases_root)
     monkeypatch.setattr(owner_workflow, 'load_auth_settings',
                         lambda: SimpleNamespace(configured=True, username=OPERATOR))
@@ -103,6 +104,17 @@ def run_signed_e2e(tmp_path, monkeypatch, reasoning_keys, bound, scenario, premi
         outcomes=[TimeoutError('synthetic Anthropic response timeout')]
     sdk = _FakeClient(*outcomes)
     provider = AnthropicProvider(replace(_config(), model=MODEL), client=sdk)
+    if openai_mode:
+        from llm_execution.openai_provider import OpenAIProvider,StageGeneration
+        from test_openai_provider import _FakeClient as OClient,_success as osuccess,_config as oc
+        from server_boundary.openai_financial import MODEL as OM
+        converted=[]
+        for value in (extraction,reasoning):
+            r=osuccess(value);r.model=OM;r.service_tier='default';r.usage.input_tokens_details.cache_write_tokens=0;converted.append(r)
+        if scenario=='provider_timeout':converted=[TimeoutError('synthetic OpenAI timeout')]
+        sdk=OClient(*converted)
+        sdk.responses.input_tokens=SimpleNamespace(count=lambda **kw:SimpleNamespace(object='response.input_tokens',input_tokens=1000))
+        provider=OpenAIProvider(oc(model=OM,image_detail='high',timeout_seconds=600,max_output_tokens=48000,stage_generation={'extraction':StageGeneration(max_output_tokens=16000),'reasoning':StageGeneration(max_output_tokens=48000)}),client=sdk)
     from llm_execution.contracts import GenerationRequirements
     generations = {
         'extraction': GenerationRequirements(temperature=None, max_output_tokens=16000,
@@ -144,6 +156,11 @@ def run_signed_e2e(tmp_path, monkeypatch, reasoning_keys, bound, scenario, premi
         beta_scope=beta_policy();now=datetime.now(timezone.utc)
         beta_scope.update(balance_spent_micro=0,excluded_case_ids=['historical_pre_beta'],approved_at=now.isoformat(),expires_at=(now+timedelta(hours=1)).isoformat(),api_balance_verified_at=now.isoformat())
         for k,v in {'AGROPIPE_CLOSED_BETA_ENABLED':'1','AGROPIPE_SHOWCASE_ENABLED':'0','AGROPIPE_BETA_OPERATING_CAP_MICRO':'24000000','AGROPIPE_DEPLOYMENT_FINANCIAL_HOLD':'1','AGROPIPE_DEPLOYMENT_HOLD_REASON':'token_cost_bound_unverified','ANTHROPIC_CUSTOM_HEADERS':'anthropic-workspace-id: '+beta_scope['workspace']}.items():monkeypatch.setenv(k,v)
+        if openai_mode:
+            from test_openai_financial import policy as op
+            import hmac,hashlib
+            beta_scope=op();beta_scope.update(release=RELEASE,balance_spent_micro=0,excluded_case_ids=['historical_pre_beta'],owner_sender_sha256=hmac.new(signing.secret,('agro.pilot.sender/v1:'+str(uid)).encode(),hashlib.sha256).hexdigest())
+            for k,v in {'AGROPIPE_B_PROVIDER':'openai','AGROPIPE_OPENAI_CANARY_ENABLED':'1','OPENAI_PROJECT_ID':'proj_synthetic','AGROPIPE_BETA_OPERATING_CAP_MICRO':'5000000'}.items():monkeypatch.setenv(k,v)
         auths.prepare_schema(ledger.path);auths.prepare_single_case_schema(ledger.path)
         beta_budget.enroll(ledger.path,authorization_id='beta',owner_decision_sha256='d'*64,scope=beta_scope)
         monkeypatch.setattr(closed_beta,'policy',lambda:{'authorization_id':'beta','scope':beta_scope})

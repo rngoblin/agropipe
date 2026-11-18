@@ -162,10 +162,18 @@ class AccountingLedger(PilotLedger):
         if (not CASE_RE.fullmatch(case_id) or not SHA_RE.fullmatch(identity_sha256)
                 or not CASE_RE.fullmatch(job_id) or stage not in OUTPUTS):
             raise PilotBudgetStop('invalid accounting identity')
-        upper, maximum, digest = payload_bound(payload, stage)
+        openai=scope is not None and scope['provider']=='openai'
+        if openai:
+            from .openai_financial import payload_bound as openai_bound, INPUT_CAP
+            upper,maximum,digest=openai_bound(payload,stage)
+            n=pricing_evidence.get('openai_input_tokens')
+            if type(n) is not int or not 0<=n<=INPUT_CAP or pricing_evidence.get('payload_sha256')!=digest:
+                raise PilotBudgetStop('exact OpenAI count not bound to payload')
+        else:
+            upper, maximum, digest = payload_bound(payload, stage)
         if scope:
             upper=scope['input_token_ceiling']
-            price=dict(status='approved_standard_assumption',sha=scope['rate_evidence_sha256'],input=scope['input_micro'],output=scope['output_micro'])
+            price=dict(status='approved_openai_bound' if openai else 'approved_standard_assumption',sha=scope['rate_evidence_sha256'],input=scope['input_micro'],output=scope['output_micro'])
         else:
             price = price_observation(pricing_evidence, self.approved_pricing_validator if self.production else None)
             if price['status'] not in {'fresh','approved_snapshot'}:raise PilotBudgetStop('fresh model and pricing evidence required')
@@ -175,7 +183,7 @@ class AccountingLedger(PilotLedger):
             try:bound=authorized_bound()
             except FinancialHold as exc:raise PilotBudgetStop(str(exc)) from None
         maximum_cost=(upper*bound.input_micro_per_token+maximum*bound.output_micro_per_token
-                      if bound else cost(upper,maximum))
+                      if bound else upper*scope['input_micro']+maximum*scope['output_micro'] if scope else cost(upper,maximum))
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
             policy=self._policy(db)
@@ -257,6 +265,9 @@ class AccountingLedger(PilotLedger):
                     (case_id,stage,job_id,'V63_FINANCIAL_BOUND',json.dumps({'approval_reference':bound.approval_reference,
                     'upper_input_micro':bound.input_micro_per_token,'upper_output_micro':bound.output_micro_per_token,
                     'planned_case_micro':5_000_000,'stage_upper_cost_micro':maximum_cost},sort_keys=True)))
+            if openai:
+                db.execute('INSERT INTO audit(case_id,stage,job_id,event,detail) VALUES(?,?,?,?,?)',
+                    (case_id,stage,job_id,'OPENAI_INPUT_COUNT',json.dumps({'provider':'openai','model':scope['model'],'input_tokens':n,'payload_sha256':digest})))
             db.commit()
         return dict(case_id=case_id,stage=stage,job_id=job_id,payload_sha256=digest,reserve_micro=maximum_cost)
 
@@ -309,7 +320,7 @@ class AccountingLedger(PilotLedger):
                 (row['case_id'],row['stage'],job_id,'DISPATCHING',payload_sha256))
             db.commit()
 
-    def settle(self, *, job_id, input_tokens, output_tokens, accepted, usage_unknown=False, usage=None):
+    def settle(self, *, job_id, input_tokens, output_tokens, accepted, usage_unknown=False, usage=None, _openai_actual=None):
         if type(accepted) is not bool or any(type(n) is not int or n<0 for n in (input_tokens,output_tokens)):
             raise PilotBudgetStop('invalid provider usage')
         with self._db() as db:
@@ -322,8 +333,12 @@ class AccountingLedger(PilotLedger):
                 raise PilotBudgetStop('provider usage exceeds technical profile')
             from . import test_authorization_budget as tests
             authorization_id=tests.job_grant(db,case_id=row['case_id'],job_id=job_id,stage=row['stage'])
+            scoped=tests.single_case(db,row['case_id'])
+            if scoped and scoped['provider']=='openai' and (type(_openai_actual) is not int or _openai_actual<0):
+                raise PilotBudgetStop('OpenAI requires provider-specific usage reconciliation')
             actual=(input_tokens*obs['input_rate']+output_tokens*obs['output_rate']
                     if not usage_unknown and obs['input_rate'] is not None else None)
+            if scoped and scoped['provider']=='openai':actual=_openai_actual
             if actual is not None and actual>row['reserved_micro']:raise PilotBudgetStop('usage exceeds reserved bound')
             scope=tests.single_case(db,row['case_id'])
             case_cap=scope['reserve_micro'] if scope else 5_000_000
@@ -346,6 +361,17 @@ class AccountingLedger(PilotLedger):
 
     def settle_response(self, *, job_id, response, accepted):
         def field(obj,k):return obj.get(k) if isinstance(obj,dict) else getattr(obj,k,None)
+        with self._db() as db:
+            row=db.execute('SELECT case_id FROM stages WHERE job_id=?',(job_id,)).fetchone()
+            from .test_authorization_budget import single_case
+            scope=single_case(db,row[0]) if row else None
+        if scope and scope['provider']=='openai':
+            from .openai_financial import usage_cost
+            try:
+                inp,out,actual,detail=usage_cost(response)
+                return self.settle(job_id=job_id,input_tokens=inp,output_tokens=out,accepted=accepted,usage=detail,_openai_actual=actual)
+            except PilotBudgetStop:
+                self.ambiguous(job_id=job_id,reason='openai_usage_unknown');raise
         usage=field(response,'usage')
         values={k:field(usage,k) for k in ['input_tokens','output_tokens','cache_read_input_tokens','cache_creation_input_tokens']}
         if any(type(values[k]) is not int or values[k]<0 for k in ['input_tokens','output_tokens']):

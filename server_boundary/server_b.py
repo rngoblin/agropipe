@@ -215,7 +215,8 @@ class ServerBService:
         elif self.case_budget is not None or (
                 getattr(job, 'route', None) is not None
                 and getattr(self.routes.get(job.route.route_id), 'provider', None) is not None
-                and self.routes[job.route.route_id].provider.provider_name == 'anthropic'):
+                and self.routes[job.route.route_id].provider.provider_name == 'anthropic') or (
+                self.pilot_budget is not None and getattr(job,'route',None) is not None):
             raise BudgetStop('routed case has no authorized budget identity')
         from .test_authorization_budget import is_test
         if pilot:

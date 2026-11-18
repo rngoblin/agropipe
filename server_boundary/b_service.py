@@ -272,6 +272,7 @@ def _openai_provider_config(limits: BoundaryLimits) -> OpenAIProviderConfig:
             ),
             reasoning_effort=reasoning_stage.reasoning_effort,
             temperature=_optional_float("AGROPIPE_B_OPENAI_TEMPERATURE"),
+            image_detail=os.environ.get("AGROPIPE_B_OPENAI_IMAGE_DETAIL", "auto"),
             stage_generation=stage_generation,
         )
     except ValueError as exc:
@@ -917,8 +918,8 @@ def main(argv: list[str] | None = None) -> int:
     require_runtime_ledger(config.port, config.provider_name, routes, budget_path)
     if budget_path is not None:
         from .first_case_budget import CaseBudget
-        if (config.port != 8444 or not routes or config.provider_name != 'anthropic'
-                or any(bound.provider.provider_name != 'anthropic' for bound in routes.values())):
+        if (config.port != 8444 or not routes or config.provider_name not in {'anthropic','openai'}
+                or any(bound.provider.provider_name != config.provider_name for bound in routes.values())):
             raise RuntimeError('first-case budget requires isolated routed Anthropic 8444')
         # Historical allowance remains visible but expired pricing can never
         # admit its dispatch. The independent pilot policy has its own validity.
@@ -926,10 +927,15 @@ def main(argv: list[str] | None = None) -> int:
                                  allow_expired_readonly=bool(os.environ.get('AGROPIPE_PILOT_BUDGET_DB')))
     pilot_budget = None
     pilot_budget_path = os.environ.get('AGROPIPE_PILOT_BUDGET_DB')
+    if config.port==8444 and config.provider_name=='openai':
+        from .deployment_readiness import hold_reason,REASONS
+        if (not pilot_budget_path or os.environ.get('AGROPIPE_COST_ACCOUNTING_MODE')!='production-v1'
+            or hold_reason() not in REASONS or not routes
+            or any(r.provider.provider_name!='openai' or r.provider.model_name!='gpt-5.6-sol' for r in routes.values())):raise RuntimeError('OpenAI production requires cumulative ledger and financial HOLD')
     if pilot_budget_path is not None:
         from .multi_case_budget import RoutedPilotBudget
-        if (config.port != 8444 or not routes or config.provider_name != 'anthropic'
-                or not any(route.route.compatibility.job_protocol == '1.3'
+        if (config.port != 8444 or not routes or config.provider_name not in {'anthropic','openai'}
+                or not all(route.route.compatibility.job_protocol == '1.3'
                            for route in routes.values())):
             raise RuntimeError('pilot budget requires a scoped Anthropic pilot route on 8444')
         evidence_path = _absolute_path('AGROPIPE_PILOT_PRICING_EVIDENCE')
