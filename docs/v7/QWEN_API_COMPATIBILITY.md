@@ -35,3 +35,27 @@ Observation and reasoning already share build_request/_exchange/Response and loc
 httpx uses 30-second inactivity timeouts, not an absolute total deadline; redirects and HTTP retries are disabled. Fenced jobs protect stage publication, but the standalone probe is still subject to ambiguous network termination. No retry is an intentional safety property.
 
 Provider budget-stop enforcement can lag. A local calculated reserve is not a hard provider-side guarantee. [Official budget-management limitations](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/budget-management). This gap must be accepted or independently resolved before any owner approval. No claim of verified external billing is made by matching usage arithmetic or an operator-supplied file.
+
+## Observed single live probe — 2026-11-19
+
+The owner executed the approved one-shot launcher in their terminal. The local
+immutable probe ledger was subsequently opened read-only and matched the supplied
+output. [Sanitized persisted result](PROXYAPI_LIVE_RESULT.json) records HTTP 200,
+model `qwen/qwen4-max`, valid structured JSON and correct identification of the
+red circle on the left and blue square on the right against a white background.
+Latency: 2.546 seconds. Usage: 282 input tokens, 56 output tokens, including
+11 reasoning tokens (not charged twice in local calculation).
+
+Connectivity and synthetic multimodal interpretation: PASS for this exact
+ProxyAPI route/request. This is not direct Alibaba compatibility verification or
+agronomic accuracy evidence. General vision quality and full two-stage live cases
+remain untested. The earlier model-card modality ambiguity is resolved for this
+specific request by the actual response.
+
+Calculated usage charge: 135,000 micro-RUB = 0.135 RUB (13.5 kopecks).
+External account billing remains UNRECONCILED; no invoice or account debit was
+independently checked. Reserved exposure remains 10 RUB. The one authorization
+is consumed and cannot be retried. Runtime HOLD and delivery HOLD remain active.
+No further request was made during result verification. Next: compare the matching
+request in ProxyAPI billing; then prepare RUB case accounting before any separately
+authorized full-case test.
