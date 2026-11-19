@@ -91,8 +91,24 @@ class ProxyTests(unittest.TestCase):
             probe.execute("/does-not-exist", "unused")
         with self.assertRaisesRegex(ProviderContractError, "proxyapi_live_hold"):
             _exchange(cfg, request, None)
-        with self.assertRaisesRegex(FinancialHold, "provider_currency"):
-            reserve(None, None, request, cfg)
+        import tempfile
+        from pathlib import Path
+        from agroscan_v7.store import Store
+        from agroscan_v7.fixtures import synthetic_case
+        from agroscan_v7.pipeline import Pipeline
+
+        with tempfile.TemporaryDirectory() as root:
+            store = Store.create(Path(root).resolve() / "v7.sqlite")
+            store.accept(
+                source="test", message_id="no-authority", payload=synthetic_case()
+            )
+            Pipeline(
+                store,
+                QwenProvider(cfg, transport=httpx.MockTransport(lambda req: None)),
+            ).run_once()
+            job = store.claim(lease_seconds=60)
+            with self.assertRaisesRegex(FinancialHold, "financial_hold"):
+                reserve(store, job["lease"], request, cfg)
 
     def test_cross_provider_and_placeholder_rejected(self):
         for endpoint in [

@@ -106,7 +106,8 @@ def reconciliation_report(store, evidence):
     if (
         not isinstance(evidence, dict)
         or set(evidence) != {"schema", "attested_by", "entries"}
-        or evidence["schema"] != "agro.v7.billing-evidence/v1"
+        or evidence["schema"]
+        not in ("agro.v7.billing-evidence/v1", "agro.v7.billing-evidence/v2")
     ):
         raise Conflict("billing_evidence_schema")
     if (
@@ -122,12 +123,15 @@ def reconciliation_report(store, evidence):
     results, seen = [], set()
     with store.db() as db:
         for entry in evidence["entries"]:
-            if not isinstance(entry, dict) or set(entry) != {
+            fields = {
                 "job_id",
                 "provider_id",
                 "billed_micro",
                 "evidence_sha256",
-            }:
+            }
+            if evidence["schema"].endswith("/v2"):
+                fields.add("currency")
+            if not isinstance(entry, dict) or set(entry) != fields:
                 raise Conflict("billing_entry_schema")
             if any(
                 not isinstance(entry[k], str)
@@ -151,11 +155,14 @@ def reconciliation_report(store, evidence):
             ).fetchone()
             if row is None:
                 raise Conflict("billing_call_missing")
+            if entry.get("currency", "USD") != row["currency"]:
+                raise Conflict("billing_currency_mismatch")
             identity_matches = (
                 bool(row["provider_id"]) and row["provider_id"] == entry["provider_id"]
             )
             results.append(
                 {
+                    "currency": row["currency"],
                     "job_id": entry["job_id"],
                     "ledger_state": row["status"] or "RESERVED",
                     "reserved_micro": row["reserved_micro"],
@@ -190,21 +197,33 @@ def main():
     parser.add_argument("--database", type=Path, required=True)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("health")
+    sub.add_parser("migrate")
     for name in ("backup", "restore"):
         p = sub.add_parser(name)
         p.add_argument("--destination", type=Path, required=True)
     p = sub.add_parser("reconcile")
     p.add_argument("--evidence", type=Path, required=True)
+    p = sub.add_parser("record-reconciliation")
+    p.add_argument("--evidence", type=Path, required=True)
+    p.add_argument("--actor", required=True)
     args = parser.parse_args()
     store = Store(args.database)
     try:
-        if args.command == "health":
+        if args.command == "migrate":
+            store.migrate()
+            result = {"schema_version": 4, "network_calls": 0}
+        elif args.command == "health":
             result = health(store)
-        elif args.command == "reconcile":
+        elif args.command in ("reconcile", "record-reconciliation"):
             if args.evidence.stat().st_size > 1_000_000:
                 raise Conflict("billing_evidence_size")
-            result = reconciliation_report(
-                store, strict_json(args.evidence.read_bytes())
+            evidence = strict_json(args.evidence.read_bytes())
+            result = (
+                budget.record_reconciliation(
+                    store, evidence, actor=Actor(args.actor, "admin")
+                )
+                if args.command == "record-reconciliation"
+                else reconciliation_report(store, evidence)
             )
         else:
             result = backup(store, args.destination, restore=args.command == "restore")

@@ -216,8 +216,32 @@ class QwenProvider:
             raise ProviderContractError("live_financial_hold")
         self.config = config
         self._transport = transport
+        self.live = False
+
+    @classmethod
+    def for_canary(cls, config):
+        if config.provider != "proxyapi" or not config.api_key:
+            raise ProviderContractError("canary_proxyapi_credentials_required")
+        obj = object.__new__(cls)
+        obj.config, obj._transport, obj.live = config, None, True
+        return obj
+
+    def execute_reserved(self, store, lease, request):
+        from .budget import dispatch
+
+        dispatch(store, lease, request, self.config, live=self.live)
+        if self.live:
+            return _exchange(
+                self.config,
+                request,
+                httpx.HTTPTransport(retries=0),
+                _authorized_probe=True,
+            )
+        return self.execute(request)
 
     def execute(self, request):
+        if self.live:
+            raise ProviderContractError("reservation_required")
         return _exchange(self.config, request, self._transport)
 
 

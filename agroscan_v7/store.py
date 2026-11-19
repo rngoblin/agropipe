@@ -110,6 +110,7 @@ class Store:
                 1,
                 2,
                 3,
+                4,
             ):
                 raise Conflict("unsupported_database")
             yield db
@@ -170,7 +171,7 @@ class Store:
         self._audit(db, ident, "RECEIVED", key)
         return ident
 
-    def claim(self, *, lease_seconds=60, stages=STAGES):
+    def claim(self, *, lease_seconds=60, stages=STAGES, case_id=None):
         positive(lease_seconds)
         if not stages or not set(stages) <= set(STAGES):
             raise ValueError("invalid_stages")
@@ -178,8 +179,8 @@ class Store:
             marks = ",".join("?" for _ in stages)
             job = db.execute(
                 "SELECT * FROM jobs WHERE state='READY' AND available<=? "
-                f"AND stage IN ({marks}) ORDER BY available,id LIMIT 1",
-                (self.now(), *stages),
+                f"AND stage IN ({marks}) AND (? IS NULL OR case_id=?) ORDER BY available,id LIMIT 1",
+                (self.now(), *stages, case_id, case_id),
             ).fetchone()
             if job is None:
                 return None
@@ -372,6 +373,12 @@ class Store:
                 for statement in lifecycle_schema:
                     db.execute(statement)
                 db.execute("PRAGMA user_version=3")
+            if version < 4:
+                from .budget import SCHEMA_V4
+
+                for statement in SCHEMA_V4:
+                    db.execute(statement)
+                db.execute("PRAGMA user_version=4")
 
     def payload(self, case):
         with self.db() as db:

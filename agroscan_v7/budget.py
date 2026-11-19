@@ -1,7 +1,4 @@
-"""Offline authority and immutable call accounting in the same case transaction.
-
-No API can authorize live spending. A synthetic grant never removes live HOLD.
-"""
+"""Currency-bound authority and immutable accounting in the case transaction."""
 
 from dataclasses import dataclass, asdict
 import hashlib
@@ -31,12 +28,36 @@ for table in ("budget_authority", "provider_calls", "call_settlements"):
         )
 
 
+# Additive v4 preserves historical USD amounts and existing outcomes.
+SCHEMA_V4 = [
+    "DROP TRIGGER budget_authority_no_update",
+    "DROP TRIGGER budget_authority_no_delete",
+    "ALTER TABLE budget_authority RENAME TO budget_authority_v3",
+    "CREATE TABLE budget_authority(id INTEGER PRIMARY KEY CHECK(id=1),scope TEXT NOT NULL CHECK(scope IN ('offline','canary')),policy TEXT NOT NULL,created REAL NOT NULL)",
+    "INSERT INTO budget_authority SELECT * FROM budget_authority_v3",
+    "DROP TABLE budget_authority_v3",
+    "CREATE TRIGGER budget_authority_no_update BEFORE UPDATE ON budget_authority BEGIN SELECT RAISE(ABORT,'immutable'); END",
+    "CREATE TRIGGER budget_authority_no_delete BEFORE DELETE ON budget_authority BEGIN SELECT RAISE(ABORT,'immutable'); END",
+    "ALTER TABLE provider_calls ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'",
+    "ALTER TABLE provider_calls ADD COLUMN provider TEXT NOT NULL DEFAULT 'alibaba'",
+    "ALTER TABLE provider_calls ADD COLUMN scope TEXT NOT NULL DEFAULT 'offline'",
+    "CREATE TABLE dispatch_receipts(job_id TEXT PRIMARY KEY REFERENCES provider_calls(job_id),request_hash TEXT NOT NULL,created REAL NOT NULL)",
+    "CREATE TABLE provider_metadata(job_id TEXT PRIMARY KEY REFERENCES provider_calls(job_id),document TEXT NOT NULL)",
+    "CREATE TABLE reconciliation_events(seq INTEGER PRIMARY KEY,job_id TEXT NOT NULL REFERENCES provider_calls(job_id),currency TEXT NOT NULL,billed_micro INTEGER NOT NULL,document TEXT NOT NULL,created REAL NOT NULL)",
+]
+for table in ("dispatch_receipts", "provider_metadata", "reconciliation_events"):
+    for verb in ("UPDATE", "DELETE"):
+        SCHEMA_V4.append(
+            f"CREATE TRIGGER {table}_no_{verb.lower()} BEFORE {verb} ON {table} BEGIN SELECT RAISE(ABORT,'immutable'); END"
+        )
+
+
 class FinancialHold(Conflict):
     pass
 
 
 @dataclass(frozen=True)
-class OfflinePolicy:
+class BudgetPolicy:
     config_hash: str
     expires: int
     global_micro: int = 1_000_000
@@ -47,8 +68,33 @@ class OfflinePolicy:
     output_rate: int = 4_500_000
     pricing_version: str = "synthetic-sg-2026-11-19-v1"
 
+    provider: str = "alibaba"
+    model: str = "qwen4-max"
+    currency: str = "USD"
+    scope: str = "offline"
+    budget_id: str = "legacy-offline"
+    case_micro: int = 10_000_000
+    case_id: str = ""
+    case_sha256: str = ""
+    database_path: str = ""
+    approval_reference: str = ""
+    permission_reference: str = ""
+    exposure_review_reference: str = ""
+    maximum_exposure_verified: bool = False
+    template_sha256: str = ""
+    observation_request_sha256: str = ""
+    opening_exposure_micro: int = 0
+    max_calls: int = 2
+
     def validate(self):
+        if (
+            type(self.opening_exposure_micro) is not int
+            or self.opening_exposure_micro < 0
+        ):
+            raise FinancialHold("invalid_opening_exposure")
         for key in (
+            "case_micro",
+            "max_calls",
             "expires",
             "global_micro",
             "daily_micro",
@@ -63,28 +109,113 @@ class OfflinePolicy:
             not self.request_micro
             <= self.daily_micro
             <= self.global_micro
-            <= 10_000_000
+            <= (1_000_000_000 if self.currency == "RUB" else 10_000_000)
             or self.max_concurrent > 4
             or not isinstance(self.config_hash, str)
             or not re.fullmatch(r"[0-9a-f]{64}", self.config_hash)
             or not self.pricing_version
         ):
             raise FinancialHold("invalid_offline_authority")
+        if (self.provider, self.currency) not in (
+            ("alibaba", "USD"),
+            ("proxyapi", "RUB"),
+        ) or self.scope not in ("offline", "canary"):
+            raise FinancialHold("provider_currency_scope_mismatch")
+        for name in (
+            "provider",
+            "model",
+            "currency",
+            "scope",
+            "budget_id",
+            "pricing_version",
+            "case_id",
+            "case_sha256",
+            "database_path",
+            "approval_reference",
+            "permission_reference",
+            "exposure_review_reference",
+            "template_sha256",
+            "observation_request_sha256",
+        ):
+            if (
+                not isinstance(getattr(self, name), str)
+                or len(getattr(self, name)) > 2000
+            ):
+                raise FinancialHold("invalid_authority_field")
+        if not self.budget_id.strip() or self.max_calls != 2:
+            raise FinancialHold("invalid_case_authority")
+        if self.provider == "proxyapi" and (
+            self.model != "qwen/qwen4-max"
+            or self.input_rate < 300_000_000
+            or self.output_rate < 900_000_000
+        ):
+            raise FinancialHold("invalid_proxyapi_tariff")
+        if type(self.maximum_exposure_verified) is not bool:
+            raise FinancialHold("invalid_exposure_review")
+        if self.scope == "canary":
+            if not self.maximum_exposure_verified:
+                raise FinancialHold("maximum_exposure_unverified")
+            if self.provider != "proxyapi" or not all(
+                v.strip()
+                for v in (
+                    self.case_id,
+                    self.database_path,
+                    self.approval_reference,
+                    self.permission_reference,
+                    self.exposure_review_reference,
+                )
+            ):
+                raise FinancialHold("canary_reviews_required")
+            if any(
+                not re.fullmatch(r"[0-9a-f]{64}", h)
+                for h in (
+                    self.case_sha256,
+                    self.template_sha256,
+                    self.observation_request_sha256,
+                )
+            ):
+                raise FinancialHold("canary_hashes_required")
+
+
+OfflinePolicy = BudgetPolicy  # Compatibility for existing offline callers.
+
+
+def template_digest():
+    from pathlib import Path
+
+    root = Path(__file__).parent
+    return hashlib.sha256(
+        b"".join(
+            (root / name).read_bytes()
+            for name in (
+                "prompts/observations-v1.txt",
+                "prompts/reasoning-v2.txt",
+                "knowledge/context-v2.json",
+                "contracts.py",
+            )
+        )
+    ).hexdigest()
 
 
 def authorize_offline(store, policy):
+    if policy.scope != "offline":
+        raise FinancialHold("offline_cannot_authorize_live")
+    _install_authority(store, policy)
+
+
+def _install_authority(store, policy):
     policy.validate()
     if policy.expires <= store.now():
         raise FinancialHold("expired_authority")
     with store.db(write=True) as db:
         db.execute(
             "INSERT INTO budget_authority VALUES(1,?,?,?)",
-            ("offline", canonical(asdict(policy)), store.now()),
+            (policy.scope, canonical(asdict(policy)), store.now()),
         )
 
 
 def token_cost(input_rate, output_rate, input_tokens, output_tokens):
-    """Integer micro-USD; completion tokens already include billed reasoning."""
+    """Integer micro-units in the bound policy currency; reasoning is in output."""
     if any(
         type(n) is not int or n < 0
         for n in (input_rate, output_rate, input_tokens, output_tokens)
@@ -107,17 +238,15 @@ def policy_for(db):
         raise FinancialHold("financial_hold")
     import json
 
-    policy = OfflinePolicy(**json.loads(row[0]))
+    policy = BudgetPolicy(**json.loads(row[0]))
     policy.validate()
     return policy
 
 
-def reserve(store, lease, request, config):
+def reserve(store, lease, request, config, *, live=False):
     """Atomic authorization + liability reservation + dispatch intent, before I/O."""
     from .provider import validate_request
 
-    if config.provider != "alibaba":
-        raise FinancialHold("provider_currency_accounting_not_enabled")
     validate_request(config, request)
     with store.db(write=True) as db:
         job = store._leased(db, lease)
@@ -129,14 +258,45 @@ def reserve(store, lease, request, config):
         if job["stage"] not in ("OBSERVING", "REASONING"):
             raise FinancialHold("invalid_inference_stage")
         policy = policy_for(db)
+        if (
+            policy.provider != config.provider
+            or policy.model != config.model
+            or (live and policy.scope != "canary")
+            or (not live and policy.scope != "offline")
+        ):
+            raise FinancialHold("authority_mode_mismatch")
+        if policy.scope == "canary":
+            if (
+                job["stage"] == "OBSERVING"
+                and request.digest != policy.observation_request_sha256
+            ):
+                raise FinancialHold("observation_request_mismatch")
+            row = db.execute(
+                "SELECT payload_hash FROM cases WHERE id=?", (job["case_id"],)
+            ).fetchone()
+            if (
+                policy.case_id != job["case_id"]
+                or policy.case_sha256 != row[0]
+                or policy.database_path != str(store.path)
+                or policy.template_sha256 != template_digest()
+            ):
+                raise FinancialHold("canary_binding_mismatch")
         if policy.expires <= store.now() or policy.config_hash != config.digest:
             raise FinancialHold("authority_scope_mismatch")
         if job["deadline"] - store.now() <= config.timeout_seconds + 5:
             raise FinancialHold("lease_shorter_than_request")
         rows = db.execute(
-            "SELECT c.*,s.status,s.actual_micro FROM provider_calls c "
+            "SELECT c.*,j.case_id,s.status,s.actual_micro FROM provider_calls c JOIN jobs j ON j.id=c.job_id "
             "LEFT JOIN call_settlements s ON s.job_id=c.job_id"
         ).fetchall()
+        if any(
+            r["currency"] != policy.currency or r["provider"] != policy.provider
+            for r in rows
+        ):
+            raise FinancialHold("mixed_currency")
+        case_rows = [r for r in rows if r["case_id"] == job["case_id"]]
+        if len(case_rows) >= policy.max_calls:
+            raise FinancialHold("case_call_limit")
         if any(r["status"] in ("UNKNOWN", "DISCREPANCY") for r in rows):
             raise FinancialHold("unresolved_exposure")
         if sum(r["status"] is None for r in rows) >= policy.max_concurrent:
@@ -151,16 +311,28 @@ def reserve(store, lease, request, config):
             policy, request.estimated_input_tokens, config.max_output_tokens
         )
         used = lambda r: (
-            r["actual_micro"] if r["status"] == "REPORTED" else r["reserved_micro"]
+            (r["actual_micro"] if r["status"] == "REPORTED" else r["reserved_micro"])
+            if policy.provider == "alibaba"
+            else max(r["actual_micro"] or 0, r["reserved_micro"])
         )
-        total = sum(used(r) for r in rows)
-        daily = sum(
+        total = policy.opening_exposure_micro + sum(used(r) for r in rows)
+        daily = policy.opening_exposure_micro + sum(
             used(r)
             for r in rows
             if int(r["created"] // 86400) == int(store.now() // 86400)
         )
+        remaining = (2 if job["stage"] == "OBSERVING" else 1) * reserve_micro
+        case_used = sum(used(r) for r in case_rows)
         if (
-            reserve_micro > policy.request_micro
+            case_used + remaining > policy.case_micro
+            or (
+                policy.provider == "proxyapi"
+                and (
+                    total + remaining > policy.global_micro
+                    or daily + remaining > policy.daily_micro
+                )
+            )
+            or reserve_micro > policy.request_micro
             or total + reserve_micro > policy.global_micro
             or daily + reserve_micro > policy.daily_micro
         ):
@@ -169,7 +341,7 @@ def reserve(store, lease, request, config):
             "SELECT id FROM attempts WHERE lease=?", (lease,)
         ).fetchone()[0]
         db.execute(
-            "INSERT INTO provider_calls VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO provider_calls VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 job["id"],
                 attempt,
@@ -181,6 +353,9 @@ def reserve(store, lease, request, config):
                 config.max_input_tokens,
                 config.output_reservation_tokens,
                 store.now(),
+                policy.currency,
+                policy.provider,
+                policy.scope,
             ),
         )
         store._audit(db, job["case_id"], "DISPATCH_RESERVED", attempt)
@@ -227,6 +402,16 @@ def finish(store, lease, response, *, result=None, failure=None):
         ).fetchone()[0]
         if call is None or call["attempt_id"] != attempt:
             raise FinancialHold("missing_reservation")
+        if db.execute("PRAGMA user_version").fetchone()[0] >= 4:
+            from dataclasses import asdict
+
+            metadata = asdict(response)
+            metadata.pop("content")
+            metadata["content_sha256"] = response.content_hash
+            db.execute(
+                "INSERT INTO provider_metadata VALUES(?,?)",
+                (job["id"], canonical(metadata)),
+            )
         usage = response.usage
         actual = (
             cost(policy_for(db), usage.input_tokens, usage.output_tokens)
@@ -297,9 +482,22 @@ def summary(store):
             "SELECT c.*,s.status,s.actual_micro FROM provider_calls c "
             "LEFT JOIN call_settlements s ON s.job_id=c.job_id"
         ).fetchall()
+        try:
+            policy = policy_for(db)
+        except FinancialHold:
+            policy = None
+        currencies = {r["currency"] for r in rows}
+        if len(currencies) > 1 or (
+            policy and currencies and currencies != {policy.currency}
+        ):
+            raise FinancialHold("mixed_currency")
         return {
+            "currency": policy.currency if policy else next(iter(currencies), "USD"),
+            "opening_exposure_micro": policy.opening_exposure_micro if policy else 0,
+            "retained_exposure_micro": (policy.opening_exposure_micro if policy else 0)
+            + sum(max(r["reserved_micro"], r["actual_micro"] or 0) for r in rows),
             "live_hold": True,
-            "scope": "offline",
+            "scope": policy.scope if policy else "offline",
             "calls": len(rows),
             "estimated_micro": sum(r["estimated_micro"] for r in rows),
             "reported_micro": sum(r["actual_micro"] or 0 for r in rows),
@@ -402,3 +600,111 @@ def validate_checkpoint(store, db, job, call, response, result):
     }
     if any(provenance.get(k) != v for k, v in expected.items()):
         raise Conflict("checkpoint_binding_mismatch")
+
+
+def authorize_canary(store, path, approval_sha256):
+    """Import exact owner-reviewed private JSON. No command mints approval."""
+    from pathlib import Path
+    from .provider import strict_json
+
+    path = Path(path)
+    if (
+        not path.is_absolute()
+        or path.is_symlink()
+        or not path.is_file()
+        or path.stat().st_mode & 0o077
+        or any(p.is_symlink() for p in path.parents)
+        or path.stat().st_size > 16000
+    ):
+        raise FinancialHold("private_authorization_required")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != approval_sha256:
+        raise FinancialHold("approval_hash_mismatch")
+    doc = strict_json(raw)
+    if set(doc) != {"schema", "policy"} or doc["schema"] != "agro.v7.case-authority/v1":
+        raise FinancialHold("case_authority_schema")
+    policy = BudgetPolicy(**doc["policy"])
+    if policy.scope != "canary" or policy.database_path != str(store.path):
+        raise FinancialHold("canary_scope_required")
+    policy.validate()
+    if not store.now() < policy.expires <= store.now() + 86400:
+        raise FinancialHold("canary_expiration_required")
+    with store.db() as db:
+        prior = db.execute("SELECT policy FROM budget_authority WHERE id=1").fetchone()
+        if prior:
+            if prior[0] != canonical(asdict(policy)):
+                raise FinancialHold("authority_already_installed")
+            return
+    _install_authority(store, policy)
+
+
+def dispatch(store, lease, request, config, *, live):
+    """Consume a reservation once immediately before I/O; fenced and durable."""
+    with store.db(write=True) as db:
+        job = store._leased(db, lease)
+        policy = policy_for(db)
+        if job["deadline"] - store.now() <= config.timeout_seconds + 5:
+            raise FinancialHold("lease_shorter_than_request")
+        if (
+            policy.expires <= store.now()
+            or policy.config_hash != config.digest
+            or (policy.scope == "canary") != live
+        ):
+            raise FinancialHold("dispatch_authority_mismatch")
+        if db.execute("SELECT inference_hold FROM controls").fetchone()[0]:
+            raise FinancialHold("inference_paused")
+        call = db.execute(
+            "SELECT * FROM provider_calls WHERE job_id=?", (job["id"],)
+        ).fetchone()
+        attempt = db.execute(
+            "SELECT id FROM attempts WHERE lease=?", (lease,)
+        ).fetchone()[0]
+        if (
+            not call
+            or call["attempt_id"] != attempt
+            or call["request_hash"] != request.digest
+        ):
+            raise FinancialHold("dispatch_reservation_mismatch")
+        if policy.scope == "canary" and (
+            policy.database_path != str(store.path)
+            or policy.case_id != job["case_id"]
+            or policy.template_sha256 != template_digest()
+        ):
+            raise FinancialHold("canary_binding_mismatch")
+        if db.execute(
+            "SELECT 1 FROM dispatch_receipts WHERE job_id=?", (job["id"],)
+        ).fetchone():
+            raise FinancialHold("duplicate_dispatch")
+        db.execute(
+            "INSERT INTO dispatch_receipts VALUES(?,?,?)",
+            (job["id"], request.digest, store.now()),
+        )
+
+
+def record_reconciliation(store, evidence, *, actor):
+    """Append evidence; never silently release or alter immutable call outcomes."""
+    actor.require("admin")
+    from .maintenance import reconciliation_report
+
+    report = reconciliation_report(store, evidence)
+    with store.db(write=True) as db:
+        for item, review in zip(evidence["entries"], report["entries"]):
+            document = {
+                "actor": actor.name,
+                "attested_by": evidence["attested_by"],
+                "evidence": item,
+                "review": review,
+                "externally_verified": False,
+                "release_micro": 0,
+            }
+            db.execute(
+                "INSERT INTO reconciliation_events(job_id,currency,billed_micro,document,created) VALUES(?,?,?,?,?)",
+                (
+                    item["job_id"],
+                    review["currency"],
+                    item["billed_micro"],
+                    canonical(document),
+                    store.now(),
+                ),
+            )
+    return report

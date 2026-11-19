@@ -24,7 +24,7 @@ def normalize(payload):
         "context",
     }:
         raise InvalidEvidence("intake_fields")
-    if payload["crop"] not in ("sunflower", "corn", "winter_wheat"):
+    if payload["crop"] not in ("sunflower", "corn", "winter_wheat", "UNKNOWN"):
         raise InvalidEvidence("unsupported_crop")
     if not isinstance(payload["text"], str) or len(payload["text"]) > 8000:
         raise InvalidEvidence("intake_text")
@@ -50,7 +50,7 @@ def normalize(payload):
 
 
 def knowledge(crop):
-    raw = (ROOT / "knowledge/context-v1.json").read_bytes()
+    raw = (ROOT / "knowledge/context-v2.json").read_bytes()
     book = strict_json(raw)
     return {
         "schema": book["schema"],
@@ -61,10 +61,11 @@ def knowledge(crop):
 
 
 class Pipeline:
-    def __init__(self, store, provider):
+    def __init__(self, store, provider, *, case_id=None):
         with store.db() as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] not in (2, 3):
+            if db.execute("PRAGMA user_version").fetchone()[0] not in (4,):
                 raise Conflict("explicit_v2_migration_required")
+        self.case_id = case_id
         self.store = store
         self.provider = provider
 
@@ -78,6 +79,7 @@ class Pipeline:
         job = self.store.claim(
             lease_seconds=self.provider.config.timeout_seconds + 30,
             stages=PIPELINE_STAGES,
+            case_id=self.case_id,
         )
         if job is None:
             return False
@@ -158,9 +160,15 @@ class Pipeline:
                     context=data,
                     images=normalized["images"] if stage == "OBSERVING" else (),
                 )
-                budget.reserve(self.store, lease, request, self.provider.config)
+                budget.reserve(
+                    self.store,
+                    lease,
+                    request,
+                    self.provider.config,
+                    live=self.provider.live,
+                )
                 reserved = True
-                response = self.provider.execute(request)
+                response = self.provider.execute_reserved(self.store, lease, request)
                 failure = None
                 result = None
                 if response.category == "success":

@@ -34,7 +34,11 @@ def normalize_images(items):
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
                 with Image.open(BytesIO(raw)) as probe:
-                    media = {"JPEG": "image/jpeg", "PNG": "image/png"}.get(probe.format)
+                    media = {
+                        "JPEG": "image/jpeg",
+                        "PNG": "image/png",
+                        "WEBP": "image/webp",
+                    }.get(probe.format)
                     if (
                         media is None
                         or media != item["media_type"]

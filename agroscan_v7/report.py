@@ -15,6 +15,7 @@ from .store import Conflict, canonical
 
 FONTS = Path(__file__).resolve().parents[1] / "template/fonts"
 CROPS = {
+    "UNKNOWN": "Не установлена",
     "sunflower": "Подсолнечник",
     "corn": "Кукуруза",
     "winter_wheat": "Озимая пшеница",
@@ -139,8 +140,8 @@ def render(case, revision, normalized, result):
     return pdf
 
 
-def run_once(store, renderer=render):
-    job = store.claim(stages=("RENDERING",), lease_seconds=120)
+def run_once(store, renderer=render, *, case_id=None):
+    job = store.claim(stages=("RENDERING",), lease_seconds=120, case_id=case_id)
     if job is None:
         return False
     case = job["case_id"]

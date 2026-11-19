@@ -1,5 +1,9 @@
 # ProxyAPI profile — single authorized probe, runtime HOLD
 
+Current pipeline implementation: [Milestone 6](MILESTONE_6.md). The preparation
+and probe sections below are historical; case accounting now supports scoped RUB
+authority, while the real two-stage canary remains disabled.
+
 Provider selection is explicit; keys are never used to infer a provider. In the
 terminal where the ProxyAPI key is already exported, run from this checkout:
 

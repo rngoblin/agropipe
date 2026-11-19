@@ -34,7 +34,7 @@ def overview(store):
         "database": integrity,
         "last_sent": last,
         "authorization": __import__("json").loads(auth[0]) if auth else None,
-        "provider": "qwen4-max / mock only",
+        "provider": "Qwen: default mock; separately authorized isolated ProxyAPI canary",
         "delivery": "mock only",
         "live_inference_hold": True,
         "live_delivery_hold": True,
@@ -61,7 +61,7 @@ def detail(store, case):
         result["costs"] = [
             dict(r)
             for r in db.execute(
-                "SELECT c.model,c.pricing_version,c.estimated_micro,c.reserved_micro,s.actual_micro,s.status FROM provider_calls c JOIN jobs j ON j.id=c.job_id LEFT JOIN call_settlements s ON s.job_id=c.job_id WHERE j.case_id=?",
+                "SELECT c.currency,c.provider,c.scope,c.model,c.pricing_version,c.estimated_micro,c.reserved_micro,s.actual_micro,s.status FROM provider_calls c JOIN jobs j ON j.id=c.job_id LEFT JOIN call_settlements s ON s.job_id=c.job_id WHERE j.case_id=?",
                 (case,),
             )
         ]
