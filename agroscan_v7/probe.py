@@ -168,7 +168,7 @@ def check():
         + (
             [
                 "proxyapi_visual_support_unverified",
-                "proxyapi_paid_accounting_not_enabled",
+                "proxyapi_case_accounting_not_enabled",
             ]
             if config.provider == "proxyapi"
             else []
@@ -213,8 +213,7 @@ def export_preflight(directory):
 def execute(authorization_path, approval_sha256):
     """Explicit authorization required; tests replace HTTPTransport before entry."""
     cfg, request = prepare()
-    if cfg.provider == "proxyapi":
-        raise ProbeHold("proxyapi_live_hold")
+    proxy = cfg.provider == "proxyapi"
     path = Path(authorization_path)
     if (
         not path.is_absolute()
@@ -251,12 +250,25 @@ def execute(authorization_path, approval_sha256):
         "prompt_sha256",
         "expected_sha256",
     }
+    if proxy:
+        required |= {"provider", "currency", "provider_hard_cap_verified"}
     if (
         not isinstance(auth, dict)
         or set(auth) != required
-        or auth["schema"] != "agro.v7.live-probe-authorization/v2"
+        or auth["schema"]
+        != (
+            "agro.v7.live-probe-authorization/v3"
+            if proxy
+            else "agro.v7.live-probe-authorization/v2"
+        )
     ):
         raise ProbeHold("authorization_schema")
+    if proxy and (
+        auth["provider"] != "proxyapi"
+        or auth["currency"] != "RUB"
+        or auth["provider_hard_cap_verified"] is not False
+    ):
+        raise ProbeHold("provider_currency_scope_mismatch")
     pinned = check()
     if (
         any(
@@ -265,7 +277,7 @@ def execute(authorization_path, approval_sha256):
         )
         or not cfg.api_key
         or "offline." in cfg.endpoint
-        or auth["model"] != "qwen4-max"
+        or auth["model"] != ("qwen/qwen4-max" if proxy else "qwen4-max")
         or cfg.model != auth["model"]
         or auth["config_sha256"] != cfg.digest
         or auth["request_sha256"] != request.digest
@@ -287,7 +299,10 @@ def execute(authorization_path, approval_sha256):
         or not time.time() < auth["expires"] < time.time() + 86400
     ):
         raise ProbeHold("authorization_expired")
-    if (
+    if proxy:
+        if auth["region"] != "UNVERIFIED" or auth["deployment_scope"] != "UNVERIFIED":
+            raise ProbeHold("probe_region_not_reviewed")
+    elif (
         auth["region"] != "ap-southeast-1"
         or auth["deployment_scope"] != "International"
         or ".ap-southeast-1.maas.aliyuncs.com/" not in cfg.endpoint
@@ -296,7 +311,9 @@ def execute(authorization_path, approval_sha256):
     for key in ("cap_micro", "input_rate", "output_rate", "experimental_budget_micro"):
         if type(auth[key]) is not int or auth[key] <= 0:
             raise ProbeHold("invalid_budget")
-    if auth["input_rate"] < 1500000 or auth["output_rate"] < 4500000:
+    if auth["input_rate"] < (300000000 if proxy else 1500000) or auth["output_rate"] < (
+        900000000 if proxy else 4500000
+    ):
         raise ProbeHold("tariff_below_documented_floor")
     bound = token_cost(
         auth["input_rate"],
@@ -305,10 +322,12 @@ def execute(authorization_path, approval_sha256):
         cfg.output_reservation_tokens,
     )
     if not (
-        bound <= auth["cap_micro"] <= 100000
+        bound <= auth["cap_micro"] <= (10_000_000 if proxy else 100000)
         and auth["cap_micro"] <= auth["experimental_budget_micro"] <= 10_000_000
     ):
         raise ProbeHold("probe_cap_exceeded")
+    # ProxyAPI hard cap is unverified: retain the full approved 10 RUB exposure.
+    reserved = auth["cap_micro"] if proxy else bound
     ledger = Path(auth["ledger_path"])
     if (
         not ledger.is_absolute()
@@ -350,15 +369,19 @@ def execute(authorization_path, approval_sha256):
         )
         db.execute(
             "INSERT INTO attempt VALUES(1,?,?,?,?,?)",
-            (attempt_id, request.digest, request.body_json, bound, time.time()),
+            (attempt_id, request.digest, request.body_json, reserved, time.time()),
         )
     # Durable UNKNOWN precedes all possible network side effects. No HTTP retries.
     wire_transport = httpx.HTTPTransport(retries=0)
-    response = _exchange(cfg, request, wire_transport)
+    response = _exchange(cfg, request, wire_transport, _authorized_probe=proxy)
     result = {
         "evidence_source": "offline_simulation"
         if isinstance(wire_transport, httpx.MockTransport)
         else "provider_response",
+        "provider": cfg.provider,
+        "currency": "RUB" if proxy else "USD",
+        "provider_hard_cap_verified": False,
+        "planning_estimate_micro": bound,
         "attempt_id": attempt_id,
         "request_sha256": request.digest,
         "prompt_version": PROMPT_VERSION,
@@ -371,7 +394,7 @@ def execute(authorization_path, approval_sha256):
         "response_content_sha256": response.content_hash,
         "billing_status": "UNRECONCILED",
         "externally_confirmed_micro": None,
-        "reserved_micro": bound,
+        "reserved_micro": reserved,
         "category": response.category,
         "request_id": response.request_id,
         "elapsed_seconds": response.elapsed,
@@ -405,7 +428,7 @@ def execute(authorization_path, approval_sha256):
             )
             else "DISCREPANCY"
         )
-    result["retained_exposure_micro"] = max(bound, result.get("reported_micro", 0))
+    result["retained_exposure_micro"] = max(reserved, result.get("reported_micro", 0))
     result["structured_result"] = (
         strict_json(response.content) if result["schema_valid"] else None
     )

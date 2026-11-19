@@ -1,4 +1,4 @@
-# ProxyAPI profile — offline preparation, HOLD
+# ProxyAPI profile — single authorized probe, runtime HOLD
 
 Provider selection is explicit; keys are never used to infer a provider. In the
 terminal where the ProxyAPI key is already exported, run from this checkout:
@@ -35,14 +35,40 @@ arithmetic estimate, not a verified provider hard cap. The ten-token output
 margin is inherited conservative planning, not a ProxyAPI guarantee.
 Provider location and deployment scope are UNVERIFIED, not assumed Singapore.
 
-Remaining blockers: model-specific visual capability, actual token-limit and
-reasoning behavior, account/privacy approval, provider-side spending limit,
-explicit paid authorization, and RUB-aware durable accounting/reconciliation.
-The existing durable ledger assumes USD; ProxyAPI reservations fail before any
-write. The paid probe and nonmock ProxyAPI exchange fail before transport or
-ledger creation, so old Alibaba approvals cannot authorize ProxyAPI spending.
-Use mock adapter tests and check/export only until those blockers are resolved.
+A single synthetic paid probe is supported by an exact v3 authorization containing
+provider=proxyapi, currency=RUB, pinned config/request/prompt hashes, an expiry,
+private one-use ledger path and explicit owner approval reference. The current
+owner approved one probe with a 10 RUB budget; the reported account top-up is not
+an authorization for additional spending. No account balance is independently
+verified. The provider-side hard cap remains unverified and must be recorded as
+false, never inferred from the arithmetic estimate.
+
+The ledger reserves the full authorized cap before transport creation, records
+UNKNOWN until settlement, and retains that exposure even after usage arrives.
+It calculates usage in micro-RUB. A billing comparison requires the same currency
+as the immutable authority and remains unverified until actual external evidence
+is reviewed. Existing v2 USD approvals cannot authorize ProxyAPI dispatches.
+Exclusive ledger creation blocks concurrent/repeated attempts, including restart
+after crashes. HTTP retries and redirects are disabled. Never delete or replace
+the ledger to repeat this authorization.
+
+Remaining blockers for the full pipeline: model-specific visual capability,
+actual token-limit and reasoning behavior, account/location/privacy verification,
+provider-side spending limit, and RUB-aware durable **case** accounting. The
+normal pipeline stays mock-only; its existing USD ledger refuses ProxyAPI calls.
+The standalone synthetic probe is the sole live exception. No real photographs,
+client records, production services or client messages are in its scope.
 A vision-capable first-stage model may be necessary; none is substituted silently.
+
+For an already approved and prepared private authorization, invoke:
+```sh
+/Users/Ouroboros/AUTOMATIZATION/.venv/bin/python -m agroscan_v7.probe --execute --authorization /absolute/private/authorization.json --approval-sha256 EXACT_DOCUMENT_SHA256
+```
+Default invocation and --export remain offline. A missing key, changed scope,
+expired authority, insufficient budget, old currency, or existing ledger prevents
+dispatch. HTTP errors/timeouts consume the one attempt; do not retry automatically.
+A 400 alone does not establish lack of visual support. Success requires a valid
+structured answer with correct visual facts; billing is a separate check.
 
 Verification:
 ```sh
@@ -50,4 +76,4 @@ Verification:
 uv tool run --from ruff ruff check agroscan_v7 tests/v7 --select F
 ```
 
-Result: 103 offline tests passed; Ruff F checks passed. No paid request made.
+Result: 108 offline tests passed; Ruff F checks passed. No paid request made during preparation.

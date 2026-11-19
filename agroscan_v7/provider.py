@@ -221,9 +221,13 @@ class QwenProvider:
         return _exchange(self.config, request, self._transport)
 
 
-def _exchange(config, request, transport):
+def _exchange(config, request, transport, *, _authorized_probe=False):
     """Wire exchange only. Caller must reserve authority before live transport."""
-    if config.provider == "proxyapi" and type(transport) is not httpx.MockTransport:
+    if (
+        config.provider == "proxyapi"
+        and type(transport) is not httpx.MockTransport
+        and not _authorized_probe
+    ):
         raise ProviderContractError("proxyapi_live_hold")
     validate_request(config, request)
     started = time.monotonic()

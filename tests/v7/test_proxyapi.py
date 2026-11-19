@@ -87,7 +87,7 @@ class ProxyTests(unittest.TestCase):
 
     def test_live_and_old_accounting_rejected_before_io(self):
         cfg, request = probe.prepare()
-        with self.assertRaisesRegex(probe.ProbeHold, "proxyapi_live_hold"):
+        with self.assertRaisesRegex(probe.ProbeHold, "private_authorization_required"):
             probe.execute("/does-not-exist", "unused")
         with self.assertRaisesRegex(ProviderContractError, "proxyapi_live_hold"):
             _exchange(cfg, request, None)

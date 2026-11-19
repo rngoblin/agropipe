@@ -43,7 +43,7 @@ def compare(ledger, evidence):
     ):
         raise ProbeHold("billing_evidence_schema")
     if (
-        evidence["currency"] != "USD"
+        evidence["currency"] not in ("USD", "RUB")
         or type(evidence["billed_micro"]) is not int
         or evidence["billed_micro"] < 0
         or any(
@@ -68,6 +68,12 @@ def compare(ledger, evidence):
             or db.execute("PRAGMA user_version").fetchone()[0] != 2
         ):
             raise ProbeHold("unsupported_probe_ledger")
+        authority = strict_json(
+            db.execute("SELECT document FROM authority WHERE id=1").fetchone()[0]
+        )
+        currency = authority.get("currency", "USD")
+        if evidence["currency"] != currency:
+            raise ProbeHold("billing_currency_mismatch")
         attempt = db.execute("SELECT * FROM attempt").fetchone()
         record = db.execute("SELECT * FROM probe").fetchone()
     if (
@@ -85,6 +91,7 @@ def compare(ledger, evidence):
     )
     return {
         "schema": "agro.v7.probe-billing-review/v1",
+        "currency": currency,
         "ledger_state": record["state"],
         "reserved_micro": record["reserved_micro"],
         "usage_calculated_micro": calculated,

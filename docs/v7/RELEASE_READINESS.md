@@ -24,3 +24,12 @@ responses and RUB preflight estimates. 103 offline tests pass. Live status is
 NO_GO: Qwen4-Max visual capability is unconfirmed and RUB durable accounting
 is not enabled. Existing USD authorities cannot reserve ProxyAPI calls.
 No live probe, production change or client delivery was performed.
+
+## Owner-approved ProxyAPI probe preparation
+
+One synthetic 10 RUB probe is now supported via private v3 RUB authorization.
+108 offline tests pass, including crash/timeout one-shot behavior, full-cap
+reservation, invalid currency rejection and read-only billing comparison.
+A private invocation is prepared for the owner terminal, where the key resides.
+No live result or external billing evidence exists yet. Runtime HOLD remains;
+full case accounting for ProxyAPI is still disabled. See [ProxyAPI](PROXYAPI.md).
