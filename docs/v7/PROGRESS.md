@@ -14,3 +14,7 @@
 - Synthetic four-image cases for all three crops complete observation/reasoning/validation, survive DB reopen and restore, then wait for rendering. No PDF/delivery claimed.
 - 51 offline tests pass; provider/schema/finance/reproduction documentation updated. No production or financial HOLD changes, no client delivery, no real API expense.
 - One isolated milestone commit; no live-compatibility or expert agronomic-quality claim. Live probe, operator recovery, verified knowledge and downstream report/delivery remain separate work.
+
+## 2026-11-19 — Milestone 3
+
+Completed offline lifecycle through confirmed mock MAX delivery and restore for sunflower, corn and winter wheat. Schema 3, access, PDF, approval/outbox, minimal authenticated local console and disabled future Qwen diagnostic implemented. 74 tests pass; three PDF samples visually inspected. Actual paid calls/messages/production changes: zero. Production NO-GO remains. Evidence: MILESTONE_3.md; release blockers: RELEASE_READINESS.md.

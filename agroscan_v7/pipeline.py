@@ -63,12 +63,18 @@ def knowledge(crop):
 class Pipeline:
     def __init__(self, store, provider):
         with store.db() as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] != 2:
+            if db.execute("PRAGMA user_version").fetchone()[0] not in (2, 3):
                 raise Conflict("explicit_v2_migration_required")
         self.store = store
         self.provider = provider
 
     def run_once(self):
+        with self.store.db() as db:
+            if (
+                db.execute("PRAGMA user_version").fetchone()[0] >= 3
+                and db.execute("SELECT inference_hold FROM controls").fetchone()[0]
+            ):
+                return False
         job = self.store.claim(
             lease_seconds=self.provider.config.timeout_seconds + 30,
             stages=PIPELINE_STAGES,

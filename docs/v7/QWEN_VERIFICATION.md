@@ -1,6 +1,6 @@
 # Qwen documentation verification — 2026-11-19
 
-Public documentation reviewed without API credentials or inference. Intended account/workspace/region has not been selected or verified. No live transport is implemented in this slice.
+Public documentation reviewed without API credentials or inference. Intended account/workspace/region has not been selected or verified. M2 normal runtime remains mock-only. M3 adds a separate disabled diagnostic path (LIVE_QWEN_PROBE.md); it has not been executed.
 
 | Topic | Evidence and implementation decision |
 |---|---|
@@ -11,7 +11,7 @@ Public documentation reviewed without API credentials or inference. Intended acc
 | Structured output | JSON-object mode requires JSON in prompt; multimodal JSON-schema requests may fall back to JSON-object, and the page describes regional/schema limitations. Local validation is mandatory regardless of HTTP success. |
 | Budget ceiling | Provider offers budget/service-stop controls but documents delayed enforcement and charges during delay. This cannot replace atomic local reservations and UNKNOWN exposure control. |
 | Retention | Standard inference retention up to 30 days with stated exceptions. ZDR requires eligible enterprise setup and supported model/workspace coverage; it is not assumed from model name or API compatibility. Stateful features have different retention. |
-| Errors | Official error-code overview links endpoint-specific errors. A complete Qwen error/usage parser remains to be implemented and mocked, then verified through separately authorized probes. Ambiguous transport failures must not automatically retry. |
+| Errors | Official error-code overview links endpoint-specific errors. The Qwen error/usage parser is implemented and mocked in M2; actual responses still require a separately authorized probe. Ambiguous transport failures must not automatically retry. |
 
 Sources: [model specification](https://www.alibabacloud.com/help/en/model-studio/qwen4-max), [vision transport and limits](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/vision), [structured output limitations](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/qwen-structured-output), [budget enforcement](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/budget-management), [retention policy](https://www.alibabacloud.com/help/en/model-studio/data-retention-policy), [error-code overview](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/error-code-start).
 

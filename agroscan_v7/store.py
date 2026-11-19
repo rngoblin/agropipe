@@ -109,6 +109,7 @@ class Store:
             ] != APP_ID or db.execute("PRAGMA user_version").fetchone()[0] not in (
                 1,
                 2,
+                3,
             ):
                 raise Conflict("unsupported_database")
             yield db
@@ -129,7 +130,7 @@ class Store:
             "INSERT INTO jobs(id,case_id,stage,state,available,lease,deadline,attempts,max_attempts) VALUES(?,?,?,?,?,NULL,NULL,0,?)",
             (ident, case, stage, "READY", self.now(), max_attempts),
         )
-        if db.execute("PRAGMA user_version").fetchone()[0] == 2:
+        if db.execute("PRAGMA user_version").fetchone()[0] >= 2:
             db.execute("UPDATE jobs SET tracked_dispatch=1 WHERE id=?", (ident,))
         return ident
 
@@ -150,21 +151,24 @@ class Store:
         key = hashlib.sha256(canonical([source, message_id]).encode()).hexdigest()
         digest = hashlib.sha256(raw.encode()).hexdigest()
         with self.db(write=True) as db:
-            old = db.execute(
-                "SELECT id,payload_hash FROM cases WHERE event_key=?", (key,)
-            ).fetchone()
-            if old:
-                if old["payload_hash"] != digest:
-                    raise Conflict("event_content_conflict")
-                return old["id"]
-            ident = uuid.uuid4().hex
-            db.execute(
-                "INSERT INTO cases VALUES(?,?,?,?,?,?,?)",
-                (ident, key, digest, raw, "RECEIVED", self.now(), self.now()),
-            )
-            self._job(db, ident, STAGES[0])
-            self._audit(db, ident, "RECEIVED", key)
-            return ident
+            return self._accept(db, key, digest, raw)
+
+    def _accept(self, db, key, digest, raw):
+        old = db.execute(
+            "SELECT id,payload_hash FROM cases WHERE event_key=?", (key,)
+        ).fetchone()
+        if old:
+            if old["payload_hash"] != digest:
+                raise Conflict("event_content_conflict")
+            return old["id"]
+        ident = uuid.uuid4().hex
+        db.execute(
+            "INSERT INTO cases VALUES(?,?,?,?,?,?,?)",
+            (ident, key, digest, raw, "RECEIVED", self.now(), self.now()),
+        )
+        self._job(db, ident, STAGES[0])
+        self._audit(db, ident, "RECEIVED", key)
+        return ident
 
     def claim(self, *, lease_seconds=60, stages=STAGES):
         positive(lease_seconds)
@@ -239,7 +243,7 @@ class Store:
             raise ValueError("result_too_large")
         with self.db(write=True) as db:
             job = self._leased(db, lease)
-            if job["stage"] in EXTERNAL:
+            if job["stage"] in EXTERNAL or job["stage"] == "RENDERING":
                 raise Conflict("inference_requires_atomic_settlement")
             self._complete(db, job, raw)
 
@@ -329,7 +333,7 @@ class Store:
             row = db.execute(
                 "SELECT o.result FROM outcomes o JOIN attempts a ON a.id=o.attempt_id "
                 "JOIN jobs j ON j.id=a.job_id WHERE j.case_id=? AND j.stage=? "
-                "AND o.status='SUCCEEDED'",
+                "AND o.status='SUCCEEDED' ORDER BY a.number DESC LIMIT 1",
                 (case, stage),
             ).fetchone()
             return json.loads(row[0]) if row else None
@@ -357,11 +361,17 @@ class Store:
         from .budget import SCHEMA
 
         with self.db(write=True) as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] == 2:
-                return
-            for statement in SCHEMA:
-                db.execute(statement)
-            db.execute("PRAGMA user_version=2")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version == 1:
+                for statement in SCHEMA:
+                    db.execute(statement)
+                db.execute("PRAGMA user_version=2")
+            if version < 3:
+                from .lifecycle import SCHEMA as lifecycle_schema
+
+                for statement in lifecycle_schema:
+                    db.execute(statement)
+                db.execute("PRAGMA user_version=3")
 
     def payload(self, case):
         with self.db() as db:

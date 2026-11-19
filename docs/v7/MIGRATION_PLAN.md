@@ -18,3 +18,9 @@ A/B rollback references are source-verified/identified, not a tested complete pr
 ## Milestone 2 progress
 
 Offline portions of steps 4–5 are now implemented: Qwen contract/mock transport, scoped synthetic finance, strict two-stage evidence pipeline, crop-question context selection and persisted end-to-end fixture. This does not complete live transport/accounting reconciliation, reviewed agronomic references, or steps 3/6/7/8. See MILESTONE_2.md for exact migration/run commands and RELEASE_READINESS.md for blockers. No cutover authorization is implied.
+
+## Milestone 3 offline storage migration
+
+Store.create builds schema 3; opening a v1/v2 private v7 database applies additive migrations transactionally (v1 → v2 → v3). Foreign application IDs, unsupported versions and unsafe paths remain rejected. Before updating any non-disposable v7 installation, stop its worker, make a SQLite online backup and retain the previous code. No production migration was run here.
+
+Schema 3 stores immutable PDFs in the application database, so its online backup includes case evidence, inference usage, reports, approvals and outbox. Restore to a fresh private path and validate integrity/foreign keys before resuming. Recover stale leases before any dispatch. Never restore fake or real provider state from the application backup or interpret an application rollback as proof that external delivery did not occur. UNKNOWN needs independent positive evidence. Schema downgrade is unsupported; rollback means compatible code plus inspected backup, with unresolved external effects held.

@@ -1,0 +1,214 @@
+"""MAX event contract with replaceable mock-only transport. No subscriptions."""
+
+import base64
+import hashlib
+import hmac
+import re
+import secrets
+import os
+import sqlite3
+from pathlib import Path
+from . import access
+from .images import normalize_images
+from .store import Conflict, canonical
+from .provider import strict_json
+
+
+ERRORS = {
+    "access_denied": "Доступ не активирован, истёк или исчерпан. Обратитесь к оператору.",
+    "invalid_message": "Нужны культура и от одной до четырёх корректных фотографий.",
+    "accepted": "Обращение принято. Заключение будет отправлено после проверки.",
+}
+
+
+class MockMAX:
+    """Persistent fake remote service. A repeat send creates a DUPLICATE, like an
+    API without idempotency support. Outbox logic must prevent those calls."""
+
+    def __init__(self, path, attachments=None):
+        self.path = Path(path)
+        self.attachments = attachments or {}
+        self.mode = "success"
+        if (
+            not self.path.is_absolute()
+            or self.path.is_symlink()
+            or self.path.parent.stat().st_mode & 0o077
+        ):
+            raise Conflict("private_mock_storage_required")
+        if not self.path.exists():
+            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+            with sqlite3.connect(self.path) as db:
+                db.execute(
+                    "CREATE TABLE messages(mid TEXT PRIMARY KEY,operation TEXT,recipient TEXT,digest TEXT)"
+                )
+                db.execute("PRAGMA application_id=1095193165")
+        with sqlite3.connect(self.path) as db:
+            if db.execute("PRAGMA application_id").fetchone()[0] != 1095193165:
+                raise Conflict("foreign_mock_database")
+        if self.path.stat().st_mode & 0o077 or any(
+            p.is_symlink() for p in self.path.parents
+        ):
+            raise Conflict("private_mock_storage_required")
+
+    def attachment(self, url):
+        if url not in self.attachments:
+            raise Conflict("attachment_unavailable")
+        return self.attachments[url]
+
+    def send_pdf(self, operation, recipient, pdf):
+        if self.mode == "fail_before_send":
+            raise TimeoutError("mock_transport_failure")
+        mid = "mock-" + secrets.token_hex(12)
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "INSERT INTO messages VALUES(?,?,?,?)",
+                (mid, operation, recipient, hashlib.sha256(pdf).hexdigest()),
+            )
+        if self.mode == "crash_after_send":
+            raise SystemExit("simulated_process_crash")
+        if self.mode == "lose_ack":
+            raise TimeoutError("ambiguous_confirmation")
+        return {
+            "message": {"body": {"mid": mid}, "recipient": {"user_id": int(recipient)}}
+        }
+
+    def receipt(self, operation):
+        with sqlite3.connect(self.path) as db:
+            rows = db.execute(
+                "SELECT mid,recipient,digest FROM messages WHERE operation=?",
+                (operation,),
+            ).fetchall()
+        if len(rows) != 1:
+            raise Conflict("receipt_unresolved")
+        return dict(zip(("mid", "recipient", "digest"), rows[0]))
+
+    def count(self):
+        with sqlite3.connect(self.path) as db:
+            return db.execute("SELECT count(*) FROM messages").fetchone()[0]
+
+
+class MAXAdapter:
+    def __init__(self, store, transport, *, webhook_secret, bot_scope="offline-bot"):
+        if type(transport) is not MockMAX:
+            raise Conflict("live_max_hold")
+        if not isinstance(webhook_secret, str) or len(webhook_secret) < 24:
+            raise Conflict("weak_webhook_secret")
+        self.store = store
+        self.transport = transport
+        self.secret = webhook_secret
+        self.scope = bot_scope
+
+    def receive(self, raw, headers):
+        secret = next(
+            (v for k, v in headers.items() if k.lower() == "x-max-bot-api-secret"), ""
+        )
+        if not isinstance(secret, str) or not hmac.compare_digest(
+            secret.encode(), self.secret.encode()
+        ):
+            raise Conflict("webhook_unauthenticated")
+        if not isinstance(raw, bytes) or len(raw) > 100_000:
+            raise Conflict("invalid_message")
+        event = strict_json(raw)
+        try:
+            if event["update_type"] != "message_created":
+                raise ValueError()
+            message = event["message"]
+            client = access.identity(str(message["sender"]["user_id"]))
+            if message["sender"].get("is_bot") is not False:
+                raise ValueError()
+            if message["recipient"].get("chat_type") != "dialog":
+                raise ValueError()
+            body = message["body"]
+            mid = body["mid"]
+            text = body.get("text", "")
+            if (
+                not isinstance(mid, str)
+                or not re.fullmatch(r"[A-Za-z0-9:_-]{1,160}", mid)
+                or not isinstance(text, str)
+            ):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError):
+            raise Conflict("invalid_message") from None
+        # Tokens never reach durable ingress, case payload, logs or model prompts.
+        if text.startswith("/activate "):
+            try:
+                access.activate(
+                    self.store, text.removeprefix("/activate ").strip(), client
+                )
+            except Conflict:
+                return {"status": "access_denied", "message": ERRORS["access_denied"]}
+            return {"status": "activated", "message": "Доступ активирован."}
+        key = hashlib.sha256(canonical([self.scope, mid]).encode()).hexdigest()
+        digest = hashlib.sha256(canonical(event).encode()).hexdigest()
+        with self.store.db() as db:
+            old = db.execute(
+                "SELECT * FROM ingress WHERE event_id=?", (key,)
+            ).fetchone()
+            if old:
+                if old["digest"] != digest:
+                    raise Conflict("event_content_conflict")
+                return {
+                    "status": "accepted",
+                    "case_id": old["case_id"],
+                    "message": ERRORS["accepted"],
+                }
+            try:
+                access.grant_for(self.store, db, client)
+            except Conflict:
+                return {"status": "access_denied", "message": ERRORS["access_denied"]}
+        try:
+            # Explicit lightweight intake syntax; no crop inferred from arbitrary text.
+            crop, sep, description = text.partition("\n")
+            if (
+                crop not in ("sunflower", "corn", "winter_wheat")
+                or len(description) > 8000
+            ):
+                raise ValueError()
+            attachments = body["attachments"]
+            if not isinstance(attachments, list) or not 1 <= len(attachments) <= 4:
+                raise ValueError()
+            photos = []
+            for index, item in enumerate(attachments):
+                if item["type"] != "image":
+                    raise ValueError()
+                content, media = self.transport.attachment(item["payload"]["url"])
+                if len(content) > 2_000_000:
+                    raise ValueError()
+                photos.append(
+                    {
+                        "id": f"photo-{index + 1}",
+                        "media_type": media,
+                        "base64": base64.b64encode(content).decode(),
+                    }
+                )
+            normalize_images(photos)
+            payload = {
+                "crop": crop,
+                "text": description,
+                "photos": photos,
+                "context": {},
+            }
+        except (KeyError, TypeError, ValueError):
+            return {"status": "invalid_message", "message": ERRORS["invalid_message"]}
+        with self.store.db(write=True) as db:
+            old = db.execute(
+                "SELECT * FROM ingress WHERE event_id=?", (key,)
+            ).fetchone()
+            if old:
+                if old["digest"] != digest:
+                    raise Conflict("event_content_conflict")
+                return {
+                    "status": "accepted",
+                    "case_id": old["case_id"],
+                    "message": ERRORS["accepted"],
+                }
+            grant = access.grant_for(self.store, db, client)
+            raw_payload = canonical(payload)
+            case = self.store._accept(
+                db, key, hashlib.sha256(raw_payload.encode()).hexdigest(), raw_payload
+            )
+            db.execute("INSERT INTO admissions VALUES(?,?,?)", (case, grant, client))
+            db.execute("INSERT INTO ingress VALUES(?,?,?)", (key, digest, case))
+            self.store._audit(db, case, "ACCESS_RESERVED", grant)
+        return {"status": "accepted", "case_id": case, "message": ERRORS["accepted"]}

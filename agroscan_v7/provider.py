@@ -166,101 +166,103 @@ class QwenProvider:
         self._transport = transport
 
     def execute(self, request):
-        validate_request(self.config, request)
-        started = time.monotonic()
-        try:
-            with httpx.Client(
-                transport=self._transport,
-                timeout=self.config.timeout_seconds,
-                follow_redirects=False,
-                trust_env=False,
-            ) as client:
-                with client.stream(
-                    "POST",
-                    self.config.endpoint,
-                    headers={
-                        "Authorization": "Bearer "
-                        + (self.config.api_key or "offline-only"),
-                        "Content-Type": "application/json",
-                    },
-                    content=request.body_json.encode(),
-                ) as response:
-                    status = response.status_code
-                    if status != 200:
-                        category = (
-                            "rate_limited"
-                            if status == 429
-                            else "server_error"
-                            if status >= 500
-                            else "authentication_error"
-                            if status in (401, 403)
-                            else "http_rejected"
+        return _exchange(self.config, request, self._transport)
+
+
+def _exchange(config, request, transport):
+    """Wire exchange only. Caller must reserve authority before live transport."""
+    validate_request(config, request)
+    started = time.monotonic()
+    try:
+        with httpx.Client(
+            transport=transport,
+            timeout=config.timeout_seconds,
+            follow_redirects=False,
+            trust_env=False,
+        ) as client:
+            with client.stream(
+                "POST",
+                config.endpoint,
+                headers={
+                    "Authorization": "Bearer " + (config.api_key or "offline-only"),
+                    "Content-Type": "application/json",
+                },
+                content=request.body_json.encode(),
+            ) as response:
+                status = response.status_code
+                if status != 200:
+                    category = (
+                        "rate_limited"
+                        if status == 429
+                        else "server_error"
+                        if status >= 500
+                        else "authentication_error"
+                        if status in (401, 403)
+                        else "http_rejected"
+                    )
+                    return Response(category, elapsed=time.monotonic() - started)
+                chunks = []
+                size = 0
+                for chunk in response.iter_bytes():
+                    size += len(chunk)
+                    if size > 1_000_000:
+                        return Response(
+                            "response_too_large", elapsed=time.monotonic() - started
                         )
-                        return Response(category, elapsed=time.monotonic() - started)
-                    chunks = []
-                    size = 0
-                    for chunk in response.iter_bytes():
-                        size += len(chunk)
-                        if size > 1_000_000:
-                            return Response(
-                                "response_too_large", elapsed=time.monotonic() - started
-                            )
-                        chunks.append(chunk)
-            envelope = strict_json(b"".join(chunks))
-            raw_usage = envelope["usage"]
-            counts = [
-                raw_usage["prompt_tokens"],
-                raw_usage["completion_tokens"],
-                raw_usage["total_tokens"],
-            ]
-            if (
-                any(type(n) is not int or n < 0 for n in counts)
-                or sum(counts[:2]) != counts[2]
-            ):
-                raise ProviderContractError("invalid_usage")
-            usage = Usage(*counts[:2])
-            ident = envelope["id"]
-            if not isinstance(ident, str) or not re.fullmatch(
-                r"[A-Za-z0-9_-]{1,160}", ident
-            ):
-                raise ProviderContractError("invalid_request_id")
-            if envelope.get("model") != self.config.model:
-                raise ProviderContractError("model_mismatch")
-            choices = envelope["choices"]
-            if not isinstance(choices, list) or len(choices) != 1:
-                raise ProviderContractError("invalid_choices")
-            choice = choices[0]
-            message = choice["message"]
-            if (
-                message.get("tool_calls")
-                or message.get("function_call")
-                or message.get("refusal")
-            ):
-                return Response(
-                    "refusal_or_tool",
-                    usage=usage,
-                    request_id=ident,
-                    elapsed=time.monotonic() - started,
-                )
-            if choice["finish_reason"] != "stop":
-                return Response(
-                    "incomplete",
-                    usage=usage,
-                    request_id=ident,
-                    elapsed=time.monotonic() - started,
-                )
-            content = message["content"]
-            if message.get("role") != "assistant" or not isinstance(content, str):
-                raise ProviderContractError("invalid_message")
+                    chunks.append(chunk)
+        envelope = strict_json(b"".join(chunks))
+        raw_usage = envelope["usage"]
+        counts = [
+            raw_usage["prompt_tokens"],
+            raw_usage["completion_tokens"],
+            raw_usage["total_tokens"],
+        ]
+        if (
+            any(type(n) is not int or n < 0 for n in counts)
+            or sum(counts[:2]) != counts[2]
+        ):
+            raise ProviderContractError("invalid_usage")
+        usage = Usage(*counts[:2])
+        ident = envelope["id"]
+        if not isinstance(ident, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,160}", ident
+        ):
+            raise ProviderContractError("invalid_request_id")
+        if envelope.get("model") != config.model:
+            raise ProviderContractError("model_mismatch")
+        choices = envelope["choices"]
+        if not isinstance(choices, list) or len(choices) != 1:
+            raise ProviderContractError("invalid_choices")
+        choice = choices[0]
+        message = choice["message"]
+        if (
+            message.get("tool_calls")
+            or message.get("function_call")
+            or message.get("refusal")
+        ):
             return Response(
-                "success", content, usage, ident, time.monotonic() - started
+                "refusal_or_tool",
+                usage=usage,
+                request_id=ident,
+                elapsed=time.monotonic() - started,
             )
-        except httpx.TimeoutException:
-            return Response("timeout", elapsed=time.monotonic() - started)
-        except httpx.TransportError:
-            return Response("network_error", elapsed=time.monotonic() - started)
-        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
-            return Response("invalid_envelope", elapsed=time.monotonic() - started)
+        if choice["finish_reason"] != "stop":
+            return Response(
+                "incomplete",
+                usage=usage,
+                request_id=ident,
+                elapsed=time.monotonic() - started,
+            )
+        content = message["content"]
+        if message.get("role") != "assistant" or not isinstance(content, str):
+            raise ProviderContractError("invalid_message")
+        return Response("success", content, usage, ident, time.monotonic() - started)
+    except httpx.TimeoutException:
+        return Response("timeout", elapsed=time.monotonic() - started)
+    except httpx.TransportError:
+        return Response("network_error", elapsed=time.monotonic() - started)
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return Response("invalid_envelope", elapsed=time.monotonic() - started)
 
 
 def validate_request(config, request):

@@ -1,20 +1,16 @@
-# Release readiness after Milestone 2: NO-GO for production
+# Release readiness after Milestone 3: NO-GO for production
 
-Milestone 2 offline Definition of Done is met: a persisted synthetic four-image case completes both mocked Qwen stages, reaches a validated evidence-traceable result, survives reopen/backup/restore, and obeys synthetic authorization/accounting. This does not establish live model compatibility or agronomic quality.
+The offline Definition of Done is met: authorized synthetic MAX intake completes both mocked Qwen stages, evidence validation, four-photo Russian PDF, human approval, durable outbox, mock delivery confirmation and backup/restart. All three crops pass. **74 offline tests pass.** Reproduction and file map: [Milestone 3](MILESTONE_3.md).
 
-Implemented: isolated source baseline and v7 durable core; transactional schema v2; scoped offline authorization, atomic reservations and usage settlement; UNKNOWN exposure; Qwen Chat Completions request builder and typed response classifier; image validation/sanitization; versioned prompts; deterministic crop-context selection; strict observation/reasoning schemas; durable pipeline and restart; standalone synthetic demo. Generic completion cannot bypass inference accounting. No live transport exists and live HOLD remains unconditional.
-
-Validation: 51 offline tests cover concurrent claims/reservations, default HOLD, expired/mismatched grants, daily/global/request/concurrency limits, duplicates, token discrepancy, 429/5xx/auth/redirect/network/timeout responses, JSON/schema/evidence failures, source immutability, image bounds/metadata, prompt-injection containment, truncation/refusal/tools, migration, subprocess crash after dispatch intent, late stale response and atomic settlement/checkpoint rollback. Reproducible commands and limitations: MILESTONE_2.md and EVALUATION.md.
+Implemented: schema 3 migration; private SQLite WAL durable cases/jobs and immutable attempts/results; fenced provider/render/delivery completion; synthetic accounting including UNKNOWN; independent access tokens and quota; authenticated operator/admin console and audit; separate offline inference/delivery holds; one-page overflow-checked immutable PDFs; approval/rejection/revision; positive-receipt-only UNKNOWN delivery reconciliation; mock service loop; check-only default probe preparation.
 
 Remaining blockers:
 
-- Actual Alibaba account/region/workspace access, privacy/residency/retention approval, approved tariff/token-bound validation and separately authorized synthetic API probe. Documented compatibility only.
-- Live authority/reconciliation workflow and transport implementation, owner review, timeout/usage/request-ID verification against actual responses. No live funds or authorization are configured.
-- Reviewed crop knowledge, authorized historical dataset, expert labels and case-level quality evaluation; current crop entries only guide context collection.
-- MAX access/intake adapter integration, authenticated Dashboard controls and safe operator reconciliation/retry; no ordinary production recovery UI yet.
-- Real PDF generation/visual QA, approval/delivery outbox and MAX receipt tests. RENDERING is pending; no PDF or client delivery is claimed.
-- Deployment packaging, runtime config/route audit completion, monitored worker/service loop, backup scheduling, production rollback/restore drill, isolated owner-canary and measured <=12-minute latency.
+- Separately approved real Qwen probe, account/workspace/region verification, privacy/retention review, actual multimodal/JSON/usage/token-bound/latency validation and tariff confirmation. Documented compatibility is not tested live compatibility.
+- Production financial authorization and billing reconciliation workflow. Dashboard refuses unsafe retries but does not resolve provider UNKNOWN invoices. The future probe has its own one-shot authorization ledger and cannot authorize pipeline spending.
+- Real MAX upload/send/receipt/attachment transport, authenticated isolated webhook deployment, current TLS trust validation, recorded authorized sandbox events and lost-ack reconciliation against actual provider evidence. No active consumer was registered. Fake receipts do not establish real provider idempotency.
+- Expert-reviewed agronomic knowledge and evaluation corpus. Synthetic drawings and safe generic actions prove mechanics only. Factual report corrections require a new case. No chemical rates or treatment claims are invented.
+- Production UI identity/session lifecycle, HTTPS/reverse proxy, activation/auth rate limiting, operational credential rotation and retention/deletion policy. Current bearer-token console binds loopback; preview has an explicit PDF link fallback in browsers without embedded PDF support.
+- Server A packaging and native renderer dependencies, bounded load/memory tests, process supervision, monitored backups, real restore/rollback drill, deployment/egress audit and isolated owner canary. No production SLA or <=12-minute result claimed.
 
-No production connection, deployment, service restart, configuration change, database mutation, webhook change, client message or billable request was performed during M2. No v6 credentials or customer data used. Original working checkout and Server B untouched. Real API expense: USD 0; reported demo micro-USD values are synthetic calculations.
-
-Next safe work: operator-facing recovery and access/fixture adapters, reviewed knowledge interfaces, report/approval/outbox integration, more offline evaluation fixtures. Any live probe needs a concrete scoped proposal and separate owner authorization. A future GO still does not authorize deployment.
+Safety state: financial live HOLD remains; normal Qwen and MAX runtime accepts mock transports only. Offline hold controls cannot enable real spending or sending. No production files, services, webhooks or credentials were changed; actual API cost and real messages are zero. Server B is unnecessary. Do not deploy based on this report.

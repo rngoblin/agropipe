@@ -1,0 +1,90 @@
+"""Minimal operator queries and one-step worker; no shell or legacy config."""
+
+from . import __version__, budget, report, delivery
+from .lifecycle import controls
+
+
+def overview(store):
+    with store.db() as db:
+        cases = [
+            dict(r)
+            for r in db.execute(
+                "SELECT id,state,created,updated FROM cases ORDER BY created DESC"
+            )
+        ]
+        queue = [
+            dict(r)
+            for r in db.execute(
+                "SELECT stage,state,count(*) AS count FROM jobs GROUP BY stage,state"
+            )
+        ]
+        workers = [dict(r) for r in db.execute("SELECT * FROM worker_status")]
+        auth = db.execute("SELECT policy FROM budget_authority WHERE id=1").fetchone()
+        last = db.execute(
+            "SELECT max(updated) FROM cases WHERE state='SENT'"
+        ).fetchone()[0]
+        integrity = db.execute("PRAGMA quick_check").fetchone()[0]
+    return {
+        "version": __version__,
+        "cases": cases,
+        "queue": queue,
+        "workers": workers,
+        "budget": budget.summary(store),
+        "holds": controls(store),
+        "database": integrity,
+        "last_sent": last,
+        "authorization": __import__("json").loads(auth[0]) if auth else None,
+        "provider": "qwen4-max / mock only",
+        "delivery": "mock only",
+        "live_inference_hold": True,
+        "live_delivery_hold": True,
+    }
+
+
+def detail(store, case):
+    result = store.inspect(case)
+    with store.db() as db:
+        result["reports"] = [
+            dict(r)
+            for r in db.execute(
+                "SELECT id,revision,digest FROM reports WHERE case_id=? ORDER BY revision",
+                (case,),
+            )
+        ]
+        result["deliveries"] = [
+            dict(r)
+            for r in db.execute(
+                "SELECT o.id,o.state,o.receipt FROM outbox o JOIN reports r ON r.id=o.report_id WHERE r.case_id=?",
+                (case,),
+            )
+        ]
+        result["costs"] = [
+            dict(r)
+            for r in db.execute(
+                "SELECT c.model,c.pricing_version,c.estimated_micro,c.reserved_micro,s.actual_micro,s.status FROM provider_calls c JOIN jobs j ON j.id=c.job_id LEFT JOIN call_settlements s ON s.job_id=c.job_id WHERE j.case_id=?",
+                (case,),
+            )
+        ]
+    result["evidence"] = store.checkpoint(case, "VALIDATING")
+    return result
+
+
+def step(store, pipeline, max_transport):
+    store.recover()
+    delivery.recover(store)
+    with store.db(write=True) as db:
+        db.execute(
+            "INSERT INTO worker_status VALUES('offline-worker',?,'running') ON CONFLICT(name) DO UPDATE SET last_seen=excluded.last_seen,phase=excluded.phase",
+            (store.now(),),
+        )
+    progress = (
+        pipeline.run_once()
+        or report.run_once(store)
+        or delivery.run_once(store, max_transport)
+    )
+    with store.db(write=True) as db:
+        db.execute(
+            "UPDATE worker_status SET last_seen=?,phase='idle' WHERE name='offline-worker'",
+            (store.now(),),
+        )
+    return progress

@@ -4,51 +4,12 @@ import argparse
 import json
 from pathlib import Path
 import tempfile
-from .store import Store
-from .budget import OfflinePolicy, authorize_offline, summary
-from .fixtures import synthetic_case, transport
-from .pipeline import Pipeline
-from .provider import QwenConfig, QwenProvider
 
 
 def run(directory):
-    config = QwenConfig()
-    store = Store.create(directory / "v7.sqlite")
-    authorize_offline(
-        store, OfflinePolicy(config.digest, expires=int(store.now()) + 3600)
-    )
-    case = store.accept(
-        source="synthetic-fixture", message_id="demo-v2", payload=synthetic_case()
-    )
-    provider = QwenProvider(config, transport=transport())
-    pipeline = Pipeline(store, provider)
-    pipeline.run_once()
-    pipeline.run_once()
-    # Reopen the database between stages; nothing is held in worker memory.
-    restarted = Store(store.path)
-    pipeline = Pipeline(restarted, provider)
-    pipeline.run_once()
-    pipeline.run_once()
-    restored = restarted.backup(directory / "restore.sqlite")
-    result = restored.checkpoint(case, "VALIDATING")
-    if result is None or pipeline.run_once():
-        raise RuntimeError("offline_demo_failed")
-    print(
-        json.dumps(
-            {
-                "version": "7.0.0.dev2",
-                "mode": "offline_synthetic",
-                "case_id": case,
-                "state": restored.inspect(case)["state"],
-                "network_calls": 0,
-                "accounting": summary(restored),
-                "validated_result": result,
-                "note": "Synthetic illustrations and answers, not expert labels. Rendering and delivery are not run.",
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-    )
+    from .demo import run as full_demo
+
+    print(json.dumps(full_demo(directory), ensure_ascii=False, indent=2))
 
 
 def main():

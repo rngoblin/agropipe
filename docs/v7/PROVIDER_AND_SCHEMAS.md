@@ -61,3 +61,9 @@ The executable validators in `contracts.py` are the schema authority; prompts de
 Versioned prompts reside in `agroscan_v7/prompts/`. Deterministic crop selection returns one entry from `knowledge/context-v1.json`, with a hash and `context_questions_only_not_expert_labels` status. These entries are collection questions, not verified diagnostic literature. No invented expert labels or treatment authority and no vector database.
 
 Client text and reference material stay in JSON user evidence, never system instructions. The model has no tools/admin/delivery interface. Unknown output fields and tool responses are rejected; action codes cannot invoke arbitrary commands. These controls contain model instructions structurally; they do not prove resistance to every semantic hallucination or malicious image. Human review and real agronomic evaluation remain gates.
+
+## Milestone 3 boundaries
+
+Normal QwenProvider remains MockTransport-only. The unchanged wire exchange/parser is factored into internal `_exchange` so the separate future `probe.py` can perform one specifically authorized call; no pipeline/Dashboard route invokes it. Check-only is default; LIVE_QWEN_PROBE.md specifies the separate authorization and UNKNOWN ledger. No live compatibility has been confirmed.
+
+Validated inference schema remains unchanged. Rendering consumes persisted normalized photos and `agro.v7.validated-assessment/v1`, revalidates observations/reasoning/reference bindings, and writes a versioned render checkpoint plus immutable PDF. Schema 3 database tables do not imply an inference contract version change. New MAX normalization and receipt boundary is documented in MAX_ADAPTER.md.

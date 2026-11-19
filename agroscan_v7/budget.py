@@ -107,6 +107,11 @@ def reserve(store, lease, request, config):
     validate_request(config, request)
     with store.db(write=True) as db:
         job = store._leased(db, lease)
+        if (
+            db.execute("PRAGMA user_version").fetchone()[0] >= 3
+            and db.execute("SELECT inference_hold FROM controls").fetchone()[0]
+        ):
+            raise FinancialHold("inference_paused")
         if job["stage"] not in ("OBSERVING", "REASONING"):
             raise FinancialHold("invalid_inference_stage")
         policy = policy_for(db)
