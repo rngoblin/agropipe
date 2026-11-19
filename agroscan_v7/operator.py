@@ -57,11 +57,16 @@ def main():
                 step(store, pipeline, remote)
             except Exception:
                 # Never emit untrusted exception bodies or payloads.
-                with store.db(write=True) as db:
-                    db.execute(
-                        "UPDATE worker_status SET phase='error',last_seen=? WHERE name='offline-worker'",
-                        (store.now(),),
-                    )
+                try:
+                    with store.db(write=True) as db:
+                        db.execute(
+                            "UPDATE worker_status SET phase='error',last_seen=? WHERE name='offline-worker'",
+                            (store.now(),),
+                        )
+                except Exception:
+                    # Disk full/lock may also prevent heartbeat writes. Do not kill
+                    # the worker while handling the original storage error.
+                    pass
             stop.wait(1)
 
     thread = threading.Thread(target=work, daemon=True)

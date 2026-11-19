@@ -1,0 +1,579 @@
+{
+  "schema": "agro.v7.complexity/v1",
+  "legacy_ref": "1464c6c41cf5f3d59a03164ae2320263962eba87",
+  "method": "Physical Python lines including comments/docstrings; tracked v6 all subsystems vs v7 package; tests/tools classified separately in v6 groups. Not a quality score.",
+  "v6": {
+    "groups": {
+      "agronomy": {
+        "files": 8,
+        "lines": 545,
+        "nonblank_lines": 518
+      },
+      "dashboard": {
+        "files": 13,
+        "lines": 5951,
+        "nonblank_lines": 5493
+      },
+      "deploy": {
+        "files": 9,
+        "lines": 1872,
+        "nonblank_lines": 1683
+      },
+      "evals": {
+        "files": 15,
+        "lines": 2633,
+        "nonblank_lines": 2363
+      },
+      "experiments": {
+        "files": 2,
+        "lines": 139,
+        "nonblank_lines": 115
+      },
+      "extraction": {
+        "files": 1,
+        "lines": 460,
+        "nonblank_lines": 408
+      },
+      "fixtures": {
+        "files": 1,
+        "lines": 241,
+        "nonblank_lines": 206
+      },
+      "i18n": {
+        "files": 3,
+        "lines": 344,
+        "nonblank_lines": 283
+      },
+      "llm_execution": {
+        "files": 15,
+        "lines": 4298,
+        "nonblank_lines": 3813
+      },
+      "reasoning": {
+        "files": 2,
+        "lines": 925,
+        "nonblank_lines": 832
+      },
+      "root_modules": {
+        "files": 68,
+        "lines": 26275,
+        "nonblank_lines": 23221
+      },
+      "screening": {
+        "files": 3,
+        "lines": 296,
+        "nonblank_lines": 244
+      },
+      "scripts": {
+        "files": 5,
+        "lines": 1630,
+        "nonblank_lines": 1384
+      },
+      "server_boundary": {
+        "files": 49,
+        "lines": 15602,
+        "nonblank_lines": 14236
+      },
+      "template": {
+        "files": 7,
+        "lines": 2223,
+        "nonblank_lines": 1884
+      },
+      "tests": {
+        "files": 158,
+        "lines": 41433,
+        "nonblank_lines": 35190
+      },
+      "v6": {
+        "files": 9,
+        "lines": 615,
+        "nonblank_lines": 564
+      }
+    },
+    "files": 368,
+    "lines": 105482,
+    "import_edges": []
+  },
+  "v7": {
+    "groups": {
+      "__init__": {
+        "files": 1,
+        "lines": 3,
+        "nonblank_lines": 2
+      },
+      "__main__": {
+        "files": 1,
+        "lines": 33,
+        "nonblank_lines": 25
+      },
+      "access": {
+        "files": 1,
+        "lines": 110,
+        "nonblank_lines": 93
+      },
+      "budget": {
+        "files": 1,
+        "lines": 402,
+        "nonblank_lines": 371
+      },
+      "complexity": {
+        "files": 1,
+        "lines": 90,
+        "nonblank_lines": 78
+      },
+      "contracts": {
+        "files": 1,
+        "lines": 175,
+        "nonblank_lines": 155
+      },
+      "dashboard": {
+        "files": 1,
+        "lines": 167,
+        "nonblank_lines": 152
+      },
+      "delivery": {
+        "files": 1,
+        "lines": 159,
+        "nonblank_lines": 150
+      },
+      "demo": {
+        "files": 1,
+        "lines": 106,
+        "nonblank_lines": 103
+      },
+      "evaluation": {
+        "files": 1,
+        "lines": 279,
+        "nonblank_lines": 257
+      },
+      "fixtures": {
+        "files": 1,
+        "lines": 115,
+        "nonblank_lines": 103
+      },
+      "images": {
+        "files": 1,
+        "lines": 117,
+        "nonblank_lines": 110
+      },
+      "lifecycle": {
+        "files": 1,
+        "lines": 175,
+        "nonblank_lines": 158
+      },
+      "maintenance": {
+        "files": 1,
+        "lines": 222,
+        "nonblank_lines": 206
+      },
+      "max_adapter": {
+        "files": 1,
+        "lines": 216,
+        "nonblank_lines": 203
+      },
+      "operations": {
+        "files": 1,
+        "lines": 95,
+        "nonblank_lines": 87
+      },
+      "operator": {
+        "files": 1,
+        "lines": 82,
+        "nonblank_lines": 75
+      },
+      "pipeline": {
+        "files": 1,
+        "lines": 237,
+        "nonblank_lines": 226
+      },
+      "probe": {
+        "files": 1,
+        "lines": 269,
+        "nonblank_lines": 253
+      },
+      "provider": {
+        "files": 1,
+        "lines": 369,
+        "nonblank_lines": 336
+      },
+      "report": {
+        "files": 1,
+        "lines": 196,
+        "nonblank_lines": 183
+      },
+      "store": {
+        "files": 1,
+        "lines": 398,
+        "nonblank_lines": 364
+      },
+      "worker": {
+        "files": 1,
+        "lines": 22,
+        "nonblank_lines": 19
+      }
+    },
+    "files": 23,
+    "lines": 4037,
+    "import_edges": [
+      [
+        "__main__",
+        "demo"
+      ],
+      [
+        "access",
+        "lifecycle"
+      ],
+      [
+        "access",
+        "store"
+      ],
+      [
+        "budget",
+        "contracts"
+      ],
+      [
+        "budget",
+        "provider"
+      ],
+      [
+        "budget",
+        "store"
+      ],
+      [
+        "contracts",
+        "store"
+      ],
+      [
+        "dashboard",
+        "access"
+      ],
+      [
+        "dashboard",
+        "delivery"
+      ],
+      [
+        "dashboard",
+        "lifecycle"
+      ],
+      [
+        "dashboard",
+        "operations"
+      ],
+      [
+        "dashboard",
+        "provider"
+      ],
+      [
+        "dashboard",
+        "store"
+      ],
+      [
+        "delivery",
+        "lifecycle"
+      ],
+      [
+        "delivery",
+        "max_adapter"
+      ],
+      [
+        "delivery",
+        "store"
+      ],
+      [
+        "demo",
+        "access"
+      ],
+      [
+        "demo",
+        "budget"
+      ],
+      [
+        "demo",
+        "delivery"
+      ],
+      [
+        "demo",
+        "fixtures"
+      ],
+      [
+        "demo",
+        "lifecycle"
+      ],
+      [
+        "demo",
+        "max_adapter"
+      ],
+      [
+        "demo",
+        "pipeline"
+      ],
+      [
+        "demo",
+        "provider"
+      ],
+      [
+        "demo",
+        "report"
+      ],
+      [
+        "demo",
+        "store"
+      ],
+      [
+        "evaluation",
+        "budget"
+      ],
+      [
+        "evaluation",
+        "contracts"
+      ],
+      [
+        "evaluation",
+        "pipeline"
+      ],
+      [
+        "evaluation",
+        "provider"
+      ],
+      [
+        "evaluation",
+        "store"
+      ],
+      [
+        "fixtures",
+        "store"
+      ],
+      [
+        "lifecycle",
+        "store"
+      ],
+      [
+        "maintenance",
+        "budget"
+      ],
+      [
+        "maintenance",
+        "lifecycle"
+      ],
+      [
+        "maintenance",
+        "provider"
+      ],
+      [
+        "maintenance",
+        "store"
+      ],
+      [
+        "max_adapter",
+        "access"
+      ],
+      [
+        "max_adapter",
+        "images"
+      ],
+      [
+        "max_adapter",
+        "provider"
+      ],
+      [
+        "max_adapter",
+        "store"
+      ],
+      [
+        "operations",
+        "budget"
+      ],
+      [
+        "operations",
+        "delivery"
+      ],
+      [
+        "operations",
+        "lifecycle"
+      ],
+      [
+        "operations",
+        "maintenance"
+      ],
+      [
+        "operations",
+        "report"
+      ],
+      [
+        "operations",
+        "store"
+      ],
+      [
+        "operator",
+        "dashboard"
+      ],
+      [
+        "operator",
+        "fixtures"
+      ],
+      [
+        "operator",
+        "lifecycle"
+      ],
+      [
+        "operator",
+        "max_adapter"
+      ],
+      [
+        "operator",
+        "operations"
+      ],
+      [
+        "operator",
+        "pipeline"
+      ],
+      [
+        "operator",
+        "provider"
+      ],
+      [
+        "operator",
+        "store"
+      ],
+      [
+        "pipeline",
+        "budget"
+      ],
+      [
+        "pipeline",
+        "contracts"
+      ],
+      [
+        "pipeline",
+        "images"
+      ],
+      [
+        "pipeline",
+        "provider"
+      ],
+      [
+        "pipeline",
+        "store"
+      ],
+      [
+        "probe",
+        "budget"
+      ],
+      [
+        "probe",
+        "images"
+      ],
+      [
+        "probe",
+        "provider"
+      ],
+      [
+        "probe",
+        "store"
+      ],
+      [
+        "provider",
+        "images"
+      ],
+      [
+        "provider",
+        "store"
+      ],
+      [
+        "report",
+        "contracts"
+      ],
+      [
+        "report",
+        "images"
+      ],
+      [
+        "report",
+        "store"
+      ],
+      [
+        "store",
+        "budget"
+      ],
+      [
+        "store",
+        "lifecycle"
+      ],
+      [
+        "worker",
+        "store"
+      ]
+    ]
+  },
+  "legacy_root_pins": [
+    "Jinja2",
+    "MarkupSafe",
+    "PyYAML",
+    "annotated-doc",
+    "annotated-types",
+    "anyio",
+    "argon2-cffi",
+    "argon2-cffi-bindings",
+    "av",
+    "brotli",
+    "certifi",
+    "cffi",
+    "click",
+    "cssselect2",
+    "ctranslate2",
+    "fastapi",
+    "faster-whisper",
+    "filelock",
+    "flatbuffers",
+    "fonttools",
+    "fsspec",
+    "h11",
+    "hf-xet",
+    "httpcore",
+    "httpx",
+    "huggingface_hub",
+    "idna",
+    "numpy",
+    "onnxruntime",
+    "packaging",
+    "pillow",
+    "protobuf",
+    "pycparser",
+    "pydantic",
+    "pydantic_core",
+    "pydyf",
+    "pyphen",
+    "python-dotenv",
+    "setuptools",
+    "starlette",
+    "tinycss2",
+    "tinyhtml5",
+    "tokenizers",
+    "tqdm",
+    "typing-inspection",
+    "typing_extensions",
+    "uvicorn",
+    "weasyprint",
+    "webencodings",
+    "zopfli"
+  ],
+  "v7_direct_pins": [
+    "fastapi",
+    "httpx",
+    "pillow",
+    "pypdf",
+    "uvicorn",
+    "weasyprint"
+  ],
+  "legacy_service_manifests": [
+    "deploy/agropipe-bot-notify.service",
+    "deploy/agropipe-bot.service",
+    "deploy/agropipe-dashboard.service",
+    "deploy/server-a/agropipe-a-egress.service",
+    "deploy/server-b/agropipe-server-b-anthropic-test.service",
+    "deploy/server-b/agropipe-server-b-openai-test.service",
+    "deploy/server-b/agropipe-server-b-routes.service",
+    "deploy/server-b/agropipe-server-b.service"
+  ],
+  "v7_service_manifests": []
+}

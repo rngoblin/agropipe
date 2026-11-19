@@ -353,7 +353,7 @@ class PipelineTests(unittest.TestCase):
         )
         case = self.advance_observation()
         self.assertEqual(self.store.inspect(case)["state"], "UNKNOWN_PROVIDER_OUTCOME")
-        self.assertGreater(
+        self.assertEqual(
             budget.summary(self.store)["reported_micro"],
             budget.summary(self.store)["unknown_micro"],
         )
@@ -481,7 +481,7 @@ class PipelineTests(unittest.TestCase):
         self.pipeline.run_once()
         self.pipeline.run_once()
         self.pipeline.run_once()
-        # One 2400-micro reported call plus 168432 upper reservation > daily limit.
+        # One 2400-micro reported call plus 168477 upper reservation > daily limit.
         self.assertEqual(self.store.inspect(case)["state"], "BLOCKED")
         self.assertEqual(budget.summary(self.store)["calls"], 1)
 
@@ -506,7 +506,7 @@ os._exit(9)
         self.clock[0] += 61
         self.assertEqual(self.store.recover(), 1)
         self.assertEqual(self.store.inspect(case)["state"], "UNKNOWN_PROVIDER_OUTCOME")
-        self.assertEqual(budget.summary(self.store)["unknown_micro"], 168432)
+        self.assertEqual(budget.summary(self.store)["unknown_micro"], 168477)
         restored = self.store.backup(self.root / "unknown-restore.sqlite")
         self.assertEqual(budget.summary(restored), budget.summary(self.store))
         self.assertFalse(Pipeline(restored, self.provider).run_once())

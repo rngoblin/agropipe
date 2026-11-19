@@ -86,8 +86,14 @@ class QwenConfig:
         )
 
     @property
+    def output_reservation_tokens(self):
+        # Official Chat Completions contract permits up to ten excess tokens.
+        return self.max_output_tokens + 10
+
+    @property
     def digest(self):
         public = {k: v for k, v in asdict(self).items() if k != "api_key"}
+        public["output_reservation_tokens"] = self.output_reservation_tokens
         return hashlib.sha256(canonical(public).encode()).hexdigest()
 
 
@@ -222,6 +228,11 @@ def _exchange(config, request, transport):
             or sum(counts[:2]) != counts[2]
         ):
             raise ProviderContractError("invalid_usage")
+        details = raw_usage.get("completion_tokens_details") or {}
+        reasoning = details.get("reasoning_tokens", 0)
+        if type(reasoning) is not int or not 0 <= reasoning <= counts[1]:
+            raise ProviderContractError("invalid_reasoning_usage")
+        # Reasoning is included in completion_tokens, never added a second time.
         usage = Usage(*counts[:2])
         ident = envelope["id"]
         if not isinstance(ident, str) or not re.fullmatch(

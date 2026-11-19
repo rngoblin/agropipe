@@ -70,6 +70,11 @@ def detail(store, case):
 
 
 def step(store, pipeline, max_transport):
+    from .maintenance import capacity
+    from .store import Conflict
+
+    if capacity(store)["storage_low"]:
+        raise Conflict("storage_low")
     store.recover()
     delivery.recover(store)
     with store.db(write=True) as db:

@@ -2,7 +2,7 @@
 
 import base64
 import json
-from . import access, lifecycle, delivery, report
+from . import access, lifecycle, delivery, report, __version__
 from .store import Store, canonical
 from .provider import QwenConfig, QwenProvider
 from .fixtures import synthetic_case, transport
@@ -92,7 +92,7 @@ def run(directory):
     assert all(restored.inspect(s["case_id"])["state"] == "SENT" for s in samples)
     assert not delivery.run_once(restored, remote)
     result = {
-        "version": "7.0.0.dev3",
+        "version": __version__,
         "samples": samples,
         "mock_deliveries": remote.count(),
         "accounting": summary(restored),

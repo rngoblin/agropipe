@@ -1,6 +1,6 @@
 """Future one-shot paid diagnostic. Default is configuration CHECK ONLY.
 
-Normal tests/runtime do not import this command. --execute needs an exact pinned
+Normal runtime never imports this command; offline tests replace the HTTP transport. --execute needs an exact pinned
 private authorization document and an unused, authorization-bound ledger path.
 """
 
@@ -14,10 +14,10 @@ from pathlib import Path
 import sqlite3
 import time
 import httpx
-from PIL import Image
+from PIL import Image, ImageDraw
 from .provider import QwenConfig, build_request, _exchange, strict_json
 from .images import normalize_images
-from .contracts import observations
+from .budget import token_cost
 from .store import canonical
 
 
@@ -33,7 +33,10 @@ def prepare():
         max_input_tokens=20000,
         max_output_tokens=512,
     )
-    picture = Image.new("RGB", (64, 64), (45, 100, 55))
+    picture = Image.new("RGB", (384, 256), "white")
+    draw = ImageDraw.Draw(picture)
+    draw.ellipse((32, 72, 144, 184), fill="red")
+    draw.rectangle((240, 72, 352, 184), fill="blue")
     out = BytesIO()
     picture.save(out, format="PNG")
     images = normalize_images(
@@ -45,17 +48,45 @@ def prepare():
             }
         ]
     )
-    prompt = (Path(__file__).parent / "prompts/observations-v1.txt").read_text()
+    prompt = (
+        "Inspect the supplied image, not this text. Return only JSON with exactly "
+        "schema='agro.v7.visual-probe/v1', background (color name), and objects "
+        "(array of exactly two objects, each with shape, color, position). "
+        "Use lowercase English color names, circle or square for shape and left "
+        "or right for position. Report only what is visible. No extra fields."
+    )
     request = build_request(
         cfg,
         prompt=prompt,
         context={
             "synthetic": True,
-            "client_text": "Синтетический одноцветный квадрат; не растение.",
+            "client_text": "Describe the shapes, colors and relative positions in the image.",
         },
         images=images,
     )
     return cfg, request
+
+
+def validate_visual_response(value):
+    if not isinstance(value, dict) or set(value) != {"schema", "background", "objects"}:
+        raise ProbeHold("probe_schema")
+    if value["schema"] != "agro.v7.visual-probe/v1" or not isinstance(
+        value["background"], str
+    ):
+        raise ProbeHold("probe_schema")
+    items = value["objects"]
+    if not isinstance(items, list) or len(items) != 2:
+        raise ProbeHold("probe_schema")
+    for item in items:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"shape", "color", "position"}
+            or any(not isinstance(v, str) or len(v) > 32 for v in item.values())
+        ):
+            raise ProbeHold("probe_schema")
+    return value["background"] == "white" and sorted(
+        (x["shape"], x["color"], x["position"]) for x in items
+    ) == [("circle", "red", "left"), ("square", "blue", "right")]
 
 
 def check():
@@ -69,12 +100,13 @@ def check():
         "config_sha256": config.digest,
         "request_sha256": request.digest,
         "input_bound": config.max_input_tokens,
-        "output_bound": config.max_output_tokens,
+        "requested_output_tokens": config.max_output_tokens,
+        "output_bound": config.output_reservation_tokens,
     }
 
 
 def execute(authorization_path, approval_sha256):
-    """Deliberate future command only; never called by milestone tests."""
+    """Explicit authorization required; tests replace HTTPTransport before entry."""
     cfg, request = prepare()
     path = Path(authorization_path)
     if (
@@ -107,7 +139,11 @@ def execute(authorization_path, approval_sha256):
         "output_rate",
         "pricing_version",
     }
-    if set(auth) != required or auth["schema"] != "agro.v7.live-probe-authorization/v1":
+    if (
+        not isinstance(auth, dict)
+        or set(auth) != required
+        or auth["schema"] != "agro.v7.live-probe-authorization/v1"
+    ):
         raise ProbeHold("authorization_schema")
     if (
         not cfg.api_key
@@ -144,11 +180,12 @@ def execute(authorization_path, approval_sha256):
             raise ProbeHold("invalid_budget")
     if auth["input_rate"] < 1500000 or auth["output_rate"] < 4500000:
         raise ProbeHold("tariff_below_documented_floor")
-    bound = (
-        cfg.max_input_tokens * auth["input_rate"]
-        + cfg.max_output_tokens * auth["output_rate"]
-        + 999999
-    ) // 1000000
+    bound = token_cost(
+        auth["input_rate"],
+        auth["output_rate"],
+        cfg.max_input_tokens,
+        cfg.output_reservation_tokens,
+    )
     if not bound <= auth["cap_micro"] <= 100000:
         raise ProbeHold("probe_cap_exceeded")
     ledger = Path(auth["ledger_path"])
@@ -184,24 +221,27 @@ def execute(authorization_path, approval_sha256):
     }
     if response.category == "success":
         try:
-            observations(strict_json(response.content), photo_ids=["photo-1"])
+            result["interpretation_matches"] = validate_visual_response(
+                strict_json(response.content)
+            )
             result["schema_valid"] = True
         except ValueError:
             pass
     state = "UNKNOWN"
     if response.usage:
-        actual = (
-            response.usage.input_tokens * auth["input_rate"]
-            + response.usage.output_tokens * auth["output_rate"]
-            + 999999
-        ) // 1000000
+        actual = token_cost(
+            auth["input_rate"],
+            auth["output_rate"],
+            response.usage.input_tokens,
+            response.usage.output_tokens,
+        )
         result["reported_micro"] = actual
         state = (
             "REPORTED"
             if (
                 actual <= bound
                 and response.usage.input_tokens <= cfg.max_input_tokens
-                and response.usage.output_tokens <= cfg.max_output_tokens
+                and response.usage.output_tokens <= cfg.output_reservation_tokens
             )
             else "DISCREPANCY"
         )

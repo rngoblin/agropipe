@@ -2,7 +2,7 @@
 
 `python -m agroscan_v7.probe` is check-only: model, endpoint, secret-presence boolean, request/config hashes and token bounds; no network. Tests also confirm `--execute` without authorization is refused. Normal demo, Dashboard and worker never call this command. Normal `QwenProvider` still rejects real transport. This command does not lift pipeline financial HOLD.
 
-The separately gated path uses the same HTTP exchange/parser and actual multimodal Chat Completions request construction, one generated 64x64 green square, JSON-object mode, local strict observation contract, thinking disabled, no tools, max output 512 and input reservation bound 20,000. It records latency, request identity, reported input/output usage, schema validity and usage-valued cost. Zero HTTP retries. Durable UNKNOWN is written before networking; process death/timeout/absent usage remains unresolved rather than being retried. An exclusively created ledger prevents rerunning the same authorization after restart. A new authorization after an ambiguous call requires human reconciliation, not automatic generation.
+M4 supersedes the original green-square probe: it now asks about a generated two-shape image without revealing its colors/positions in text, and validates schema plus interpretation separately. It requests 512 completion tokens and reserves 522, plus a 20,000 input bound. The current listed-rate reservation is 32,349 micro-USD. The one-shot UNKNOWN-before-network ledger remains. See [current exact plan](QWEN_LIVE_PROBE_PLAN.md); no live invocation occurred.
 
 ## Prerequisites before any paid execution
 

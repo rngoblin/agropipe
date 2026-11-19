@@ -83,10 +83,22 @@ def authorize_offline(store, policy):
         )
 
 
-def cost(policy, input_tokens, output_tokens):
+def token_cost(input_rate, output_rate, input_tokens, output_tokens):
+    """Integer micro-USD; completion tokens already include billed reasoning."""
+    if any(
+        type(n) is not int or n < 0
+        for n in (input_rate, output_rate, input_tokens, output_tokens)
+    ):
+        raise FinancialHold("invalid_cost_inputs")
     return (
-        input_tokens * policy.input_rate + output_tokens * policy.output_rate + 999_999
+        input_tokens * input_rate + output_tokens * output_rate + 999_999
     ) // 1_000_000
+
+
+def cost(policy, input_tokens, output_tokens):
+    return token_cost(
+        policy.input_rate, policy.output_rate, input_tokens, output_tokens
+    )
 
 
 def policy_for(db):
@@ -129,7 +141,9 @@ def reserve(store, lease, request, config):
             raise FinancialHold("concurrency_limit")
         if any(r["job_id"] == job["id"] for r in rows):
             raise FinancialHold("duplicate_dispatch")
-        reserve_micro = cost(policy, config.max_input_tokens, config.max_output_tokens)
+        reserve_micro = cost(
+            policy, config.max_input_tokens, config.output_reservation_tokens
+        )
         # Diagnostic estimate only; financial admission always uses the upper bound.
         estimate = cost(
             policy, request.estimated_input_tokens, config.max_output_tokens
@@ -163,7 +177,7 @@ def reserve(store, lease, request, config):
                 estimate,
                 reserve_micro,
                 config.max_input_tokens,
-                config.max_output_tokens,
+                config.output_reservation_tokens,
                 store.now(),
             ),
         )
@@ -291,7 +305,7 @@ def summary(store):
                 r["reserved_micro"] for r in rows if r["status"] is None
             ),
             "unknown_micro": sum(
-                r["reserved_micro"]
+                max(r["reserved_micro"], r["actual_micro"] or 0)
                 for r in rows
                 if r["status"] in ("UNKNOWN", "DISCREPANCY")
             ),

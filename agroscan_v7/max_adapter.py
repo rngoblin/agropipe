@@ -92,7 +92,9 @@ class MAXAdapter:
     def __init__(self, store, transport, *, webhook_secret, bot_scope="offline-bot"):
         if type(transport) is not MockMAX:
             raise Conflict("live_max_hold")
-        if not isinstance(webhook_secret, str) or len(webhook_secret) < 24:
+        if not isinstance(webhook_secret, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{24,256}", webhook_secret
+        ):
             raise Conflict("weak_webhook_secret")
         self.store = store
         self.transport = transport

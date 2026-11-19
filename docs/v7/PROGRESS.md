@@ -18,3 +18,7 @@
 ## 2026-11-19 — Milestone 3
 
 Completed offline lifecycle through confirmed mock MAX delivery and restore for sunflower, corn and winter wheat. Schema 3, access, PDF, approval/outbox, minimal authenticated local console and disabled future Qwen diagnostic implemented. 74 tests pass; three PDF samples visually inspected. Actual paid calls/messages/production changes: zero. Production NO-GO remains. Evidence: MILESTONE_3.md; release blockers: RELEASE_READINESS.md.
+
+## 2026-11-19 — Milestone 4
+
+Measured complexity against pinned v6 source; current documentation review corrected output-token reservation slack. Added actual-image-question probe preparation (mock tested only), conservative discrepancy exposure, read-only charge comparison, nine-scenario evaluation and local health/backup/held-restore commands. 89 tests pass; no paid calls, messages, production or customer-data access. MILESTONE_4.md records evidence; production remains NO-GO.

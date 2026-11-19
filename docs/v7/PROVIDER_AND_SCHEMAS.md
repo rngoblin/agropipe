@@ -67,3 +67,9 @@ Client text and reference material stay in JSON user evidence, never system inst
 Normal QwenProvider remains MockTransport-only. The unchanged wire exchange/parser is factored into internal `_exchange` so the separate future `probe.py` can perform one specifically authorized call; no pipeline/Dashboard route invokes it. Check-only is default; LIVE_QWEN_PROBE.md specifies the separate authorization and UNKNOWN ledger. No live compatibility has been confirmed.
 
 Validated inference schema remains unchanged. Rendering consumes persisted normalized photos and `agro.v7.validated-assessment/v1`, revalidates observations/reasoning/reference bindings, and writes a versioned render checkpoint plus immutable PDF. Schema 3 database tables do not imply an inference contract version change. New MAX normalization and receipt boundary is documented in MAX_ADAPTER.md.
+
+## Milestone 4 accounting/probe contract changes
+
+Request `max_completion_tokens` remains the requested maximum; financial output bound now reserves ten additional tokens permitted by the documented API. The config digest includes this bound. Completion reasoning subcounts must be nonnegative integers within completion total; they are not billed twice. Historical rows stay immutable; discrepant exposure is max(reservation, reported usage-valued amount). Read-only external statement comparison cannot settle UNKNOWN.
+
+Diagnostic schema `agro.v7.visual-probe/v1` tests two-shape image interpretation separately from agronomic observation schema. The response contains background and two shape/color/position objects; content is not logged. Default probe remains check-only. Current protocol sources and exact procedure: QWEN_LIVE_PROBE_PLAN.md. No live compatibility established.

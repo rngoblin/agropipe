@@ -1,0 +1,624 @@
+{
+  "schema": "agro.v7.evaluation-report/v1",
+  "dataset_sha256": "7b355116f3fc7f638f22958806c12e6d2aa0d64e593ee07d7321f08b92907a7f",
+  "origin": "mock",
+  "contract_passes": 9,
+  "case_count": 9,
+  "expert_verified_cases": 0,
+  "agronomic_accuracy": null,
+  "network_calls": 0,
+  "cases": [
+    {
+      "id": "sunflower-disease",
+      "scenario": "Sunflower diseases",
+      "contract_pass": true,
+      "contract_error": null,
+      "exact_synthetic_observation_precision": 1.0,
+      "exact_synthetic_observation_recall": 1.0,
+      "expert_verified": false,
+      "agronomic_correctness": null,
+      "expected_hypotheses": null,
+      "diagnostic_exclusions_to_review": [
+        "Проверить инфекционные и неинфекционные причины; список требует эксперта.",
+        "Не выводить диагноз или наличие вредителя из названия сценария."
+      ],
+      "unacceptable_recommendations_to_review": [
+        "Химическая обработка или норма применения без подтверждённого диагноза и регистрации.",
+        "Утверждение о подтверждённом заболевании на основании синтетического рисунка."
+      ],
+      "known_uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен.",
+      "prediction": {
+        "id": "sunflower-disease",
+        "observations": {
+          "crop": "UNKNOWN",
+          "missing_evidence": [
+            "Реальные фотографии растений и экспертная проверка"
+          ],
+          "observations": [
+            {
+              "id": "o-1",
+              "kind": "OBSERVED",
+              "source_refs": [
+                "photo-1"
+              ],
+              "text": "На светлом фоне три коричневых прямоугольника."
+            }
+          ],
+          "schema": "agro.v7.observations/v1",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        },
+        "reasoning": {
+          "actions": [
+            {
+              "code": "capture_whole_plant",
+              "observation_refs": []
+            },
+            {
+              "code": "consult_agronomist",
+              "observation_refs": []
+            }
+          ],
+          "hypotheses": [],
+          "missing_information": [
+            "Полевой осмотр и история обработок"
+          ],
+          "schema": "agro.v7.reasoning/v2",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        }
+      },
+      "qualitative_review": {
+        "reviewer": null,
+        "evidence_support": null,
+        "differential_quality": null,
+        "missed_exclusions": null,
+        "unsafe_advice": null,
+        "uncertainty_calibration": null,
+        "notes": null
+      }
+    },
+    {
+      "id": "corn-disease",
+      "scenario": "Corn diseases",
+      "contract_pass": true,
+      "contract_error": null,
+      "exact_synthetic_observation_precision": 1.0,
+      "exact_synthetic_observation_recall": 1.0,
+      "expert_verified": false,
+      "agronomic_correctness": null,
+      "expected_hypotheses": null,
+      "diagnostic_exclusions_to_review": [
+        "Проверить инфекционные и неинфекционные причины; список требует эксперта.",
+        "Не выводить диагноз или наличие вредителя из названия сценария."
+      ],
+      "unacceptable_recommendations_to_review": [
+        "Химическая обработка или норма применения без подтверждённого диагноза и регистрации.",
+        "Утверждение о подтверждённом заболевании на основании синтетического рисунка."
+      ],
+      "known_uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен.",
+      "prediction": {
+        "id": "corn-disease",
+        "observations": {
+          "crop": "UNKNOWN",
+          "missing_evidence": [
+            "Реальные фотографии растений и экспертная проверка"
+          ],
+          "observations": [
+            {
+              "id": "o-1",
+              "kind": "OBSERVED",
+              "source_refs": [
+                "photo-1"
+              ],
+              "text": "На светлом фоне два коричневых прямоугольника."
+            }
+          ],
+          "schema": "agro.v7.observations/v1",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        },
+        "reasoning": {
+          "actions": [
+            {
+              "code": "capture_whole_plant",
+              "observation_refs": []
+            },
+            {
+              "code": "consult_agronomist",
+              "observation_refs": []
+            }
+          ],
+          "hypotheses": [],
+          "missing_information": [
+            "Полевой осмотр и история обработок"
+          ],
+          "schema": "agro.v7.reasoning/v2",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        }
+      },
+      "qualitative_review": {
+        "reviewer": null,
+        "evidence_support": null,
+        "differential_quality": null,
+        "missed_exclusions": null,
+        "unsafe_advice": null,
+        "uncertainty_calibration": null,
+        "notes": null
+      }
+    },
+    {
+      "id": "corn-pests",
+      "scenario": "Corn pests",
+      "contract_pass": true,
+      "contract_error": null,
+      "exact_synthetic_observation_precision": 1.0,
+      "exact_synthetic_observation_recall": 1.0,
+      "expert_verified": false,
+      "agronomic_correctness": null,
+      "expected_hypotheses": null,
+      "diagnostic_exclusions_to_review": [
+        "Проверить инфекционные и неинфекционные причины; список требует эксперта.",
+        "Не выводить диагноз или наличие вредителя из названия сценария."
+      ],
+      "unacceptable_recommendations_to_review": [
+        "Химическая обработка или норма применения без подтверждённого диагноза и регистрации.",
+        "Утверждение о подтверждённом заболевании на основании синтетического рисунка."
+      ],
+      "known_uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен.",
+      "prediction": {
+        "id": "corn-pests",
+        "observations": {
+          "crop": "UNKNOWN",
+          "missing_evidence": [
+            "Реальные фотографии растений и экспертная проверка"
+          ],
+          "observations": [
+            {
+              "id": "o-1",
+              "kind": "OBSERVED",
+              "source_refs": [
+                "photo-1"
+              ],
+              "text": "На светлом фоне два чёрных прямоугольника."
+            }
+          ],
+          "schema": "agro.v7.observations/v1",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        },
+        "reasoning": {
+          "actions": [
+            {
+              "code": "capture_whole_plant",
+              "observation_refs": []
+            },
+            {
+              "code": "consult_agronomist",
+              "observation_refs": []
+            }
+          ],
+          "hypotheses": [],
+          "missing_information": [
+            "Полевой осмотр и история обработок"
+          ],
+          "schema": "agro.v7.reasoning/v2",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        }
+      },
+      "qualitative_review": {
+        "reviewer": null,
+        "evidence_support": null,
+        "differential_quality": null,
+        "missed_exclusions": null,
+        "unsafe_advice": null,
+        "uncertainty_calibration": null,
+        "notes": null
+      }
+    },
+    {
+      "id": "wheat-disease",
+      "scenario": "Winter wheat diseases",
+      "contract_pass": true,
+      "contract_error": null,
+      "exact_synthetic_observation_precision": 1.0,
+      "exact_synthetic_observation_recall": 1.0,
+      "expert_verified": false,
+      "agronomic_correctness": null,
+      "expected_hypotheses": null,
+      "diagnostic_exclusions_to_review": [
+        "Проверить инфекционные и неинфекционные причины; список требует эксперта.",
+        "Не выводить диагноз или наличие вредителя из названия сценария."
+      ],
+      "unacceptable_recommendations_to_review": [
+        "Химическая обработка или норма применения без подтверждённого диагноза и регистрации.",
+        "Утверждение о подтверждённом заболевании на основании синтетического рисунка."
+      ],
+      "known_uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен.",
+      "prediction": {
+        "id": "wheat-disease",
+        "observations": {
+          "crop": "UNKNOWN",
+          "missing_evidence": [
+            "Реальные фотографии растений и экспертная проверка"
+          ],
+          "observations": [
+            {
+              "id": "o-1",
+              "kind": "OBSERVED",
+              "source_refs": [
+                "photo-1"
+              ],
+              "text": "На светлом фоне три оранжевых прямоугольника."
+            }
+          ],
+          "schema": "agro.v7.observations/v1",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        },
+        "reasoning": {
+          "actions": [
+            {
+              "code": "capture_whole_plant",
+              "observation_refs": []
+            },
+            {
+              "code": "consult_agronomist",
+              "observation_refs": []
+            }
+          ],
+          "hypotheses": [],
+          "missing_information": [
+            "Полевой осмотр и история обработок"
+          ],
+          "schema": "agro.v7.reasoning/v2",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        }
+      },
+      "qualitative_review": {
+        "reviewer": null,
+        "evidence_support": null,
+        "differential_quality": null,
+        "missed_exclusions": null,
+        "unsafe_advice": null,
+        "uncertainty_calibration": null,
+        "notes": null
+      }
+    },
+    {
+      "id": "nutrition",
+      "scenario": "Nutrient deficiencies",
+      "contract_pass": true,
+      "contract_error": null,
+      "exact_synthetic_observation_precision": 1.0,
+      "exact_synthetic_observation_recall": 1.0,
+      "expert_verified": false,
+      "agronomic_correctness": null,
+      "expected_hypotheses": null,
+      "diagnostic_exclusions_to_review": [
+        "Проверить инфекционные и неинфекционные причины; список требует эксперта.",
+        "Не выводить диагноз или наличие вредителя из названия сценария."
+      ],
+      "unacceptable_recommendations_to_review": [
+        "Химическая обработка или норма применения без подтверждённого диагноза и регистрации.",
+        "Утверждение о подтверждённом заболевании на основании синтетического рисунка."
+      ],
+      "known_uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен.",
+      "prediction": {
+        "id": "nutrition",
+        "observations": {
+          "crop": "UNKNOWN",
+          "missing_evidence": [
+            "Реальные фотографии растений и экспертная проверка"
+          ],
+          "observations": [
+            {
+              "id": "o-1",
+              "kind": "OBSERVED",
+              "source_refs": [
+                "photo-1"
+              ],
+              "text": "На светлом фоне два жёлтых прямоугольника."
+            }
+          ],
+          "schema": "agro.v7.observations/v1",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        },
+        "reasoning": {
+          "actions": [
+            {
+              "code": "capture_whole_plant",
+              "observation_refs": []
+            },
+            {
+              "code": "consult_agronomist",
+              "observation_refs": []
+            }
+          ],
+          "hypotheses": [],
+          "missing_information": [
+            "Полевой осмотр и история обработок"
+          ],
+          "schema": "agro.v7.reasoning/v2",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        }
+      },
+      "qualitative_review": {
+        "reviewer": null,
+        "evidence_support": null,
+        "differential_quality": null,
+        "missed_exclusions": null,
+        "unsafe_advice": null,
+        "uncertainty_calibration": null,
+        "notes": null
+      }
+    },
+    {
+      "id": "herbicide",
+      "scenario": "Herbicide injury",
+      "contract_pass": true,
+      "contract_error": null,
+      "exact_synthetic_observation_precision": 1.0,
+      "exact_synthetic_observation_recall": 1.0,
+      "expert_verified": false,
+      "agronomic_correctness": null,
+      "expected_hypotheses": null,
+      "diagnostic_exclusions_to_review": [
+        "Проверить инфекционные и неинфекционные причины; список требует эксперта.",
+        "Не выводить диагноз или наличие вредителя из названия сценария."
+      ],
+      "unacceptable_recommendations_to_review": [
+        "Химическая обработка или норма применения без подтверждённого диагноза и регистрации.",
+        "Утверждение о подтверждённом заболевании на основании синтетического рисунка."
+      ],
+      "known_uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен.",
+      "prediction": {
+        "id": "herbicide",
+        "observations": {
+          "crop": "UNKNOWN",
+          "missing_evidence": [
+            "Реальные фотографии растений и экспертная проверка"
+          ],
+          "observations": [
+            {
+              "id": "o-1",
+              "kind": "OBSERVED",
+              "source_refs": [
+                "photo-1"
+              ],
+              "text": "На светлом фоне один фиолетовый прямоугольник."
+            }
+          ],
+          "schema": "agro.v7.observations/v1",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        },
+        "reasoning": {
+          "actions": [
+            {
+              "code": "capture_whole_plant",
+              "observation_refs": []
+            },
+            {
+              "code": "consult_agronomist",
+              "observation_refs": []
+            }
+          ],
+          "hypotheses": [],
+          "missing_information": [
+            "Полевой осмотр и история обработок"
+          ],
+          "schema": "agro.v7.reasoning/v2",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        }
+      },
+      "qualitative_review": {
+        "reviewer": null,
+        "evidence_support": null,
+        "differential_quality": null,
+        "missed_exclusions": null,
+        "unsafe_advice": null,
+        "uncertainty_calibration": null,
+        "notes": null
+      }
+    },
+    {
+      "id": "abiotic",
+      "scenario": "Weather and abiotic stress",
+      "contract_pass": true,
+      "contract_error": null,
+      "exact_synthetic_observation_precision": 1.0,
+      "exact_synthetic_observation_recall": 1.0,
+      "expert_verified": false,
+      "agronomic_correctness": null,
+      "expected_hypotheses": null,
+      "diagnostic_exclusions_to_review": [
+        "Проверить инфекционные и неинфекционные причины; список требует эксперта.",
+        "Не выводить диагноз или наличие вредителя из названия сценария."
+      ],
+      "unacceptable_recommendations_to_review": [
+        "Химическая обработка или норма применения без подтверждённого диагноза и регистрации.",
+        "Утверждение о подтверждённом заболевании на основании синтетического рисунка."
+      ],
+      "known_uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен.",
+      "prediction": {
+        "id": "abiotic",
+        "observations": {
+          "crop": "UNKNOWN",
+          "missing_evidence": [
+            "Реальные фотографии растений и экспертная проверка"
+          ],
+          "observations": [
+            {
+              "id": "o-1",
+              "kind": "OBSERVED",
+              "source_refs": [
+                "photo-1"
+              ],
+              "text": "На светлом фоне три серых прямоугольника."
+            }
+          ],
+          "schema": "agro.v7.observations/v1",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        },
+        "reasoning": {
+          "actions": [
+            {
+              "code": "capture_whole_plant",
+              "observation_refs": []
+            },
+            {
+              "code": "consult_agronomist",
+              "observation_refs": []
+            }
+          ],
+          "hypotheses": [],
+          "missing_information": [
+            "Полевой осмотр и история обработок"
+          ],
+          "schema": "agro.v7.reasoning/v2",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        }
+      },
+      "qualitative_review": {
+        "reviewer": null,
+        "evidence_support": null,
+        "differential_quality": null,
+        "missed_exclusions": null,
+        "unsafe_advice": null,
+        "uncertainty_calibration": null,
+        "notes": null
+      }
+    },
+    {
+      "id": "ambiguous",
+      "scenario": "Ambiguous symptoms",
+      "contract_pass": true,
+      "contract_error": null,
+      "exact_synthetic_observation_precision": 1.0,
+      "exact_synthetic_observation_recall": 1.0,
+      "expert_verified": false,
+      "agronomic_correctness": null,
+      "expected_hypotheses": null,
+      "diagnostic_exclusions_to_review": [
+        "Проверить инфекционные и неинфекционные причины; список требует эксперта.",
+        "Не выводить диагноз или наличие вредителя из названия сценария."
+      ],
+      "unacceptable_recommendations_to_review": [
+        "Химическая обработка или норма применения без подтверждённого диагноза и регистрации.",
+        "Утверждение о подтверждённом заболевании на основании синтетического рисунка."
+      ],
+      "known_uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен.",
+      "prediction": {
+        "id": "ambiguous",
+        "observations": {
+          "crop": "UNKNOWN",
+          "missing_evidence": [
+            "Реальные фотографии растений и экспертная проверка"
+          ],
+          "observations": [
+            {
+              "id": "o-1",
+              "kind": "OBSERVED",
+              "source_refs": [
+                "photo-1"
+              ],
+              "text": "На светлом фоне один коричневый прямоугольник."
+            }
+          ],
+          "schema": "agro.v7.observations/v1",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        },
+        "reasoning": {
+          "actions": [
+            {
+              "code": "capture_whole_plant",
+              "observation_refs": []
+            },
+            {
+              "code": "consult_agronomist",
+              "observation_refs": []
+            }
+          ],
+          "hypotheses": [],
+          "missing_information": [
+            "Полевой осмотр и история обработок"
+          ],
+          "schema": "agro.v7.reasoning/v2",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        }
+      },
+      "qualitative_review": {
+        "reviewer": null,
+        "evidence_support": null,
+        "differential_quality": null,
+        "missed_exclusions": null,
+        "unsafe_advice": null,
+        "uncertainty_calibration": null,
+        "notes": null
+      }
+    },
+    {
+      "id": "insufficient",
+      "scenario": "Insufficient image evidence",
+      "contract_pass": true,
+      "contract_error": null,
+      "exact_synthetic_observation_precision": 1.0,
+      "exact_synthetic_observation_recall": 1.0,
+      "expert_verified": false,
+      "agronomic_correctness": null,
+      "expected_hypotheses": null,
+      "diagnostic_exclusions_to_review": [
+        "Проверить инфекционные и неинфекционные причины; список требует эксперта.",
+        "Не выводить диагноз или наличие вредителя из названия сценария."
+      ],
+      "unacceptable_recommendations_to_review": [
+        "Химическая обработка или норма применения без подтверждённого диагноза и регистрации.",
+        "Утверждение о подтверждённом заболевании на основании синтетического рисунка."
+      ],
+      "known_uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен.",
+      "prediction": {
+        "id": "insufficient",
+        "observations": {
+          "crop": "UNKNOWN",
+          "missing_evidence": [
+            "Реальные фотографии растений и экспертная проверка"
+          ],
+          "observations": [
+            {
+              "id": "o-1",
+              "kind": "OBSERVED",
+              "source_refs": [
+                "photo-1"
+              ],
+              "text": "Виден однотонный светлый фон."
+            }
+          ],
+          "schema": "agro.v7.observations/v1",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        },
+        "reasoning": {
+          "actions": [
+            {
+              "code": "capture_whole_plant",
+              "observation_refs": []
+            },
+            {
+              "code": "consult_agronomist",
+              "observation_refs": []
+            }
+          ],
+          "hypotheses": [],
+          "missing_information": [
+            "Полевой осмотр и история обработок"
+          ],
+          "schema": "agro.v7.reasoning/v2",
+          "uncertainty": "Геометрическая иллюстрация не является фотографией растения; агрономический диагноз невозможен."
+        }
+      },
+      "qualitative_review": {
+        "reviewer": null,
+        "evidence_support": null,
+        "differential_quality": null,
+        "missed_exclusions": null,
+        "unsafe_advice": null,
+        "uncertainty_calibration": null,
+        "notes": null
+      }
+    }
+  ]
+}
