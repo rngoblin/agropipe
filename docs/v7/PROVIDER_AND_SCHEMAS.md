@@ -73,3 +73,7 @@ Validated inference schema remains unchanged. Rendering consumes persisted norma
 Request `max_completion_tokens` remains the requested maximum; financial output bound now reserves ten additional tokens permitted by the documented API. The config digest includes this bound. Completion reasoning subcounts must be nonnegative integers within completion total; they are not billed twice. Historical rows stay immutable; discrepant exposure is max(reservation, reported usage-valued amount). Read-only external statement comparison cannot settle UNKNOWN.
 
 Diagnostic schema `agro.v7.visual-probe/v1` tests two-shape image interpretation separately from agronomic observation schema. The response contains background and two shape/color/position objects; content is not logged. Default probe remains check-only. Current protocol sources and exact procedure: QWEN_LIVE_PROBE_PLAN.md. No live compatibility established.
+
+## Milestone 5 metadata and authorization
+
+Response adds optional http_status, reported_model (only matching configured model), reasoning_tokens, safe transport_request_id, allowlisted provider_error_code and body_sha256. Existing category/content/usage/id fields and stage contracts remain intact. Missing usage retains UNKNOWN but preserves valid response identity; arbitrary error text and echoed credentials are not retained. Probe v2 authorization pins prompt and expected-fact hashes and a dedicated experimental budget; see QWEN_LIVE_PREFLIGHT.md. No account/API compatibility is verified by this schema change.

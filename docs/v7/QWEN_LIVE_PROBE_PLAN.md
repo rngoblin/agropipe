@@ -1,5 +1,6 @@
 # Qwen4-Max single-shot probe plan — NOT EXECUTED
 
+M5 supersedes the execution authorization details below: only v2 authorization is accepted; use [QWEN_LIVE_PREFLIGHT.md](QWEN_LIVE_PREFLIGHT.md) for the current exact fields, payload, budget and gate. Older examples are historical, not executable approval.
 Reviewed 2026-11-19. Current code is documented-protocol aligned and offline tested; actual account compatibility, response behavior and agronomic quality remain unproven. No request in this milestone used a live transport. The normal provider, worker and Dashboard remain mock-only regardless of configured credentials.
 
 ## Documentation verification and local decisions

@@ -1,5 +1,6 @@
 # Future Qwen probe — disabled, not performed
 
+M5 supersedes the execution authorization details below: only v2 authorization is accepted; use [QWEN_LIVE_PREFLIGHT.md](QWEN_LIVE_PREFLIGHT.md) for the current exact fields, payload, budget and gate. Older examples are historical, not executable approval.
 `python -m agroscan_v7.probe` is check-only: model, endpoint, secret-presence boolean, request/config hashes and token bounds; no network. Tests also confirm `--execute` without authorization is refused. Normal demo, Dashboard and worker never call this command. Normal `QwenProvider` still rejects real transport. This command does not lift pipeline financial HOLD.
 
 M4 supersedes the original green-square probe: it now asks about a generated two-shape image without revealing its colors/positions in text, and validates schema plus interpretation separately. It requests 512 completion tokens and reserves 522, plus a 20,000 input bound. The current listed-rate reservation is 32,349 micro-USD. The one-shot UNKNOWN-before-network ledger remains. See [current exact plan](QWEN_LIVE_PROBE_PLAN.md); no live invocation occurred.

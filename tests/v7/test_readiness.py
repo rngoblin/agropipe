@@ -61,7 +61,13 @@ class ReadinessTests(unittest.TestCase):
     def authorization(self):
         cfg, request = probe.prepare()
         auth = {
-            "schema": "agro.v7.live-probe-authorization/v1",
+            "schema": "agro.v7.live-probe-authorization/v2",
+            "budget_id": "synthetic-m5-budget",
+            "experimental_budget_micro": 32349,
+            **{
+                k: probe.check()[k]
+                for k in ("prompt_version", "prompt_sha256", "expected_sha256")
+            },
             "model": cfg.model,
             "config_sha256": cfg.digest,
             "request_sha256": request.digest,

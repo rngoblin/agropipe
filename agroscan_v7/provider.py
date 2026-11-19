@@ -120,6 +120,12 @@ class Response:
     usage: Usage | None = None
     request_id: str | None = None
     elapsed: float = 0.0
+    http_status: int | None = None
+    reported_model: str | None = None
+    reasoning_tokens: int | None = None
+    transport_request_id: str | None = None
+    provider_error_code: str | None = None
+    body_sha256: str | None = None
 
     @property
     def content_hash(self):
@@ -179,6 +185,19 @@ def _exchange(config, request, transport):
     """Wire exchange only. Caller must reserve authority before live transport."""
     validate_request(config, request)
     started = time.monotonic()
+    metadata = {}
+    observed_id = None
+
+    def result(category, content="", usage=None, request_id=None):
+        return Response(
+            category,
+            content,
+            usage,
+            request_id or observed_id,
+            time.monotonic() - started,
+            **metadata,
+        )
+
     try:
         with httpx.Client(
             transport=transport,
@@ -196,27 +215,56 @@ def _exchange(config, request, transport):
                 content=request.body_json.encode(),
             ) as response:
                 status = response.status_code
-                if status != 200:
-                    category = (
-                        "rate_limited"
-                        if status == 429
-                        else "server_error"
-                        if status >= 500
-                        else "authentication_error"
-                        if status in (401, 403)
-                        else "http_rejected"
-                    )
-                    return Response(category, elapsed=time.monotonic() - started)
-                chunks = []
-                size = 0
+                metadata["http_status"] = status
+                header_id = response.headers.get("x-request-id", "")
+                if re.fullmatch(r"[A-Za-z0-9_-]{1,160}", header_id) and not (
+                    config.api_key and config.api_key in header_id
+                ):
+                    metadata["transport_request_id"] = header_id
+                chunks, size = [], 0
                 for chunk in response.iter_bytes():
                     size += len(chunk)
                     if size > 1_000_000:
-                        return Response(
-                            "response_too_large", elapsed=time.monotonic() - started
-                        )
+                        return result("response_too_large")
                     chunks.append(chunk)
-        envelope = strict_json(b"".join(chunks))
+        raw = b"".join(chunks)
+        metadata["body_sha256"] = hashlib.sha256(raw).hexdigest()
+        if status != 200:
+            # Never retain arbitrary error messages or an untrusted error code.
+            try:
+                code = strict_json(raw).get("error", {}).get("code")
+                if isinstance(code, str) and code in {
+                    "invalid_api_key",
+                    "invalid_request_error",
+                    "rate_limit_exceeded",
+                    "insufficient_quota",
+                    "model_not_found",
+                    "data_inspection_failed",
+                }:
+                    metadata["provider_error_code"] = code
+            except (ValueError, AttributeError, TypeError):
+                pass
+            return result(
+                "rate_limited"
+                if status == 429
+                else "server_error"
+                if status >= 500
+                else "authentication_error"
+                if status in (401, 403)
+                else "http_rejected"
+            )
+        envelope = strict_json(raw)
+        ident = envelope["id"]
+        if not isinstance(ident, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,160}", ident
+        ):
+            raise ProviderContractError("invalid_request_id")
+        if config.api_key and config.api_key in ident:
+            raise ProviderContractError("invalid_request_id")
+        observed_id = ident
+        if envelope.get("model") != config.model:
+            raise ProviderContractError("model_mismatch")
+        metadata["reported_model"] = config.model
         raw_usage = envelope["usage"]
         counts = [
             raw_usage["prompt_tokens"],
@@ -232,15 +280,9 @@ def _exchange(config, request, transport):
         reasoning = details.get("reasoning_tokens", 0)
         if type(reasoning) is not int or not 0 <= reasoning <= counts[1]:
             raise ProviderContractError("invalid_reasoning_usage")
+        metadata["reasoning_tokens"] = details.get("reasoning_tokens")
         # Reasoning is included in completion_tokens, never added a second time.
         usage = Usage(*counts[:2])
-        ident = envelope["id"]
-        if not isinstance(ident, str) or not re.fullmatch(
-            r"[A-Za-z0-9_-]{1,160}", ident
-        ):
-            raise ProviderContractError("invalid_request_id")
-        if envelope.get("model") != config.model:
-            raise ProviderContractError("model_mismatch")
         choices = envelope["choices"]
         if not isinstance(choices, list) or len(choices) != 1:
             raise ProviderContractError("invalid_choices")
@@ -251,29 +293,19 @@ def _exchange(config, request, transport):
             or message.get("function_call")
             or message.get("refusal")
         ):
-            return Response(
-                "refusal_or_tool",
-                usage=usage,
-                request_id=ident,
-                elapsed=time.monotonic() - started,
-            )
+            return result("refusal_or_tool", usage=usage, request_id=ident)
         if choice["finish_reason"] != "stop":
-            return Response(
-                "incomplete",
-                usage=usage,
-                request_id=ident,
-                elapsed=time.monotonic() - started,
-            )
+            return result("incomplete", usage=usage, request_id=ident)
         content = message["content"]
         if message.get("role") != "assistant" or not isinstance(content, str):
             raise ProviderContractError("invalid_message")
-        return Response("success", content, usage, ident, time.monotonic() - started)
+        return result("success", content, usage, ident)
     except httpx.TimeoutException:
-        return Response("timeout", elapsed=time.monotonic() - started)
+        return result("timeout")
     except httpx.TransportError:
-        return Response("network_error", elapsed=time.monotonic() - started)
+        return result("network_error")
     except (ValueError, KeyError, TypeError, IndexError, AttributeError):
-        return Response("invalid_envelope", elapsed=time.monotonic() - started)
+        return result("invalid_envelope")
 
 
 def validate_request(config, request):

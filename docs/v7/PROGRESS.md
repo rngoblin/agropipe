@@ -22,3 +22,7 @@ Completed offline lifecycle through confirmed mock MAX delivery and restore for 
 ## 2026-11-19 — Milestone 4
 
 Measured complexity against pinned v6 source; current documentation review corrected output-token reservation slack. Added actual-image-question probe preparation (mock tested only), conservative discrepancy exposure, read-only charge comparison, nine-scenario evaluation and local health/backup/held-restore commands. 89 tests pass; no paid calls, messages, production or customer-data access. MILESTONE_4.md records evidence; production remains NO-GO.
+
+## 2026-11-19 — Milestone 5 keyless preparation
+
+Owner confirmed API access is not yet available. Exact probe request/expected visual facts and operator preflight exported; v2 authorization and immutable ledger, richer sanitized response metadata and read-only probe billing comparison implemented. 99 tests pass. No real connectivity, paid inference or authenticated billing evidence; single-probe NO-GO until dedicated account/privacy setup and separate explicit authorization. v6.6 unchanged; financial HOLD intact.
