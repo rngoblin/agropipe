@@ -1,4 +1,5 @@
 """Transactional cases, fenced jobs and immutable attempts on dedicated storage."""
+
 from contextlib import contextmanager
 import hashlib
 import json
@@ -11,8 +12,8 @@ import time
 import uuid
 
 APP_ID = 0x41475237
-STAGES = ('NORMALIZING', 'OBSERVING', 'REASONING', 'VALIDATING', 'RENDERING')
-EXTERNAL = frozenset(('OBSERVING', 'REASONING'))
+STAGES = ("NORMALIZING", "OBSERVING", "REASONING", "VALIDATING", "RENDERING")
+EXTERNAL = frozenset(("OBSERVING", "REASONING"))
 
 
 class Conflict(ValueError):
@@ -20,13 +21,18 @@ class Conflict(ValueError):
 
 
 def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False,
-                      allow_nan=False)
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
 
 
 def positive(value):
     if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
-        raise ValueError('positive_finite_value_required')
+        raise ValueError("positive_finite_value_required")
     return value
 
 
@@ -35,11 +41,11 @@ class Store:
         self.path = Path(path)
         self.now = now
         if not self.path.is_absolute() or self.path.is_symlink():
-            raise ValueError('absolute_dedicated_path_required')
+            raise ValueError("absolute_dedicated_path_required")
         if any(p.is_symlink() for p in self.path.parents):
-            raise ValueError('symlink_parent_forbidden')
+            raise ValueError("symlink_parent_forbidden")
         if not self.path.parent.is_dir() or self.path.parent.stat().st_mode & 0o077:
-            raise ValueError('private_parent_required')
+            raise ValueError("private_parent_required")
 
     @classmethod
     def create(cls, path, *, now=time.time):
@@ -49,9 +55,9 @@ class Store:
         # Incomplete initialization remains a refusal, never silently reinitialized.
         db = sqlite3.connect(store.path)
         try:
-            db.execute('PRAGMA journal_mode=WAL')
-            db.execute('PRAGMA synchronous=FULL')
-            db.executescript('''BEGIN IMMEDIATE;
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
+            db.executescript("""BEGIN IMMEDIATE;
                 CREATE TABLE cases(id TEXT PRIMARY KEY, event_key TEXT UNIQUE NOT NULL,
                   payload_hash TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL,
                   created REAL NOT NULL, updated REAL NOT NULL);
@@ -76,26 +82,35 @@ class Store:
                 CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'immutable'); END;
                 PRAGMA application_id=1095193143;
                 PRAGMA user_version=1;
-                COMMIT;''')
+                COMMIT;""")
         finally:
             db.close()
+        store.migrate()
         return store
 
     @contextmanager
     def db(self, *, write=False):
-        if (not self.path.is_file() or self.path.is_symlink()
-                or self.path.stat().st_mode & 0o077):
-            raise Conflict('private_database_required')
-        db = sqlite3.connect(self.path.as_uri() + '?mode=rw', uri=True, timeout=5)
+        if (
+            any(p.is_symlink() for p in self.path.parents)
+            or not self.path.is_file()
+            or self.path.is_symlink()
+            or self.path.stat().st_mode & 0o077
+        ):
+            raise Conflict("private_database_required")
+        db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=5)
         db.row_factory = sqlite3.Row
         try:
-            db.execute('PRAGMA foreign_keys=ON')
-            db.execute('PRAGMA synchronous=FULL')
-            if (db.execute('PRAGMA application_id').fetchone()[0] != APP_ID
-                    or db.execute('PRAGMA user_version').fetchone()[0] != 1):
-                raise Conflict('unsupported_database')
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA synchronous=FULL")
             if write:
-                db.execute('BEGIN IMMEDIATE')
+                db.execute("BEGIN IMMEDIATE")
+            if db.execute("PRAGMA application_id").fetchone()[
+                0
+            ] != APP_ID or db.execute("PRAGMA user_version").fetchone()[0] not in (
+                1,
+                2,
+            ):
+                raise Conflict("unsupported_database")
             yield db
             if write:
                 db.commit()
@@ -103,125 +118,220 @@ class Store:
             db.close()
 
     def _audit(self, db, case, event, reference):
-        db.execute('INSERT INTO audit(case_id,event,reference,occurred) VALUES(?,?,?,?)',
-                   (case, event, reference, self.now()))
+        db.execute(
+            "INSERT INTO audit(case_id,event,reference,occurred) VALUES(?,?,?,?)",
+            (case, event, reference, self.now()),
+        )
 
     def _job(self, db, case, stage, max_attempts=3):
         ident = uuid.uuid4().hex
-        db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,NULL,NULL,0,?)',
-                   (ident, case, stage, 'READY', self.now(), max_attempts))
+        db.execute(
+            "INSERT INTO jobs(id,case_id,stage,state,available,lease,deadline,attempts,max_attempts) VALUES(?,?,?,?,?,NULL,NULL,0,?)",
+            (ident, case, stage, "READY", self.now(), max_attempts),
+        )
+        if db.execute("PRAGMA user_version").fetchone()[0] == 2:
+            db.execute("UPDATE jobs SET tracked_dispatch=1 WHERE id=?", (ident,))
         return ident
 
     def accept(self, *, source, message_id, payload):
-        if (not isinstance(source, str) or not source or len(source) > 80
-                or not isinstance(message_id, str) or not message_id or len(message_id) > 256
-                or not isinstance(payload, dict)):
-            raise ValueError('invalid_event')
+        if (
+            not isinstance(source, str)
+            or not source
+            or len(source) > 80
+            or not isinstance(message_id, str)
+            or not message_id
+            or len(message_id) > 256
+            or not isinstance(payload, dict)
+        ):
+            raise ValueError("invalid_event")
         raw = canonical(payload)
-        if len(raw.encode()) > 100_000:
-            raise ValueError('event_too_large')
+        if len(raw.encode()) > 12_000_000:
+            raise ValueError("event_too_large")
         key = hashlib.sha256(canonical([source, message_id]).encode()).hexdigest()
         digest = hashlib.sha256(raw.encode()).hexdigest()
         with self.db(write=True) as db:
-            old = db.execute('SELECT id,payload_hash FROM cases WHERE event_key=?', (key,)).fetchone()
+            old = db.execute(
+                "SELECT id,payload_hash FROM cases WHERE event_key=?", (key,)
+            ).fetchone()
             if old:
-                if old['payload_hash'] != digest:
-                    raise Conflict('event_content_conflict')
-                return old['id']
+                if old["payload_hash"] != digest:
+                    raise Conflict("event_content_conflict")
+                return old["id"]
             ident = uuid.uuid4().hex
-            db.execute('INSERT INTO cases VALUES(?,?,?,?,?,?,?)',
-                       (ident, key, digest, raw, 'RECEIVED', self.now(), self.now()))
+            db.execute(
+                "INSERT INTO cases VALUES(?,?,?,?,?,?,?)",
+                (ident, key, digest, raw, "RECEIVED", self.now(), self.now()),
+            )
             self._job(db, ident, STAGES[0])
-            self._audit(db, ident, 'RECEIVED', key)
+            self._audit(db, ident, "RECEIVED", key)
             return ident
 
-    def claim(self, *, lease_seconds=60):
+    def claim(self, *, lease_seconds=60, stages=STAGES):
         positive(lease_seconds)
+        if not stages or not set(stages) <= set(STAGES):
+            raise ValueError("invalid_stages")
         with self.db(write=True) as db:
-            job = db.execute("SELECT * FROM jobs WHERE state='READY' AND available<=? "
-                             'ORDER BY available,id LIMIT 1', (self.now(),)).fetchone()
+            marks = ",".join("?" for _ in stages)
+            job = db.execute(
+                "SELECT * FROM jobs WHERE state='READY' AND available<=? "
+                f"AND stage IN ({marks}) ORDER BY available,id LIMIT 1",
+                (self.now(), *stages),
+            ).fetchone()
             if job is None:
                 return None
-            if job['attempts'] >= job['max_attempts']:
-                raise Conflict('attempt_limit_invariant')
-            case_state = db.execute('SELECT state FROM cases WHERE id=?', (job['case_id'],)).fetchone()[0]
-            expected = 'RECEIVED' if job['stage'] == 'NORMALIZING' else job['stage']
-            if case_state not in (expected, 'RETRY_WAIT'):
-                raise Conflict('case_transition_conflict')
+            if job["attempts"] >= job["max_attempts"]:
+                raise Conflict("attempt_limit_invariant")
+            case_state = db.execute(
+                "SELECT state FROM cases WHERE id=?", (job["case_id"],)
+            ).fetchone()[0]
+            expected = "RECEIVED" if job["stage"] == "NORMALIZING" else job["stage"]
+            if case_state not in (expected, "RETRY_WAIT"):
+                raise Conflict("case_transition_conflict")
             lease, attempt = secrets.token_hex(24), uuid.uuid4().hex
-            number = job['attempts'] + 1
-            db.execute("UPDATE jobs SET state='RUNNING',lease=?,deadline=?,attempts=? WHERE id=?",
-                       (lease, self.now()+lease_seconds, number, job['id']))
-            db.execute('INSERT INTO attempts VALUES(?,?,?,?,?)',
-                       (attempt, job['id'], number, lease, self.now()))
-            db.execute('UPDATE cases SET state=?,updated=? WHERE id=?',
-                       (job['stage'], self.now(), job['case_id']))
-            self._audit(db, job['case_id'], 'CLAIMED', attempt)
+            number = job["attempts"] + 1
+            db.execute(
+                "UPDATE jobs SET state='RUNNING',lease=?,deadline=?,attempts=? WHERE id=?",
+                (lease, self.now() + lease_seconds, number, job["id"]),
+            )
+            db.execute(
+                "INSERT INTO attempts VALUES(?,?,?,?,?)",
+                (attempt, job["id"], number, lease, self.now()),
+            )
+            db.execute(
+                "UPDATE cases SET state=?,updated=? WHERE id=?",
+                (job["stage"], self.now(), job["case_id"]),
+            )
+            self._audit(db, job["case_id"], "CLAIMED", attempt)
             return dict(job, lease=lease, attempt_id=attempt, attempts=number)
 
     def _leased(self, db, lease):
-        job = db.execute("SELECT * FROM jobs WHERE lease=? AND state='RUNNING'", (lease,)).fetchone()
-        if job is None or job['deadline'] <= self.now():
-            raise Conflict('stale_lease')
+        job = db.execute(
+            "SELECT * FROM jobs WHERE lease=? AND state='RUNNING'", (lease,)
+        ).fetchone()
+        if job is None or job["deadline"] <= self.now():
+            raise Conflict("stale_lease")
+        state = db.execute(
+            "SELECT state FROM cases WHERE id=?", (job["case_id"],)
+        ).fetchone()[0]
+        if state != job["stage"]:
+            raise Conflict("case_transition_conflict")
         return job
 
     def _outcome(self, db, job, status, result=None):
-        attempt = db.execute('SELECT id FROM attempts WHERE lease=?', (job['lease'],)).fetchone()[0]
-        db.execute('INSERT INTO outcomes VALUES(?,?,?,?)', (attempt, status, result, self.now()))
-        self._audit(db, job['case_id'], status, attempt)
+        attempt = db.execute(
+            "SELECT id FROM attempts WHERE lease=?", (job["lease"],)
+        ).fetchone()[0]
+        db.execute(
+            "INSERT INTO outcomes VALUES(?,?,?,?)",
+            (attempt, status, result, self.now()),
+        )
+        self._audit(db, job["case_id"], status, attempt)
 
     def complete(self, lease, result):
-        if not isinstance(result, dict) or not isinstance(result.get('schema'), str) or not result['schema']:
-            raise ValueError('versioned_result_required')
+        if (
+            not isinstance(result, dict)
+            or not isinstance(result.get("schema"), str)
+            or not result["schema"]
+        ):
+            raise ValueError("versioned_result_required")
         raw = canonical(result)
-        if len(raw.encode()) > 1_000_000:
-            raise ValueError('result_too_large')
+        if len(raw.encode()) > 12_000_000:
+            raise ValueError("result_too_large")
         with self.db(write=True) as db:
             job = self._leased(db, lease)
-            self._outcome(db, job, 'SUCCEEDED', raw)
-            db.execute("UPDATE jobs SET state='DONE',lease=NULL,deadline=NULL WHERE id=?", (job['id'],))
-            index = STAGES.index(job['stage']) + 1
-            state = STAGES[index] if index < len(STAGES) else 'AWAITING_APPROVAL'
-            if index < len(STAGES):
-                self._job(db, job['case_id'], state)
-            db.execute('UPDATE cases SET state=?,updated=? WHERE id=?', (state,self.now(),job['case_id']))
+            if job["stage"] in EXTERNAL:
+                raise Conflict("inference_requires_atomic_settlement")
+            self._complete(db, job, raw)
+
+    def _complete(self, db, job, raw):
+        self._outcome(db, job, "SUCCEEDED", raw)
+        db.execute(
+            "UPDATE jobs SET state='DONE',lease=NULL,deadline=NULL WHERE id=?",
+            (job["id"],),
+        )
+        index = STAGES.index(job["stage"]) + 1
+        state = STAGES[index] if index < len(STAGES) else "AWAITING_APPROVAL"
+        if index < len(STAGES):
+            self._job(db, job["case_id"], state)
+        db.execute(
+            "UPDATE cases SET state=?,updated=? WHERE id=?",
+            (state, self.now(), job["case_id"]),
+        )
 
     def _stop(self, db, job, *, uncertain):
-        self._outcome(db, job, 'UNKNOWN' if uncertain else 'INTERRUPTED')
-        state = 'UNKNOWN' if uncertain else ('FAILED' if job['attempts'] >= job['max_attempts'] else 'READY')
-        db.execute('UPDATE jobs SET state=?,available=?,lease=NULL,deadline=NULL WHERE id=?',
-                   (state, self.now()+min(60, 2**job['attempts']), job['id']))
-        case_state = {'UNKNOWN':'UNKNOWN_PROVIDER_OUTCOME', 'FAILED':'FAILED', 'READY':'RETRY_WAIT'}[state]
-        db.execute('UPDATE cases SET state=?,updated=? WHERE id=?', (case_state,self.now(),job['case_id']))
+        from .budget import expire_call
+
+        dispatch_uncertain = expire_call(self, db, job)
+        uncertain = uncertain and dispatch_uncertain
+        self._outcome(db, job, "UNKNOWN" if uncertain else "INTERRUPTED")
+        state = (
+            "UNKNOWN"
+            if uncertain
+            else ("FAILED" if job["attempts"] >= job["max_attempts"] else "READY")
+        )
+        db.execute(
+            "UPDATE jobs SET state=?,available=?,lease=NULL,deadline=NULL WHERE id=?",
+            (state, self.now() + min(60, 2 ** job["attempts"]), job["id"]),
+        )
+        case_state = {
+            "UNKNOWN": "UNKNOWN_PROVIDER_OUTCOME",
+            "FAILED": "FAILED",
+            "READY": "RETRY_WAIT",
+        }[state]
+        db.execute(
+            "UPDATE cases SET state=?,updated=? WHERE id=?",
+            (case_state, self.now(), job["case_id"]),
+        )
 
     def fail(self, lease):
-        """Conservative: external stage failures always require reconciliation."""
+        """Recover unstarted work; dispatched or legacy-uncertain calls require review."""
         with self.db(write=True) as db:
             job = self._leased(db, lease)
-            self._stop(db, job, uncertain=job['stage'] in EXTERNAL)
+            self._stop(db, job, uncertain=job["stage"] in EXTERNAL)
 
     def recover(self):
         with self.db(write=True) as db:
-            jobs = db.execute("SELECT * FROM jobs WHERE state='RUNNING' AND deadline<=?", (self.now(),)).fetchall()
+            jobs = db.execute(
+                "SELECT * FROM jobs WHERE state='RUNNING' AND deadline<=?",
+                (self.now(),),
+            ).fetchall()
             for job in jobs:
-                self._stop(db, job, uncertain=job['stage'] in EXTERNAL)
+                self._stop(db, job, uncertain=job["stage"] in EXTERNAL)
             return len(jobs)
 
     def inspect(self, case):
         with self.db() as db:
-            row = db.execute('SELECT id,state,created,updated FROM cases WHERE id=?',(case,)).fetchone()
+            row = db.execute(
+                "SELECT id,state,created,updated FROM cases WHERE id=?", (case,)
+            ).fetchone()
             if row is None:
-                raise Conflict('case_missing')
-            return dict(row, jobs=[dict(r) for r in db.execute(
-                'SELECT id,stage,state,attempts FROM jobs WHERE case_id=? ORDER BY rowid',(case,))],
-                history=[dict(r) for r in db.execute(
-                    'SELECT event,reference,occurred FROM audit WHERE case_id=? ORDER BY seq',(case,))])
+                raise Conflict("case_missing")
+            return dict(
+                row,
+                jobs=[
+                    dict(r)
+                    for r in db.execute(
+                        "SELECT id,stage,state,attempts FROM jobs WHERE case_id=? ORDER BY rowid",
+                        (case,),
+                    )
+                ],
+                history=[
+                    dict(r)
+                    for r in db.execute(
+                        "SELECT event,reference,occurred FROM audit WHERE case_id=? ORDER BY seq",
+                        (case,),
+                    )
+                ],
+            )
 
     def checkpoint(self, case, stage):
         with self.db() as db:
-            row = db.execute('SELECT o.result FROM outcomes o JOIN attempts a ON a.id=o.attempt_id '
-                             'JOIN jobs j ON j.id=a.job_id WHERE j.case_id=? AND j.stage=? '
-                             "AND o.status='SUCCEEDED'", (case, stage)).fetchone()
+            row = db.execute(
+                "SELECT o.result FROM outcomes o JOIN attempts a ON a.id=o.attempt_id "
+                "JOIN jobs j ON j.id=a.job_id WHERE j.case_id=? AND j.stage=? "
+                "AND o.status='SUCCEEDED'",
+                (case, stage),
+            ).fetchone()
             return json.loads(row[0]) if row else None
 
     def backup(self, destination):
@@ -235,6 +345,44 @@ class Store:
             finally:
                 dest.close()
         with target.db() as db:
-            if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok' or db.execute('PRAGMA foreign_key_check').fetchall():
-                raise Conflict('backup_integrity_failed')
+            if (
+                db.execute("PRAGMA integrity_check").fetchone()[0] != "ok"
+                or db.execute("PRAGMA foreign_key_check").fetchall()
+            ):
+                raise Conflict("backup_integrity_failed")
         return target
+
+    def migrate(self):
+        """Explicit additive v1 -> v2 migration; never opens a foreign database."""
+        from .budget import SCHEMA
+
+        with self.db(write=True) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] == 2:
+                return
+            for statement in SCHEMA:
+                db.execute(statement)
+            db.execute("PRAGMA user_version=2")
+
+    def payload(self, case):
+        with self.db() as db:
+            row = db.execute("SELECT payload FROM cases WHERE id=?", (case,)).fetchone()
+            if row is None:
+                raise Conflict("case_missing")
+            return json.loads(row[0])
+
+    def block(self, lease, category, result=None):
+        # Caller supplies a fixed internal category, not provider exception text.
+        with self.db(write=True) as db:
+            job = self._leased(db, lease)
+            self._block(db, job, category, result)
+
+    def _block(self, db, job, category, result=None):
+        self._outcome(db, job, category, canonical(result) if result else None)
+        db.execute(
+            "UPDATE jobs SET state='FAILED',lease=NULL,deadline=NULL WHERE id=?",
+            (job["id"],),
+        )
+        db.execute(
+            "UPDATE cases SET state='BLOCKED',updated=? WHERE id=?",
+            (self.now(), job["case_id"]),
+        )

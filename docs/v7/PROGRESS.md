@@ -6,3 +6,11 @@
 - Added agroscan_v7 isolated stdlib core, worker/demo and evidence contracts; tests/v7 contains 18 passing offline tests including subprocess crash, races and backup restore.
 - No legacy source modified. No production mutations or API spending. No customer data fixtures.
 - Readiness NO-GO. Next safe work is access/fixture/provider-accounting integration; the first offline foundation is complete, not the overall rebuild. All remaining acceptance gaps are explicit in RELEASE_READINESS.md.
+
+## Milestone 2
+
+- Reviewed M1 implementation; closed generic inference-completion bypass, introduced tracked dispatch recovery and transactional finance/checkpoint commit, protected source identity, and restricted inference runner stage claims.
+- Added mocked Qwen adapter, strict evidence pipeline, bounded image sanitization, versioned prompts/context, isolated synthetic authority and immutable accounting with UNKNOWN/DISCREPANCY stop.
+- Synthetic four-image cases for all three crops complete observation/reasoning/validation, survive DB reopen and restore, then wait for rendering. No PDF/delivery claimed.
+- 51 offline tests pass; provider/schema/finance/reproduction documentation updated. No production or financial HOLD changes, no client delivery, no real API expense.
+- One isolated milestone commit; no live-compatibility or expert agronomic-quality claim. Live probe, operator recovery, verified knowledge and downstream report/delivery remain separate work.

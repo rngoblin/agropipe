@@ -1,0 +1,3 @@
+# Offline M2 pipeline; existing project libraries, no provider SDK/framework.
+httpx==0.28.1
+pillow==12.3.0

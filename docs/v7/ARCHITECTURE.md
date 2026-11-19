@@ -60,3 +60,13 @@ ADR-03: keep knowledge/prompts/schema versions separate; no vector infrastructur
 ADR-04: preserve UNKNOWN rather than repeat ambiguous external calls; slower manual reconciliation buys bounded liability.
 ADR-05: start from verified deployed source, leave dirty local work untouched; legacy modules are not imported by the new core.
 ADR-06: deliver first vertical durable offline slice before provider/network/UI integration; each later slice has its own gate and tests.
+
+## Milestone 2 implemented refinement (supersedes first-slice descriptions)
+
+The implemented path is RECEIVED -> NORMALIZING -> OBSERVING -> REASONING -> VALIDATING -> RENDERING (pending, not claimed by inference runner). It does not skip normalization, enter approval without a PDF, or include MAX delivery. `pipeline.Pipeline` replaces generic handlers for inference. `provider` owns wire contracts and only accepts mocked transport; `images` owns decoding/sanitization; `contracts` owns strict domain validation; `budget` uses the store's same SQLite transaction for settlement and checkpoints. No B/network service is required.
+
+Schema v2 adds immutable synthetic budget authority, dispatch reservations and settlements, a tracked-dispatch marker on jobs, and immutable case-source trigger. The immutable outcomes table is separate from attempt starts. Existing v1 jobs retain conservative uncertainty; newly tracked jobs without dispatch intent can safely retry on lease expiry. Public generic completion refuses inference stages. Strict schemas and request/attempt/usage bindings are checked again at the atomic commit boundary. Whole attempt histories are preserved on failure.
+
+The current bounded offline slice stores inline images in the private DB rather than the future external artifact layout. Four sanitized photos and their original/sanitized digests persist. Later migration to separate files must preserve these identities. Only httpx/Pillow are additional dependencies of the stdlib M1 core; both already exist in the legacy stack. No web server/framework is needed to exercise the inference pipeline.
+
+Synthetic authority never removes live HOLD. Reservations, estimates, usage-valued reported cost and unknown exposure are distinct; invoice-reconciled cost remains null. No live spending approval or live HTTP transport exists. No automatic retries after a call's durable dispatch intent. All remaining production gates are in RELEASE_READINESS.md. Detailed contracts and tradeoffs: PROVIDER_AND_SCHEMAS.md and MILESTONE_2.md.

@@ -1,0 +1,9 @@
+{
+  "schema": "agro.v7.context-selection/v1",
+  "review_status": "context_questions_only_not_expert_labels",
+  "crops": {
+    "sunflower": {"id": "sunflower-context-v1", "questions": ["Фаза развития", "Расположение симптомов на листьях и стебле", "История обработок", "Распределение поражённых растений в поле"]},
+    "corn": {"id": "corn-context-v1", "questions": ["Фаза развития", "Ярус повреждённых листьев", "История питания и обработок", "Распределение симптомов по полю"]},
+    "winter_wheat": {"id": "winter-wheat-context-v1", "questions": ["Фаза развития", "Состояние после перезимовки", "Расположение симптомов на листьях", "История обработок и погода"]}
+  }
+}

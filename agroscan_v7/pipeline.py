@@ -1,0 +1,231 @@
+"""Restartable two-stage inference; no delivery/rendering or live authorization."""
+
+import hashlib
+from pathlib import Path
+from . import budget, __version__
+from .contracts import observations, reasoning_v2, ACTION_TEXT, InvalidEvidence
+from .images import normalize_images, InvalidImage
+from .provider import build_request, strict_json, ProviderContractError
+from .store import canonical, Conflict
+
+ROOT = Path(__file__).parent
+PIPELINE_STAGES = ("NORMALIZING", "OBSERVING", "REASONING", "VALIDATING")
+
+
+def digest(value):
+    return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+def normalize(payload):
+    if not isinstance(payload, dict) or set(payload) != {
+        "crop",
+        "text",
+        "photos",
+        "context",
+    }:
+        raise InvalidEvidence("intake_fields")
+    if payload["crop"] not in ("sunflower", "corn", "winter_wheat"):
+        raise InvalidEvidence("unsupported_crop")
+    if not isinstance(payload["text"], str) or len(payload["text"]) > 8000:
+        raise InvalidEvidence("intake_text")
+    context = payload["context"]
+    if not isinstance(context, dict) or not set(context) <= {
+        "growth_stage",
+        "weather",
+        "management_history",
+    }:
+        raise InvalidEvidence("context_fields")
+    if any(not isinstance(v, str) or len(v) > 1000 for v in context.values()):
+        raise InvalidEvidence("context_value")
+    return {
+        "schema": "agro.v7.normalized/v2",
+        "crop": payload["crop"],
+        "client_text": payload["text"],
+        "context": {
+            k: context.get(k, "UNKNOWN")
+            for k in ("growth_stage", "weather", "management_history")
+        },
+        "images": normalize_images(payload["photos"]),
+    }
+
+
+def knowledge(crop):
+    raw = (ROOT / "knowledge/context-v1.json").read_bytes()
+    book = strict_json(raw)
+    return {
+        "schema": book["schema"],
+        "review_status": book["review_status"],
+        "entry": book["crops"][crop],
+        "version_sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+
+class Pipeline:
+    def __init__(self, store, provider):
+        with store.db() as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] != 2:
+                raise Conflict("explicit_v2_migration_required")
+        self.store = store
+        self.provider = provider
+
+    def run_once(self):
+        job = self.store.claim(
+            lease_seconds=self.provider.config.timeout_seconds + 30,
+            stages=PIPELINE_STAGES,
+        )
+        if job is None:
+            return False
+        lease = job["lease"]
+        case = job["case_id"]
+        stage = job["stage"]
+        reserved = False
+        try:
+            if stage == "NORMALIZING":
+                self.store.complete(lease, normalize(self.store.payload(case)))
+            elif stage == "VALIDATING":
+                normalized = self.store.checkpoint(case, "NORMALIZING")
+                obs = self.store.checkpoint(case, "OBSERVING")
+                reason = self.store.checkpoint(case, "REASONING")
+                accepted = observations(
+                    obs["data"], photo_ids=[i["id"] for i in normalized["images"]]
+                )
+                assessment = reasoning_v2(
+                    reason["data"], accepted_observations=accepted
+                )
+                if reason["provenance"]["observations_sha256"] != digest(accepted):
+                    raise InvalidEvidence("observation_checkpoint_changed")
+                self.store.complete(
+                    lease,
+                    {
+                        "schema": "agro.v7.validated-assessment/v1",
+                        "observations": accepted,
+                        "assessment": assessment,
+                        "recommendations": [
+                            {
+                                "code": a["code"],
+                                "text": ACTION_TEXT[a["code"]],
+                                "observation_refs": a["observation_refs"],
+                            }
+                            for a in assessment["actions"]
+                        ],
+                        "photos": [
+                            {k: i[k] for k in ("id", "sha256", "source_sha256")}
+                            for i in normalized["images"]
+                        ],
+                        "provenance": {
+                            "observation_attempt": obs["provenance"],
+                            "reasoning_attempt": reason["provenance"],
+                        },
+                        "approval": "required",
+                        "quality": "structural_and_evidence_checks_only",
+                    },
+                )
+            else:
+                normalized = self.store.checkpoint(case, "NORMALIZING")
+                selected = knowledge(normalized["crop"])
+                prompt_path = (
+                    ROOT
+                    / "prompts"
+                    / (
+                        "observations-v1.txt"
+                        if stage == "OBSERVING"
+                        else "reasoning-v2.txt"
+                    )
+                )
+                prompt = prompt_path.read_text()
+                previous = (
+                    self.store.checkpoint(case, "OBSERVING")
+                    if stage == "REASONING"
+                    else None
+                )
+                data = {
+                    "crop_context": normalized["crop"],
+                    "client_text": normalized["client_text"],
+                    "context": normalized["context"],
+                    "knowledge": selected,
+                }
+                if previous:
+                    data["accepted_observations"] = previous["data"]
+                request = build_request(
+                    self.provider.config,
+                    prompt=prompt,
+                    context=data,
+                    images=normalized["images"] if stage == "OBSERVING" else (),
+                )
+                budget.reserve(self.store, lease, request, self.provider.config)
+                reserved = True
+                response = self.provider.execute(request)
+                failure = None
+                result = None
+                if response.category == "success":
+                    try:
+                        raw = strict_json(response.content)
+                        accepted = (
+                            observations(
+                                raw, photo_ids=[i["id"] for i in normalized["images"]]
+                            )
+                            if stage == "OBSERVING"
+                            else reasoning_v2(
+                                raw, accepted_observations=previous["data"]
+                            )
+                        )
+                        if (
+                            stage == "OBSERVING"
+                            and not accepted["observations"]
+                            and not accepted["missing_evidence"]
+                        ):
+                            raise InvalidEvidence("missing_evidence_not_explained")
+                        provenance = {
+                            "model": self.provider.config.model,
+                            "application_version": __version__,
+                            "config_sha256": self.provider.config.digest,
+                            "prompt_version": prompt_path.name,
+                            "prompt_sha256": hashlib.sha256(
+                                prompt.encode()
+                            ).hexdigest(),
+                            "knowledge_sha256": selected["version_sha256"],
+                            "request_sha256": request.digest,
+                            "response_sha256": response.content_hash,
+                            "provider_request_id": response.request_id,
+                            "attempt_id": job["attempt_id"],
+                            "input_tokens": response.usage.input_tokens,
+                            "output_tokens": response.usage.output_tokens,
+                            "elapsed_seconds": response.elapsed,
+                            "observations_sha256": digest(previous["data"])
+                            if previous
+                            else None,
+                        }
+                        result = {
+                            "schema": "agro.v7.inference-checkpoint/v1",
+                            "data": accepted,
+                            "provenance": provenance,
+                        }
+                    except (
+                        InvalidEvidence,
+                        ProviderContractError,
+                        TypeError,
+                        KeyError,
+                    ):
+                        failure = "invalid_evidence"
+                budget.finish(
+                    self.store, lease, response, result=result, failure=failure
+                )
+        except budget.FinancialHold:
+            if reserved:
+                self.store.fail(lease)
+            else:
+                self.store.block(lease, "financial_hold")
+        except (
+            InvalidEvidence,
+            InvalidImage,
+            ProviderContractError,
+            KeyError,
+            TypeError,
+            ValueError,
+        ):
+            # If a call might have happened, retain exposure; never retry it here.
+            if reserved:
+                self.store.fail(lease)
+            else:
+                self.store.block(lease, "invalid_stage_input")
+        return True
