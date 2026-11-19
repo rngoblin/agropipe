@@ -450,12 +450,18 @@ def main():
     args = parser.parse_args()
     if args.execute and args.export:
         parser.error("export and execute are mutually exclusive")
-    if args.execute:
-        if not args.authorization or not args.approval_sha256:
-            parser.error("explicit pinned authorization required")
-        result = execute(args.authorization, args.approval_sha256)
-    else:
-        result = export_preflight(args.export) if args.export else check()
+    try:
+        if args.execute:
+            if not args.authorization or not args.approval_sha256:
+                parser.error("explicit pinned authorization required")
+            result = execute(args.authorization, args.approval_sha256)
+        else:
+            result = export_preflight(args.export) if args.export else check()
+    except Exception:
+        parser.exit(
+            2,
+            "Probe refused or interrupted; inspect the private ledger. No automatic retry.\n",
+        )
     print(json.dumps(result, ensure_ascii=False))
 
 

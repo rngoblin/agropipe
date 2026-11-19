@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass, field, asdict
 import hashlib
+import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import os
 import re
@@ -245,6 +248,45 @@ class QwenProvider:
         return _exchange(self.config, request, self._transport)
 
 
+_http_exchange_active = ContextVar("agroscan_v7_http_exchange", default=False)
+
+
+class _HTTPDiagnosticFilter(logging.Filter):
+    def filter(self, record):
+        # httpcore DEBUG can include response headers; httpx INFO includes the
+        # untrusted reason phrase. Suppress only this v7 call's transport logs.
+        return not _http_exchange_active.get()
+
+
+_http_diagnostic_filter = _HTTPDiagnosticFilter()
+
+
+@contextmanager
+def _quiet_http_diagnostics():
+    names = {
+        "httpx",
+        "httpcore",
+        "httpcore.connection",
+        "httpcore.http11",
+        "httpcore.http2",
+        "httpcore.proxy",
+        "httpcore.socks",
+    }
+    names.update(
+        n
+        for n in list(logging.Logger.manager.loggerDict)
+        if n.startswith(("httpx.", "httpcore."))
+    )
+    for name in names:
+        logging.getLogger(name).addFilter(_http_diagnostic_filter)
+    token = _http_exchange_active.set(True)
+    try:
+        yield
+    finally:
+        _http_exchange_active.reset(token)
+
+
+@_quiet_http_diagnostics()
 def _exchange(config, request, transport, *, _authorized_probe=False):
     """Wire exchange only. Caller must reserve authority before live transport."""
     if (
@@ -369,6 +411,17 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
         content = message["content"]
         if message.get("role") != "assistant" or not isinstance(content, str):
             raise ProviderContractError("invalid_message")
+        checked_content = content
+        try:
+            # Decode JSON escapes too: a key echoed as \uXXXX must not survive
+            # later schema parsing into a checkpoint, PDF or diagnostic output.
+            checked_content = canonical(strict_json(content))
+        except ProviderContractError:
+            pass  # Domain validation still rejects malformed JSON downstream.
+        if config.api_key and (
+            config.api_key in content or config.api_key in checked_content
+        ):
+            return result("credential_echo", usage=usage, request_id=ident)
         return result("success", content, usage, ident)
     except httpx.TimeoutException:
         return result("timeout")

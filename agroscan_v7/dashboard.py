@@ -58,7 +58,7 @@ def create_app(store, transport, credentials, *, max_adapter=None):
 
     @app.exception_handler(Conflict)
     async def conflict(request, exc):
-        return Response("Operation rejected: " + str(exc), 409)
+        return Response("Operation rejected", 409)
 
     @app.get("/", response_class=HTMLResponse)
     def index():

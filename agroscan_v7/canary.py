@@ -8,7 +8,6 @@ from dataclasses import asdict
 import hashlib
 import json
 import os
-import sqlite3
 from pathlib import Path
 
 from . import budget, report
@@ -194,7 +193,9 @@ def main():
                 if args.command == "check"
                 else execute(store, args.authorization, args.approval_sha256, cfg)
             )
-    except (ValueError, OSError, TypeError, sqlite3.Error):
+    except Exception:
+        # Transport/OS exception messages may contain headers or payloads.
+        # Reservation remains durable; recovery decides UNKNOWN without retry.
         parser.exit(
             2,
             "Canary refused; verify private files, authority, holds and case state. No automatic retry.\n",
