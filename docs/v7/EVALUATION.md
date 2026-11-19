@@ -1,0 +1,13 @@
+# Evaluation evidence
+
+2026-11-19; isolated feature/agroscan-v7 worktree. Python 3.9.6 stdlib on local macOS; no package installations, live datasets or external service calls by tests. This is software-foundation validation, not agronomic evaluation.
+
+Command: `python3 -m unittest discover -s tests/v7 -v` — **18 tests PASS**, final observed run 0.200 s. This is suite duration, not processing latency. `python3 -m agroscan_v7` — PASS: synthetic event, normalization checkpoint, online SQLite backup and readback; stops with observation job pending. No diagnosis/PDF generated.
+
+Coverage: concurrent event dedupe and conflicting replay; source scoping; concurrent exclusive claims; transaction rollback when enqueue fails; checkpoint reopen; immutable attempts/outcomes/audit; stale lease rejection; lease expiry and bounded local retries; UNKNOWN external outcomes never reclaimed; safe worker error category; invalid/NaN result rejection; SQLite WAL backup and restore equality; foreign/future DB rejection; private permissions and symlink rejection; real subprocess exit after claim; mock five-stage scheduling ending at approval; lease bounds; four-photo evidence IDs, unknown/duplicate references, attempted observation rewrite, unsupported hypotheses and schema versions.
+
+Initial test run rejected macOS temporary paths because `/var` is a symlink. The harness and demo now resolve their own newly created temporary directory before passing it to the strict storage API. Production symlink rejection was retained. No production path was involved.
+
+Limits: generic store results currently require a versioned JSON envelope; domain evidence validation is separate and not yet wired to real stage handlers. Mock RENDERING is a scheduling fixture, not proof of PDF validity. No live inference, tokens, cost, MAX delivery, report visual QA, chemical-label validation, quality metrics or 12-minute canary measured. No whole-v6 regression result claimed; v6 source is unchanged. No historical customer data copied, no expert labels invented.
+
+Future evaluation corpus must record authorization, source hash, crop, scenario (disease/pest/nutrition/herbicide/abiotic/ambiguous/poor-image/missing-context), expert-label status and baseline output digest. Empty/unreviewed labels remain unreviewed. Compare supported observations, hallucinations, differential quality, uncertainty, actionability, dangerous recommendations, references, PDF clarity, elapsed time, tokens/cost and failures at case level. Record Qwen regressions explicitly. Paid probes require separate authorization and privacy clearance.
