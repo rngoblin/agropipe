@@ -101,3 +101,12 @@ is consumed and cannot be retried. Runtime HOLD and delivery HOLD remain active.
 No further request was made during result verification. Next: compare the matching
 request in ProxyAPI billing; then prepare RUB case accounting before any separately
 authorized full-case test.
+
+### Owner billing confirmation
+
+After the live result, the owner reported a 14-kopeck charge in the ProxyAPI
+dashboard. This is consistent with rounding the 13.5-kopeck token calculation,
+but the rounding rule and billing record were not independently verified.
+No immutable outcome or retained exposure was changed. See the
+[orchestrator handoff](ORCHESTRATOR_HANDOFF_QWEN.md) for current planning and
+remaining authorization boundaries.

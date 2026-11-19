@@ -1,59 +1,57 @@
-# Release readiness after Milestone 5 preparation: NO-GO for production
+# Release readiness — 2026-11-19
 
-The offline Definition of Done is met: authorized synthetic MAX intake completes both mocked Qwen stages, evidence validation, four-photo Russian PDF, human approval, durable outbox, mock delivery confirmation and backup/restart. All three crops pass. **99 offline tests pass.** M4 adds measured complexity review, documented-protocol checks, output-slack reservations, conservative discrepancy exposure, an image-interpretation probe tested only with mocks, nine-scenario evaluation, and maintenance commands for health/backup/held restore/read-only charge comparison. M5 adds exact synthetic preflight exports, immutable probe authority/attempt/outcome, safe response metadata and read-only probe billing comparison. Owner confirmed no API access yet. Reproduction and file map: [Milestone 5](MILESTONE_5.md).
+**NO-GO for production; GO for offline ProxyAPI pipeline integration.**
+Current handoff and next milestone scope: [Orchestrator report](ORCHESTRATOR_HANDOFF_QWEN.md).
+This snapshot supersedes earlier keyless/pre-probe readiness statements in M5.
 
-Evidence levels: offline PASS; real provider connectivity NOT TESTED; billable multimodal inference NOT TESTED; authenticated external billing NOT VERIFIED. Single-probe decision NO-GO pending configuration, privacy and exact owner approval.
+## Evidence
 
-Implemented: schema 3 migration; private SQLite WAL durable cases/jobs and immutable attempts/results; fenced provider/render/delivery completion; synthetic accounting including UNKNOWN; independent access tokens and quota; authenticated operator/admin console and audit; separate offline inference/delivery holds; one-page overflow-checked immutable PDFs; approval/rejection/revision; positive-receipt-only UNKNOWN delivery reconciliation; mock service loop; check-only default probe preparation.
+| Level | Current status |
+|---|---|
+| Offline pipeline | PASS: 108 tests in the last pre-probe run; Ruff F checks pass |
+| ProxyAPI connectivity | PASS: one owner-authorized request, HTTP 200 |
+| Synthetic multimodal result | PASS: correct shapes/colors/positions, validated local JSON schema |
+| Real agronomic two-stage case | NOT TESTED |
+| Dashboard charge | OWNER-REPORTED: 0.14 RUB, consistent with rounding the usage estimate of 0.135 RUB |
+| Independently authenticated billing | NOT VERIFIED; ledger remains UNRECONCILED |
+| Direct Alibaba live compatibility | NOT TESTED |
 
-Remaining blockers:
+[Persisted live result](PROXYAPI_LIVE_RESULT.json): 282 input tokens, 56 output
+including 11 reasoning tokens, 2.546 seconds. The private immutable ledger was
+checked read-only after owner execution. The owner's dashboard statement is
+recorded in the handoff, not substituted for authenticated billing evidence.
+The 10 RUB one-shot authorization is consumed; retained exposure is still 10 RUB.
+The reported 1000 RUB account top-up does not authorize further requests.
 
-- Separately approved real Qwen probe, account/workspace/region verification, privacy/retention review, actual multimodal/JSON/usage/token-bound/latency validation and tariff confirmation. Documented compatibility is not tested live compatibility.
-- Production financial authorization and externally authenticated billing reconciliation workflow. Read-only statement comparison is implemented but cannot establish invoice authenticity or clear UNKNOWN. Dashboard refuses unsafe retries but does not resolve provider UNKNOWN invoices. The future probe has its own one-shot authorization ledger and cannot authorize pipeline spending.
-- Real MAX upload/send/receipt/attachment transport, authenticated isolated webhook deployment, current TLS trust validation, recorded authorized sandbox events and lost-ack reconciliation against actual provider evidence. No active consumer was registered. Fake receipts do not establish real provider idempotency.
-- Expert-reviewed agronomic knowledge and authorized historical evaluation corpus. The new harness has nine synthetic scenarios with null expert labels; no actual model or v6 quality comparison has been run. Synthetic drawings and safe generic actions prove mechanics only. Factual report corrections require a new case. No chemical rates or treatment claims are invented.
-- Production UI identity/session lifecycle, HTTPS/reverse proxy, activation/auth rate limiting, operational credential rotation and retention/deletion policy. Current bearer-token console binds loopback; preview has an explicit PDF link fallback in browsers without embedded PDF support.
-- Server A packaging and native renderer dependencies, bounded load/memory tests, process supervision, monitored backups, real restore/rollback drill, deployment/egress audit and isolated owner canary. No production SLA or <=12-minute result claimed.
+## Existing implementation
 
-Safety state: financial live HOLD remains; normal Qwen and MAX runtime accepts mock transports only. Offline hold controls cannot enable real spending or sending. No production files, services, webhooks or credentials were changed; actual API cost and real messages are zero. Server B is unnecessary. Do not deploy based on this report.
+Durable SQLite cases/jobs, immutable attempts/results, fenced leases and recovery;
+two-stage mocked Qwen inference with evidence/photo references; versioned prompts
+and local crop context for sunflower, corn and winter wheat; access and quotas;
+operator console; PDF, human approval and durable mock MAX outbox; backup/restore.
+ProxyAPI request profile and a separately authorized one-shot RUB probe are ready
+and the latter has been used successfully. No production service was changed.
 
-## ProxyAPI preparation (2026-11-19)
+## Remaining blockers
 
-[ProxyAPI profile](PROXYAPI.md) supports offline request preparation, mocked
-responses and RUB preflight estimates. 103 offline tests pass. Live status is
-NO_GO: Qwen4-Max visual capability is unconfirmed and RUB durable accounting
-is not enabled. Existing USD authorities cannot reserve ProxyAPI calls.
-No live probe, production change or client delivery was performed.
+- RUB-aware **case** accounting, aggregate authorization/reservations and append-only
+  billing review. Existing case authority assumes USD and refuses ProxyAPI.
+- Gated live provider integration into durable jobs. Normal QwenProvider remains
+  mock-only; probe authority cannot authorize case traffic.
+- Separately authorized two-stage real canary, cost/token-bound checks, expert
+  agronomic evaluation, approved data and privacy/retention review. A successful
+  shape-recognition probe does not establish diagnostic quality or an SLA.
+- Provider-side spending cap, authenticated billing evidence and explicit handling
+  of unreconciled exposure. Estimates do not guarantee external spending bounds.
+- Real MAX upload/send/receipt transport and isolated authenticated webhook,
+  lost-ack reconciliation and delivery approval. No client messages were sent.
+- Server A packaging, secrets/rotation, HTTPS/session controls, bounded load,
+  monitored backups, restore/rollback drill and explicit deployment authorization.
 
-## Owner-approved ProxyAPI probe preparation
+Financial runtime HOLD and delivery HOLD remain active. Offline controls cannot
+activate paid inference or real sending. v6.6 production stays untouched; Server B
+is not required. No new paid request, deploy, restart or client delivery is
+permitted by this readiness report.
 
-One synthetic 10 RUB probe is now supported via private v3 RUB authorization.
-108 offline tests pass, including crash/timeout one-shot behavior, full-cap
-reservation, invalid currency rejection and read-only billing comparison.
-A private invocation is prepared for the owner terminal, where the key resides.
-No live result or external billing evidence exists yet. Runtime HOLD remains;
-full case accounting for ProxyAPI is still disabled. See [ProxyAPI](PROXYAPI.md).
-
-## Observed single live probe — 2026-11-19
-
-The owner executed the approved one-shot launcher in their terminal. The local
-immutable probe ledger was subsequently opened read-only and matched the supplied
-output. [Sanitized persisted result](PROXYAPI_LIVE_RESULT.json) records HTTP 200,
-model `qwen/qwen4-max`, valid structured JSON and correct identification of the
-red circle on the left and blue square on the right against a white background.
-Latency: 2.546 seconds. Usage: 282 input tokens, 56 output tokens, including
-11 reasoning tokens (not charged twice in local calculation).
-
-Connectivity and synthetic multimodal interpretation: PASS for this exact
-ProxyAPI route/request. This is not direct Alibaba compatibility verification or
-agronomic accuracy evidence. General vision quality and full two-stage live cases
-remain untested. The earlier model-card modality ambiguity is resolved for this
-specific request by the actual response.
-
-Calculated usage charge: 135,000 micro-RUB = 0.135 RUB (13.5 kopecks).
-External account billing remains UNRECONCILED; no invoice or account debit was
-independently checked. Reserved exposure remains 10 RUB. The one authorization
-is consumed and cannot be retried. Runtime HOLD and delivery HOLD remain active.
-No further request was made during result verification. Next: compare the matching
-request in ProxyAPI billing; then prepare RUB case accounting before any separately
-authorized full-case test.
+Historical preparation: [Milestone 5](MILESTONE_5.md).
+Current provider/probe design: [ProxyAPI](PROXYAPI.md).
