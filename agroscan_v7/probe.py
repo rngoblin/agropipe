@@ -36,6 +36,8 @@ def prepare():
     base = QwenConfig.from_env()
     cfg = QwenConfig(
         endpoint=base.endpoint,
+        model=base.model,
+        provider=base.provider,
         api_key=base.api_key,
         max_input_tokens=20000,
         max_output_tokens=512,
@@ -108,10 +110,15 @@ def check():
         "mode": "check_only",
         "decision": "NO_GO",
         "live_hold": True,
+        "provider": config.provider,
+        "currency": "RUB" if config.provider == "proxyapi" else "USD",
+        "cost_is_verified_cap": False,
         "model": config.model,
         "endpoint": config.endpoint,
-        "region": "ap-southeast-1",
-        "deployment_scope": "International",
+        "region": "UNVERIFIED" if config.provider == "proxyapi" else "ap-southeast-1",
+        "deployment_scope": "UNVERIFIED"
+        if config.provider == "proxyapi"
+        else "International",
         "credential_present": bool(config.api_key),
         "credential_verified": False,
         "endpoint_configured": config.endpoint != QwenConfig.endpoint,
@@ -134,7 +141,10 @@ def check():
         "requested_output_tokens": config.max_output_tokens,
         "output_bound": config.output_reservation_tokens,
         "calculated_maximum_micro": token_cost(
-            1500000, 4500000, config.max_input_tokens, config.output_reservation_tokens
+            300000000 if config.provider == "proxyapi" else 1500000,
+            900000000 if config.provider == "proxyapi" else 4500000,
+            config.max_input_tokens,
+            config.output_reservation_tokens,
         ),
         "provider_hard_cap_verified": False,
         "synthetic_only": True,
@@ -155,6 +165,14 @@ def check():
             "privacy_clearance_missing",
             "provider_hard_cap_unverified",
         ]
+        + (
+            [
+                "proxyapi_visual_support_unverified",
+                "proxyapi_paid_accounting_not_enabled",
+            ]
+            if config.provider == "proxyapi"
+            else []
+        )
         + ([] if config.api_key else ["credential_missing"])
         + (
             []
@@ -195,6 +213,8 @@ def export_preflight(directory):
 def execute(authorization_path, approval_sha256):
     """Explicit authorization required; tests replace HTTPTransport before entry."""
     cfg, request = prepare()
+    if cfg.provider == "proxyapi":
+        raise ProbeHold("proxyapi_live_hold")
     path = Path(authorization_path)
     if (
         not path.is_absolute()

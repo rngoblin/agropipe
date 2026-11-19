@@ -38,6 +38,7 @@ class QwenConfig:
     endpoint: str = "https://offline.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions"
     model: str = "qwen4-max"
     api_key: str = field(default="", repr=False, compare=False)
+    provider: str = "alibaba"
     timeout_seconds: int = 30
     max_input_tokens: int = 100_000
     max_output_tokens: int = 4096
@@ -49,24 +50,49 @@ class QwenConfig:
             or any(ord(c) < 32 for c in self.api_key)
         ):
             raise ProviderContractError("invalid_credentials")
+        if self.provider not in ("alibaba", "proxyapi"):
+            raise ProviderContractError("invalid_provider")
         url = urlsplit(self.endpoint)
         if (
             url.scheme != "https"
             or not url.hostname
+            or not re.fullmatch(r"[a-z0-9.-]+", url.hostname)
+            or "\\" in self.endpoint
             or url.username
             or url.password
             or url.query
             or url.fragment
             or url.port not in (None, 443)
-            or not (
-                url.hostname.endswith(".maas.aliyuncs.com")
-                or url.hostname
-                in ("dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com")
+            or (
+                self.provider == "alibaba"
+                and not (
+                    url.hostname.endswith(".maas.aliyuncs.com")
+                    or url.hostname
+                    in ("dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com")
+                )
             )
-            or url.path != "/compatible-mode/v1/chat/completions"
+            or (
+                self.provider == "alibaba"
+                and url.path != "/compatible-mode/v1/chat/completions"
+            )
+            or (
+                self.provider == "proxyapi"
+                and (
+                    url.hostname != "api.proxyapi.ru"
+                    or url.path != "/v1/chat/completions"
+                )
+            )
         ):
             raise ProviderContractError("invalid_endpoint")
-        if not re.fullmatch(r"qwen[0-9a-z.-]+", self.model) or "preview" in self.model:
+        model_valid = (
+            (self.model == "qwen/qwen4-max")
+            if self.provider == "proxyapi"
+            else (
+                re.fullmatch(r"qwen[0-9a-z.-]+", self.model)
+                and "preview" not in self.model
+            )
+        )
+        if not model_valid:
             raise ProviderContractError("invalid_model")
         for name, maximum in (
             ("timeout_seconds", 120),
@@ -80,8 +106,16 @@ class QwenConfig:
     @classmethod
     def from_env(cls):
         # No legacy/OpenAI variables and no dotenv imports.
+        provider = os.environ.get("AGROSCAN_V7_QWEN_PROVIDER", "alibaba")
         return cls(
-            endpoint=os.environ.get("AGROSCAN_V7_QWEN_ENDPOINT", cls.endpoint),
+            provider=provider,
+            model="qwen/qwen4-max" if provider == "proxyapi" else "qwen4-max",
+            endpoint=os.environ.get(
+                "AGROSCAN_V7_QWEN_ENDPOINT",
+                "https://api.proxyapi.ru/v1/chat/completions"
+                if provider == "proxyapi"
+                else cls.endpoint,
+            ),
             api_key=os.environ.get("AGROSCAN_V7_QWEN_API_KEY", ""),
         )
 
@@ -93,6 +127,9 @@ class QwenConfig:
     @property
     def digest(self):
         public = {k: v for k, v in asdict(self).items() if k != "api_key"}
+        # Preserve existing Alibaba authorization fingerprints.
+        if self.provider == "alibaba":
+            public.pop("provider")
         public["output_reservation_tokens"] = self.output_reservation_tokens
         return hashlib.sha256(canonical(public).encode()).hexdigest()
 
@@ -162,6 +199,9 @@ def build_request(config, *, prompt, context, images=()):
         "max_completion_tokens": config.max_output_tokens,
         "response_format": {"type": "json_object"},
     }
+    if config.provider == "proxyapi":
+        body.pop("enable_thinking")
+        body["reasoning_effort"] = "minimal"
     raw = canonical(body)
     if len(raw.encode()) > 12_000_000:
         raise ProviderContractError("request_too_large")
@@ -183,6 +223,8 @@ class QwenProvider:
 
 def _exchange(config, request, transport):
     """Wire exchange only. Caller must reserve authority before live transport."""
+    if config.provider == "proxyapi" and type(transport) is not httpx.MockTransport:
+        raise ProviderContractError("proxyapi_live_hold")
     validate_request(config, request)
     started = time.monotonic()
     metadata = {}
@@ -321,7 +363,7 @@ def validate_request(config, request):
         "model",
         "messages",
         "stream",
-        "enable_thinking",
+        "reasoning_effort" if config.provider == "proxyapi" else "enable_thinking",
         "max_completion_tokens",
         "response_format",
     }:
@@ -329,7 +371,11 @@ def validate_request(config, request):
     if (
         body["model"] != config.model
         or body["stream"] is not False
-        or body["enable_thinking"] is not False
+        or (
+            body.get("reasoning_effort") != "minimal"
+            if config.provider == "proxyapi"
+            else body.get("enable_thinking") is not False
+        )
         or type(body["max_completion_tokens"]) is not int
         or body["max_completion_tokens"] != config.max_output_tokens
         or body["response_format"] != {"type": "json_object"}

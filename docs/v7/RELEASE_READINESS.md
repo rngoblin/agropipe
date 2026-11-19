@@ -16,3 +16,11 @@ Remaining blockers:
 - Server A packaging and native renderer dependencies, bounded load/memory tests, process supervision, monitored backups, real restore/rollback drill, deployment/egress audit and isolated owner canary. No production SLA or <=12-minute result claimed.
 
 Safety state: financial live HOLD remains; normal Qwen and MAX runtime accepts mock transports only. Offline hold controls cannot enable real spending or sending. No production files, services, webhooks or credentials were changed; actual API cost and real messages are zero. Server B is unnecessary. Do not deploy based on this report.
+
+## ProxyAPI preparation (2026-11-19)
+
+[ProxyAPI profile](PROXYAPI.md) supports offline request preparation, mocked
+responses and RUB preflight estimates. 103 offline tests pass. Live status is
+NO_GO: Qwen4-Max visual capability is unconfirmed and RUB durable accounting
+is not enabled. Existing USD authorities cannot reserve ProxyAPI calls.
+No live probe, production change or client delivery was performed.

@@ -116,6 +116,8 @@ def reserve(store, lease, request, config):
     """Atomic authorization + liability reservation + dispatch intent, before I/O."""
     from .provider import validate_request
 
+    if config.provider != "alibaba":
+        raise FinancialHold("provider_currency_accounting_not_enabled")
     validate_request(config, request)
     with store.db(write=True) as db:
         job = store._leased(db, lease)

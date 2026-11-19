@@ -1,0 +1,114 @@
+"""Proxy profile tests never use a real HTTP transport or credential."""
+
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+import httpx
+from agroscan_v7 import probe
+from agroscan_v7.budget import FinancialHold, reserve
+from agroscan_v7.provider import (
+    QwenConfig,
+    QwenProvider,
+    ProviderContractError,
+    _exchange,
+)
+
+
+class ProxyTests(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(
+            os.environ,
+            {
+                "AGROSCAN_V7_QWEN_PROVIDER": "proxyapi",
+                "AGROSCAN_V7_QWEN_API_KEY": "synthetic-key",
+            },
+            clear=True,
+        )
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_preflight_rubles_no_authority(self):
+        report = probe.check()
+        self.assertEqual(
+            report["endpoint"], "https://api.proxyapi.ru/v1/chat/completions"
+        )
+        self.assertEqual(report["model"], "qwen/qwen4-max")
+        self.assertEqual(report["currency"], "RUB")
+        self.assertEqual(report["calculated_maximum_micro"], 6469800)
+        self.assertEqual(report["authorized_dispatches"], 0)
+        self.assertTrue(report["live_hold"])
+        self.assertIn("proxyapi_visual_support_unverified", report["blockers"])
+        self.assertNotIn("synthetic-key", json.dumps(report))
+
+    def test_mock_wire_contract(self):
+        cfg, request = probe.prepare()
+
+        def handler(req):
+            self.assertEqual(str(req.url), cfg.endpoint)
+            self.assertEqual(req.headers["authorization"], "Bearer synthetic-key")
+            body = json.loads(req.content)
+            self.assertEqual(body["model"], "qwen/qwen4-max")
+            self.assertEqual(body["reasoning_effort"], "minimal")
+            self.assertNotIn("enable_thinking", body)
+            self.assertTrue(
+                any(p["type"] == "image_url" for p in body["messages"][1]["content"])
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "id": "proxy-1",
+                    "model": cfg.model,
+                    "choices": [
+                        {
+                            "finish_reason": "stop",
+                            "message": {
+                                "role": "assistant",
+                                "content": (
+                                    probe.ROOT / "visual_probe_expected.json"
+                                ).read_text(),
+                            },
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 100,
+                        "completion_tokens": 40,
+                        "total_tokens": 140,
+                    },
+                },
+            )
+
+        response = QwenProvider(cfg, transport=httpx.MockTransport(handler)).execute(
+            request
+        )
+        self.assertEqual(response.category, "success")
+        self.assertTrue(probe.validate_visual_response(json.loads(response.content)))
+
+    def test_live_and_old_accounting_rejected_before_io(self):
+        cfg, request = probe.prepare()
+        with self.assertRaisesRegex(probe.ProbeHold, "proxyapi_live_hold"):
+            probe.execute("/does-not-exist", "unused")
+        with self.assertRaisesRegex(ProviderContractError, "proxyapi_live_hold"):
+            _exchange(cfg, request, None)
+        with self.assertRaisesRegex(FinancialHold, "provider_currency"):
+            reserve(None, None, request, cfg)
+
+    def test_cross_provider_and_placeholder_rejected(self):
+        for endpoint in [
+            QwenConfig.endpoint,
+            "https://api.proxyapi.ru.evil.example/v1/chat/completions",
+            "https://<WorkspaceId>.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
+        ]:
+            with (
+                self.subTest(endpoint=endpoint),
+                patch.dict(os.environ, {"AGROSCAN_V7_QWEN_ENDPOINT": endpoint}),
+            ):
+                with self.assertRaises(ProviderContractError):
+                    QwenConfig.from_env()
+        with self.assertRaises(ProviderContractError):
+            QwenConfig(endpoint="https://api.proxyapi.ru/v1/chat/completions")
+        with self.assertRaises(ProviderContractError):
+            QwenConfig(
+                endpoint="https://<WorkspaceId>.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions"
+            )
