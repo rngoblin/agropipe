@@ -337,6 +337,8 @@ class M6Tests(unittest.TestCase):
         proposal = canary.preflight(self.store, self.case, self.cfg)[
             "authority_proposal"
         ]
+        proposal["schema"] = "agro.v7.case-authority/v1"
+        proposal["policy"]["authorization_basis"] = "verified_exposure"
         proposal["policy"].update(
             expires=10000,
             approval_reference="mock-owner",
@@ -583,6 +585,8 @@ class M6Tests(unittest.TestCase):
         proposal = canary.preflight(self.store, self.case, self.cfg)[
             "authority_proposal"
         ]
+        proposal["schema"] = "agro.v7.case-authority/v1"
+        proposal["policy"]["authorization_basis"] = "verified_exposure"
         proposal["policy"].update(
             expires=999,
             approval_reference="mock",
@@ -597,6 +601,8 @@ class M6Tests(unittest.TestCase):
             budget.authorize_canary(
                 self.store, path, hashlib.sha256(path.read_bytes()).hexdigest()
             )
+        proposal["schema"] = "agro.v7.case-authority/v1"
+        proposal["policy"]["authorization_basis"] = "verified_exposure"
         proposal["policy"].update(expires=10000, case_sha256="0" * 64)
         path.write_text(canonical(proposal))
         with patch.object(httpx, "HTTPTransport") as transport:
@@ -678,6 +684,8 @@ class M6Tests(unittest.TestCase):
         proposal = canary.preflight(self.store, self.case, self.cfg)[
             "authority_proposal"
         ]
+        proposal["schema"] = "agro.v7.case-authority/v1"
+        proposal["policy"]["authorization_basis"] = "verified_exposure"
         proposal["policy"].update(
             expires=10000,
             approval_reference="mock owner",

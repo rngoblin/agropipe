@@ -1,3 +1,10 @@
+> 2026-11-20 superseding correction: local 70 RUB authorization and accepted
+> external overspend risk are now represented by case-authority/v2. Provider key
+> budget is OWNER_REPORTED; provider hard cap remains NOT_VERIFIED and is not a
+> mandatory gate for this explicitly accepted scope. Atomic budgets, UNKNOWN and
+> default HOLD remain enforced. See [current evidence, tests and exact invocation](MILESTONE_7_LIVE_RESULT.md).
+> Historical verified-cap/missing-approval statements below do not apply to v2.
+
 # AGROSCAN v7 — Milestone 7 preflight
 
 Дата: 19 ноября 2026, Asia/Yekaterinburg. Source baseline: `259a91c`.

@@ -53,6 +53,7 @@ def preflight(store, case_id, config):
         model=config.model,
         currency="RUB",
         scope="canary",
+        authorization_basis="local_limit_with_accepted_external_risk",
         budget_id="m6-two-stage-canary",
         global_micro=80_000_000,
         opening_exposure_micro=10_000_000,
@@ -104,12 +105,12 @@ def preflight(store, case_id, config):
         "observation_request_sha256": request.digest,
         "reasoning_request_binding": "validated observation checkpoint + pinned templates and configuration; bytes depend on stage 1",
         "authority_proposal": {
-            "schema": "agro.v7.case-authority/v1",
+            "schema": "agro.v7.case-authority/v2",
             "policy": asdict(policy),
         },
         "blockers": [
             "new_owner_authorization_required",
-            "maximum_exposure_unverified",
+            "explicit_external_risk_acceptance_required",
             "expert_expectations_unavailable",
         ],
     }

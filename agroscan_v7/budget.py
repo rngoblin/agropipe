@@ -80,7 +80,12 @@ class BudgetPolicy:
     approval_reference: str = ""
     permission_reference: str = ""
     exposure_review_reference: str = ""
-    maximum_exposure_verified: bool = False
+    maximum_exposure_verified: bool = False  # Legacy verified-exposure authority.
+    authorization_basis: str = "verified_exposure"
+    provider_key_budget_status: str = "NOT_VERIFIED"
+    provider_hard_spend_cap_status: str = "NOT_VERIFIED"
+    external_overspend_risk_accepted: bool = False
+    risk_acceptance_reference: str = ""
     template_sha256: str = ""
     observation_request_sha256: str = ""
     opening_exposure_micro: int = 0
@@ -134,6 +139,10 @@ class BudgetPolicy:
             "approval_reference",
             "permission_reference",
             "exposure_review_reference",
+            "authorization_basis",
+            "provider_key_budget_status",
+            "provider_hard_spend_cap_status",
+            "risk_acceptance_reference",
             "template_sha256",
             "observation_request_sha256",
         ):
@@ -152,9 +161,33 @@ class BudgetPolicy:
             raise FinancialHold("invalid_proxyapi_tariff")
         if type(self.maximum_exposure_verified) is not bool:
             raise FinancialHold("invalid_exposure_review")
+        if type(self.external_overspend_risk_accepted) is not bool:
+            raise FinancialHold("invalid_risk_acceptance")
+        if self.authorization_basis not in (
+            "verified_exposure",
+            "local_limit_with_accepted_external_risk",
+        ):
+            raise FinancialHold("invalid_authorization_basis")
+        if (
+            self.provider_key_budget_status not in ("NOT_VERIFIED", "OWNER_REPORTED")
+            or self.provider_hard_spend_cap_status != "NOT_VERIFIED"
+        ):
+            raise FinancialHold("unsupported_provider_verification_claim")
+        if self.scope != "canary" and self.authorization_basis != "verified_exposure":
+            raise FinancialHold("risk_exception_requires_scoped_canary")
         if self.scope == "canary":
-            if not self.maximum_exposure_verified:
-                raise FinancialHold("maximum_exposure_unverified")
+            if self.authorization_basis == "verified_exposure":
+                if not self.maximum_exposure_verified:
+                    raise FinancialHold("maximum_exposure_unverified")
+                if self.external_overspend_risk_accepted:
+                    raise FinancialHold("ambiguous_authorization_basis")
+            elif (
+                self.maximum_exposure_verified
+                or not self.external_overspend_risk_accepted
+                or not self.risk_acceptance_reference.strip()
+                or self.provider_key_budget_status != "OWNER_REPORTED"
+            ):
+                raise FinancialHold("explicit_external_risk_acceptance_required")
             if self.provider != "proxyapi" or not all(
                 v.strip()
                 for v in (
@@ -498,6 +531,15 @@ def summary(store):
             + sum(max(r["reserved_micro"], r["actual_micro"] or 0) for r in rows),
             "live_hold": True,
             "scope": policy.scope if policy else "offline",
+            "local_authorization_limit_micro": policy.case_micro if policy else 0,
+            "authorization_basis": policy.authorization_basis if policy else None,
+            "provider_key_budget_status": policy.provider_key_budget_status
+            if policy
+            else "NOT_VERIFIED",
+            "provider_hard_spend_cap_status": "NOT_VERIFIED",
+            "external_overspend_risk_accepted": policy.external_overspend_risk_accepted
+            if policy
+            else False,
             "calls": len(rows),
             "estimated_micro": sum(r["estimated_micro"] for r in rows),
             "reported_micro": sum(r["actual_micro"] or 0 for r in rows),
@@ -621,9 +663,33 @@ def authorize_canary(store, path, approval_sha256):
     if hashlib.sha256(raw).hexdigest() != approval_sha256:
         raise FinancialHold("approval_hash_mismatch")
     doc = strict_json(raw)
-    if set(doc) != {"schema", "policy"} or doc["schema"] != "agro.v7.case-authority/v1":
+    if (
+        not isinstance(doc, dict)
+        or set(doc) != {"schema", "policy"}
+        or doc["schema"]
+        not in ("agro.v7.case-authority/v1", "agro.v7.case-authority/v2")
+    ):
         raise FinancialHold("case_authority_schema")
     policy = BudgetPolicy(**doc["policy"])
+    if doc["schema"].endswith("/v1"):
+        if (
+            policy.authorization_basis != "verified_exposure"
+            or policy.external_overspend_risk_accepted
+        ):
+            raise FinancialHold("risk_acceptance_requires_v2_authority")
+    elif (
+        not {
+            "authorization_basis",
+            "provider_key_budget_status",
+            "provider_hard_spend_cap_status",
+            "external_overspend_risk_accepted",
+            "risk_acceptance_reference",
+            "maximum_exposure_verified",
+        }
+        <= set(doc["policy"])
+        or policy.authorization_basis != "local_limit_with_accepted_external_risk"
+    ):
+        raise FinancialHold("explicit_v2_financial_terms_required")
     if policy.scope != "canary" or policy.database_path != str(store.path):
         raise FinancialHold("canary_scope_required")
     policy.validate()

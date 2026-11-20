@@ -1,3 +1,10 @@
+> 2026-11-20 superseding correction: local 70 RUB authorization and accepted
+> external overspend risk are now represented by case-authority/v2. Provider key
+> budget is OWNER_REPORTED; provider hard cap remains NOT_VERIFIED and is not a
+> mandatory gate for this explicitly accepted scope. Atomic budgets, UNKNOWN and
+> default HOLD remain enforced. See [current evidence, tests and exact invocation](MILESTONE_7_LIVE_RESULT.md).
+> Historical verified-cap/missing-approval statements below do not apply to v2.
+
 # M6 — currency-safe case accounting
 
 Schema 4 extends the existing case budget ledger; there is no second pipeline

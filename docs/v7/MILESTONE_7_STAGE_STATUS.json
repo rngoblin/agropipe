@@ -2,8 +2,8 @@
   "schema": "agro.v7.canary-execution-status/v1",
   "date": "2026-11-20",
   "timezone": "Asia/Yekaterinburg",
-  "source_baseline": "30ab536",
-  "decision": "NO_GO_BLOCKED",
+  "source_baseline": "5e2a28a",
+  "decision": "READY_FOR_OWNER_TERMINAL",
   "case_id": "51599d8b05ab495085aa426aa0f39451",
   "provider": "proxyapi",
   "model": "qwen/qwen4-max",
@@ -49,7 +49,10 @@
     }
   },
   "blockers": [
-    "credential_not_available_to_agent_process",
-    "existing_authority_requires_verified_exposure_not_owner_reported_local_limit"
-  ]
+    "credential_not_available_to_agent_process"
+  ],
+  "provider_key_budget_status": "OWNER_REPORTED",
+  "provider_hard_spend_cap_status": "NOT_VERIFIED",
+  "external_overspend_risk_accepted": true,
+  "authorization_basis": "local_limit_with_accepted_external_risk"
 }
