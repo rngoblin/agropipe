@@ -1,6 +1,6 @@
 """Qwen Chat Completions contract; M2 permits httpx.MockTransport ONLY."""
 
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, InitVar
 import hashlib
 import logging
 from contextlib import contextmanager
@@ -167,6 +167,16 @@ class Response:
     provider_error_code: str | None = None
     body_sha256: str | None = None
     finish_reason: str | None = None
+    diagnostic_content: InitVar[bytes] = b""
+
+    def __post_init__(self, diagnostic_content):
+        # Deliberately excluded from dataclass fields/asdict and repr: ordinary
+        # response serialization must never become a raw diagnostic log.
+        object.__setattr__(self, "_diagnostic_body", diagnostic_content)
+
+    @property
+    def diagnostic_body(self):
+        return self._diagnostic_body
 
     @property
     def content_hash(self):
@@ -301,14 +311,18 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
     metadata = {}
     observed_id = None
     usage = None
+    received = bytearray()
 
     def result(category, content="", usage=None, request_id=None):
+        from .diagnostics import redact
+
         return Response(
             category,
             content,
             usage,
             request_id or observed_id,
             time.monotonic() - started,
+            diagnostic_content=redact(bytes(received), config.api_key),
             **metadata,
         )
 
@@ -337,6 +351,7 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
                     metadata["transport_request_id"] = header_id
                 chunks, size = [], 0
                 for chunk in response.iter_bytes():
+                    received.extend(chunk[: max(0, 1_000_000 - len(received))])
                     size += len(chunk)
                     if size > 1_000_000:
                         return result("response_too_large")
@@ -379,6 +394,21 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
         if envelope.get("model") != config.model:
             raise ProviderContractError("model_mismatch")
         metadata["reported_model"] = config.model
+        early_choices = envelope.get("choices")
+        if (
+            isinstance(early_choices, list)
+            and len(early_choices) == 1
+            and isinstance(early_choices[0], dict)
+        ):
+            early_finish = early_choices[0].get("finish_reason")
+            if early_finish in (
+                "stop",
+                "length",
+                "content_filter",
+                "tool_calls",
+                "function_call",
+            ):
+                metadata["finish_reason"] = early_finish
         raw_usage = envelope["usage"]
         counts = [
             raw_usage["prompt_tokens"],
@@ -426,6 +456,8 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
         content = message["content"]
         if message.get("role") != "assistant" or not isinstance(content, str):
             raise ProviderContractError("invalid_message")
+        if not content.strip():
+            return result("empty_completion", usage=usage, request_id=ident)
         checked_content = content
         try:
             # Decode JSON escapes too: a key echoed as \uXXXX must not survive

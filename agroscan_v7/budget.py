@@ -447,6 +447,21 @@ def finish(store, lease, response, *, result=None, failure=None):
 
             metadata = asdict(response)
             metadata.pop("content")
+            metadata["validation_outcome"] = failure or (
+                "validated" if result is not None else "not_validated"
+            )
+            metadata["diagnostic"] = {"status": "NOT_REQUIRED"}
+            if failure or response.category != "success":
+                metadata["diagnostic"] = {"status": "NO_BODY"}
+                if response.diagnostic_body:
+                    from . import diagnostics
+
+                    try:
+                        metadata["diagnostic"] = diagnostics.save(
+                            store.path, attempt, response.diagnostic_body
+                        )
+                    except (OSError, ValueError):
+                        metadata["diagnostic"] = {"status": "PERSIST_FAILED"}
             metadata["content_sha256"] = response.content_hash
             db.execute(
                 "INSERT INTO provider_metadata VALUES(?,?)",

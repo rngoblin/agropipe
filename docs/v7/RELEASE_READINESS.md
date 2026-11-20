@@ -1,3 +1,13 @@
+# M7.2 current readiness
+
+**Offline diagnostics updated; live dispatch NOT AUTHORIZED.**
+[Output budget and revised preflight](M7_2_OUTPUT_BUDGET.md) recommends4096 completion
+tokens/minimal reasoning for a separately approved OBSERVING-only experiment.
+Current live configuration remains1024. Preserved exposure71.8612 RUB; proposed
+new reserve33.6954 RUB would raise aggregate exposure to105.5566 RUB. No release,
+reconciliation, retry, REASONING, MAX or production changes. Historical sections
+below are superseded for current readiness.
+
 # M7.1 retry readiness
 
 Offline readiness: 159 tests PASS. No new paid dispatch authorized.
