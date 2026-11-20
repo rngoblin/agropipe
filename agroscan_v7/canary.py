@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 
 from . import budget, report
+from .canary_operator import termination_signals
 from .pipeline import Pipeline, normalize, knowledge
 from .provider import QwenConfig, QwenProvider, build_request, strict_json
 from .store import Store, Conflict, canonical
@@ -131,6 +132,8 @@ def execute(store, authorization, approval_sha256, config):
     runner = Pipeline(store, QwenProvider.for_canary(config), case_id=policy.case_id)
     store.recover()
     for _ in range(4):
+        if policy.observing_only and store.checkpoint(policy.case_id, "OBSERVING"):
+            break
         if not runner.run_once():
             break
     report.run_once(store, case_id=policy.case_id)
@@ -205,4 +208,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        with termination_signals():
+            main()
+    except KeyboardInterrupt:
+        raise SystemExit(
+            "Canary interrupted; preserve database and inspect status. No automatic retry."
+        ) from None

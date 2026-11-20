@@ -90,8 +90,11 @@ class BudgetPolicy:
     observation_request_sha256: str = ""
     opening_exposure_micro: int = 0
     max_calls: int = 2
+    observing_only: bool = False
 
     def validate(self):
+        if type(self.observing_only) is not bool:
+            raise FinancialHold("invalid_stage_scope")
         if (
             type(self.opening_exposure_micro) is not int
             or self.opening_exposure_micro < 0
@@ -291,6 +294,8 @@ def reserve(store, lease, request, config, *, live=False):
         if job["stage"] not in ("OBSERVING", "REASONING"):
             raise FinancialHold("invalid_inference_stage")
         policy = policy_for(db)
+        if policy.observing_only and job["stage"] != "OBSERVING":
+            raise FinancialHold("observing_only_authority")
         if (
             policy.provider != config.provider
             or policy.model != config.model
@@ -354,7 +359,9 @@ def reserve(store, lease, request, config, *, live=False):
             for r in rows
             if int(r["created"] // 86400) == int(store.now() // 86400)
         )
-        remaining = (2 if job["stage"] == "OBSERVING" else 1) * reserve_micro
+        remaining = (
+            2 if job["stage"] == "OBSERVING" and not policy.observing_only else 1
+        ) * reserve_micro
         case_used = sum(used(r) for r in case_rows)
         if (
             case_used + remaining > policy.case_micro

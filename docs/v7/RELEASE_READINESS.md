@@ -1,3 +1,12 @@
+# M7.1 retry readiness
+
+Offline readiness: 159 tests PASS. No new paid dispatch authorized.
+[Retry preflight](M7_1_RETRY_PREFLIGHT.md) defines a disabled one-stage candidate,
+detached launch, read-only monitoring, signal behavior and cumulative exposure.
+One OBSERVING retry with unchanged1024 output would retain71.8612 RUB aggregate;
+two new stages would require102.7912 RUB and exceed existing80 RUB authority.
+Original failed attempt, charge evidence and reserves remain unchanged.
+
 # Current status — interrupted OBSERVING
 
 **STOPPED: UNKNOWN_PROVIDER_OUTCOME. No additional paid calls authorized.**
