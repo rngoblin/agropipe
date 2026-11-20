@@ -137,6 +137,9 @@ class LifecycleTests(unittest.TestCase):
         large = deepcopy(result)
         large["observations"]["uncertainty"] = "Длинное пояснение. " * 100
         large["assessment"]["uncertainty"] = "Длинное пояснение. " * 100
+        large["assessment"]["missing_information"] = [
+            f"{i}: " + "Необходимо уточнение. " * 40 for i in range(20)
+        ]
         with self.assertRaises(report.ReportError):
             report.render(case, 1, self.store.checkpoint(case, "NORMALIZING"), large)
         with self.assertRaises(report.ReportError):
@@ -584,3 +587,30 @@ class LifecycleTests(unittest.TestCase):
         html = (Path(__file__).parents[2] / "agroscan_v7/dashboard.html").read_text()
         self.assertNotIn("innerHTML", html)
         self.assertIn("textContent", html)
+
+    def test_compact_report_retains_final_uncertainty_and_long_observations(self):
+        case, _ = self.rendered()
+        value = deepcopy(self.store.checkpoint(case, "VALIDATING"))
+        original = value["observations"]["observations"][0]
+        value["observations"]["observations"] = [
+            dict(
+                original,
+                id=f"long-{i}",
+                text=(
+                    "Видимые изменения окраски листьев требуют сравнения с растениями на участке. "
+                    * 3
+                ),
+            )
+            for i in range(8)
+        ]
+        # Preserve original referenced ID for the existing assessment.
+        value["observations"]["observations"][0]["id"] = original["id"]
+        value["assessment"]["uncertainty"] = (
+            "Итоговая неопределённость: требуется осмотр агронома."
+        )
+        pdf = report.render(case, 2, self.store.checkpoint(case, "NORMALIZING"), value)
+        reader = PdfReader(BytesIO(pdf))
+        self.assertEqual(len(reader.pages), 1)
+        text = reader.pages[0].extract_text()
+        self.assertIn("Итоговая неопределённость", text)
+        self.assertEqual(" ".join(text.split()).count("Видимые изменения окраски"), 24)

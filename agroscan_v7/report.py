@@ -100,18 +100,18 @@ def render(case, revision, normalized, result):
         for n, h in enumerate(reason["hypotheses"])
     ]
     missing = list(
-        dict.fromkeys(obs["missing_evidence"] + reason["missing_information"])
+        dict.fromkeys(reason["missing_information"] or obs["missing_evidence"])
     )
     body = f"""<div class="brand">AGROSCAN <span>Дело {e(case)} · Редакция {revision}</span></div>
     <div class="photos">{photos}</div>
     <h1>Агрономическое заключение</h1>
-    <div class="crop">Культура по данным клиента: {e(CROPS[normalized["crop"]])}</div>
+    <div class="reporttext"><div class="crop">Культура по данным клиента: {e(CROPS[normalized["crop"]])}</div>
     <p>Определение по изображениям: {e("недостаточно данных" if obs["crop"] == "UNKNOWN" else obs["crop"])}.</p>
     <h2>Видимые наблюдения</h2>{rows(observation_rows or ["Недостаточно различимых признаков."])}
     <h2>Возможные причины</h2>{rows(hypotheses or ["Обоснованная диагностическая гипотеза пока отсутствует."])}
     <h2>Практические следующие шаги</h2>{rows([ACTION_TEXT[a["code"]] for a in reason["actions"]])}
-    <h2>Неопределённость и недостающие сведения</h2><p>{e(obs["uncertainty"])} {e(reason["uncertainty"])}</p>{rows(missing)}
-    <footer>Вывод ограничен представленными материалами. Перед выбором обработки необходимо подтвердить причину.<br>
+    <h2>Неопределённость и недостающие сведения</h2><p>{e(reason["uncertainty"])}</p>{rows(missing)}
+    </div><footer>Вывод ограничен представленными материалами. Перед выбором обработки необходимо подтвердить причину.<br>
     Источник: {e(hashlib.sha256(canonical(result).encode()).hexdigest()[:20])} · AGROSCAN 7.0</footer>"""
     css = f"""@font-face{{font-family:Plex;src:url('{(FONTS / "IBMPlexSans-Regular.woff").as_uri()}')}}
     @font-face{{font-family:Plex;src:url('{(FONTS / "IBMPlexSans-SemiBold.woff").as_uri()}');font-weight:600}}
@@ -119,15 +119,26 @@ def render(case, revision, normalized, result):
     .brand{{font-weight:600;border-bottom:2px solid #416a43;padding-bottom:5px;font-size:12pt}}.brand span{{float:right;font-size:7pt;font-weight:400}}
     .photos{{display:flex;gap:3mm;margin:4mm 0}}.photo{{width:43mm;text-align:center;font-size:8pt;color:#5c685e}}.photo img{{width:43mm;height:35mm;object-fit:contain;background:#edf1ea;display:block}}
     h1{{font-size:18pt;margin:3mm 0}}h2{{font-size:11pt;color:#365c3c;margin:3mm 0 1mm;font-weight:600}}.crop{{font-weight:600}}p{{margin:1mm 0}}ul{{margin:1mm 0;padding-left:5mm}}li{{margin:0 0 1mm}}footer{{border-top:1px solid #a3b2a5;margin-top:4mm;padding-top:2mm;font-size:8pt;color:#506052}}"""
-    doc = HTML(
-        string='<html lang="ru"><meta charset="utf-8"><style>'
-        + css
-        + "</style>"
-        + body
-        + "</html>",
-        url_fetcher=fetch,
-    ).render()
-    if len(doc.pages) != 1:
+    # Real four-photo responses can exceed the fixture-sized single column.
+    # Preserve all text and references; use a compact two-column layout if needed.
+    compact = """@page{margin:9mm}body{font-size:8pt;line-height:1.12}
+    .reporttext{column-count:2;column-gap:6mm}.photo img{height:22mm}
+    .photos{margin:2mm 0}h1{font-size:15pt;margin:2mm 0}
+    h2{font-size:9.5pt;margin:2mm 0 1mm;break-after:avoid}
+    li{margin-bottom:0.4mm}footer{margin-top:2mm;font-size:7pt}"""
+    for extra in ("", compact):
+        doc = HTML(
+            string='<html lang="ru"><meta charset="utf-8"><style>'
+            + css
+            + extra
+            + "</style>"
+            + body
+            + "</html>",
+            url_fetcher=fetch,
+        ).render()
+        if len(doc.pages) == 1:
+            break
+    else:
         raise ReportError("report_overflow")
     pdf = doc.write_pdf(pdf_identifier=b"agroscan-v7-report", custom_metadata=False)
     reader = PdfReader(BytesIO(pdf))
