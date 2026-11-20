@@ -1,3 +1,49 @@
+# M7.3.1 updated reconciliation — owner dashboard evidence
+
+2026-11-20. Supersedes the older M7.3 rows below that lack the M7.1 screenshot.
+No historical records or reserves changed; no fabricated authenticated evidence.
+
+| Provider request ID | Local attempt ID | Calculated RUB | Externally displayed RUB | Evidence / status | Reservation RUB |
+|---|---|---:|---:|---|---:|
+|6c9c0a02-ff86-41b8-bee8-3690d96ddc55|ccedb11ad02a8ec0f3840a8535b7e9a3|0.135|0.14 rounded|Owner reported; exact reconciliation unresolved|10|
+|5067973d-d528-4cc2-9f8e-6a711b411fb9|257dd84c2463497997807769bb545f12|2.9382 from dashboard usage; local response absent|2.9382|Owner screenshot; timestamp/model match; UNKNOWN remains|30.9306|
+|086fd5ce-d9d6-4eb5-a371-dc74ad529391|48116c170614497a9dd67c16aee3a7e6|2.9382 conservative original;1.62492 cache-aware comparison|1.62492|Owner screenshot exact transport-ID match; no authenticated export or reserve release|30.9306|
+
+The supplied screenshot “Screenshot 2026-11-20 at10.33.00 AM” shows2114 ordinary
+input,4608 cache-read and1024 output.2114+4608=6722 matches the durable usage.
+At the [current Qwen tariff](https://proxyapi.ru/models/qwen/qwen4-max), ordinary
+input300 RUB/M, cache read15 RUB/M and output900 RUB/M:
+
+`2114*300/1000000 +4608*15/1000000 +1024*900/1000000 =1.62492 RUB`.
+
+Original local2.9382 is an uncached conservative calculation, not the actual charge.
+It is not overwritten. The difference1.31328 is explained by cache discount,
+not a new dispatch or currency mismatch. The two agronomic dashboard amounts total
+4.56312 RUB, distinct from71.8612 local retained exposure. The screenshot is credible
+owner-provided provider evidence, not a fresh authenticated API response.
+
+Pending append-only attestation can now reference request086fd5ce-d9d6-4eb5-a371-dc74ad529391,
+jobad17077ca2644624b12e24100706be41, billed_micro1624920, currencyRUB and this owner
+screenshot source. No reconciliation event was inserted or reserve released in
+this assignment; source authentication/immutable settlement remain separate.
+The body was unavailable because provider logging was disabled; enabling it now
+cannot reconstruct old bodies and is not needed for locally stored future diagnostics.
+
+Existing provider transactions may be inspected in the cabinet without inference.
+Existing full logs can be exported only if previously collected. No documented
+transaction-history REST endpoint was verified. GET /proxyapi/balance is documented
+read-only budget access, not per-request billing history. The prepared
+`python -m agroscan_v7.proxyapi_balance` command reads only that endpoint from the
+owner terminal using the existing environment key. See the updated preflight.
+
+**Remaining operator action:** verify the active key's actual limit and remaining
+allowance. They remain UNKNOWN. The account dashboard999.87 RUB is not a key limit.
+Local exposure71.8612 +proposed33.6954 =105.5566 stays unchanged and does not establish
+an external spending guarantee. No need to recover inaccessible response text to
+perform this budget check. No new inference authorization has been issued.
+
+---
+
 # M7.3 billing reconciliation worksheet
 
 2026-11-20; baseline ce28f48; ProxyAPI / qwen/qwen4-max / RUB.

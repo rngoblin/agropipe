@@ -1,3 +1,17 @@
+# M7.3.1 current readiness — awaiting key-budget verification
+
+**PREFLIGHT NO-GO.** Local checks pass;174 regression tests pass. The literal
+max_tokens blocker is removed by the owner's explicit instruction to keep the
+previously accepted max_completion_tokens family.4096/minimal payload is prepared
+without new live calls. M7.1 dashboard evidence now confirms1.62492 RUB with cache
+pricing and matching request ID; immutable records and71.8612 exposure are unchanged.
+
+Remaining operator action: run the read-only budget command in
+[M7.3.1 preflight](M7_3_PREFLIGHT.md) using the intended key, or supply the active
+key budget settings without the secret. Actual limit/remaining allowance are UNKNOWN.
+After verification, a separate new one-OBSERVING authorization is still required.
+No key copying, paid inference, reserve release, REASONING/MAX or production changes.
+
 # M7.3 current readiness — PREFLIGHT NO-GO
 
 [Final preflight](M7_3_PREFLIGHT.md) and [billing worksheet](M7_3_BILLING_RECONCILIATION.md)

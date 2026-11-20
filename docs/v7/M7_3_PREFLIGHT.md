@@ -1,3 +1,101 @@
+# M7.3.1 current preflight — 2026-11-20
+
+Baseline496e908. **PREFLIGHT NO-GO: active provider key budget/remaining allowance
+still UNKNOWN.** No paid calls authorized, no automatic launch. Historical M7.3
+text below is superseded where it lists max_tokens or missing second screenshot
+as blockers. Owner-terminal credential access is the supported procedure, not a
+requirement to copy the credential into the agent environment.
+
+## Resolved checks
+
+- Use max_completion_tokens=4096. Same family was accepted by previous real ProxyAPI
+  requests at1024; offline4096 payload construction and strict validation pass.
+  max_tokens is deliberately not introduced. No4096 live probe is claimed.
+- reasoning_effort=minimal is the last confirmed request configuration and is
+  documented by ProxyAPI. M7.1 returned242 reasoning tokens. Retained unchanged;
+  exact internal allocation/effect of minimal is unverified, not silently disabled.
+- New owner screenshot matches transport ID086fd5ce-d9d6-4eb5-a371-dc74ad529391.
+  Charge1.62492 RUB is explained by2114 uncached input +4608 cache-read +1024 output.
+  See updated billing worksheet. It is owner-supplied external dashboard evidence,
+  not an independently authenticated export. No historical reserve is released.
+- Prepared case41d0047f13554d3f8b54047ca19ad28e, four photos, original payload/request
+  hashes, delivery HOLD and exact prepared-backup table equality rechecked. No
+  installed authority, no provider calls, no dispatch receipts, no outbox.
+- Existing exposure71.8612 RUB unchanged; proposed33.6954; aggregate105.5566.
+  Provider key budget is a separate unknown and is not inferred from these numbers.
+- Existing detached worker uses a new session, private output and an exclusive
+  durable PID/launch marker. DB attempt/receipt provide durable dispatch identity.
+  No automatic restart/retry, no REASONING, financial/delivery HOLD, v6.6 isolation.
+
+## Operator action now: read-only budget verification
+
+In the owner's terminal where the SAME intended API key is already exported:
+
+```sh
+cd /Users/Ouroboros/.codex/worktrees/agroscan-v7/AUTOMATIZATION
+/Users/Ouroboros/AUTOMATIZATION/.venv/bin/python -m agroscan_v7.proxyapi_balance
+```
+
+This only performs GET https://api.proxyapi.ru/proxyapi/balance, documented in
+[ProxyAPI balance documentation](https://proxyapi.ru/docs/balance). No model request,
+no budget change, redirects/retries disabled,15s timeout,16KB response bound.
+HTTP diagnostics suppressed; output contains only approved numeric budget fields
+and fixed status messages. Existing environment key is neither printed nor written.
+Agent did not execute the GET: its credential is absent. Mocked GET tests pass.
+
+Minimal checklist:
+1. Ensure the terminal uses the intended dedicated key, not another account/key.
+2. Run the command and retain its sanitized output with timestamp. It must provide
+   budget.limit/used and remaining balance; account balance alone does not identify
+   a key restriction. The previous999.87 RUB dashboard is not key-budget evidence.
+3. Conservative gate: limit >=105.5566 RUB and remaining >=33.6954 RUB. If smaller,
+   report NO-GO; do not change budget. A PASS checks this proposal, not external cap.
+4. On403/missing permission, inspect that key's budget settings in the cabinet and
+   provide limit/used/remaining and timestamp (without the key); label these values
+   owner-supplied. If authenticated checking is required, the owner must separately
+   arrange balance permission. This task does not change permissions or limits.
+
+A key with no budget in the GET response stays NO-GO pending explicit review;
+we do not invent a numeric key ceiling from account balance. No API transaction
+history endpoint is guessed. Existing cabinet transactions can be inspected without
+inference. Full response logs were not enabled and cannot restore prior response.
+
+## Future execution — only after budget review AND separate owner authorization
+
+Do not run now. Existing private authority.proposal.json is expires0, and the final
+authorization.json is absent. New authority must bind exactly this case/config,
+observing_only=true, new33.6954 and opening71.8612, total105.5566; no previous grant.
+The following invocation inherits the same exported credential without printing or
+persisting it. It launches only on explicit invocation, independent of terminal:
+
+```sh
+cd /Users/Ouroboros/.codex/worktrees/agroscan-v7/AUTOMATIZATION
+export AGROSCAN_V7_QWEN_PROVIDER=proxyapi
+unset AGROSCAN_V7_QWEN_ENDPOINT
+AGROSCAN_M731_APPROVAL_SHA="$(shasum -a 256 /Users/Ouroboros/.codex/agroscan-canaries/m73-preflight-20261120/authorization.json | awk '{print $1}')"
+/Users/Ouroboros/AUTOMATIZATION/.venv/bin/python -m agroscan_v7.canary_operator --database /Users/Ouroboros/.codex/agroscan-canaries/m73-preflight-20261120/canary.sqlite --output-tokens 4096 detach --authorization /Users/Ouroboros/.codex/agroscan-canaries/m73-preflight-20261120/authorization.json --approval-sha256 "$AGROSCAN_M731_APPROVAL_SHA"
+```
+
+Read-only monitoring, safe without key and safe now:
+
+```sh
+/Users/Ouroboros/AUTOMATIZATION/.venv/bin/python -m agroscan_v7.canary_operator --database /Users/Ouroboros/.codex/agroscan-canaries/m73-preflight-20261120/canary.sqlite status
+```
+
+Never delete a launch marker or reuse an attempted grant. If interruption occurs,
+preserve receipts, response diagnostics and reservations; inspect before recovery.
+
+## Tests
+
+Baseline171 tests PASS in9.378s. Extended174 tests PASS in9.233s; Ruff F PASS.
+New tests verify GET-only fixed endpoint, numeric output filtering, missing key
+without network, insufficient/missing key budget and denied access. Existing tests
+cover4096 payload, unsupported reasoning rejection, interruption/restart, distinct
+authorities, backup/restore and no REASONING. No paid API request or external key
+budget modification. Reproduction commands remain below.
+
+---
+
 # M7.3 final OBSERVING preflight
 
 2026-11-20; branch feature/agroscan-v7; baseline ce28f48, initially clean.
