@@ -1,3 +1,9 @@
+> Superseded by [OBSERVING failure investigation](M7_OBSERVING_FAILURE.md).
+> The owner subsequently launched the canary and interrupted its first request.
+> One consumed dispatch, UNKNOWN result, dashboard charge 2.9382 RUB. No retries
+> authorized; the launcher below must not be run again. Remaining text records
+> the historical pre-execution state, not current readiness.
+
 # M7 authorization correction — READY FOR OWNER TERMINAL
 
 2026-11-20. Branch `feature/agroscan-v7`; source baseline `5e2a28a`.

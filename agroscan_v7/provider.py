@@ -166,6 +166,7 @@ class Response:
     transport_request_id: str | None = None
     provider_error_code: str | None = None
     body_sha256: str | None = None
+    finish_reason: str | None = None
 
     @property
     def content_hash(self):
@@ -299,6 +300,7 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
     started = time.monotonic()
     metadata = {}
     observed_id = None
+    usage = None
 
     def result(category, content="", usage=None, request_id=None):
         return Response(
@@ -406,7 +408,20 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
             or message.get("refusal")
         ):
             return result("refusal_or_tool", usage=usage, request_id=ident)
-        if choice["finish_reason"] != "stop":
+        finish = choice.get("finish_reason")
+        if finish in (
+            "stop",
+            "length",
+            "content_filter",
+            "tool_calls",
+            "function_call",
+        ):
+            metadata["finish_reason"] = finish
+        else:
+            return result("invalid_finish_reason", usage=usage, request_id=ident)
+        if finish == "length":
+            return result("output_limit", usage=usage, request_id=ident)
+        if finish != "stop":
             return result("incomplete", usage=usage, request_id=ident)
         content = message["content"]
         if message.get("role") != "assistant" or not isinstance(content, str):
@@ -423,12 +438,16 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
         ):
             return result("credential_echo", usage=usage, request_id=ident)
         return result("success", content, usage, ident)
+    except KeyboardInterrupt:
+        # A user interrupt does not cancel provider billing. Let the caller
+        # durably settle UNKNOWN, retaining the one-use dispatch and exposure.
+        return result("interrupted", usage=usage)
     except httpx.TimeoutException:
         return result("timeout")
     except httpx.TransportError:
         return result("network_error")
     except (ValueError, KeyError, TypeError, IndexError, AttributeError):
-        return result("invalid_envelope")
+        return result("invalid_envelope", usage=usage)
 
 
 def validate_request(config, request):

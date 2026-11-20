@@ -1,3 +1,13 @@
+# Current status — interrupted OBSERVING
+
+**STOPPED: UNKNOWN_PROVIDER_OUTCOME. No additional paid calls authorized.**
+The prior ready-to-run status below is historical. One dispatch was interrupted
+before response headers; dashboard shows 6722/1024 tokens and 2.9382 RUB, while
+local unresolved exposure remains 30.9306 RUB plus historical 10 RUB. No validated
+observations, REASONING or PDF. See [failure investigation](M7_OBSERVING_FAILURE.md)
+for evidence, six new regressions (155 total), safe fixes and proposed costs.
+Do not run the old launcher again or reset the consumed authority.
+
 # Current readiness — 2026-11-20
 
 **M7 READY FOR OWNER TERMINAL; production NO-GO.**
