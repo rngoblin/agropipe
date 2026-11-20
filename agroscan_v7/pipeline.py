@@ -78,7 +78,7 @@ class Pipeline:
             ):
                 return False
         job = self.store.claim(
-            lease_seconds=self.provider.config.timeout_seconds + 30,
+            lease_seconds=self.provider.config.request_window_seconds + 30,
             stages=PIPELINE_STAGES,
             case_id=self.case_id,
         )

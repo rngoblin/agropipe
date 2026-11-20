@@ -43,6 +43,10 @@ class QwenConfig:
     api_key: str = field(default="", repr=False, compare=False)
     provider: str = "alibaba"
     timeout_seconds: int = 30
+    connect_timeout_seconds: int | None = None
+    read_timeout_seconds: int | None = None
+    write_timeout_seconds: int | None = None
+    pool_timeout_seconds: int | None = None
     max_input_tokens: int = 100_000
     max_output_tokens: int = 4096
 
@@ -106,6 +110,39 @@ class QwenConfig:
             if type(value) is not int or not 1 <= value <= maximum:
                 raise ProviderContractError("invalid_limit")
 
+        for name in (
+            "connect_timeout_seconds",
+            "read_timeout_seconds",
+            "write_timeout_seconds",
+            "pool_timeout_seconds",
+        ):
+            value = getattr(self, name)
+            if value is not None and (type(value) is not int or not 1 <= value <= 300):
+                raise ProviderContractError("invalid_timeout")
+
+    @property
+    def http_timeout(self):
+        return httpx.Timeout(
+            connect=self.connect_timeout_seconds or self.timeout_seconds,
+            read=self.read_timeout_seconds or self.timeout_seconds,
+            write=self.write_timeout_seconds or self.timeout_seconds,
+            pool=self.pool_timeout_seconds or self.timeout_seconds,
+        )
+
+    @property
+    def request_window_seconds(self):
+        values = [
+            self.connect_timeout_seconds,
+            self.read_timeout_seconds,
+            self.write_timeout_seconds,
+            self.pool_timeout_seconds,
+        ]
+        return (
+            sum(v or self.timeout_seconds for v in values)
+            if any(v is not None for v in values)
+            else self.timeout_seconds
+        )
+
     @classmethod
     def from_env(cls):
         # No legacy/OpenAI variables and no dotenv imports.
@@ -130,6 +167,8 @@ class QwenConfig:
     @property
     def digest(self):
         public = {k: v for k, v in asdict(self).items() if k != "api_key"}
+        # Preserve historical fingerprints when no explicit phase overrides exist.
+        public = {k: v for k, v in public.items() if v is not None}
         # Preserve existing Alibaba authorization fingerprints.
         if self.provider == "alibaba":
             public.pop("provider")
@@ -330,7 +369,7 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
     try:
         with httpx.Client(
             transport=transport,
-            timeout=config.timeout_seconds,
+            timeout=config.http_timeout,
             follow_redirects=False,
             trust_env=False,
         ) as client:

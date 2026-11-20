@@ -26,6 +26,10 @@ def configuration(output_tokens=1024):
         endpoint=base.endpoint,
         model=base.model,
         api_key=base.api_key,
+        connect_timeout_seconds=10,
+        read_timeout_seconds=180,
+        write_timeout_seconds=30,
+        pool_timeout_seconds=10,
         max_input_tokens=100000,
         max_output_tokens=output_tokens,
     )

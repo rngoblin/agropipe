@@ -321,7 +321,7 @@ def reserve(store, lease, request, config, *, live=False):
                 raise FinancialHold("canary_binding_mismatch")
         if policy.expires <= store.now() or policy.config_hash != config.digest:
             raise FinancialHold("authority_scope_mismatch")
-        if job["deadline"] - store.now() <= config.timeout_seconds + 5:
+        if job["deadline"] - store.now() <= config.request_window_seconds + 5:
             raise FinancialHold("lease_shorter_than_request")
         rows = db.execute(
             "SELECT c.*,j.case_id,s.status,s.actual_micro FROM provider_calls c JOIN jobs j ON j.id=c.job_id "
@@ -731,7 +731,7 @@ def dispatch(store, lease, request, config, *, live):
     with store.db(write=True) as db:
         job = store._leased(db, lease)
         policy = policy_for(db)
-        if job["deadline"] - store.now() <= config.timeout_seconds + 5:
+        if job["deadline"] - store.now() <= config.request_window_seconds + 5:
             raise FinancialHold("lease_shorter_than_request")
         if (
             policy.expires <= store.now()

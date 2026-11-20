@@ -133,3 +133,33 @@ class LocalAuthorizationTests(unittest.TestCase):
         self.assertEqual(result["case"]["state"], "UNKNOWN_PROVIDER_OUTCOME")
         self.assertEqual(result["accounting"]["unknown_micro"], 30930600)
         self.assertEqual(result["accounting"]["retained_exposure_micro"], 40930600)
+
+    def test_long_phase_timeouts_keep_two_stage_pdf_lease_valid(self):
+        self.cfg = replace(
+            self.cfg,
+            max_output_tokens=4096,
+            connect_timeout_seconds=10,
+            read_timeout_seconds=180,
+            write_timeout_seconds=30,
+            pool_timeout_seconds=10,
+        )
+        doc = self.document()
+        path, sha = self.write(doc)
+
+        def delayed(req):
+            self.assertEqual(
+                req.extensions["timeout"],
+                {"connect": 10, "read": 180, "write": 30, "pool": 10},
+            )
+            # Simulate a response arriving well after the former 60s lease.
+            self.clock[0] += 90
+            return self.respond(req)
+
+        with patch.object(
+            httpx, "HTTPTransport", return_value=httpx.MockTransport(delayed)
+        ):
+            result = canary.execute(self.store, path, sha, self.cfg)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(result["case"]["state"], "AWAITING_APPROVAL")
+        self.assertIsNotNone(result["pdf_path"])
+        self.assertEqual(self.cfg.request_window_seconds + 30, 260)
