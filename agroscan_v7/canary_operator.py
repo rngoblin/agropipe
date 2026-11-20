@@ -62,8 +62,10 @@ def status(path):
         }
 
 
-def detach(database, authorization, approval_sha256):
+def detach(database, authorization, approval_sha256, *, output_tokens=1024):
     """A persistent exclusive launch marker prevents repeated operator launches."""
+    if output_tokens not in (1024, 4096):
+        raise ValueError("unsupported_output_limit")
     database, authorization = Path(database), Path(authorization)
     if not database.is_absolute() or not authorization.is_absolute():
         raise ValueError("absolute_paths_required")
@@ -94,6 +96,8 @@ def detach(database, authorization, approval_sha256):
                     "agroscan_v7.canary",
                     "--database",
                     str(database),
+                    "--output-tokens",
+                    str(output_tokens),
                     "execute",
                     "--authorization",
                     str(authorization),
@@ -118,6 +122,7 @@ def detach(database, authorization, approval_sha256):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", type=Path, required=True)
+    parser.add_argument("--output-tokens", type=int, choices=(1024, 4096), default=1024)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("status")
     launch = sub.add_parser("detach")
@@ -128,7 +133,12 @@ def main():
         result = (
             status(args.database)
             if args.command == "status"
-            else detach(args.database, args.authorization, args.approval_sha256)
+            else detach(
+                args.database,
+                args.authorization,
+                args.approval_sha256,
+                output_tokens=args.output_tokens,
+            )
         )
     except Exception:
         parser.exit(2, "Operator action refused; no automatic retry.\n")

@@ -1,5 +1,6 @@
 """Restartable two-stage inference; no delivery/rendering or live authorization."""
 
+from dataclasses import replace
 import hashlib
 from pathlib import Path
 from . import budget, __version__
@@ -169,6 +170,14 @@ class Pipeline:
                 )
                 reserved = True
                 response = self.provider.execute_reserved(self.store, lease, request)
+                from .diagnostics import capture_received
+
+                receipt_status = capture_received(self.store, lease, response)
+                response = replace(
+                    response,
+                    receipt_status=receipt_status,
+                    diagnostic_content=response.diagnostic_body,
+                )
                 failure = None
                 result = None
                 if response.category == "success":

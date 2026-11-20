@@ -167,6 +167,7 @@ class Response:
     provider_error_code: str | None = None
     body_sha256: str | None = None
     finish_reason: str | None = None
+    receipt_status: str = "NOT_CAPTURED"
     diagnostic_content: InitVar[bytes] = b""
 
     def __post_init__(self, diagnostic_content):

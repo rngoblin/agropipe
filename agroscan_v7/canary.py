@@ -17,7 +17,7 @@ from .provider import QwenConfig, QwenProvider, build_request, strict_json
 from .store import Store, Conflict, canonical
 
 
-def configuration():
+def configuration(output_tokens=1024):
     base = QwenConfig.from_env()
     if base.provider != "proxyapi":
         raise Conflict("proxyapi_profile_required")
@@ -27,7 +27,7 @@ def configuration():
         model=base.model,
         api_key=base.api_key,
         max_input_tokens=100000,
-        max_output_tokens=1024,
+        max_output_tokens=output_tokens,
     )
 
 
@@ -169,6 +169,7 @@ def execute(store, authorization, approval_sha256, config):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", type=Path, required=True)
+    parser.add_argument("--output-tokens", type=int, choices=(1024, 4096), default=1024)
     sub = parser.add_subparsers(dest="command", required=True)
     prep = sub.add_parser("prepare")
     prep.add_argument("--payload", type=Path, required=True)
@@ -179,7 +180,7 @@ def main():
     run.add_argument("--approval-sha256", required=True)
     args = parser.parse_args()
     try:
-        cfg = configuration()
+        cfg = configuration(args.output_tokens)
         if args.command == "prepare":
             if args.payload.stat().st_size > 12_000_000:
                 raise Conflict("payload_size")

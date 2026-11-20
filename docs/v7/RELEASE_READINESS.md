@@ -1,3 +1,15 @@
+# M7.3 current readiness — PREFLIGHT NO-GO
+
+[Final preflight](M7_3_PREFLIGHT.md) and [billing worksheet](M7_3_BILLING_RECONCILIATION.md)
+record three distinct historical dispatches, preserved71.8612 RUB exposure and a
+disabled4096-token/one-OBSERVING candidate.171 offline tests pass. Usage/body receipts
+now persist before domain validation. No credentials are available to the agent;
+current key limit/remaining balance and independent billing export remain missing.
+Literal max_tokens4096 support is unverified; the existing max_completion_tokens
+route is explicitly documented as the proposed alternative. No new grant or paid
+call, no reserve release, no REASONING/MAX/production change. Earlier readiness
+sections below are historical and superseded.
+
 # M7.2 current readiness
 
 **Offline diagnostics updated; live dispatch NOT AUTHORIZED.**

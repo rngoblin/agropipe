@@ -60,7 +60,7 @@ def purge(database, *, now=None):
     return deleted
 
 
-def save(database, attempt, body):
+def _save(database, attempt, body, suffix):
     if not re.fullmatch(r"[0-9a-f]{32}", attempt) or not body or len(body) > MAX_BYTES:
         raise ValueError("invalid_diagnostic")
     root = directory(database)
@@ -70,17 +70,27 @@ def save(database, attempt, body):
     with os.fdopen(lockfd, "rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         purge(database)
-        total = sum(p.lstat().st_size for p in root.iterdir())
-        if total + len(body) > MAX_TOTAL_BYTES:
-            raise OSError("diagnostic_quota")
-        target = root / (attempt + ".body")
-        fd = os.open(
-            target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
-        )
-        with os.fdopen(fd, "wb") as out:
-            out.write(body)
-            out.flush()
-            os.fsync(out.fileno())
+        target = root / (attempt + suffix)
+        if target.exists() or target.is_symlink():
+            if (
+                target.is_symlink()
+                or target.stat().st_mode & 0o077
+                or target.stat().st_size > MAX_BYTES
+            ):
+                raise OSError("unsafe_existing_diagnostic")
+            if target.read_bytes() != body:
+                raise OSError("immutable_diagnostic_conflict")
+        else:
+            total = sum(p.lstat().st_size for p in root.iterdir())
+            if total + len(body) > MAX_TOTAL_BYTES:
+                raise OSError("diagnostic_quota")
+            fd = os.open(
+                target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+            )
+            with os.fdopen(fd, "wb") as out:
+                out.write(body)
+                out.flush()
+                os.fsync(out.fileno())
     return {
         "status": "STORED",
         "file": target.name,
@@ -89,6 +99,47 @@ def save(database, attempt, body):
         "expires": int(target.stat().st_mtime) + RETENTION_SECONDS,
         "redacted": True,
     }
+
+
+def save(database, attempt, body):
+    return _save(database, attempt, body, ".body")
+
+
+def capture_received(store, lease, response):
+    """Fsync sanitized usage receipt BEFORE domain JSON/schema validation.
+
+    Never replays a call or auto-settles from this sidecar on restart.
+    """
+    from dataclasses import asdict
+    from .store import canonical
+
+    with store.db() as db:
+        job = store._leased(db, lease)
+        call = db.execute(
+            "SELECT attempt_id,request_hash FROM provider_calls WHERE job_id=?",
+            (job["id"],),
+        ).fetchone()
+        attempt = call["attempt_id"]
+        request_hash = call["request_hash"]
+    document = asdict(response)
+    document.pop("content")
+    document.update(
+        attempt_id=attempt,
+        request_sha256=request_hash,
+        validation_outcome="PENDING",
+        received_at=store.now(),
+    )
+    document["diagnostic"] = {"status": "NO_BODY"}
+    if response.diagnostic_body:
+        try:
+            document["diagnostic"] = save(store.path, attempt, response.diagnostic_body)
+        except (OSError, ValueError):
+            document["diagnostic"] = {"status": "PERSIST_FAILED"}
+    try:
+        _save(store.path, attempt, canonical(document).encode(), ".receipt.json")
+        return "STORED"
+    except (OSError, ValueError):
+        return "PERSIST_FAILED"
 
 
 if __name__ == "__main__":

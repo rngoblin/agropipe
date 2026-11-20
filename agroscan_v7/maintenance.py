@@ -239,3 +239,25 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def provider_budget_review(evidence, *, new_reserve_micro, aggregate_micro):
+    """Conservative preflight evidence gate; does not authorize or release funds."""
+    if any(type(v) is not int or v < 0 for v in (new_reserve_micro, aggregate_micro)):
+        raise Conflict("invalid_budget_review_amount")
+    if evidence is None:
+        return {"decision": "NO_GO", "reason": "provider_budget_unavailable"}
+    if evidence.get("provider") != "proxyapi" or evidence.get("currency") != "RUB":
+        raise Conflict("provider_currency_scope_mismatch")
+    if evidence.get("source") != "authenticated_balance":
+        return {"decision": "NO_GO", "reason": "provider_budget_not_authenticated"}
+    values = [evidence.get("limit_micro"), evidence.get("remaining_micro")]
+    if any(type(v) is not int or v < 0 for v in values):
+        return {"decision": "NO_GO", "reason": "provider_budget_values_unavailable"}
+    if values[0] < aggregate_micro or values[1] < new_reserve_micro:
+        return {"decision": "NO_GO", "reason": "provider_budget_insufficient"}
+    return {
+        "decision": "PASS",
+        "reason": "budget_evidence_covers_proposal",
+        "provider_hard_cap_verified": False,
+    }
