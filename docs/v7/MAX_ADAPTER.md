@@ -9,3 +9,12 @@ Delivery requires current approved immutable PDF, matching recipient admission a
 The fake external service uses its own private SQLite DB, outside the application backup. That distinction models provider state surviving application restart. No genuine MAX transport, webhook registration, file-upload negotiation or network receipt lookup is present. A replacement must preserve these invariants and explicitly change the live-HOLD guard after separate authorization and tests; it is not enabled by configuration alone.
 
 Official references: [webhook secret and delivery](https://dev.max.ru/docs-api/methods/POST/subscriptions), [message objects](https://dev.max.ru/docs-api/objects/Message/), [send API](https://dev.max.ru/docs-api/methods/POST/messages), [media flow](https://dev.max.ru/docs-api/use-cases/sending-messages/media). Current documentation calls for `platform-api2.max.ru` and updated trusted certificates; public HTTPS is required for webhook delivery. Validate trust configuration separately; never disable certificate verification. Do not register v7 as production consumer during offline work. API request acknowledgments are not proof that a human read the report.
+
+## 2026-11-20 preparation update
+
+`max_http.MAXHTTPTransport` implements the documented wire shapes and bounded
+media access, covered by mocked HTTP tests. It is not yet connected through the
+MockMAX-only live guards. Its acceptance receipt is local binding to a returned
+MAX acknowledgment, not the independent fake-remote proof used by MockMAX.
+For current owner choice (same bot), routing, ACK deadline and restart-persistence
+gaps, use [the updated pilot route](MAX_TEST_STRATEGY.md). No live readiness claim.
