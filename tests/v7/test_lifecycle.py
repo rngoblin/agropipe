@@ -113,10 +113,10 @@ class LifecycleTests(unittest.TestCase):
         for heading in (
             "Агрономическое заключение",
             "Подсолнечник",
-            "Видимые наблюдения",
-            "Возможные причины",
-            "Практические следующие шаги",
-            "Неопределённость",
+            "КЛЮЧЕВЫЕ НАБЛЮДЕНИЯ",
+            "ВОЗМОЖНЫЕ ПРИЧИНЫ",
+            "ПРАКТИЧЕСКИЕ ДЕЙСТВИЯ",
+            "Ограничения оценки",
         ):
             self.assertIn(heading, text)
         self.assertNotIn("ЧЕРНОВИК", text)
@@ -136,7 +136,9 @@ class LifecycleTests(unittest.TestCase):
         result = self.store.checkpoint(case, "VALIDATING")
         large = deepcopy(result)
         large["observations"]["uncertainty"] = "Длинное пояснение. " * 100
-        large["assessment"]["uncertainty"] = "Длинное пояснение. " * 100
+        large["assessment"]["uncertainty"] = " ".join(
+            f"Неизвестное ограничение {i}." for i in range(40)
+        )
         large["assessment"]["missing_information"] = [
             f"{i}: " + "Необходимо уточнение. " * 40 for i in range(20)
         ]
@@ -146,6 +148,35 @@ class LifecycleTests(unittest.TestCase):
             report.fetch("file:///etc/passwd")
         with self.assertRaises(report.ReportError):
             report.fetch("https://example.com/image")
+
+    def test_composition_failure_is_visible_and_preserves_analysis(self):
+        case = self.receive()["case_id"]
+        while self.pipeline.run_once():
+            pass
+        original = self.store.checkpoint(case, "VALIDATING")
+        with patch(
+            "agroscan_v7.report.ReportComposer.compose",
+            side_effect=report.CompositionError(
+                "composition_requires_review:uncertainty"
+            ),
+        ):
+            report.run_once(self.store, case_id=case)
+        self.assertEqual(self.store.checkpoint(case, "VALIDATING"), original)
+        with self.store.db() as db:
+            job = db.execute(
+                "SELECT * FROM jobs WHERE case_id=? AND stage='RENDERING'", (case,)
+            ).fetchone()
+            outcome = db.execute(
+                "SELECT o.status FROM outcomes o JOIN attempts a ON a.id=o.attempt_id WHERE a.job_id=?",
+                (job["id"],),
+            ).fetchone()[0]
+            self.assertEqual(outcome, "report_composition_requires_review")
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM reports WHERE case_id=?", (case,)
+                ).fetchone()[0],
+                0,
+            )
 
     def test_missing_rendered_photos_cannot_publish(self):
         case = self.receive()["case_id"]
@@ -588,7 +619,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertNotIn("innerHTML", html)
         self.assertIn("textContent", html)
 
-    def test_compact_report_retains_final_uncertainty_and_long_observations(self):
+    def test_compact_report_retains_caveat_and_deduplicates_observations(self):
         case, _ = self.rendered()
         value = deepcopy(self.store.checkpoint(case, "VALIDATING"))
         original = value["observations"]["observations"][0]
@@ -613,4 +644,4 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(len(reader.pages), 1)
         text = reader.pages[0].extract_text()
         self.assertIn("Итоговая неопределённость", text)
-        self.assertEqual(" ".join(text.split()).count("Видимые изменения окраски"), 24)
+        self.assertEqual(" ".join(text.split()).count("Видимые изменения окраски"), 3)

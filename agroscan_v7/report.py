@@ -9,7 +9,9 @@ import secrets
 from weasyprint import HTML
 from weasyprint.urls import URLFetcherResponse
 from pypdf import PdfReader
-from .contracts import observations, reasoning_v2, ACTION_TEXT
+from .contracts import observations, reasoning_v2
+from .report_composer import ReportComposer, CompositionError
+from datetime import datetime, timezone
 from .images import validate_inline
 from .store import Conflict, canonical
 
@@ -48,7 +50,7 @@ def fetch(url, *args, **kwargs):
     )
 
 
-def render(case, revision, normalized, result):
+def render(case, revision, normalized, result, *, report_date=None):
     validate_inline(normalized["images"])
     obs = observations(
         result["observations"], photo_ids=[i["id"] for i in normalized["images"]]
@@ -75,71 +77,78 @@ def render(case, revision, normalized, result):
         + "</span></div>"
         for n, i in enumerate(normalized["images"])
     )
-    labels = {o["id"]: str(n + 1) for n, o in enumerate(obs["observations"])}
+    try:
+        model = ReportComposer().compose(obs, reason)
+    except CompositionError as exc:
+        raise ReportError(str(exc)) from exc
     source_labels = {
         i["id"]: "фото " + str(n + 1) for n, i in enumerate(normalized["images"])
     }
     source_labels["client_text"] = "со слов клиента"
     observation_rows = [
-        labels[o["id"]]
-        + ". "
-        + o["text"]
-        + " ("
-        + ", ".join(source_labels[r] for r in o["source_refs"])
-        + ")"
-        for o in obs["observations"]
+        o["text"] + " (" + ", ".join(source_labels[r] for r in o["source_refs"]) + ")"
+        for o in model.observations
     ]
-    hypotheses = [
-        str(n + 1)
-        + ". "
-        + h["label"]
-        + " · "
-        + {"low": "низкая", "medium": "средняя", "high": "высокая"}[h["confidence"]]
-        + " уверенность; наблюдения: "
-        + ", ".join(labels[r] for r in h["supporting_refs"])
-        for n, h in enumerate(reason["hypotheses"])
-    ]
-    missing = list(
-        dict.fromkeys(reason["missing_information"] or obs["missing_evidence"])
-    )
-    body = f"""<div class="brand">AGROSCAN <span>Дело {e(case)} · Редакция {revision}</span></div>
-    <div class="photos">{photos}</div>
+    by_id = {o["id"]: o for o in obs["observations"]}
+    hypotheses = []
+    confidence = {"low": "низкая", "medium": "средняя", "high": "высокая"}
+    for h in model.hypotheses:
+        contrary = sorted(
+            {
+                source_labels[r]
+                for ident in h["contradicting_refs"]
+                for r in by_id[ident]["source_refs"]
+            }
+        )
+        hypotheses.append(
+            h["label"]
+            + ". Уверенность: "
+            + confidence[h["confidence"]]
+            + (
+                "; есть противоречащие признаки (" + ", ".join(contrary) + ")."
+                if contrary
+                else "."
+            )
+        )
+    date = report_date or datetime.now(timezone.utc).strftime("%d.%m.%Y")
+    body = f"""<div class="brand">AGROSCAN <span>{e(date)} · {e(case[:12])}</span></div>
     <h1>Агрономическое заключение</h1>
-    <div class="reporttext"><div class="crop">Культура по данным клиента: {e(CROPS[normalized["crop"]])}</div>
-    <p>Определение по изображениям: {e("недостаточно данных" if obs["crop"] == "UNKNOWN" else obs["crop"])}.</p>
-    <h2>Видимые наблюдения</h2>{rows(observation_rows or ["Недостаточно различимых признаков."])}
-    <h2>Возможные причины</h2>{rows(hypotheses or ["Обоснованная диагностическая гипотеза пока отсутствует."])}
-    <h2>Практические следующие шаги</h2>{rows([ACTION_TEXT[a["code"]] for a in reason["actions"]])}
-    <h2>Неопределённость и недостающие сведения</h2><p>{e(reason["uncertainty"])}</p>{rows(missing)}
-    </div><footer>Вывод ограничен представленными материалами. Перед выбором обработки необходимо подтвердить причину.<br>
-    Источник: {e(hashlib.sha256(canonical(result).encode()).hexdigest()[:20])} · AGROSCAN 7.0</footer>"""
+    <p class="crop">Культура со слов клиента: {e(CROPS[normalized["crop"]])}</p>
+    <p class="summary">{e(model.summary)}</p>
+    <div class="photos">{photos}</div>
+    <h2>01 / Ключевые наблюдения</h2>{rows(observation_rows or ["Недостаточно различимых признаков."])}
+    <h2>02 / Возможные причины</h2>{rows(hypotheses or ["Обоснованная диагностическая гипотеза отсутствует."])}
+    <h2>03 / Практические действия</h2><ol>{"".join("<li>" + e(a) + "</li>" for a in model.actions)}</ol>
+    <div class="caveat"><strong>Ограничения оценки.</strong> {e(model.uncertainty)}</div>
+    <footer>Report {model.version} · Редакция {revision} · Кейс {e(case)}<br>
+    Предварительное заключение. Перед выбором обработки подтвердите причину с агрономом.</footer>"""
     css = f"""@font-face{{font-family:Plex;src:url('{(FONTS / "IBMPlexSans-Regular.woff").as_uri()}')}}
     @font-face{{font-family:Plex;src:url('{(FONTS / "IBMPlexSans-SemiBold.woff").as_uri()}');font-weight:600}}
-    @page{{size:A4;margin:12mm}}*{{box-sizing:border-box}}body{{font:10pt Plex;color:#24382c;line-height:1.25;margin:0;overflow-wrap:anywhere}}
-    .brand{{font-weight:600;border-bottom:2px solid #416a43;padding-bottom:5px;font-size:12pt}}.brand span{{float:right;font-size:7pt;font-weight:400}}
-    .photos{{display:flex;gap:3mm;margin:4mm 0}}.photo{{width:43mm;text-align:center;font-size:8pt;color:#5c685e}}.photo img{{width:43mm;height:35mm;object-fit:contain;background:#edf1ea;display:block}}
-    h1{{font-size:18pt;margin:3mm 0}}h2{{font-size:11pt;color:#365c3c;margin:3mm 0 1mm;font-weight:600}}.crop{{font-weight:600}}p{{margin:1mm 0}}ul{{margin:1mm 0;padding-left:5mm}}li{{margin:0 0 1mm}}footer{{border-top:1px solid #a3b2a5;margin-top:4mm;padding-top:2mm;font-size:8pt;color:#506052}}"""
-    # Real four-photo responses can exceed the fixture-sized single column.
-    # Preserve all text and references; use a compact two-column layout if needed.
-    compact = """@page{margin:9mm}body{font-size:8pt;line-height:1.12}
-    .reporttext{column-count:2;column-gap:6mm}.photo img{height:22mm}
-    .photos{margin:2mm 0}h1{font-size:15pt;margin:2mm 0}
-    h2{font-size:9.5pt;margin:2mm 0 1mm;break-after:avoid}
-    li{margin-bottom:0.4mm}footer{margin-top:2mm;font-size:7pt}"""
-    for extra in ("", compact):
-        doc = HTML(
-            string='<html lang="ru"><meta charset="utf-8"><style>'
-            + css
-            + extra
-            + "</style>"
-            + body
-            + "</html>",
-            url_fetcher=fetch,
-        ).render()
-        if len(doc.pages) == 1:
-            break
-    else:
-        raise ReportError("report_overflow")
+    @page{{size:A4;margin:13mm 15mm}}*{{box-sizing:border-box}}
+    body{{font:10pt Plex;color:#202020;line-height:1.24;margin:0;overflow-wrap:anywhere}}
+    .brand{{font-weight:600;border-bottom:1px solid #222;padding-bottom:2mm;font-size:16pt;letter-spacing:1px}}
+    .brand span{{float:right;font-size:8pt;font-weight:400;letter-spacing:0;padding-top:2mm}}
+    h1{{font-size:21pt;font-weight:600;margin:4mm 0 2mm;line-height:1.1}}
+    .crop{{font-size:8pt;color:#555;margin:0 0 2mm}}
+    .summary{{font-size:11pt;line-height:1.3;margin:0 0 3mm}}
+    .photos{{display:flex;gap:3mm;margin:3mm 0 4mm}}
+    .photo{{width:42.75mm;text-align:left;font-size:8pt;color:#555}}
+    .photo img{{width:42.75mm;height:39mm;object-fit:contain;display:block;margin-bottom:1mm}}
+    h2{{font-size:10pt;text-transform:uppercase;letter-spacing:.5px;border-top:0.5px solid #999;padding-top:2mm;margin:3mm 0 1.5mm;break-after:avoid}}
+    ul,ol{{margin:0;padding-left:5mm}}li{{margin-bottom:1.2mm;break-inside:avoid}}
+    .caveat{{font-size:9pt;color:#444;margin-top:3mm;line-height:1.22}}
+    footer{{border-top:0.5px solid #999;margin-top:3mm;padding-top:2mm;font-size:7.5pt;color:#555}}
+    """
+    doc = HTML(
+        string='<html lang="ru"><meta charset="utf-8"><style>'
+        + css
+        + "</style>"
+        + body
+        + "</html>",
+        url_fetcher=fetch,
+    ).render()
+    if len(doc.pages) != 1:
+        raise ReportError("composition_requires_review:report_overflow")
     pdf = doc.write_pdf(pdf_identifier=b"agroscan-v7-report", custom_metadata=False)
     reader = PdfReader(BytesIO(pdf))
     if (
@@ -203,6 +212,13 @@ def run_once(store, renderer=render, *, case_id=None):
             )
     except Conflict:
         raise
+    except ReportError as exc:
+        category = (
+            "report_composition_requires_review"
+            if str(exc).startswith("composition_requires_review:")
+            else "report_render_failed"
+        )
+        store.block(job["lease"], category)
     except Exception:
         store.block(job["lease"], "report_render_failed")
     return True
