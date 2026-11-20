@@ -1,3 +1,20 @@
+# Current readiness — 2026-11-20
+
+**M7 authorized canary: NO-GO / BLOCKED before dispatch.**
+[Execution/preflight result](MILESTONE_7_LIVE_RESULT.md) supersedes earlier statements
+that owner permission is absent: the owner has now approved this exact case, up to
+two attempts and a 70 RUB local limit, and reports provider key restrictions.
+142 regression tests pass. Photos, hashes, isolation and real-canary backup verify.
+
+Two blockers remain: the credential is only in the owner's terminal, and the
+existing authority schema insists on maximum_exposure_verified=true, which cannot
+truthfully be inferred from the new local authorization/owner report. No gate was
+bypassed or authority installed. Paid calls 0, new cost 0 RUB, prior unresolved
+exposure 10 RUB unchanged. Case RECEIVED, delivery held, no client messages or
+production changes. No live PDF or full-case compatibility/accuracy evidence exists.
+
+## Historical M6 readiness
+
 # Release readiness after Milestone 6 — 2026-11-19
 
 **Offline integration PASS; production NO-GO.**
