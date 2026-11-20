@@ -1,3 +1,20 @@
+## Budget comparison correction — 2026-11-20
+
+The owner supplied key settings showing limit70 RUB, balance-query permission
+checked, and usage4.56 RUB (rounded display). Displayed remaining is approximately
+65.44 RUB, enough for proposed new33.6954 RUB. These are owner-supplied screenshots,
+not an authenticated GET result; GET still returns403 for an unresolved reason.
+No external budget increase is needed based on this evidence.
+
+Correct comparison: provider remaining allowance >= new reservation. Do not require
+provider key limit >= local aggregate105.5566 RUB: retained local reserves are not
+provider spending. Local aggregate authorization/reservation enforcement is unchanged,
+including historical71.8612 RUB exposure. Inconsistent remaining > key limit still
+fails closed. Screenshot evidence does not silently become authenticated evidence;
+the automated authenticated check remains NO-GO after403. No new dispatch or grant.
+A future owner-reviewed launch must explicitly accept the screenshot evidence level
+and separately authorize the one new request; no repeated balance polling is needed.
+
 # M7.3.1 current preflight — 2026-11-20
 
 Baseline496e908. **PREFLIGHT NO-GO: active provider key budget/remaining allowance
@@ -48,7 +65,7 @@ Minimal checklist:
 2. Run the command and retain its sanitized output with timestamp. It must provide
    budget.limit/used and remaining balance; account balance alone does not identify
    a key restriction. The previous999.87 RUB dashboard is not key-budget evidence.
-3. Conservative gate: limit >=105.5566 RUB and remaining >=33.6954 RUB. If smaller,
+3. Correct gate: remaining >=33.6954 RUB, independently of local aggregate exposure. If smaller,
    report NO-GO; do not change budget. A PASS checks this proposal, not external cap.
 4. On403/missing permission, inspect that key's budget settings in the cabinet and
    provide limit/used/remaining and timestamp (without the key); label these values

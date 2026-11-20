@@ -30,7 +30,7 @@ class BalanceTests(unittest.TestCase):
         for body, status in [
             ({"balance": 1000}, 200),
             ({"balance": 1, "budget": {"limit": 1000, "used": 999}}, 200),
-            ({"balance": 80, "budget": {"limit": 80, "used": 0}}, 200),
+            ({"balance": 20, "budget": {"limit": 70, "used": 50}}, 200),
             ({"detail": "secret"}, 403),
             ({"balance": True}, 200),
         ]:
@@ -51,3 +51,20 @@ class BalanceTests(unittest.TestCase):
         self.assertEqual(
             inspect("", transport=httpx.MockTransport(forbidden))["decision"], "NO_GO"
         )
+
+    def test_key_remaining_covers_new_reserve_not_local_aggregate(self):
+        value = inspect(
+            "synthetic",
+            transport=httpx.MockTransport(
+                lambda req: httpx.Response(
+                    200,
+                    json={
+                        "balance": 65.43688,
+                        "budget": {"limit": 70, "used": 4.56312},
+                    },
+                )
+            ),
+        )
+        self.assertEqual(value["decision"], "PASS")
+        self.assertEqual(value["remaining_micro"], 65436880)
+        self.assertEqual(value["aggregate_micro"], 105556600)

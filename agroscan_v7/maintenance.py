@@ -254,7 +254,11 @@ def provider_budget_review(evidence, *, new_reserve_micro, aggregate_micro):
     values = [evidence.get("limit_micro"), evidence.get("remaining_micro")]
     if any(type(v) is not int or v < 0 for v in values):
         return {"decision": "NO_GO", "reason": "provider_budget_values_unavailable"}
-    if values[0] < aggregate_micro or values[1] < new_reserve_micro:
+    if values[1] > values[0]:
+        return {"decision": "NO_GO", "reason": "provider_budget_inconsistent"}
+    # Historical local reserves are not provider spending or key utilization.
+    # The local aggregate ceiling remains independently enforced by reservations.
+    if values[1] < new_reserve_micro:
         return {"decision": "NO_GO", "reason": "provider_budget_insufficient"}
     return {
         "decision": "PASS",
