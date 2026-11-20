@@ -78,3 +78,50 @@ class ComposerTests(unittest.TestCase):
         self.reason["hypotheses"][0]["label"] = "Возможный стресс " * 30
         with self.assertRaisesRegex(CompositionError, "summary"):
             ReportComposer().compose(self.obs, self.reason)
+
+    def test_ranking_is_not_array_prefix(self):
+        self.obs["observations"].insert(
+            0, {"id": "scene", "text": "Растение на фоне.", "source_refs": ["photo-1"]}
+        )
+        self.obs["observations"][-1]["text"] = (
+            "На листьях бледные пятна и подсохшие кончики."
+        )
+        result = ReportComposer().compose(self.obs, self.reason)
+        self.assertIn("o4", [o["id"] for o in result.observations])
+        self.assertNotEqual(result.observations[0]["id"], "scene")
+
+    def test_reviewed_actions_are_bound_to_entire_analysis(self):
+        import hashlib, json
+        from unittest.mock import patch
+        from agroscan_v7.report_composer import reviewed_edition
+
+        model = ReportComposer().compose(self.obs, self.reason)
+        digest = hashlib.sha256(
+            json.dumps(
+                [self.obs, self.reason],
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+        edition = {
+            "analysis_sha256": digest,
+            "summary": "Проверенная редакция.",
+            "observations": list(model.observations),
+            "labels": {"h1": "Возможный стресс"},
+            "counter_evidence": {},
+            "actions": ["Проверить признаки."],
+            "uncertainty": self.reason["uncertainty"],
+            "action_sources": [["assessment.actions[0]"]],
+        }
+        with patch(
+            "agroscan_v7.report_composer.Path.read_text",
+            return_value=json.dumps(edition),
+        ):
+            self.assertEqual(
+                reviewed_edition(model, self.obs, self.reason).actions,
+                ("Проверить признаки.",),
+            )
+            changed = deepcopy(self.reason)
+            changed["uncertainty"] += " Срочно требуется осмотр."
+            self.assertEqual(reviewed_edition(model, self.obs, changed), model)

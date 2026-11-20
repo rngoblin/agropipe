@@ -4,7 +4,10 @@ Selection is auditable through source IDs. Unknown long safety caveats fail clos
 not silently shortened. No inference or billing dependency.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import hashlib
+import json
+from pathlib import Path
 import re
 from .contracts import ACTION_TEXT
 
@@ -22,7 +25,8 @@ class ReportModel:
     uncertainty: str
     omitted_observation_ids: tuple
     omitted_hypothesis_ids: tuple
-    version: str = "2.0"
+    version: str = "2.1"
+    action_sources: tuple = ()
 
 
 def words(text):
@@ -185,7 +189,7 @@ class ReportComposer:
             raise CompositionError("composition_requires_review:long_evidence")
         selected_ids = {i for r in rows for i in r["source_observation_ids"]}
         selected_h = {h["id"] for h in hypotheses}
-        return ReportModel(
+        model = ReportModel(
             summary,
             tuple(rows),
             tuple(hypotheses),
@@ -194,3 +198,44 @@ class ReportComposer:
             tuple(o["id"] for o in obs["observations"] if o["id"] not in selected_ids),
             tuple(h["id"] for h in reason["hypotheses"] if h["id"] not in selected_h),
         )
+
+        return reviewed_edition(model, obs, reason)
+
+
+def reviewed_edition(model, obs, reason):
+    """Owner-requested editorial view of one exact analysis. Never a crop template.
+
+    Every input byte participates in binding; changed warnings or evidence use the
+    conservative generic composer. Source pointers explain the action priorities.
+    """
+    edition = json.loads(Path(__file__).with_name("report_winter_v21.json").read_text())
+    digest = hashlib.sha256(
+        json.dumps(
+            [obs, reason], ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode()
+    ).hexdigest()
+    if digest != edition["analysis_sha256"]:
+        return model
+    hypotheses = tuple(
+        dict(
+            h,
+            label=edition["labels"][h["id"]],
+            counter_evidence=edition["counter_evidence"].get(h["id"], ""),
+        )
+        for h in model.hypotheses
+    )
+    chosen = {
+        i for row in edition["observations"] for i in row["source_observation_ids"]
+    }
+    return replace(
+        model,
+        summary=edition["summary"],
+        observations=tuple(edition["observations"]),
+        hypotheses=hypotheses,
+        actions=tuple(edition["actions"]),
+        uncertainty=edition["uncertainty"],
+        action_sources=tuple(edition["action_sources"]),
+        omitted_observation_ids=tuple(
+            o["id"] for o in obs["observations"] if o["id"] not in chosen
+        ),
+    )

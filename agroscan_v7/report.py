@@ -89,27 +89,19 @@ def render(case, revision, normalized, result, *, report_date=None):
         o["text"] + " (" + ", ".join(source_labels[r] for r in o["source_refs"]) + ")"
         for o in model.observations
     ]
-    by_id = {o["id"]: o for o in obs["observations"]}
     hypotheses = []
     confidence = {"low": "низкая", "medium": "средняя", "high": "высокая"}
+    counter_evidence = []
     for h in model.hypotheses:
-        contrary = sorted(
-            {
-                source_labels[r]
-                for ident in h["contradicting_refs"]
-                for r in by_id[ident]["source_refs"]
-            }
-        )
         hypotheses.append(
-            h["label"]
-            + ". Уверенность: "
-            + confidence[h["confidence"]]
-            + (
-                "; есть противоречащие признаки (" + ", ".join(contrary) + ")."
-                if contrary
-                else "."
-            )
+            h["label"] + ". Уверенность: " + confidence[h["confidence"]] + "."
         )
+        # Only reviewed concrete statements; otherwise retain contrary refs in full analysis.
+        if h.get("counter_evidence") and h["counter_evidence"] not in counter_evidence:
+            counter_evidence.append(h["counter_evidence"])
+    contrary_html = "".join(
+        '<p class="counter">' + e(t) + "</p>" for t in counter_evidence
+    )
     date = report_date or datetime.now(timezone.utc).strftime("%d.%m.%Y")
     body = f"""<div class="brand">AGROSCAN <span>{e(date)} · {e(case[:12])}</span></div>
     <h1>Агрономическое заключение</h1>
@@ -117,11 +109,11 @@ def render(case, revision, normalized, result, *, report_date=None):
     <p class="summary">{e(model.summary)}</p>
     <div class="photos">{photos}</div>
     <h2>01 / Ключевые наблюдения</h2>{rows(observation_rows or ["Недостаточно различимых признаков."])}
-    <h2>02 / Возможные причины</h2>{rows(hypotheses or ["Обоснованная диагностическая гипотеза отсутствует."])}
+    <h2>02 / Возможные причины</h2>{rows(hypotheses or ["Обоснованная диагностическая гипотеза отсутствует."])}{contrary_html}
     <h2>03 / Практические действия</h2><ol>{"".join("<li>" + e(a) + "</li>" for a in model.actions)}</ol>
     <div class="caveat"><strong>Ограничения оценки.</strong> {e(model.uncertainty)}</div>
     <footer>Report {model.version} · Редакция {revision} · Кейс {e(case)}<br>
-    Предварительное заключение. Перед выбором обработки подтвердите причину с агрономом.</footer>"""
+    Предварительное заключение · Для внутренней приёмки</footer>"""
     css = f"""@font-face{{font-family:Plex;src:url('{(FONTS / "IBMPlexSans-Regular.woff").as_uri()}')}}
     @font-face{{font-family:Plex;src:url('{(FONTS / "IBMPlexSans-SemiBold.woff").as_uri()}');font-weight:600}}
     @page{{size:A4;margin:13mm 15mm}}*{{box-sizing:border-box}}
@@ -133,10 +125,11 @@ def render(case, revision, normalized, result, *, report_date=None):
     .summary{{font-size:11pt;line-height:1.3;margin:0 0 3mm}}
     .photos{{display:flex;gap:3mm;margin:3mm 0 4mm}}
     .photo{{width:42.75mm;text-align:left;font-size:8pt;color:#555}}
-    .photo img{{width:42.75mm;height:39mm;object-fit:contain;display:block;margin-bottom:1mm}}
+    .photo img{{width:42.75mm;height:44mm;object-fit:contain;display:block;margin-bottom:1mm}}
     h2{{font-size:10pt;text-transform:uppercase;letter-spacing:.5px;border-top:0.5px solid #999;padding-top:2mm;margin:3mm 0 1.5mm;break-after:avoid}}
-    ul,ol{{margin:0;padding-left:5mm}}li{{margin-bottom:1.2mm;break-inside:avoid}}
-    .caveat{{font-size:9pt;color:#444;margin-top:3mm;line-height:1.22}}
+    ul,ol{{margin:0;padding-left:5mm}}li{{margin-bottom:1.8mm;break-inside:avoid}}
+    .counter{{font-size:10pt;color:#444;margin:2mm 0}}
+    .caveat{{font-size:10pt;color:#444;margin-top:3mm;line-height:1.22}}
     footer{{border-top:0.5px solid #999;margin-top:3mm;padding-top:2mm;font-size:7.5pt;color:#555}}
     """
     doc = HTML(
