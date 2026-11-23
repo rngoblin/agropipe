@@ -29,3 +29,16 @@ from attachment download. Production routing is not connected. The first live te
 uses the delivery-only alternative, so no webhook/legacy changes are necessary.
 API_ACCEPTED is recorded separately from recipient confirmation; no inference occurs
 in `max_pilot_cli`. See MAX_TEST_STRATEGY.md for exact operator steps and recovery.
+
+## First authorized pilot: diagnostic correction
+
+The PDF upload checkpoint exists, but the first send outcome is UNKNOWN; a read-only
+chat query found no matching recent file and the owner reported no PDF received.
+No resend or reconciliation was performed. The original HTTP rejection category
+was lost because Conflict inherits ValueError and was caught as a transport failure.
+That masking defect is corrected. Scoped deliveries now append immutable, sanitized
+MAX_TRANSPORT_EVENT records before proceeding: phase, HTTP status, response hash,
+allowlisted provider error code, elapsed time and ACK validation. No raw body, token,
+header or signed URL is stored in those diagnostics. Storage failure stops progression.
+The historical provider failure cannot be retrospectively classified; file-not-ready
+is a hypothesis, not a proven root cause. Old authorization stays consumed.

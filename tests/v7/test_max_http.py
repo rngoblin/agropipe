@@ -89,3 +89,27 @@ class WireTests(unittest.TestCase):
             MAXHTTPTransport(
                 "token", client=client, media_hosts={"media.test"}, recipient="123"
             )
+
+    def test_rejection_diagnostics_are_specific_and_redacted(self):
+        t, calls = self.make("not_ready")
+        events = []
+        t.on_event = lambda operation, event: events.append(event)
+        with self.assertRaisesRegex(Conflict, "^max_http_rejected$"):
+            t.send_pdf("op", "123", b"%PDF-test")
+        self.assertEqual(events[-1]["phase"], "send_message")
+        self.assertEqual(events[-1]["http_status"], 400)
+        self.assertEqual(events[-1]["provider_code"], "attachment.not.ready")
+        self.assertNotIn("secret-test-only", json.dumps(events))
+        self.assertNotIn("file-token", json.dumps(events))
+        self.assertEqual(len(calls), 3)
+
+    def test_diagnostic_failure_stops_before_next_http_operation(self):
+        t, calls = self.make()
+
+        def fail(operation, event):
+            raise OSError("disk unavailable")
+
+        t.on_event = fail
+        with self.assertRaises(OSError):
+            t.send_pdf("op", "123", b"%PDF-test")
+        self.assertEqual(len(calls), 1)

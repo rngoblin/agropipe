@@ -262,3 +262,22 @@ class PilotTests(unittest.TestCase):
         wire, calls = self.wire()
         self.assertFalse(delivery.run_once(s, wire, permit_id=permit))
         self.assertEqual(calls, [])
+
+    def test_http_metadata_is_durable_even_when_send_fails(self):
+        s, permit = self.prepared()
+        wire, calls = self.wire("500")
+        delivery.run_once(s, wire, permit_id=permit)
+        with s.db() as db:
+            events = [
+                json.loads(r[0])
+                for r in db.execute(
+                    "SELECT reference FROM audit WHERE event='MAX_TRANSPORT_EVENT' ORDER BY seq"
+                )
+            ]
+            self.assertEqual(events[-1]["phase"], "send_message")
+            self.assertEqual(events[-1]["http_status"], 500)
+            self.assertEqual(
+                db.execute("SELECT state FROM outbox").fetchone()[0], "UNKNOWN"
+            )
+        self.assertFalse(delivery.run_once(s, wire, permit_id=permit))
+        self.assertEqual(len(calls), 3)

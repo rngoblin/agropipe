@@ -5,6 +5,7 @@ A future scoped pilot must explicitly wire this into admission/delivery gates.
 """
 
 import hashlib
+import time
 from urllib.parse import urlsplit
 import httpx
 from .store import Conflict
@@ -25,6 +26,9 @@ class MAXHTTPTransport:
         self.media_hosts = frozenset(media_hosts)
         self.recipient = str(recipient)
         self.on_upload = None
+        self.on_event = None
+        self._operation = None
+        self._phase = "preflight"
         self._receipts = {}
         self._attempted = set()
 
@@ -44,7 +48,30 @@ class MAXHTTPTransport:
             raise Conflict("max_media_origin_denied") from None
         return url
 
+    def _event(self, category, *, response=None, started=None):
+        event = {"phase": self._phase, "category": category}
+        if started is not None:
+            event["elapsed_seconds"] = round(time.monotonic() - started, 4)
+        if response is not None:
+            event["http_status"] = response.status_code
+            event["body_sha256"] = hashlib.sha256(response.content).hexdigest()
+            # Provider text, URLs, arbitrary codes and headers never enter diagnostics.
+            try:
+                code = response.json().get("code")
+            except (ValueError, AttributeError):
+                code = None
+            if code in (
+                "attachment.not.ready",
+                "access.denied",
+                "invalid.token",
+                "attachment.not.found",
+            ):
+                event["provider_code"] = code
+        if self.on_event is not None and self._operation is not None:
+            self.on_event(self._operation, event)
+
     def _json(self, method, path, **kwargs):
+        started = time.monotonic()
         try:
             response = self.client.request(
                 method,
@@ -54,12 +81,17 @@ class MAXHTTPTransport:
                 follow_redirects=False,
                 **kwargs,
             )
-            if not 200 <= response.status_code < 300:
-                raise Conflict("max_http_rejected")
-            return response.json()
-        except (httpx.HTTPError, ValueError):
-            # Never surface headers, signed URLs, response content or request objects.
+        except httpx.HTTPError:
+            self._event("network_uncertain", started=started)
             raise Conflict("max_transport_uncertain") from None
+        self._event("http_response", response=response, started=started)
+        if not 200 <= response.status_code < 300:
+            raise Conflict("max_http_rejected")
+        try:
+            return response.json()
+        except ValueError:
+            self._event("invalid_json")
+            raise Conflict("max_response_invalid") from None
 
     def attachment(self, url):
         url = self._media_url(url)
@@ -91,16 +123,21 @@ class MAXHTTPTransport:
         ):
             raise Conflict("invalid_pdf")
         self._attempted.add(operation)
+        self._operation = operation
+        self._phase = "upload_url"
         try:
             upload = self._json("POST", "/uploads", params={"type": "file"})
             url = self._media_url(upload["url"])
             # Upload URL is a capability; do not forward the bot's Authorization.
+            self._phase = "upload_bytes"
+            started = time.monotonic()
             response = self.client.post(
                 url,
                 files={"data": ("agroscan.pdf", pdf, "application/pdf")},
                 timeout=10,
                 follow_redirects=False,
             )
+            self._event("http_response", response=response, started=started)
             if response.status_code != 200:
                 raise Conflict("max_upload_failed")
             token = response.json()["token"]
@@ -108,12 +145,14 @@ class MAXHTTPTransport:
                 raise ValueError()
             if self.on_upload is not None:
                 self.on_upload(operation, token, hashlib.sha256(pdf).hexdigest())
+            self._phase = "send_message"
             ack = self._json(
                 "POST",
                 "/messages",
                 params={"user_id": self.recipient},
                 json={"attachments": [{"type": "file", "payload": {"token": token}}]},
             )
+            self._phase = "validate_ack"
             message = ack["message"]
             mid = message["body"]["mid"]
             if (
@@ -127,14 +166,21 @@ class MAXHTTPTransport:
                 for a in message["body"].get("attachments", [])
             ):
                 raise ValueError()
+            self._event("ack_validated")
             self._receipts[operation] = {
                 "mid": mid,
                 "recipient": self.recipient,
                 "digest": hashlib.sha256(pdf).hexdigest(),
             }
             return ack
-        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+        except Conflict:
+            raise
+        except httpx.HTTPError:
+            self._event("network_uncertain")
             raise Conflict("max_transport_uncertain") from None
+        except (KeyError, TypeError, ValueError):
+            self._event("response_validation_failed")
+            raise Conflict("max_response_invalid") from None
 
     def receipt(self, operation):
         # Receipt means accepted message, NOT human reading or remote byte verification.

@@ -3,7 +3,7 @@
 import hashlib
 import re
 import secrets
-from .store import Conflict
+from .store import Conflict, canonical
 from .max_adapter import MockMAX
 from .lifecycle import audit
 
@@ -148,7 +148,26 @@ def run_once(store, transport, *, permit_id=None):
                     (operation, token, digest, store.now()),
                 )
 
+        def persist_event(operation, event):
+            with store.db(write=True) as db:
+                live = db.execute(
+                    "SELECT * FROM outbox WHERE id=?", (operation,)
+                ).fetchone()
+                if (
+                    not live
+                    or live["lease"] != lease
+                    or live["deadline"] <= store.now()
+                ):
+                    raise Conflict("stale_delivery_lease")
+                store._audit(
+                    db,
+                    row["case_id"],
+                    "MAX_TRANSPORT_EVENT",
+                    canonical({"attempt_id": attempt, **event}),
+                )
+
         transport.on_upload = persist_upload
+        transport.on_event = persist_event
     try:
         ack = transport.send_pdf(row["id"], row["recipient"], row["pdf"])
         receipt = transport.receipt(row["id"])
