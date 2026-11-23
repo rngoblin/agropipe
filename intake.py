@@ -833,13 +833,15 @@ def daily_case_budget(user_id, *, now: datetime | None = None) -> dict:
     """Observable bounded budget; resets at the Server A local midnight."""
     moment = now or datetime.now().astimezone()
     accepted = cases_today_for_user(user_id)
+    import client_access
+    unlimited = client_access.open_beta()
     next_midnight = (moment + timedelta(days=1)).replace(
         hour=0, minute=0, second=0, microsecond=0
     )
     return {
         "accepted": accepted,
-        "limit": MAX_CASES_PER_USER_PER_DAY,
-        "remaining": max(0, MAX_CASES_PER_USER_PER_DAY - accepted),
+        "limit": None if unlimited else MAX_CASES_PER_USER_PER_DAY,
+        "remaining": None if unlimited else max(0, MAX_CASES_PER_USER_PER_DAY - accepted),
         "reset_at": next_midnight.isoformat(),
         "timezone": str(moment.tzinfo),
     }

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import owner_workflow, owner_workflow_state
 from test_owner_workflow import OWNER, RELEASE
 @pytest.mark.parametrize('scenario',['success','assembly_crash','assembly_crash_full_quota','provider_reply_lost','delivery_unknown','financial_hold'])
-def test_client_full_signed_mock_e2e(tmp_path, monkeypatch, reasoning_keys, scenario):
+def test_client_full_signed_mock_e2e(tmp_path, monkeypatch, reasoning_keys, scenario, beta=False):
     """No direct stage commands, paid network calls or delivery before approval."""
     import case_state
     import dashboard.config
@@ -189,9 +189,14 @@ def test_client_full_signed_mock_e2e(tmp_path, monkeypatch, reasoning_keys, scen
     def submit(body,duplicate=False):
         for _ in range(3 if duplicate else 1):assert _post(http,body).status_code==200
         while asyncio.run(bot.process_one_ingress_event(ingress,api)):pass
-    submit(_message('unauthorized',user_id=uid,text='hello'))
-    assert '/activate' in api.texts[-1]
-    submit(_message('activation',user_id=uid,text='/activate '+invitation['code']),True)
+    if beta:
+        monkeypatch.setenv('AGROSCAN_ACCESS_MODE', 'open_beta')
+        submit(_message('open-start', user_id=uid, text='/start'), True)
+        assert 'открытая бета' in api.texts[-1]
+    else:
+        submit(_message('unauthorized',user_id=uid,text='hello'))
+        assert '/activate' in api.texts[-1]
+        submit(_message('activation',user_id=uid,text='/activate '+invitation['code']),True)
     assert access.can_start(uid)
     def material(n):
         new=_callback('new-'+str(n));new['callback'].update(payload=bot.NEW_CASE_PAYLOAD,user={'user_id':uid})
@@ -326,6 +331,12 @@ def test_client_full_signed_mock_e2e(tmp_path, monkeypatch, reasoning_keys, scen
     assert len(list(cases_root.glob('*/assembly.json')))==2
     assert access.overview()['entitlements'][0]['reserved']==1
     material(3)
+    if beta:
+        assert len(list(cases_root.glob('*/assembly.json'))) == 3
+        assert len(access.overview()['admissions']) == 3
+        assert access.can_start(uid)
+        assert provider.calls == 2
+        return
     assert len(list(cases_root.glob('*/assembly.json')))==2
     grant=access.overview()['entitlements'][0]
     access.revoke(grant['id'],kind='entitlement',actor=OPERATOR)

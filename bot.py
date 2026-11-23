@@ -320,12 +320,22 @@ def release_health_check():
     }
 
 
+OPEN_BETA_GREETING = (
+    "AGROSCAN — открытая бета.\n\n"
+    "Отправьте фотографии растения и кратко опишите наблюдаемую проблему. "
+    "Следуйте подсказкам по съёмке и отправке материалов.\n\n"
+    "Для участия не нужны приглашение или код доступа. "
+    "Заключение предварительное; обработка зависит от доступности общего бюджета."
+)
+
+
 async def handle_bot_started(body, api: intake.MaxAPI):
+    import client_access
     user_id = body.get("user_id")
     if not user_id:
         return
     await api.send_text(
-        user_id, GREETING,
+        user_id, OPEN_BETA_GREETING if client_access.open_beta() else GREETING,
         buttons=[
             [{"type": "callback", "text": "Новое обращение", "payload": NEW_CASE_PAYLOAD}],
             [{"type": "callback", "text": "Как снимать", "payload": HOW_TO_SHOOT_PAYLOAD}],
@@ -1228,6 +1238,12 @@ async def _dispatch_durable_event(
         import dashboard.config as config
         root=Path(os.environ.get('AGROPIPE_STATE_DIR',config.STATE_DIR))
         if autonomous.notification_echo(body,intake.CASES_DIR,root):return
+    if client_access.open_beta():
+        client_access.store().can_start(uid)
+        text = ((body.get('message') or {}).get('body') or {}).get('text')
+        if '_agroscan_access' in body or text == '/start':
+            await handle_bot_started({'user_id': uid}, api)
+            return
     if '_agroscan_access' in body:
         result = 'activation_denied'
         if client_access.enabled():

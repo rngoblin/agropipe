@@ -19,7 +19,15 @@ class AccessDenied(ValueError):
     pass
 
 
+def open_beta():
+    mode = os.environ.get('AGROSCAN_ACCESS_MODE', 'invite_only')
+    if mode not in {'invite_only', 'open_beta'}:
+        raise AccessDenied('invalid_access_configuration')
+    return mode == 'open_beta'
+
+
 def enabled():
+    if open_beta(): return True
     return os.environ.get('AGROPIPE_CLIENT_ACCESS_ENABLED') == '1'
 
 
@@ -193,6 +201,8 @@ class AccessStore:
 
     def _premium_allowed(self,db,row):
         grant=db.execute('SELECT * FROM access_entitlements WHERE id=?',(row['entitlement_id'],)).fetchone()
+        if open_beta(): return bool(grant)
+        if grant and grant['id'].startswith('open_beta_access_'): return False
         return bool(grant and (access_mode(grant)!='premium_unlimited' or
             (premium_enabled() and grant['revoked_at'] is None and grant['expires']>int(self.now()))))
 
@@ -228,6 +238,9 @@ class AccessStore:
 
     def activate(self, *, event_key, uid, code_hash):
         uid=user_id(uid);now=int(self.now())
+        if open_beta():
+            self.can_start(uid)
+            return 'activated'
         if not re.fullmatch(r'max:[0-9a-f]{64}',event_key) or not re.fullmatch(r'[0-9a-f]{64}',code_hash):
             raise AccessDenied('invalid_activation')
         with self.db(write=True) as db:
@@ -258,7 +271,24 @@ class AccessStore:
             db.execute('INSERT INTO access_activations VALUES(?,?,?,?,?)',(event_key,uid,code_hash,result,now))
             return result
 
+    def _beta_grant(self, db, uid):
+        # Reuse admission FKs; these expired internal records cannot activate a
+        # user in invite_only. The positive quota is a legacy schema placeholder.
+        ident = 'open_beta_access_' + uid
+        row = db.execute('SELECT * FROM access_entitlements WHERE id=?', (ident,)).fetchone()
+        if row is None:
+            invite = 'open_beta_invite_' + uid
+            now = int(self.now())
+            db.execute('INSERT INTO access_invites(id,action_id,code_hash,target_id,quota,activate_before,expires,issued_by,issued_at,redeemed_at) VALUES(?,?,?,?,1,0,0,?,?,?)',
+                       (invite, invite, secrets.token_hex(32), uid, 'open_beta', now, now))
+            db.execute('INSERT INTO access_entitlements(id,invite_id,user_id,quota,expires) VALUES(?,?,?,1,0)',
+                       (ident, invite, uid))
+            self.audit(db, uid, 'OPEN_BETA_REGISTERED', ident)
+            row = db.execute('SELECT * FROM access_entitlements WHERE id=?', (ident,)).fetchone()
+        return row
+
     def _grant(self,db,uid):
+        if open_beta(): return self._beta_grant(db, uid)
         for row in db.execute('SELECT * FROM access_entitlements WHERE user_id=? AND revoked_at IS NULL AND expires>? ORDER BY expires,id',(uid,int(self.now()))):
             if access_mode(row)=='premium_unlimited':
                 if premium_enabled():return row
@@ -266,7 +296,7 @@ class AccessStore:
         return None
 
     def can_start(self,uid):
-        with self.db() as db: return self._grant(db,user_id(uid)) is not None
+        with self.db(write=open_beta()) as db: return self._grant(db,user_id(uid)) is not None
 
     def _case(self, db, case_id, uid, digest):
         row=db.execute('SELECT * FROM access_admissions WHERE case_id=?',(case_id,)).fetchone()
@@ -337,8 +367,8 @@ class AccessStore:
             for row in invites:
                 row.pop('code_hash',None);row['mode']=access_mode(row)
             for g in grants:
-                g['mode']=access_mode(g)
-                g['remaining']=None if g['mode']=='premium_unlimited' else g['quota']-g['used']-g['reserved']
+                g['mode']='open_beta' if g['id'].startswith('open_beta_access_') else access_mode(g)
+                g['remaining']=None if g['mode'] in {'premium_unlimited','open_beta'} else g['quota']-g['used']-g['reserved']
             return dict(invitations=invites,entitlements=grants,
                         admissions=[dict(r) for r in db.execute('SELECT case_id,entitlement_id,state,created_at FROM access_admissions ORDER BY created_at DESC')],
                         history=[dict(r) for r in db.execute('SELECT * FROM access_audit ORDER BY seq DESC LIMIT 500')])
@@ -371,5 +401,6 @@ if __name__=='__main__':
 def requires_client_admission(uid):
     """An explicitly enrolled owner can exercise the same beta client path."""
     if not enabled():return False
+    if open_beta(): return True
     import intake,closed_beta
     return not intake.is_owner(uid) or (closed_beta.enabled() and store().can_start(uid))
