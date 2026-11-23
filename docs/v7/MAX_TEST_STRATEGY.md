@@ -1,98 +1,95 @@
-# MAX pilot preparation — existing bot, 2026-11-20
+# MAX one-PDF pilot — ready offline, 2026-11-23
 
-Owner decision: use the existing bot, not a separate test bot. This supersedes the
-previous separate-bot requirement. No routing change, subscription mutation,
-message, upload or real MAX API request was performed in this iteration.
-Financial and delivery HOLD remain. v6.6 code/services are untouched.
+Production remains unchanged. The actual routing point is `bot.py:/webhook`, before
+`IngressStore.accept`. Connecting a selector there requires a separately approved
+production routing change. No second subscription or competing long poll is used.
+For the FIRST test use the implemented **delivery-only alternative**: the existing
+bot sends an existing approved PDF from a separate private v7 database to one
+allowlisted user. It requires no webhook change and no Qwen request.
 
-## Concrete route (proposed, not deployed)
+## Implemented ingress (not registered/deployed)
 
-Existing MAX webhook → authenticated ingress with a **single pinned routing
-choice per bot + message ID** → owner/test-user allowlist → isolated v7
-`MAXAdapter.receive` → access grant + durable case → existing Qwen Pipeline
-(OBSERVING, REASONING, VALIDATING) → report renderer → operator APPROVE → durable
-outbox → upload PDF → one POST /messages → accepted message ID.
-All other users continue to v6.6. No mirror subscription, no competing long poll,
-no fallback to v6.6 after a v7 timeout/UNKNOWN. Retries of an incoming event must
-return to its original destination, even after an allowlist change. On rollback,
-new traffic returns to v6.6; already pinned v7 cases remain in v7 for recovery.
+`max_pilot.initialize(store, user_id, bot_id)` pins exactly one user/bot pair.
+`Receiver.accept` authenticates the secret, checks bot/dialog identity and access,
+then commits the complete v7 event (including attachment URLs/metadata) before ACK.
+Foreign events are pinned to v66 with metadata only; their body goes to the supplied
+existing handler. Without that handler, the isolated endpoint returns 503, never a
+false production ACK. Body replay preserves the existing handler's request bytes.
+No live ingress connection was made. The existing v6.6 webhook still owns all traffic.
 
-The routing boundary is not yet implemented/deployed. It is a necessary approved
-change to the existing bot's ingress path; it cannot truthfully be called a live
-isolated test with absolutely no routing change. First exercise routing offline,
-then request explicit permission for a one-user pilot. Keep v6.6 executable and
-its database unchanged. Do not change MAX subscriptions just to test v7.
+Duplicate mid + identical content returns the same identity; changed content is a
+conflict. `Receiver.work_once` downloads outside the ACK path and feeds the existing
+MAXAdapter, whose atomic admission creates the durable case. Lease/restart recovery
+can repeat a read-only download but cannot create a second case. Access is checked
+again at admission. Activation codes are handled separately, never queued raw.
+Signed media URLs stay in the private v7 SQLite backup; do not export raw events to
+ordinary logs. HTTP transport restricts HTTPS media origins, refuses redirects,
+bounds bytes, and passes images through the existing decoder/normalizer.
 
-## Checked implementation and remaining connection work
+After admission use existing `Pipeline`, `report.run_once`, approval and delivery.
+Global financial authority is unchanged: live Qwen still requires a fresh scoped
+permit. The delivery-only CLI imports no inference runner and never invokes it.
 
-- `MAXAdapter` already validates the webhook secret, dialog sender, grant, quota,
-  1–4 images and deduplicates durable cases. `/activate TOKEN` is processed before
-  case storage; activation secrets do not enter prompts. For the pilot use one
-  message with four image attachments, first text line `winter_wheat`, then context.
-  Multi-message album assembly is not implemented; do not claim it is supported.
-- `dashboard.create_app(..., max_adapter=...)` exposes `/webhook`. Currently it
-  downloads through the transport before ACK; live intake must durably queue the
-  event before the documented 30-second ACK deadline, then fetch attachments.
-  A 4-photo HTTP fetch must not occupy the webhook deadline. Do not wire live
-  transport into this synchronous path unchanged.
-- `max_http.MAXHTTPTransport` now prepares real HTTP request/response shapes,
-  tested exclusively through `httpx.MockTransport`. Constructor performs no I/O.
-  Caller supplies a dedicated client, verified TLS and explicit media-host
-  allowlist. API credentials are sent only to the API origin; media URLs cannot
-  redirect. Downloads are bounded to 2 MB and verified again by image decoder.
-- `MAXAdapter` and `delivery.run_once/reconcile` deliberately still reject this
-  transport (`live_max_hold`). Replace those guards only with one-case/user scoped
-  authorization, not a global bypass. No environment flag currently enables it.
-- The existing Pipeline is usable, but the new MAX case needs its **own** financial
-  authority for two paid calls. Prior canary permissions are consumed. Recalculate
-  reserve and aggregate exposure at authorization time; do not copy old permits.
-- Approval binds an immutable PDF revision to the admitted recipient. The wire
-  transport negotiates file upload, uploads bytes, sends one message and verifies
-  recipient/mid/attachment token. `receipt()` binds the local PDF digest to the
-  returned acceptance. It does NOT independently verify remote bytes or reading.
-- Existing outbox persists intent before dispatch; timeout/crash becomes UNKNOWN,
-  never redispatches. HTTP 200 alone without matching acknowledgment is insufficient.
-  `attachment.not.ready` currently stops with no automatic retry. A lost response
-  has no verified operation-ID lookup in MAX: retain UNKNOWN for operator review.
-- Before wiring delivery, split/stage upload or extend its 60-second lease to cover
-  all upload/send timeouts. Persist the uploaded token securely so approval/restart
-  cannot recreate an upload/send accidentally. The current wire adapter's in-memory
-  receipt alone is not a restart reconciliation store.
+## One-use delivery
 
-## Pilot acceptance sequence, after separate authorization
+`max_pilot_cli prepare` backs up a v7 database exclusively, binds an existing PDF
+and validated case to the pilot user, and leaves approval/permit absent. Source DB,
+PDF, model results, billing history and v6.6 remain unchanged. Embedded source photos
+and normalized attachments are included in the backup. Never use a v6 database.
 
-1. Record actual bot identity and existing subscription using read-only GET /me
-   and GET /subscriptions with the existing bot token (protected environment only).
-   Record pilot user ID, existing ingress address, verified TLS trust and rollback.
-2. Prepare separate v7 DB/attachments, access grant quota=1 and backup; test one-user
-   pinned routing offline, including duplicate delivery and v7 outage. Do not import
-   or run legacy modules as test helpers.
-3. After the owner permits routing and exactly scoped inference/delivery, route only
-   that user's single message to v7. Check stored case/photo hashes before paid work.
-4. Two-stage inference → validated PDF → explicit operator approval of that revision.
-   Allow exactly one PDF delivery to that user. Other delivery remains held.
-5. Compare returned mid/recipient with the test conversation; archive immutable usage,
-   outputs and acknowledgment. Any uncertainty stops; no second send or paid retry.
+Only after explicit owner approval, `authorize` approves that exact immutable report
+and creates a one-hour, one-outbox permit bound to recipient, PDF hash and bot ID.
+`send` verifies bot identity with GET /me before dispatch; token comes only from
+`AGROSCAN_V7_MAX_BOT_TOKEN`. Optional `AGROSCAN_V7_MAX_CA_BUNDLE` specifies trusted CA.
+TLS stays enabled; HTTP debug/info logs are disabled in the isolated CLI process.
 
-Offline reproduction (repository root):
+Existing delivery transaction consumes the permit and writes the immutable attempt
+before upload/network I/O. Global delivery HOLD remains ON for everything else.
+Upload token/digest are committed privately before POST /messages; a persistence or
+lease failure prevents send. A crash never resumes this send automatically. The
+180-second delivery lease covers the normal three HTTP operations (10-second phase
+timeouts); stalled/expired work becomes UNKNOWN and cannot reuse authorization.
+
+A matching response is `API_ACCEPTED` / case `DELIVERY_ACCEPTED`, **not proof of
+recipient delivery or reading**. Returned mid is retained in the immutable outcome.
+Owner must confirm seeing the PDF in MAX separately. Lost ACK, HTTP failure or
+process crash retains UNKNOWN; no retry, no second upload/send. Existing fake
+transport's reconciliation is not presented as real provider reconciliation.
+
+## Commands (repository root, owner terminal)
 
 ```sh
-/Users/Ouroboros/AUTOMATIZATION/.venv/bin/python -m unittest discover -s tests/v7 -q
+PY=/Users/Ouroboros/AUTOMATIZATION/.venv/bin/python
+# Safe offline acceptance:
+"$PY" -m unittest discover -s tests/v7 -q
+# Safe monitoring of already prepared isolated pilot:
+"$PY" -m agroscan_v7.max_pilot_cli status --db /Users/Ouroboros/.codex/agroscan-canaries/max-pilot-20261123/pilot.sqlite
 ```
 
-The existing lifecycle suite covers full mocked MAX → case → inference → PDF →
-approval → outbox, access failures, duplicate intake, crash/restart and lost ACK.
-`test_max_http.py` adds upload/send wire contract, secret/origin isolation, recipient
-binding and zero retry after timeout/not-ready. These are NOT live compatibility proof.
+Generic preparation: `python -m agroscan_v7.max_pilot_cli prepare --db NEW_PRIVATE_DB
+--source-db SOURCE_V7_DB --case CASE_ID --pdf EXISTING_PDF --user-id TEST_USER_ID
+--bot-id EXISTING_BOT_ID`. Both IDs are pinned; changing either requires a different
+isolated DB, never editing a historical permit.
 
-## Official contract checked 2026-11-20
+After separate permission only: `authorize --db PILOT_DB --report-id REPORT_ID`,
+then `send --db PILOT_DB --permit-id RETURNED_PERMIT_ID`. All commands use
+`python -m agroscan_v7.max_pilot_cli`. Do not rerun authorization or resubmit after
+UNKNOWN. Status is read-only. The prepared operational directory contains the exact
+one-shot script; it was NOT executed. Credentials must exist in its environment;
+never put them in command arguments, source, git, reports or shell history.
 
-[Webhook](https://dev.max.ru/docs-api/methods/POST/subscriptions): trusted HTTPS 443,
-secret header, ACK deadline; retain existing subscription until an approved cutover.
-[Message](https://dev.max.ru/docs-api/objects/Message): sender/recipient/body.mid,
-image payload.url has expiry. Do not log signed media URLs.
-[File upload flow](https://dev.max.ru/docs-api/use-cases/sending-messages/media):
-POST /uploads?type=file → multipart field data → token → file attachment.
-[Send](https://dev.max.ru/docs-api/methods/POST/messages): API origin
-`https://platform-api2.max.ru`, Authorization header, user_id recipient.
-Verify the required trust chain; never disable certificate validation.
+## Evidence
+
+Full mocked lifecycle exercises intake → case → inference mocks → PDF → approval →
+outbox. Pilot tests cover persisted-before-ACK, absent/wrong auth, storage failure,
+lost ACK, duplicate/conflicting events, foreign routing, worker restart after case
+commit, saved-PDF delivery without Qwen, upload/send, expiry, HTTP failure, timeout,
+crash, consumed authorization and global HOLD preservation.
+The actual Report 2.1 PDF also completed upload/send/ACK via httpx.MockTransport in
+an additional private backup. The separate live-prepared DB has zero permits and
+zero outbox entries. No network MAX compatibility claim is made yet.
+
+Official contracts: [webhook](https://dev.max.ru/docs-api/methods/POST/subscriptions),
+[message](https://dev.max.ru/docs-api/objects/Message),
+[file upload](https://dev.max.ru/docs-api/use-cases/sending-messages/media),
+[send](https://dev.max.ru/docs-api/methods/POST/messages).

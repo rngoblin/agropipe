@@ -89,9 +89,28 @@ class MockMAX:
 
 
 class MAXAdapter:
-    def __init__(self, store, transport, *, webhook_secret, bot_scope="offline-bot"):
+    def __init__(
+        self,
+        store,
+        transport,
+        *,
+        webhook_secret,
+        bot_scope="offline-bot",
+        pilot_user=None,
+    ):
+        from .max_http import MAXHTTPTransport
+
         if type(transport) is not MockMAX:
-            raise Conflict("live_max_hold")
+            if (
+                type(transport) is not MAXHTTPTransport
+                or pilot_user != transport.recipient
+            ):
+                raise Conflict("live_max_hold")
+            with store.db() as db:
+                config = db.execute("SELECT * FROM max_pilot_config").fetchone()
+            if config["user_id"] != pilot_user or config["bot_id"] != bot_scope:
+                raise Conflict("pilot_identity_changed")
+        self.pilot_user = pilot_user
         if not isinstance(webhook_secret, str) or not re.fullmatch(
             r"[A-Za-z0-9_-]{24,256}", webhook_secret
         ):
@@ -132,6 +151,8 @@ class MAXAdapter:
                 raise ValueError()
         except (KeyError, TypeError, ValueError):
             raise Conflict("invalid_message") from None
+        if self.pilot_user is not None and client != self.pilot_user:
+            raise Conflict("pilot_user_denied")
         # Tokens never reach durable ingress, case payload, logs or model prompts.
         if text.startswith("/activate "):
             try:

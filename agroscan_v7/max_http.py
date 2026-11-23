@@ -24,6 +24,7 @@ class MAXHTTPTransport:
         self.client = client
         self.media_hosts = frozenset(media_hosts)
         self.recipient = str(recipient)
+        self.on_upload = None
         self._receipts = {}
         self._attempted = set()
 
@@ -105,6 +106,8 @@ class MAXHTTPTransport:
             token = response.json()["token"]
             if not isinstance(token, str) or not token:
                 raise ValueError()
+            if self.on_upload is not None:
+                self.on_upload(operation, token, hashlib.sha256(pdf).hexdigest())
             ack = self._json(
                 "POST",
                 "/messages",

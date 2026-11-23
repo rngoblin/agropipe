@@ -47,17 +47,47 @@ def recover(store):
         return len(rows)
 
 
-def run_once(store, transport):
-    if type(transport) is not MockMAX:
+def run_once(store, transport, *, permit_id=None):
+    from .max_http import MAXHTTPTransport
+
+    if type(transport) not in (MockMAX, MAXHTTPTransport) or (
+        type(transport) is MAXHTTPTransport and not permit_id
+    ):
         raise Conflict("live_max_hold")
     with store.db(write=True) as db:
-        if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
+        permit = None
+        if permit_id:
+            permit = db.execute(
+                "SELECT p.* FROM max_delivery_permits p WHERE p.id=? AND p.expires>? AND NOT EXISTS(SELECT 1 FROM max_delivery_use u WHERE u.permit_id=p.id)",
+                (permit_id, store.now()),
+            ).fetchone()
+            if not permit:
+                return False
+            config = db.execute("SELECT * FROM max_pilot_config").fetchone()
+            if (
+                permit["recipient"] != config["user_id"]
+                or permit["bot_id"] != config["bot_id"]
+            ):
+                raise Conflict("permit_scope")
+            if (
+                type(transport) is MAXHTTPTransport
+                and transport.recipient != permit["recipient"]
+            ):
+                raise Conflict("permit_scope")
+        if (
+            not permit
+            and db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
+        ):
             return False
         row = db.execute(
             "SELECT o.*,r.pdf,r.digest,r.case_id FROM outbox o JOIN reports r ON r.id=o.report_id "
             "JOIN admissions a ON a.case_id=r.case_id JOIN grants g ON g.id=a.grant_id "
-            "WHERE o.state='READY' AND g.revoked=0 AND g.expires>? ORDER BY r.created LIMIT 1",
-            (store.now(),),
+            "WHERE o.state='READY' AND g.revoked=0 AND g.expires>? AND (? IS NULL OR o.id=?) ORDER BY r.created LIMIT 1",
+            (
+                store.now(),
+                permit["outbox_id"] if permit else None,
+                permit["outbox_id"] if permit else None,
+            ),
         ).fetchone()
         if row is None:
             return False
@@ -82,18 +112,43 @@ def run_once(store, transport):
             raise Conflict("delivery_gate_closed")
         if hashlib.sha256(row["pdf"]).hexdigest() != row["digest"]:
             raise Conflict("report_integrity")
+        if permit and (
+            row["digest"] != permit["digest"] or row["recipient"] != permit["recipient"]
+        ):
+            raise Conflict("permit_scope")
         lease = secrets.token_hex(24)
         attempt = secrets.token_hex(16)
         db.execute(
             "UPDATE outbox SET state='SENDING',lease=?,deadline=? WHERE id=?",
-            (lease, store.now() + 60, row["id"]),
+            (lease, store.now() + (180 if permit else 60), row["id"]),
         )
         db.execute(
             "INSERT INTO delivery_attempts VALUES(?,?,?,?)",
             (attempt, row["id"], lease, store.now()),
         )
+        if permit:
+            db.execute("INSERT INTO max_delivery_use VALUES(?,?)", (permit_id, attempt))
         store._audit(db, row["case_id"], "DELIVERY_DISPATCHED", attempt)
     receipt = None
+    if permit and type(transport) is MAXHTTPTransport:
+
+        def persist_upload(operation, token, digest):
+            with store.db(write=True) as db:
+                live = db.execute(
+                    "SELECT * FROM outbox WHERE id=?", (operation,)
+                ).fetchone()
+                if (
+                    not live
+                    or live["lease"] != lease
+                    or live["deadline"] <= store.now()
+                ):
+                    raise Conflict("stale_delivery_lease")
+                db.execute(
+                    "INSERT INTO max_upload_receipts VALUES(?,?,?,?)",
+                    (operation, token, digest, store.now()),
+                )
+
+        transport.on_upload = persist_upload
     try:
         ack = transport.send_pdf(row["id"], row["recipient"], row["pdf"])
         receipt = transport.receipt(row["id"])
@@ -113,7 +168,7 @@ def run_once(store, transport):
             or live["deadline"] <= store.now()
         ):
             raise Conflict("stale_delivery_lease")
-        state = "SENT" if receipt else "UNKNOWN"
+        state = ("API_ACCEPTED" if permit else "SENT") if receipt else "UNKNOWN"
         db.execute(
             "INSERT INTO delivery_outcomes VALUES(?,?,?,?)",
             (attempt, state, receipt["mid"] if receipt else None, store.now()),
@@ -125,7 +180,9 @@ def run_once(store, transport):
         db.execute(
             "UPDATE cases SET state=?,updated=? WHERE id=?",
             (
-                "SENT" if receipt else "UNKNOWN_DELIVERY_OUTCOME",
+                ("DELIVERY_ACCEPTED" if permit else "SENT")
+                if receipt
+                else "UNKNOWN_DELIVERY_OUTCOME",
                 store.now(),
                 row["case_id"],
             ),

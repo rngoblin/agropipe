@@ -18,3 +18,14 @@ MockMAX-only live guards. Its acceptance receipt is local binding to a returned
 MAX acknowledgment, not the independent fake-remote proof used by MockMAX.
 For current owner choice (same bot), routing, ACK deadline and restart-persistence
 gaps, use [the updated pilot route](MAX_TEST_STRATEGY.md). No live readiness claim.
+
+## 2026-11-23 scoped pilot implementation
+
+Supersedes the earlier MockMAX-only status: MAXHTTPTransport can now receive pilot
+attachments only with a pinned pilot user/bot; real delivery additionally requires
+an unconsumed database permit for one approved outbox/PDF/recipient. No global live
+flag was added. `max_pilot.Receiver` provides persisted-before-ACK intake separately
+from attachment download. Production routing is not connected. The first live test
+uses the delivery-only alternative, so no webhook/legacy changes are necessary.
+API_ACCEPTED is recorded separately from recipient confirmation; no inference occurs
+in `max_pilot_cli`. See MAX_TEST_STRATEGY.md for exact operator steps and recovery.

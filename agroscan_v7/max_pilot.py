@@ -1,0 +1,223 @@
+"""Isolated MAX ingress and single-report delivery permits. No production imports."""
+
+import hashlib
+import hmac
+import secrets
+from . import access
+from .store import Conflict, canonical
+from .provider import strict_json
+
+
+def initialize(store, user_id, bot_id):
+    user_id = access.identity(str(user_id))
+    bot_id = access.identity(str(bot_id))
+    with store.db(write=True) as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS max_pilot_config(id INTEGER PRIMARY KEY CHECK(id=1), user_id TEXT, bot_id TEXT)"
+        )
+        db.execute(
+            "INSERT OR IGNORE INTO max_pilot_config VALUES(1,?,?)", (user_id, bot_id)
+        )
+        row = db.execute("SELECT user_id,bot_id FROM max_pilot_config").fetchone()
+        if tuple(row) != (user_id, bot_id):
+            raise Conflict("pilot_identity_changed")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS max_events(event_key TEXT PRIMARY KEY,digest TEXT,route TEXT,raw TEXT,state TEXT,case_id TEXT,lease TEXT,deadline REAL)"
+        )
+        db.execute(
+            "CREATE TRIGGER IF NOT EXISTS max_route_immutable BEFORE UPDATE OF event_key,digest,route,raw ON max_events BEGIN SELECT RAISE(ABORT,'immutable'); END"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS max_delivery_permits(id TEXT PRIMARY KEY,outbox_id TEXT UNIQUE,recipient TEXT,digest TEXT,bot_id TEXT,expires REAL,actor TEXT)"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS max_delivery_use(permit_id TEXT PRIMARY KEY,attempt_id TEXT UNIQUE)"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS max_upload_receipts(outbox_id TEXT PRIMARY KEY,token TEXT,digest TEXT,occurred REAL)"
+        )
+        for table in (
+            "max_delivery_permits",
+            "max_delivery_use",
+            "max_upload_receipts",
+        ):
+            for verb in ("UPDATE", "DELETE"):
+                db.execute(
+                    f"CREATE TRIGGER IF NOT EXISTS {table}_{verb.lower()} BEFORE {verb} ON {table} BEGIN SELECT RAISE(ABORT,'immutable'); END"
+                )
+
+
+class Receiver:
+    def __init__(self, store, adapter):
+        self.store, self.adapter = store, adapter
+
+    def accept(self, raw, headers):
+        secret = next(
+            (v for k, v in headers.items() if k.lower() == "x-max-bot-api-secret"), ""
+        )
+        if not isinstance(secret, str) or not hmac.compare_digest(
+            secret.encode(), self.adapter.secret.encode()
+        ):
+            raise Conflict("webhook_unauthenticated")
+        if not isinstance(raw, bytes) or len(raw) > 100_000:
+            raise Conflict("invalid_message")
+        event = strict_json(raw)
+        try:
+            m = event["message"]
+            user = access.identity(str(m["sender"]["user_id"]))
+            mid = m["body"]["mid"]
+            if (
+                event["update_type"] != "message_created"
+                or m["sender"].get("is_bot") is not False
+                or m["recipient"].get("chat_type") != "dialog"
+                or not isinstance(mid, str)
+                or not 1 <= len(mid) <= 160
+            ):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError):
+            raise Conflict("invalid_message") from None
+        with self.store.db() as db:
+            config = db.execute("SELECT * FROM max_pilot_config").fetchone()
+        if str(m["recipient"].get("user_id")) != config["bot_id"]:
+            raise Conflict("wrong_bot")
+        # Activation is committed by access.activate; its plaintext never enters queue.
+        if user == config["user_id"] and str(m["body"].get("text", "")).startswith(
+            "/activate "
+        ):
+            return self.adapter.receive(raw, headers)
+        key = hashlib.sha256(canonical([config["bot_id"], mid]).encode()).hexdigest()
+        digest = hashlib.sha256(canonical(event).encode()).hexdigest()
+        with self.store.db(write=True) as db:
+            old = db.execute(
+                "SELECT * FROM max_events WHERE event_key=?", (key,)
+            ).fetchone()
+            if old:
+                if old["digest"] != digest:
+                    raise Conflict("event_content_conflict")
+                return {"route": old["route"], "event_id": key, "status": "duplicate"}
+            route = "v7" if user == config["user_id"] else "v66"
+            if route == "v7":
+                access.grant_for(self.store, db, user)
+            db.execute(
+                "INSERT INTO max_events VALUES(?,?,?,?,?,NULL,NULL,NULL)",
+                (
+                    key,
+                    digest,
+                    route,
+                    canonical(event) if route == "v7" else None,
+                    "READY" if route == "v7" else "FORWARD",
+                ),
+            )
+        return {"route": route, "event_id": key, "status": "persisted"}
+
+    def work_once(self):
+        # Download may repeat after restart, but adapter admission is durably deduplicated.
+        with self.store.db(write=True) as db:
+            row = db.execute(
+                "SELECT * FROM max_events WHERE route='v7' AND (state='READY' OR (state='RUNNING' AND deadline<=?)) LIMIT 1",
+                (self.store.now(),),
+            ).fetchone()
+            if not row:
+                return False
+            lease = secrets.token_hex(24)
+            db.execute(
+                "UPDATE max_events SET state='RUNNING',lease=?,deadline=? WHERE event_key=?",
+                (lease, self.store.now() + 120, row["event_key"]),
+            )
+        try:
+            result = self.adapter.receive(
+                row["raw"].encode(), {"X-Max-Bot-Api-Secret": self.adapter.secret}
+            )
+            state = "DONE" if result.get("case_id") else "REJECTED"
+        except Exception:
+            result = {}
+            state = "FAILED"
+        with self.store.db(write=True) as db:
+            changed = db.execute(
+                "UPDATE max_events SET state=?,case_id=?,lease=NULL,deadline=NULL WHERE event_key=? AND lease=? AND deadline>?",
+                (
+                    state,
+                    result.get("case_id"),
+                    row["event_key"],
+                    lease,
+                    self.store.now(),
+                ),
+            ).rowcount
+            if not changed:
+                raise Conflict("stale_ingress_lease")
+        return True
+
+
+def authorize_delivery(store, actor, outbox_id, *, expires):
+    """Operator command only after owner authorization; never called by preparation."""
+    actor.require("admin")
+    if not store.now() < expires <= store.now() + 3600:
+        raise Conflict("permit_expiry")
+    with store.db(write=True) as db:
+        row = db.execute(
+            "SELECT o.*,r.digest FROM outbox o JOIN reports r ON r.id=o.report_id WHERE o.id=?",
+            (outbox_id,),
+        ).fetchone()
+        config = db.execute("SELECT * FROM max_pilot_config").fetchone()
+        if not row or row["state"] != "READY" or row["recipient"] != config["user_id"]:
+            raise Conflict("permit_scope")
+        ident = secrets.token_hex(16)
+        db.execute(
+            "INSERT INTO max_delivery_permits VALUES(?,?,?,?,?,?,?)",
+            (
+                ident,
+                outbox_id,
+                row["recipient"],
+                row["digest"],
+                config["bot_id"],
+                expires,
+                actor.name,
+            ),
+        )
+        return ident
+
+
+def app(receiver, *, forward_v66=None):
+    """Unregistered isolated endpoint; optional existing handler for future routing.
+
+    Foreign events are NOT acknowledged unless the existing handler commits them.
+    Never configure this endpoint as a second subscription on the same bot.
+    """
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse
+
+    api = FastAPI()
+
+    @api.post("/webhook")
+    async def webhook(request: Request):
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 100_000:
+                return JSONResponse({"error": "too_large"}, status_code=413)
+        try:
+            result = receiver.accept(bytes(raw), dict(request.headers))
+            if result.get("route") == "v66":
+                if forward_v66 is None:
+                    return JSONResponse(
+                        {"error": "production_route_not_connected"}, status_code=503
+                    )
+
+                # Reconstruct the consumed ASGI body for the untouched legacy handler.
+                async def replay_body():
+                    return {
+                        "type": "http.request",
+                        "body": bytes(raw),
+                        "more_body": False,
+                    }
+
+                return await forward_v66(
+                    Request(request.scope, replay_body), bytes(raw)
+                )
+            return result
+        except Conflict as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
+        except Exception:
+            return JSONResponse({"error": "storage_unavailable"}, status_code=503)
+
+    return api
