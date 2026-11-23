@@ -69,3 +69,78 @@ Server A evidence used here is the earlier read-only inventory in AUDIT_V66.md (
 ## M5 probe preparation update
 
 API access is not yet available. Use `python -m agroscan_v7.probe --export /absolute/private/new-review` for a private exact-payload/expected-facts/preflight bundle with no network or reservation. Current decision is NO-GO. Follow QWEN_LIVE_PREFLIGHT.md after secure v7 account configuration and separate explicit owner approval; old v1 authorization documents are refused. The new standalone probe ledger is immutable schema 2, distinct from unchanged case DB schema 3. Do not migrate/delete old probe evidence. Probe billing comparison is available via `python -m agroscan_v7.probe_billing`; it cannot authenticate statements or release exposure. A successful probe is never permission to start a full live case.
+
+## OPEN_BETA — offline implementation, production not enabled (2026-11-23)
+
+Set `AGROSCAN_ACCESS_MODE=open_beta` in the **v7 ingress and worker process
+ environments**. Default is `invite_only`; any other value fails closed. This is
+not a global financial authorization or a delivery permit. Do not put the setting
+into production and expect the currently running legacy handler to understand it.
+
+Implemented v7 behavior:
+
+- Register one additive `open-beta:<MAX user ID>` access row at first contact.
+  Zero quota/expiry in this special row are sentinels, never finite allowances.
+  `grant_for` does not count admissions or check trial/expiry in open beta.
+- `/start`, `bot_started` and obsolete `/activate...` return the beta welcome;
+  invalid/expired/revoked old invitations do not block registration or diagnosis.
+  Old tokens/clients/admissions are not rewritten. Deep-link/activation secrets are
+  not stored. Free-form photo descriptions use crop UNKNOWN, never an inferred crop.
+- Existing clients' pending approved reports are not blocked by old invitation
+  expiry/revocation in open beta. Approval, recipient binding, report integrity,
+  delivery HOLD, scoped live permit and UNKNOWN fencing still apply.
+- Switching back to invite_only restores invite checks. Beta sentinel rows do not
+  satisfy invite-only admission/delivery; historical valid invitations still work.
+- No daily or per-user case count limit was added. The existing serialized worker,
+  fenced leases, financial reservations, no-retry rules and image/body limits remain.
+- Public access never makes Dashboard administrative APIs public. Webhook secret
+  verification remains mandatory. Financial HOLD produces a clear intake message;
+  invalid photos produce instructions. These are adapter response texts; connecting
+  outbound welcome/status messages to real MAX still requires an approved production
+  integration, not treating a webhook JSON ACK as a visible chat message.
+
+Official `bot_started` shape checked against
+[Update](https://dev.max.ru/docs-api/objects/Update/). Tests:
+`python -m unittest discover -s tests/v7 -q` (206 passing at this change).
+
+### Active bot and minimal production change plan — NOT EXECUTED
+
+Read-only systemd inspection confirmed `agropipe-bot.service`, PID 167202, working
+release `/home/nikita/agropipe-r10/releases/1464c6c41cf5f3d59a03164ae2320263962eba87`.
+The literal activation error is in that release's `bot.py:1240`, in the
+`_agroscan_access` branch. That is the legacy route, not the v7 adapter.
+`bot.py:1242` also gates non-owner intake via `client_access.store().can_start`.
+`intake.py` checks access again at assembly. `bot.py:1158` additionally enforces
+`intake.daily_case_budget`; merely removing activation does NOT remove that limit.
+
+Smallest route-preserving production option is an explicitly reviewed legacy
+compatibility patch, not changing the webhook or swapping all traffic to v7:
+
+1. Build a separate release from the **active** revision. Add the same two-value
+   access-mode policy to `client_access.py`; add new beta identity/entitlement rows
+   without editing historical invites. Its legacy FK/schema differs from v7: reuse
+   existing admission binding while making beta grants quota/expiry independent.
+   Retain case classification, reserve/begin_execution/check_case/consume binding;
+   do NOT simply set `AGROPIPE_CLIENT_ACCESS_ENABLED=0` or reuse premium activation.
+2. In `bot.py` handle `/start`, bot_started and `_agroscan_access` with the welcome
+   and idempotent beta registration before activation validation. In open beta skip
+   only the personal daily-case rejection at submit; do not raise its numeric limit.
+   In `intake.py` retain photo bounds, durable assembly, MAX user binding and global
+   scheduling/budget checks. Match the welcome's four-photo promise at real intake.
+3. Before deployment, run that release's legacy acceptance tests for new/old users,
+   no quotas, assembly recovery, admin auth and global paid-processing HOLD. The
+   v7 tests do not prove this compatibility patch. Keep automatic paid execution
+   disabled; open access is not authorization for OpenAI or Qwen charges.
+4. After separate owner approval: consistent backup of the active ingress/client DB
+   and service config, stage the reviewed release, add `AGROSCAN_ACCESS_MODE=open_beta`
+   consistently to bot/worker environment, restart only the approved services.
+   Keep the existing MAX subscription URL and secret. Smoke-test `/start` and one
+   accepted case with paid processing held. Enable shared inference budget only
+   under a separate explicit financial authorization.
+5. Roll back mode to invite_only plus the prior release if smoke tests fail; preserve
+   added client/case rows and all accounting. Do not roll back a DB over new cases.
+
+No legacy compatibility patch was applied, no service restarted and no production
+configuration changed here. The single-user MAX delivery pilot allowlist is a
+separate routing safety scope and is NOT removed by open_beta. A full v7 cutover is
+an alternative later deployment, not implied by this setting.

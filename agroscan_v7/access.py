@@ -1,10 +1,42 @@
 """Independent verifier-only client access; plaintext is returned once only."""
 
 import hashlib
+import os
 import re
 import secrets
 from .store import Conflict
 from .lifecycle import audit
+
+
+WELCOME = (
+    "AGROSCAN — открытая бета.\n\n"
+    "Отправьте до четырёх фотографий растения и кратко опишите наблюдаемую проблему.\n\n"
+    "Система проанализирует материалы и подготовит предварительное агрономическое заключение.\n\n"
+    "Для участия не нужны приглашение или код доступа."
+)
+
+
+def mode():
+    value = os.environ.get("AGROSCAN_ACCESS_MODE", "invite_only")
+    if value not in ("invite_only", "open_beta"):
+        raise Conflict("invalid_access_mode")
+    return value
+
+
+def register_beta(store, db, client):
+    client = identity(client)
+    ident = "open-beta:" + client
+    # Zero quota/expiry are sentinels, not limits. Invite-only excludes these rows.
+    changed = db.execute(
+        "INSERT OR IGNORE INTO grants(id,verifier,identity,expires,quota,activated,revoked) VALUES(?,?,?,0,0,1,0)",
+        (ident, "open-beta:" + secrets.token_hex(32), client),
+    ).rowcount
+    if changed:
+        db.execute(
+            "INSERT INTO admin_audit(actor,action,reference,occurred) VALUES(?,?,?,?)",
+            ("client:" + client, "OPEN_BETA_REGISTERED", ident, store.now()),
+        )
+    return ident
 
 
 def identity(value):
@@ -41,6 +73,9 @@ def issue(store, actor, client, *, quota, expires):
 
 
 def activate(store, token, client):
+    if mode() == "open_beta":
+        with store.db(write=True) as db:
+            return register_beta(store, db, client)
     digest = verifier(token)
     identity(client)
     with store.db(write=True) as db:
@@ -63,6 +98,9 @@ def activate(store, token, client):
 
 
 def validate(store, token, client):
+    if mode() == "open_beta":
+        with store.db(write=True) as db:
+            return register_beta(store, db, client)
     with store.db() as db:
         row = db.execute(
             "SELECT * FROM grants WHERE verifier=?", (verifier(token),)
@@ -79,6 +117,8 @@ def validate(store, token, client):
 
 
 def grant_for(store, db, client):
+    if mode() == "open_beta":
+        return register_beta(store, db, client)
     rows = db.execute(
         "SELECT * FROM grants WHERE identity=? AND activated=1 AND revoked=0 AND expires>? ORDER BY expires,id",
         (identity(client), store.now()),

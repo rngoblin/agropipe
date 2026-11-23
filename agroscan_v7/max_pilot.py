@@ -62,6 +62,14 @@ class Receiver:
         if not isinstance(raw, bytes) or len(raw) > 100_000:
             raise Conflict("invalid_message")
         event = strict_json(raw)
+        if not isinstance(event, dict):
+            raise Conflict("invalid_message")
+        if access.mode() == "open_beta" and event.get("update_type") == "bot_started":
+            with self.store.db() as db:
+                config = db.execute("SELECT * FROM max_pilot_config").fetchone()
+            if str(event.get("user", {}).get("user_id")) == config["user_id"]:
+                return self.adapter.receive(raw, headers)
+            return {"route": "v66", "status": "forward"}
         try:
             m = event["message"]
             user = access.identity(str(m["sender"]["user_id"]))
@@ -81,8 +89,13 @@ class Receiver:
         if str(m["recipient"].get("user_id")) != config["bot_id"]:
             raise Conflict("wrong_bot")
         # Activation is committed by access.activate; its plaintext never enters queue.
-        if user == config["user_id"] and str(m["body"].get("text", "")).startswith(
-            "/activate "
+        command = str(m["body"].get("text", ""))
+        if user == config["user_id"] and (
+            command.startswith("/activate")
+            or (
+                access.mode() == "open_beta"
+                and command.split(maxsplit=1)[:1] == ["/start"]
+            )
         ):
             return self.adapter.receive(raw, headers)
         key = hashlib.sha256(canonical([config["bot_id"], mid]).encode()).hexdigest()

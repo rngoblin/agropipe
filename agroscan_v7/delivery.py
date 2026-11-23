@@ -6,6 +6,7 @@ import secrets
 from .store import Conflict, canonical
 from .max_adapter import MockMAX
 from .lifecycle import audit
+from . import access
 
 
 def _proof(row, receipt):
@@ -82,8 +83,9 @@ def run_once(store, transport, *, permit_id=None):
         row = db.execute(
             "SELECT o.*,r.pdf,r.digest,r.case_id FROM outbox o JOIN reports r ON r.id=o.report_id "
             "JOIN admissions a ON a.case_id=r.case_id JOIN grants g ON g.id=a.grant_id "
-            "WHERE o.state='READY' AND g.revoked=0 AND g.expires>? AND (? IS NULL OR o.id=?) ORDER BY r.created LIMIT 1",
+            "WHERE o.state='READY' AND (?=1 OR (g.revoked=0 AND g.expires>?)) AND (? IS NULL OR o.id=?) ORDER BY r.created LIMIT 1",
             (
+                int(access.mode() == "open_beta"),
                 store.now(),
                 permit["outbox_id"] if permit else None,
                 permit["outbox_id"] if permit else None,
@@ -106,8 +108,10 @@ def run_once(store, transport, *, permit_id=None):
             not approved
             or case[0] != "DELIVERING"
             or not grant
-            or grant["revoked"]
-            or grant["expires"] <= store.now()
+            or (
+                access.mode() != "open_beta"
+                and (grant["revoked"] or grant["expires"] <= store.now())
+            )
         ):
             raise Conflict("delivery_gate_closed")
         if hashlib.sha256(row["pdf"]).hexdigest() != row["digest"]:

@@ -21,6 +21,15 @@ ERRORS = {
 }
 
 
+def acceptance_message(store):
+    if access.mode() == "open_beta":
+        from .budget import summary
+
+        if summary(store)["live_hold"]:
+            return "Обращение принято и сохранено. Платная обработка временно приостановлена; материалы сохранены, запуск ожидает разрешения."
+    return ERRORS["accepted"]
+
+
 class MockMAX:
     """Persistent fake remote service. A repeat send creates a DUPLICATE, like an
     API without idempotency support. Outbox logic must prevent those calls."""
@@ -131,6 +140,20 @@ class MAXAdapter:
         if not isinstance(raw, bytes) or len(raw) > 100_000:
             raise Conflict("invalid_message")
         event = strict_json(raw)
+        if not isinstance(event, dict):
+            raise Conflict("invalid_message")
+        if access.mode() == "open_beta" and event.get("update_type") == "bot_started":
+            try:
+                client = access.identity(str(event["user"]["user_id"]))
+                if event["user"].get("is_bot") is not False:
+                    raise ValueError()
+                if self.pilot_user is not None and client != self.pilot_user:
+                    raise ValueError()
+            except (KeyError, TypeError, ValueError):
+                raise Conflict("invalid_message") from None
+            with self.store.db(write=True) as db:
+                access.register_beta(self.store, db, client)
+            return {"status": "open_beta", "message": access.WELCOME}
         try:
             if event["update_type"] != "message_created":
                 raise ValueError()
@@ -153,6 +176,13 @@ class MAXAdapter:
             raise Conflict("invalid_message") from None
         if self.pilot_user is not None and client != self.pilot_user:
             raise Conflict("pilot_user_denied")
+        beta = access.mode() == "open_beta"
+        if beta and (
+            text.split(maxsplit=1)[:1] == ["/start"] or text.startswith("/activate")
+        ):
+            with self.store.db(write=True) as db:
+                access.register_beta(self.store, db, client)
+            return {"status": "open_beta", "message": access.WELCOME}
         # Tokens never reach durable ingress, case payload, logs or model prompts.
         if text.startswith("/activate "):
             try:
@@ -164,7 +194,7 @@ class MAXAdapter:
             return {"status": "activated", "message": "Доступ активирован."}
         key = hashlib.sha256(canonical([self.scope, mid]).encode()).hexdigest()
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
-        with self.store.db() as db:
+        with self.store.db(write=True) as db:
             old = db.execute(
                 "SELECT * FROM ingress WHERE event_id=?", (key,)
             ).fetchone()
@@ -174,7 +204,7 @@ class MAXAdapter:
                 return {
                     "status": "accepted",
                     "case_id": old["case_id"],
-                    "message": ERRORS["accepted"],
+                    "message": acceptance_message(self.store),
                 }
             try:
                 access.grant_for(self.store, db, client)
@@ -183,10 +213,11 @@ class MAXAdapter:
         try:
             # Explicit lightweight intake syntax; no crop inferred from arbitrary text.
             crop, sep, description = text.partition("\n")
-            if (
-                crop not in ("sunflower", "corn", "winter_wheat")
-                or len(description) > 8000
-            ):
+            if crop not in ("sunflower", "corn", "winter_wheat"):
+                if not beta:
+                    raise ValueError()
+                crop, description = "UNKNOWN", text
+            if len(description) > 8000:
                 raise ValueError()
             attachments = body["attachments"]
             if not isinstance(attachments, list) or not 1 <= len(attachments) <= 4:
@@ -213,7 +244,12 @@ class MAXAdapter:
                 "context": {},
             }
         except (KeyError, TypeError, ValueError):
-            return {"status": "invalid_message", "message": ERRORS["invalid_message"]}
+            return {
+                "status": "invalid_message",
+                "message": "Пришлите от одной до четырёх корректных фотографий и кратко опишите проблему."
+                if beta
+                else ERRORS["invalid_message"],
+            }
         with self.store.db(write=True) as db:
             old = db.execute(
                 "SELECT * FROM ingress WHERE event_id=?", (key,)
@@ -224,7 +260,7 @@ class MAXAdapter:
                 return {
                     "status": "accepted",
                     "case_id": old["case_id"],
-                    "message": ERRORS["accepted"],
+                    "message": acceptance_message(self.store),
                 }
             grant = access.grant_for(self.store, db, client)
             raw_payload = canonical(payload)
@@ -234,4 +270,8 @@ class MAXAdapter:
             db.execute("INSERT INTO admissions VALUES(?,?,?)", (case, grant, client))
             db.execute("INSERT INTO ingress VALUES(?,?,?)", (key, digest, case))
             self.store._audit(db, case, "ACCESS_RESERVED", grant)
-        return {"status": "accepted", "case_id": case, "message": ERRORS["accepted"]}
+        return {
+            "status": "accepted",
+            "case_id": case,
+            "message": acceptance_message(self.store),
+        }
