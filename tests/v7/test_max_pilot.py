@@ -190,12 +190,47 @@ class PilotTests(unittest.TestCase):
                 },
             )
 
+        clock = [0.0]
         return MAXHTTPTransport(
             "test",
             client=httpx.Client(transport=httpx.MockTransport(handler)),
             media_hosts={"media.test"},
             recipient="10001",
+            clock=lambda: clock[0],
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
         ), calls
+
+    def test_readiness_timeout_persists_upload_and_unknown_without_send(self):
+        s, permit = self.prepared()
+        wire, calls = self.wire()
+        clock = [0.0]
+        wire.clock = lambda: clock[0]
+        wire.sleep = lambda _: clock.__setitem__(0, 31.0)
+        self.assertTrue(delivery.run_once(s, wire, permit_id=permit))
+        with s.db() as db:
+            self.assertEqual(
+                db.execute("SELECT state FROM outbox").fetchone()[0], "UNKNOWN"
+            )
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM max_upload_receipts").fetchone()[0], 1
+            )
+            events = [
+                json.loads(r[0])
+                for r in db.execute(
+                    "SELECT reference FROM audit WHERE event='MAX_TRANSPORT_EVENT'"
+                )
+            ]
+            self.assertEqual(events[-1]["category"], "processing_wait_timeout")
+            self.assertEqual(
+                tuple(
+                    db.execute(
+                        "SELECT inference_hold,delivery_hold FROM controls"
+                    ).fetchone()
+                ),
+                (1, 1),
+            )
+        self.assertNotIn("/messages", calls)
+        self.assertFalse(delivery.run_once(s, wire, permit_id=permit))
 
     def test_scoped_saved_pdf_delivery_restart_and_global_hold(self):
         s, permit = self.prepared()

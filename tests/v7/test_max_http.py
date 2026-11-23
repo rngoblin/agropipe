@@ -46,11 +46,18 @@ class WireTests(unittest.TestCase):
                 },
             )
 
+        clock = [0.0]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
         t = MAXHTTPTransport(
             "secret-test-only",
             client=httpx.Client(transport=httpx.MockTransport(handler)),
             media_hosts={"media.test"},
             recipient="123",
+            clock=lambda: clock[0],
+            sleep=sleep,
         )
         return t, calls
 
@@ -79,6 +86,74 @@ class WireTests(unittest.TestCase):
             with self.assertRaises(Conflict):
                 t.send_pdf("op", "123", b"%PDF-test")
             self.assertEqual(len(calls), 3)
+
+    def test_processing_delay_backoff_before_single_send(self):
+        t, calls = self.make()
+        now = [0.0]
+        waits = []
+        events = []
+        uploads = []
+        t.clock = lambda: now[0]
+
+        def sleep(seconds):
+            self.assertFalse(any(r.url.path == "/messages" for r in calls))
+            waits.append(seconds)
+            now[0] += seconds
+
+        t.sleep = sleep
+        t.on_upload = lambda *args: uploads.append(args)
+        t.on_event = lambda _, event: events.append(event)
+        t.send_pdf("op", "123", b"%PDF-test")
+        self.assertEqual(waits, [1, 2, 4, 3])
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(sum(r.url.path == "/messages" for r in calls), 1)
+        self.assertEqual(sum(r.url.host == "media.test" for r in calls), 1)
+        categories = [e["category"] for e in events]
+        self.assertLess(
+            categories.index("processing_wait_complete_unverified"),
+            categories.index("send_started"),
+        )
+        self.assertNotIn("ready", categories)
+
+    def test_readiness_timeout_never_sends_or_reuploads(self):
+        t, calls = self.make()
+        now = [0.0]
+        t.clock = lambda: now[0]
+        t.sleep = lambda _: now.__setitem__(0, 31.0)
+        with self.assertRaisesRegex(Conflict, "max_readiness_timeout"):
+            t.send_pdf("op", "123", b"%PDF-test")
+        self.assertEqual(len(calls), 2)
+        with self.assertRaises(Conflict):
+            t.send_pdf("op", "123", b"%PDF-test")
+        self.assertEqual(len(calls), 2)
+
+    def test_readiness_checkpoint_failure_never_sends(self):
+        t, calls = self.make()
+
+        def event(_, value):
+            if value["category"] == "processing_wait_complete_unverified":
+                raise OSError("disk failure")
+
+        t.on_event = event
+        with self.assertRaises(OSError):
+            t.send_pdf("op", "123", b"%PDF-test")
+        self.assertEqual(len(calls), 2)
+
+    def test_readiness_settings_reject_unbounded_or_zero_delay(self):
+        for settings in (
+            {"settle_seconds": 0},
+            {"readiness_timeout": 10},
+            {"readiness_timeout": 46},
+            {"initial_backoff": float("nan")},
+        ):
+            with self.assertRaises(Conflict):
+                MAXHTTPTransport(
+                    "test",
+                    client=httpx.Client(),
+                    media_hosts={"media.test"},
+                    recipient="123",
+                    **settings,
+                )
 
     def test_client_defaults_cannot_leak_credentials_to_media(self):
         client = httpx.Client(

@@ -42,3 +42,34 @@ allowlisted provider error code, elapsed time and ACK validation. No raw body, t
 header or signed URL is stored in those diagnostics. Storage failure stops progression.
 The historical provider failure cannot be retrospectively classified; file-not-ready
 is a hypothesis, not a proven root cause. Old authorization stays consumed.
+
+
+## File processing wait (2026-11-23)
+
+Canary `e8ef1e18bab47ef41dd19b27d06d49c3`: upload succeeded, but the
+single POST /messages returned 400 `attachment.not.ready`. The recorded upload
+response and message-send response were approximately 46 ms apart. It remains
+terminal UNKNOWN; no reconciliation, permit reuse or resend is performed.
+
+The [MAX upload contract](https://dev.max.ru/docs-api/methods/POST/uploads/)
+documents asynchronous processing and a pause before sending. No PDF/file-status
+poll endpoint is documented there or in the API method list. We do not invent one,
+poll a signed upload URL, or use POST /messages as a readiness probe.
+
+The transport persists the upload token before waiting. Defaults: 10-second
+settling pause, 30-second deadline, local backoff slices 1/2/4/3 seconds (cap 5).
+CLI settings: AGROSCAN_V7_MAX_SETTLE_SECONDS, AGROSCAN_V7_MAX_READINESS_TIMEOUT,
+AGROSCAN_V7_MAX_INITIAL_BACKOFF, AGROSCAN_V7_MAX_MAX_BACKOFF. Positive finite values
+are required; settling must be less than timeout, timeout at most 45 seconds to
+remain within the existing delivery lease. Zero-delay configuration is refused.
+Upload, processing_wait_started, processing_wait_complete_unverified (or timeout),
+send_started and API result are separate durable audit events. Token remains only
+in the private upload receipt. A failed checkpoint or expired wait prevents send;
+the existing workflow records UNKNOWN and consumes the permit. Exactly one message
+POST is allowed, including when MAX again returns attachment.not.ready.
+
+This is the documented pause fallback, **not a readiness guarantee**: a fast mock
+and a delayed mock both wait before send, and processing longer than the pause can
+still be rejected by MAX. No status=READY is fabricated. Message retries suggested
+by the general MAX guide are deliberately not used under this one-attempt policy.
+No live validation or deployment was performed for this patch.

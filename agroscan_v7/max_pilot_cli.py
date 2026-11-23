@@ -161,6 +161,18 @@ def main():
                         client=client,
                         media_hosts={"fu.oneme.ru", "omu.okcdn.ru"},
                         recipient=config["user_id"],
+                        settle_seconds=float(
+                            os.environ.get("AGROSCAN_V7_MAX_SETTLE_SECONDS", "10")
+                        ),
+                        readiness_timeout=float(
+                            os.environ.get("AGROSCAN_V7_MAX_READINESS_TIMEOUT", "30")
+                        ),
+                        initial_backoff=float(
+                            os.environ.get("AGROSCAN_V7_MAX_INITIAL_BACKOFF", "1")
+                        ),
+                        max_backoff=float(
+                            os.environ.get("AGROSCAN_V7_MAX_MAX_BACKOFF", "5")
+                        ),
                     )
                     me = transport._json("GET", "/me")
                     if (

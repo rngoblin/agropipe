@@ -5,6 +5,7 @@ A future scoped pilot must explicitly wire this into admission/delivery gates.
 """
 
 import hashlib
+import math
 import time
 from urllib.parse import urlsplit
 import httpx
@@ -14,13 +15,40 @@ API = "https://platform-api2.max.ru"
 
 
 class MAXHTTPTransport:
-    def __init__(self, token, *, client, media_hosts, recipient):
+    def __init__(
+        self,
+        token,
+        *,
+        client,
+        media_hosts,
+        recipient,
+        settle_seconds=10.0,
+        readiness_timeout=30.0,
+        initial_backoff=1.0,
+        max_backoff=5.0,
+        clock=None,
+        sleep=None,
+    ):
         if not token or not str(recipient).isdigit() or not media_hosts:
             raise Conflict("invalid_max_configuration")
         if client.auth is not None or any(
             k in client.headers for k in ("authorization", "cookie")
         ):
             raise Conflict("dedicated_max_client_required")
+        bounds = (settle_seconds, readiness_timeout, initial_backoff, max_backoff)
+        if any(
+            type(x) not in (int, float) or not math.isfinite(x) or x <= 0
+            for x in bounds
+        ):
+            raise Conflict("invalid_readiness_configuration")
+        if (
+            not settle_seconds < readiness_timeout <= 45
+            or initial_backoff > max_backoff
+        ):
+            raise Conflict("invalid_readiness_configuration")
+        self.settle_seconds, self.readiness_timeout = settle_seconds, readiness_timeout
+        self.initial_backoff, self.max_backoff = initial_backoff, max_backoff
+        self.clock, self.sleep = clock or time.monotonic, sleep or time.sleep
         self._token = token
         self.client = client
         self.media_hosts = frozenset(media_hosts)
@@ -113,6 +141,32 @@ class MAXHTTPTransport:
         except httpx.HTTPError:
             raise Conflict("max_attachment_unavailable") from None
 
+    def _wait_for_processing(self):
+        """MAX documents a pause, not a file-status endpoint. Never claim READY.
+
+        https://dev.max.ru/docs-api/methods/POST/uploads/
+        Backoff divides the local wait into bounded checkpoints, NOT send retries.
+        The deadline also catches a suspended worker before it can send late.
+        """
+        self._phase = "attachment_readiness"
+        started = self.clock()
+        delay = self.initial_backoff
+        self._event("processing_wait_started")
+        while True:
+            elapsed = self.clock() - started
+            if elapsed >= self.readiness_timeout:
+                self._event("processing_wait_timeout")
+                raise Conflict("max_readiness_timeout")
+            if elapsed >= self.settle_seconds:
+                self._event("processing_wait_complete_unverified")
+                # Persisting the checkpoint can block; check the deadline again.
+                if self.clock() - started >= self.readiness_timeout:
+                    self._event("processing_wait_timeout")
+                    raise Conflict("max_readiness_timeout")
+                return
+            self.sleep(min(delay, self.settle_seconds - elapsed))
+            delay = min(delay * 2, self.max_backoff)
+
     def send_pdf(self, operation, recipient, pdf):
         if str(recipient) != self.recipient or operation in self._attempted:
             raise Conflict("max_dispatch_scope")
@@ -145,7 +199,9 @@ class MAXHTTPTransport:
                 raise ValueError()
             if self.on_upload is not None:
                 self.on_upload(operation, token, hashlib.sha256(pdf).hexdigest())
+            self._wait_for_processing()
             self._phase = "send_message"
+            self._event("send_started")
             ack = self._json(
                 "POST",
                 "/messages",
