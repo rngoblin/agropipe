@@ -1,0 +1,115 @@
+"""Loopback-only v7 intake service. No inference or delivery executor is started."""
+
+import argparse
+import logging
+import os
+import threading
+from contextlib import asynccontextmanager
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from .store import Store, Conflict
+from .max_pilot import initialize, Receiver
+from .max_adapter import MAXAdapter
+from .max_http import MAXHTTPTransport
+from .budget import summary
+
+
+def create_app(store, receiver, *, enabled=False, release="unknown"):
+    @asynccontextmanager
+    async def lifespan(app):
+        stop = threading.Event()
+
+        def work():
+            while not stop.wait(1):
+                if enabled:
+                    try:
+                        receiver.work_once()
+                    except Exception:
+                        pass  # Durable state is authoritative; no sensitive logs.
+
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        yield
+        stop.set()
+        thread.join(timeout=2)
+
+    api = FastAPI(lifespan=lifespan)
+
+    @api.get("/health")
+    def health():
+        with store.db() as db:
+            controls = dict(
+                db.execute(
+                    "SELECT inference_hold,delivery_hold FROM controls"
+                ).fetchone()
+            )
+            db.execute("SELECT count(*) FROM cases").fetchone()
+        return {
+            "status": "ready",
+            "release": release,
+            "ingress_connected": False,
+            "intake_enabled": enabled,
+            "controls": controls,
+            "financial_hold": summary(store)["live_hold"],
+            "inference_executor": False,
+            "delivery_executor": False,
+        }
+
+    @api.post("/internal/max")
+    async def accept(request: Request):
+        if not enabled:
+            return JSONResponse({"error": "cutover_not_authorized"}, status_code=503)
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 100_000:
+                return JSONResponse({"error": "too_large"}, status_code=413)
+        try:
+            result = receiver.accept(bytes(raw), dict(request.headers))
+            if result.get("route") == "v66":
+                return JSONResponse({"error": "wrong_route"}, status_code=409)
+            return result
+        except Conflict:
+            return JSONResponse({"error": "intake_rejected"}, status_code=403)
+        except Exception:
+            return JSONResponse({"error": "storage_unavailable"}, status_code=503)
+
+    return api
+
+
+def main():
+    import uvicorn
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--db", required=True)
+    parser.add_argument("--port", type=int, default=8077)
+    parser.add_argument("--release", required=True)
+    args = parser.parse_args()
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    store = Store(args.db)
+    # No network operation in constructors. The closed endpoint cannot trigger a download.
+    secret = os.environ["AGROSCAN_V7_BRIDGE_SECRET"]
+    user = os.environ["AGROSCAN_V7_MAX_USER_ID"]
+    bot = os.environ["AGROSCAN_V7_MAX_BOT_ID"]
+    initialize(store, user, bot)
+    client = httpx.Client()
+    transport = MAXHTTPTransport(
+        os.environ.get("AGROSCAN_V7_MAX_BOT_TOKEN", "UNCONFIGURED"),
+        client=client,
+        media_hosts={"st.max.ru", "api.max.ru"},
+        recipient=user,
+    )
+    receiver = Receiver(
+        store,
+        MAXAdapter(
+            store, transport, webhook_secret=secret, bot_scope=bot, pilot_user=user
+        ),
+    )
+    api = create_app(store, receiver, enabled=False, release=args.release)
+    uvicorn.run(api, host="127.0.0.1", port=args.port, access_log=False)
+
+
+if __name__ == "__main__":
+    main()
