@@ -361,7 +361,14 @@ def guard_ready(manifest):
         if Path("/proc/" + pid + "/cwd").resolve() != release:
             return False
         env = Path("/proc/" + pid + "/environ").read_bytes().split(b"\0")
-        return b"AGROPIPE_DEPLOYMENT_FINANCIAL_HOLD=1" in env
+        required = {
+            b"AGROPIPE_DEPLOYMENT_FINANCIAL_HOLD=1",
+            b"AGROSCAN_ACCESS_MODE=open_beta",
+            b"AGROPIPE_CASES_DIR=/home/nikita/agropipe/cases",
+            b"AGROPIPE_STATE_DIR=/home/nikita/agropipe/.state",
+            b"AGROPIPE_INGRESS_DB=/home/nikita/agropipe/.state/webhook_ingress.sqlite3",
+        }
+        return required.issubset(set(env))
     except (
         OSError,
         ValueError,

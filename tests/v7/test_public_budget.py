@@ -125,6 +125,18 @@ class PublicBudgetTests(unittest.TestCase):
         with self.assertRaises(budget.FinancialHold):
             QwenProvider.for_public_beta(self.cfg, self.store)
 
+    def test_external_headroom_must_cover_both_stages(self):
+        self.install(external_headroom_micro=40_000_000)
+        job = self.job("two-stage-budget")
+        with self.assertRaisesRegex(budget.FinancialHold, "external_budget_exhausted"):
+            budget.reserve(
+                self.store, job["lease"], self.request(), self.cfg, live=True
+            )
+        with self.store.db() as db:
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM provider_calls").fetchone()[0], 0
+            )
+
     def test_concurrent_reservations_and_restart_no_duplicate(self):
         self.install()
         jobs = [self.job(str(i)) for i in range(2)]

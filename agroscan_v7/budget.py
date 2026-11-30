@@ -399,12 +399,6 @@ def reserve(store, lease, request, config, *, live=False):
             else max(r["actual_micro"] or 0, r["reserved_micro"])
         )
         total = policy.opening_exposure_micro + sum(used(r) for r in rows)
-        if (
-            policy.scope == "public_beta"
-            and total + reserve_micro
-            > policy.activation_exposure_micro + policy.external_headroom_micro
-        ):
-            raise FinancialHold("external_budget_exhausted")
         daily = policy.opening_exposure_micro + sum(
             used(r)
             for r in rows
@@ -413,6 +407,12 @@ def reserve(store, lease, request, config, *, live=False):
         remaining = (
             2 if job["stage"] == "OBSERVING" and not policy.observing_only else 1
         ) * reserve_micro
+        if (
+            policy.scope == "public_beta"
+            and total + remaining
+            > policy.activation_exposure_micro + policy.external_headroom_micro
+        ):
+            raise FinancialHold("external_budget_exhausted")
         case_used = sum(used(r) for r in case_rows)
         if (
             case_used + remaining > policy.case_micro

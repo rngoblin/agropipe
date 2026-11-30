@@ -70,6 +70,19 @@ def check():
     ).strip()
     if working not in (str(BASE), str(release)):
         raise Conflict("legacy_baseline_changed")
+    pid = subprocess.check_output(
+        ["systemctl", "show", "agropipe-bot.service", "-p", "MainPID", "--value"],
+        text=True,
+    ).strip()
+    env = set(Path("/proc/" + pid + "/environ").read_bytes().split(b"\0"))
+    if not {
+        b"AGROSCAN_ACCESS_MODE=open_beta",
+        b"AGROPIPE_DEPLOYMENT_FINANCIAL_HOLD=1",
+        b"AGROPIPE_CASES_DIR=/home/nikita/agropipe/cases",
+        b"AGROPIPE_STATE_DIR=/home/nikita/agropipe/.state",
+        b"AGROPIPE_INGRESS_DB=/home/nikita/agropipe/.state/webhook_ingress.sqlite3",
+    }.issubset(env):
+        raise Conflict("legacy_paths_or_holds_changed")
     with s.db() as db:
         policy = budget.policy_for(db)
         if policy.scope != "public_beta":
