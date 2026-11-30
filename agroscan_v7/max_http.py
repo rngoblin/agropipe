@@ -76,8 +76,10 @@ class MAXHTTPTransport:
             raise Conflict("max_media_origin_denied") from None
         return url
 
-    def _event(self, category, *, response=None, started=None):
+    def _event(self, category, *, response=None, started=None, message_id=None):
         event = {"phase": self._phase, "category": category}
+        if message_id is not None:
+            event["message_id"] = message_id
         if started is not None:
             event["elapsed_seconds"] = round(time.monotonic() - started, 4)
         if response is not None:
@@ -213,15 +215,41 @@ class MAXHTTPTransport:
             mid = message["body"]["mid"]
             if (
                 not isinstance(mid, str)
-                or not mid
-                or str(message["recipient"]["user_id"]) != self.recipient
+                or not 1 <= len(mid) <= 256
+                or any(ord(c) < 33 for c in mid)
             ):
                 raise ValueError()
-            if not any(
-                a.get("type") == "file" and a.get("payload", {}).get("token") == token
-                for a in message["body"].get("attachments", [])
-            ):
+            # Preserve the candidate ID even when subsequent ACK validation fails.
+            self._event("message_identified", message_id=mid)
+            if str(message["recipient"]["user_id"]) != self.recipient:
                 raise ValueError()
+            attachments = message["body"].get("attachments")
+            if not isinstance(attachments, list) or len(attachments) != 1:
+                raise ValueError()
+            attachment = attachments[0]
+            if not isinstance(attachment, dict) or attachment.get("type") != "file":
+                raise ValueError()
+            payload = attachment.get("payload")
+            if not isinstance(payload, dict):
+                raise ValueError()
+            # MAX's processed FileAttachment can have a new download token.
+            # Bind that observed response shape to this request's filename/size;
+            # token equality is only valid for the older echo-shaped response.
+            if payload.get("token") != token:
+                url = urlsplit(payload.get("url", ""))
+                if (
+                    attachment.get("filename") != "agroscan.pdf"
+                    or type(attachment.get("size")) is not int
+                    or attachment["size"] != len(pdf)
+                    or not isinstance(payload.get("token"), str)
+                    or not payload["token"]
+                    or url.scheme != "https"
+                    or url.hostname not in self.media_hosts | {"fd.oneme.ru"}
+                    or url.username
+                    or url.password
+                    or url.port not in (None, 443)
+                ):
+                    raise ValueError()
             self._event("ack_validated")
             self._receipts[operation] = {
                 "mid": mid,

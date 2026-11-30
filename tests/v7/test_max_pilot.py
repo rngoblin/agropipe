@@ -160,7 +160,7 @@ class PilotTests(unittest.TestCase):
         permit = authorize_delivery(s, ADMIN, o, expires=2000)
         return s, permit
 
-    def wire(self, mode="ok"):
+    def wire(self, mode="ok", pdf_size=None):
         calls = []
 
         def handler(r):
@@ -175,6 +175,18 @@ class PilotTests(unittest.TestCase):
                 raise SystemExit("after send")
             if mode == "500":
                 return httpx.Response(500)
+            attachment = {"type": "file", "payload": {"token": "pdf-token"}}
+            if mode == "processed":
+                attachment = {
+                    "type": "file",
+                    "filename": "agroscan.pdf",
+                    "size": pdf_size,
+                    "payload": {
+                        "token": "download-token",
+                        "url": "https://fd.oneme.ru/file",
+                        "fileId": 5848433997,
+                    },
+                }
             return httpx.Response(
                 200,
                 json={
@@ -182,9 +194,7 @@ class PilotTests(unittest.TestCase):
                         "recipient": {"user_id": 10001},
                         "body": {
                             "mid": "accepted-1",
-                            "attachments": [
-                                {"type": "file", "payload": {"token": "pdf-token"}}
-                            ],
+                            "attachments": [attachment],
                         },
                     }
                 },
@@ -199,6 +209,30 @@ class PilotTests(unittest.TestCase):
             clock=lambda: clock[0],
             sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
         ), calls
+
+    def test_processed_ack_persists_mid_and_never_resends_after_restart(self):
+        s, permit = self.prepared()
+        with s.db() as db:
+            size = db.execute(
+                "SELECT length(pdf) FROM reports ORDER BY revision DESC LIMIT 1"
+            ).fetchone()[0]
+        wire, calls = self.wire("processed", pdf_size=size)
+        self.assertTrue(delivery.run_once(s, wire, permit_id=permit))
+        with s.db() as db:
+            self.assertEqual(
+                tuple(
+                    db.execute(
+                        "SELECT status,receipt FROM delivery_outcomes"
+                    ).fetchone()
+                ),
+                ("API_ACCEPTED", "accepted-1"),
+            )
+            self.assertEqual(
+                db.execute("SELECT delivery_hold FROM controls").fetchone()[0], 1
+            )
+        restarted = Store(s.path, now=lambda: self.clock[0])
+        self.assertFalse(delivery.run_once(restarted, wire, permit_id=permit))
+        self.assertEqual(calls.count("/messages"), 1)
 
     def test_readiness_timeout_persists_upload_and_unknown_without_send(self):
         s, permit = self.prepared()

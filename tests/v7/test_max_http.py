@@ -31,16 +31,28 @@ class WireTests(unittest.TestCase):
                 raise httpx.ReadTimeout("secret-test-only signed-url", request=r)
             if mode == "not_ready":
                 return httpx.Response(400, json={"code": "attachment.not.ready"})
+            attachment = {"type": "file", "payload": {"token": "file-token"}}
+            if mode in ("processed", "wrong_size", "wrong_recipient"):
+                attachment = {
+                    "type": "file",
+                    "filename": "agroscan.pdf",
+                    "size": len(b"%PDF-test") if mode != "wrong_size" else 999,
+                    "payload": {
+                        "url": "https://fd.oneme.ru/test-file",
+                        "token": "different-download-token",
+                        "fileId": 5848433997,
+                    },
+                }
             return httpx.Response(
                 200,
                 json={
                     "message": {
-                        "recipient": {"user_id": 123},
+                        "recipient": {
+                            "user_id": 456 if mode == "wrong_recipient" else 123
+                        },
                         "body": {
                             "mid": "m-1",
-                            "attachments": [
-                                {"type": "file", "payload": {"token": "file-token"}}
-                            ],
+                            "attachments": [attachment],
                         },
                     }
                 },
@@ -86,6 +98,32 @@ class WireTests(unittest.TestCase):
             with self.assertRaises(Conflict):
                 t.send_pdf("op", "123", b"%PDF-test")
             self.assertEqual(len(calls), 3)
+
+    def test_observed_processed_file_ack_and_candidate_id(self):
+        for mode in ("processed", "wrong_size", "wrong_recipient"):
+            with self.subTest(mode=mode):
+                transport, calls = self.make(mode)
+                events = []
+                transport.on_event = lambda _, event: events.append(event)
+                if mode == "processed":
+                    transport.send_pdf("op", "123", b"%PDF-test")
+                    self.assertEqual(transport.receipt("op")["mid"], "m-1")
+                else:
+                    with self.assertRaises(Conflict):
+                        transport.send_pdf("op", "123", b"%PDF-test")
+                    with self.assertRaises(Conflict):
+                        transport.receipt("op")
+                self.assertEqual(
+                    [
+                        e["message_id"]
+                        for e in events
+                        if e["category"] == "message_identified"
+                    ],
+                    ["m-1"],
+                )
+                self.assertEqual(sum(r.url.path == "/messages" for r in calls), 1)
+                with self.assertRaises(Conflict):
+                    transport.send_pdf("op", "123", b"%PDF-test")
 
     def test_processing_delay_backoff_before_single_send(self):
         t, calls = self.make()
