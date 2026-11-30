@@ -75,6 +75,8 @@ class PublicBudgetTests(unittest.TestCase):
 
     def install(self, **kw):
         p = replace(self.policy, **kw)
+        with self.store.db(write=True) as db:
+            db.execute("UPDATE controls SET inference_hold=1,delivery_hold=1")
         budget.authorize_public_beta(self.store, p, expected_exposure_micro=172947400)
         with self.store.db(write=True) as db:
             db.execute("UPDATE controls SET inference_hold=0")

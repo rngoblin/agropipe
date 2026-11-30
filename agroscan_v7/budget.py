@@ -893,7 +893,27 @@ def authorize_public_beta(store, policy, *, expected_exposure_micro):
     if policy.expires <= store.now() or policy.expires > policy.evidence_expires:
         raise FinancialHold("authority_expiry")
     with store.db(write=True) as db:
+        holds = db.execute(
+            "SELECT inference_hold,delivery_hold FROM controls"
+        ).fetchone()
+        if tuple(holds) != (1, 1):
+            raise FinancialHold("activation_requires_both_holds")
+        if db.execute(
+            "SELECT 1 FROM provider_calls c LEFT JOIN call_settlements s ON s.job_id=c.job_id WHERE s.job_id IS NULL"
+        ).fetchone():
+            raise FinancialHold("activation_requires_settled_attempts")
         previous = policy_for(db)
+        if previous.scope == "public_beta" and any(
+            getattr(previous, key) != getattr(policy, key)
+            for key in (
+                "config_hash",
+                "input_rate",
+                "output_rate",
+                "pricing_version",
+                "template_sha256",
+            )
+        ):
+            raise FinancialHold("public_renewal_contract_changed")
         rows = db.execute(
             "SELECT c.*,s.actual_micro FROM provider_calls c LEFT JOIN call_settlements s ON s.job_id=c.job_id"
         ).fetchall()
