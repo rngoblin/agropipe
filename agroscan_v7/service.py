@@ -15,7 +15,15 @@ from .max_http import MAXHTTPTransport
 from .budget import summary
 
 
-def create_app(store, receiver, *, enabled=False, release="unknown"):
+def create_app(
+    store,
+    receiver,
+    *,
+    enabled=False,
+    release="unknown",
+    pipeline=None,
+    transport_for_recipient=None,
+):
     @asynccontextmanager
     async def lifespan(app):
         stop = threading.Event()
@@ -25,6 +33,10 @@ def create_app(store, receiver, *, enabled=False, release="unknown"):
                 if enabled:
                     try:
                         receiver.work_once()
+                        if pipeline is not None:
+                            from .public_worker import run_once as public_once
+
+                            public_once(store, pipeline, transport_for_recipient)
                     except Exception:
                         pass  # Durable state is authoritative; no sensitive logs.
 
@@ -52,8 +64,8 @@ def create_app(store, receiver, *, enabled=False, release="unknown"):
             "intake_enabled": enabled,
             "controls": controls,
             "financial_hold": summary(store)["live_hold"],
-            "inference_executor": False,
-            "delivery_executor": False,
+            "inference_executor": pipeline is not None,
+            "delivery_executor": transport_for_recipient is not None,
         }
 
     @api.post("/internal/max")
@@ -101,13 +113,49 @@ def main():
         media_hosts={"st.max.ru", "api.max.ru"},
         recipient=user,
     )
+    public_worker = os.environ.get("AGROSCAN_V7_PUBLIC_WORKER") == "1"
     receiver = Receiver(
         store,
         MAXAdapter(
-            store, transport, webhook_secret=secret, bot_scope=bot, pilot_user=user
+            store,
+            transport,
+            webhook_secret=secret,
+            bot_scope=bot,
+            pilot_user=None if public_worker else user,
+            public_beta=public_worker,
         ),
     )
-    api = create_app(store, receiver, enabled=False, release=args.release)
+    pipeline = None
+    if public_worker:
+        from .provider import QwenConfig, QwenProvider
+        from .pipeline import Pipeline
+        from dataclasses import replace
+
+        config = replace(
+            QwenConfig.from_env(),
+            connect_timeout_seconds=10,
+            read_timeout_seconds=180,
+            write_timeout_seconds=30,
+            pool_timeout_seconds=10,
+        )
+        pipeline = Pipeline(store, QwenProvider.for_public_beta(config, store))
+
+    def for_recipient(recipient):
+        return MAXHTTPTransport(
+            os.environ.get("AGROSCAN_V7_MAX_BOT_TOKEN", "UNCONFIGURED"),
+            client=client,
+            media_hosts={"st.max.ru", "api.max.ru"},
+            recipient=recipient,
+        )
+
+    api = create_app(
+        store,
+        receiver,
+        enabled=False,
+        release=args.release,
+        pipeline=pipeline,
+        transport_for_recipient=for_recipient if public_worker else None,
+    )
     uvicorn.run(api, host="127.0.0.1", port=args.port, access_log=False)
 
 

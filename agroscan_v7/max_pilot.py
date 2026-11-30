@@ -67,7 +67,10 @@ class Receiver:
         if access.mode() == "open_beta" and event.get("update_type") == "bot_started":
             with self.store.db() as db:
                 config = db.execute("SELECT * FROM max_pilot_config").fetchone()
-            if str(event.get("user", {}).get("user_id")) == config["user_id"]:
+            if (
+                self.adapter.public_beta
+                or str(event.get("user", {}).get("user_id")) == config["user_id"]
+            ):
                 return self.adapter.receive(raw, headers)
             return {"route": "v66", "status": "forward"}
         try:
@@ -90,7 +93,7 @@ class Receiver:
             raise Conflict("wrong_bot")
         # Activation is committed by access.activate; its plaintext never enters queue.
         command = str(m["body"].get("text", ""))
-        if user == config["user_id"] and (
+        if (self.adapter.public_beta or user == config["user_id"]) and (
             command.startswith("/activate")
             or (
                 access.mode() == "open_beta"
@@ -108,7 +111,9 @@ class Receiver:
                 if old["digest"] != digest:
                     raise Conflict("event_content_conflict")
                 return {"route": old["route"], "event_id": key, "status": "duplicate"}
-            route = "v7" if user == config["user_id"] else "v66"
+            route = (
+                "v7" if self.adapter.public_beta or user == config["user_id"] else "v66"
+            )
             if route == "v7":
                 access.grant_for(self.store, db, user)
             db.execute(
@@ -161,7 +166,7 @@ class Receiver:
         return True
 
 
-def authorize_delivery(store, actor, outbox_id, *, expires):
+def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False):
     """Operator command only after owner authorization; never called by preparation."""
     actor.require("admin")
     if not store.now() < expires <= store.now() + 3600:
@@ -172,7 +177,29 @@ def authorize_delivery(store, actor, outbox_id, *, expires):
             (outbox_id,),
         ).fetchone()
         config = db.execute("SELECT * FROM max_pilot_config").fetchone()
-        if not row or row["state"] != "READY" or row["recipient"] != config["user_id"]:
+        if public_beta:
+            from .budget import policy_for, _public_gate
+
+            policy = policy_for(db)
+            if (
+                policy.scope != "public_beta"
+                or db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
+            ):
+                raise Conflict("public_delivery_hold")
+            _public_gate(store, db, policy)
+            if (
+                not row
+                or not db.execute(
+                    "SELECT 1 FROM decisions WHERE report_id=? AND action='APPROVE'",
+                    (row["report_id"],),
+                ).fetchone()
+            ):
+                raise Conflict("approval_required")
+        if (
+            not row
+            or row["state"] != "READY"
+            or (not public_beta and row["recipient"] != config["user_id"])
+        ):
             raise Conflict("permit_scope")
         ident = secrets.token_hex(16)
         db.execute(

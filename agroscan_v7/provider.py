@@ -280,6 +280,17 @@ class QwenProvider:
         obj.config, obj._transport, obj.live = config, None, True
         return obj
 
+    @classmethod
+    def for_public_beta(cls, config, store):
+        from .budget import policy_for, _public_gate, FinancialHold
+
+        with store.db() as db:
+            policy = policy_for(db)
+            if policy.scope != "public_beta" or policy.config_hash != config.digest:
+                raise FinancialHold("public_worker_authority_mismatch")
+            _public_gate(store, db, policy)
+        return cls.for_canary(config)
+
     def execute_reserved(self, store, lease, request):
         from .budget import dispatch
 

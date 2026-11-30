@@ -106,18 +106,30 @@ class MAXAdapter:
         webhook_secret,
         bot_scope="offline-bot",
         pilot_user=None,
+        public_beta=False,
     ):
         from .max_http import MAXHTTPTransport
 
+        self.public_beta = public_beta
+        if public_beta:
+            from .budget import policy_for, _public_gate
+
+            with store.db() as db:
+                policy = policy_for(db)
+                if policy.scope != "public_beta":
+                    raise Conflict("public_authority_required")
+                _public_gate(store, db, policy)
+
         if type(transport) is not MockMAX:
-            if (
-                type(transport) is not MAXHTTPTransport
-                or pilot_user != transport.recipient
+            if type(transport) is not MAXHTTPTransport or (
+                not public_beta and pilot_user != transport.recipient
             ):
                 raise Conflict("live_max_hold")
             with store.db() as db:
                 config = db.execute("SELECT * FROM max_pilot_config").fetchone()
-            if config["user_id"] != pilot_user or config["bot_id"] != bot_scope:
+            if (not public_beta and config["user_id"] != pilot_user) or config[
+                "bot_id"
+            ] != bot_scope:
                 raise Conflict("pilot_identity_changed")
         self.pilot_user = pilot_user
         if not isinstance(webhook_secret, str) or not re.fullmatch(
@@ -168,7 +180,7 @@ class MAXAdapter:
             text = body.get("text", "")
             if (
                 not isinstance(mid, str)
-                or not re.fullmatch(r"[A-Za-z0-9:_-]{1,160}", mid)
+                or not re.fullmatch(r"[A-Za-z0-9:._-]{1,160}", mid)
                 or not isinstance(text, str)
             ):
                 raise ValueError()

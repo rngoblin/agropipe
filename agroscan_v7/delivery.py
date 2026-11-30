@@ -65,10 +65,21 @@ def run_once(store, transport, *, permit_id=None):
             if not permit:
                 return False
             config = db.execute("SELECT * FROM max_pilot_config").fetchone()
-            if (
-                permit["recipient"] != config["user_id"]
-                or permit["bot_id"] != config["bot_id"]
-            ):
+            from .budget import policy_for, _public_gate
+
+            public = bool(
+                db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='public_beta_authority'"
+                ).fetchone()
+            )
+            policy = policy_for(db) if public else None
+            if public:
+                _public_gate(store, db, policy)
+                if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
+                    return False
+            if (not public and permit["recipient"] != config["user_id"]) or permit[
+                "bot_id"
+            ] != config["bot_id"]:
                 raise Conflict("permit_scope")
             if (
                 type(transport) is MAXHTTPTransport

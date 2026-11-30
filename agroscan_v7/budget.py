@@ -91,6 +91,9 @@ class BudgetPolicy:
     opening_exposure_micro: int = 0
     max_calls: int = 2
     observing_only: bool = False
+    external_headroom_micro: int = 0
+    activation_exposure_micro: int = 0
+    evidence_expires: int = 0
 
     def validate(self):
         if type(self.observing_only) is not bool:
@@ -117,7 +120,11 @@ class BudgetPolicy:
             not self.request_micro
             <= self.daily_micro
             <= self.global_micro
-            <= (1_000_000_000 if self.currency == "RUB" else 10_000_000)
+            <= (
+                3_000_000_000
+                if self.scope == "public_beta"
+                else (1_000_000_000 if self.currency == "RUB" else 10_000_000)
+            )
             or self.max_concurrent > 4
             or not isinstance(self.config_hash, str)
             or not re.fullmatch(r"[0-9a-f]{64}", self.config_hash)
@@ -127,7 +134,7 @@ class BudgetPolicy:
         if (self.provider, self.currency) not in (
             ("alibaba", "USD"),
             ("proxyapi", "RUB"),
-        ) or self.scope not in ("offline", "canary"):
+        ) or self.scope not in ("offline", "canary", "public_beta"):
             raise FinancialHold("provider_currency_scope_mismatch")
         for name in (
             "provider",
@@ -176,8 +183,36 @@ class BudgetPolicy:
             or self.provider_hard_spend_cap_status != "NOT_VERIFIED"
         ):
             raise FinancialHold("unsupported_provider_verification_claim")
-        if self.scope != "canary" and self.authorization_basis != "verified_exposure":
+        if (
+            self.scope not in ("canary", "public_beta")
+            and self.authorization_basis != "verified_exposure"
+        ):
             raise FinancialHold("risk_exception_requires_scoped_canary")
+        if self.scope == "public_beta":
+            if (
+                self.provider != "proxyapi"
+                or self.currency != "RUB"
+                or self.global_micro != 3_000_000_000
+                or self.authorization_basis != "local_limit_with_accepted_external_risk"
+                or not self.external_overspend_risk_accepted
+                or not self.approval_reference
+                or not self.risk_acceptance_reference
+                or not self.database_path
+                or not self.template_sha256
+                or self.case_id
+                or self.observing_only
+                or any(
+                    type(v) is not int or v <= 0
+                    for v in (
+                        self.external_headroom_micro,
+                        self.activation_exposure_micro,
+                        self.evidence_expires,
+                    )
+                )
+                or self.activation_exposure_micro < 172_947_400
+                or self.external_headroom_micro > 3_000_000_000
+            ):
+                raise FinancialHold("invalid_public_beta_authority")
         if self.scope == "canary":
             if self.authorization_basis == "verified_exposure":
                 if not self.maximum_exposure_verified:
@@ -269,7 +304,15 @@ def cost(policy, input_tokens, output_tokens):
 
 
 def policy_for(db):
-    row = db.execute("SELECT policy FROM budget_authority WHERE id=1").fetchone()
+    row = None
+    if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='public_beta_authority'"
+    ).fetchone():
+        row = db.execute(
+            "SELECT policy FROM public_beta_authority ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    if row is None:
+        row = db.execute("SELECT policy FROM budget_authority WHERE id=1").fetchone()
     if row is None:
         raise FinancialHold("financial_hold")
     import json
@@ -299,10 +342,12 @@ def reserve(store, lease, request, config, *, live=False):
         if (
             policy.provider != config.provider
             or policy.model != config.model
-            or (live and policy.scope != "canary")
+            or (live and policy.scope not in ("canary", "public_beta"))
             or (not live and policy.scope != "offline")
         ):
             raise FinancialHold("authority_mode_mismatch")
+        if policy.scope == "public_beta":
+            _public_gate(store, db, policy)
         if policy.scope == "canary":
             if (
                 job["stage"] == "OBSERVING"
@@ -354,6 +399,12 @@ def reserve(store, lease, request, config, *, live=False):
             else max(r["actual_micro"] or 0, r["reserved_micro"])
         )
         total = policy.opening_exposure_micro + sum(used(r) for r in rows)
+        if (
+            policy.scope == "public_beta"
+            and total + reserve_micro
+            > policy.activation_exposure_micro + policy.external_headroom_micro
+        ):
+            raise FinancialHold("external_budget_exhausted")
         daily = policy.opening_exposure_micro + sum(
             used(r)
             for r in rows
@@ -546,7 +597,26 @@ def summary(store):
             policy and currencies and currencies != {policy.currency}
         ):
             raise FinancialHold("mixed_currency")
+        retained = (policy.opening_exposure_micro if policy else 0) + sum(
+            max(r["reserved_micro"], r["actual_micro"] or 0) for r in rows
+        )
+        public = policy is not None and policy.scope == "public_beta"
         return {
+            "public_authority_installed": public,
+            "cumulative_limit_micro": policy.global_micro if policy else 0,
+            "authority_expires": policy.expires if policy else None,
+            "external_evidence_expires": policy.evidence_expires if public else None,
+            "additional_headroom_micro": max(
+                0,
+                min(
+                    policy.global_micro - retained,
+                    policy.activation_exposure_micro
+                    + policy.external_headroom_micro
+                    - retained,
+                ),
+            )
+            if public
+            else 0,
             "currency": policy.currency if policy else next(iter(currencies), "USD"),
             "opening_exposure_micro": policy.opening_exposure_micro if policy else 0,
             "retained_exposure_micro": (policy.opening_exposure_micro if policy else 0)
@@ -736,11 +806,13 @@ def dispatch(store, lease, request, config, *, live):
         if (
             policy.expires <= store.now()
             or policy.config_hash != config.digest
-            or (policy.scope == "canary") != live
+            or (policy.scope in ("canary", "public_beta")) != live
         ):
             raise FinancialHold("dispatch_authority_mismatch")
         if db.execute("SELECT inference_hold FROM controls").fetchone()[0]:
             raise FinancialHold("inference_paused")
+        if policy.scope == "public_beta":
+            _public_gate(store, db, policy)
         call = db.execute(
             "SELECT * FROM provider_calls WHERE job_id=?", (job["id"],)
         ).fetchone()
@@ -796,3 +868,54 @@ def record_reconciliation(store, evidence, *, actor):
                 ),
             )
     return report
+
+
+def _public_gate(store, db, policy):
+    if (
+        policy.database_path != str(store.path)
+        or policy.template_sha256 != template_digest()
+        or store.now() >= policy.evidence_expires
+    ):
+        raise FinancialHold("public_budget_evidence_expired_or_mismatched")
+
+
+def authorize_public_beta(store, policy, *, expected_exposure_micro):
+    """Append a bounded public authority; never overwrite the historic canary ledger.
+
+    External headroom is an expiring conservative snapshot, not a provider guarantee.
+    Holds are deliberately not changed by this operation.
+    """
+    policy.validate()
+    if policy.scope != "public_beta" or policy.database_path != str(store.path):
+        raise FinancialHold("public_scope_required")
+    if not store.now() < policy.evidence_expires <= store.now() + 3600:
+        raise FinancialHold("fresh_external_budget_required")
+    if policy.expires <= store.now() or policy.expires > policy.evidence_expires:
+        raise FinancialHold("authority_expiry")
+    with store.db(write=True) as db:
+        previous = policy_for(db)
+        rows = db.execute(
+            "SELECT c.*,s.actual_micro FROM provider_calls c LEFT JOIN call_settlements s ON s.job_id=c.job_id"
+        ).fetchall()
+        retained = previous.opening_exposure_micro + sum(
+            max(r["reserved_micro"], r["actual_micro"] or 0) for r in rows
+        )
+        if (
+            retained != expected_exposure_micro
+            or retained != policy.activation_exposure_micro
+            or policy.opening_exposure_micro != previous.opening_exposure_micro
+            or previous.currency != "RUB"
+            or any(r["currency"] != "RUB" for r in rows)
+        ):
+            raise FinancialHold("historical_exposure_mismatch")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS public_beta_authority(id INTEGER PRIMARY KEY,policy TEXT NOT NULL,created REAL NOT NULL)"
+        )
+        db.execute(
+            "INSERT INTO public_beta_authority(policy,created) VALUES(?,?)",
+            (canonical(asdict(policy)), store.now()),
+        )
+        for verb in ("UPDATE", "DELETE"):
+            db.execute(
+                f"CREATE TRIGGER IF NOT EXISTS public_beta_authority_no_{verb.lower()} BEFORE {verb} ON public_beta_authority BEGIN SELECT RAISE(ABORT,'immutable'); END"
+            )
