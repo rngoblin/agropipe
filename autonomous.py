@@ -159,6 +159,7 @@ async def maintain(api,policy,owner_user_id):
     if client_access.premium_enabled():await observe_service(api,policy,owner_user_id)
     attention=sent=received=0
     for case in sorted(policy.cases_root.iterdir()) if policy.cases_root.is_dir() else ():
+        if (case / "V7_HANDOFF.json").exists():continue
         if case.name.startswith(('_','.')) or case.is_symlink() or not case.is_dir():continue
         if not client_access.is_client_case(case):continue
         received+=1

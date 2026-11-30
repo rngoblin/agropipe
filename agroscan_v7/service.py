@@ -1,4 +1,4 @@
-"""Loopback-only v7 intake service. No inference or delivery executor is started."""
+"""Loopback v7 service; live intake and completed-case handoff default closed."""
 
 import argparse
 import logging
@@ -23,6 +23,7 @@ def create_app(
     release="unknown",
     pipeline=None,
     transport_for_recipient=None,
+    completed_bridge=None,
 ):
     @asynccontextmanager
     async def lifespan(app):
@@ -30,13 +31,24 @@ def create_app(
 
         def work():
             while not stop.wait(1):
-                if enabled:
+                if enabled or completed_bridge is not None:
                     try:
-                        receiver.work_once()
-                        if pipeline is not None:
+                        if enabled:
+                            receiver.work_once()
+                        handoff_active = False
+                        if completed_bridge is not None:
+                            handoff_active = completed_bridge.enabled()
+                            if handoff_active:
+                                completed_bridge.run_once()
+                        if pipeline is not None and (enabled or handoff_active):
                             from .public_worker import run_once as public_once
 
-                            public_once(store, pipeline, transport_for_recipient)
+                            public_once(
+                                store,
+                                pipeline,
+                                transport_for_recipient,
+                                handoff_only=handoff_active,
+                            )
                     except Exception:
                         pass  # Durable state is authoritative; no sensitive logs.
 
@@ -62,6 +74,9 @@ def create_app(
             "release": release,
             "ingress_connected": False,
             "intake_enabled": enabled,
+            "completed_handoff_enabled": completed_bridge.enabled()
+            if completed_bridge
+            else False,
             "controls": controls,
             "financial_hold": summary(store)["live_hold"],
             "inference_executor": pipeline is not None,
@@ -148,6 +163,14 @@ def main():
             recipient=recipient,
         )
 
+    from .completed_handoff import Bridge, guard_ready
+
+    completed_bridge = Bridge(
+        store,
+        guard_verified=lambda: guard_ready(
+            os.environ.get("AGROSCAN_V7_LEGACY_GUARD_MANIFEST", "")
+        ),
+    )
     api = create_app(
         store,
         receiver,
@@ -155,6 +178,7 @@ def main():
         release=args.release,
         pipeline=pipeline,
         transport_for_recipient=for_recipient if public_worker else None,
+        completed_bridge=completed_bridge,
     )
     uvicorn.run(api, host="127.0.0.1", port=args.port, access_log=False)
 

@@ -140,6 +140,8 @@ def eligible_cases(
         from first_case_binding import load_binding
         binding = load_binding()
     for case_dir in policy.cases_root.iterdir():
+        if (case_dir / "V7_HANDOFF.json").exists():
+            continue  # Durable v7 ownership survives service rollback.
         if case_dir.name in policy.excluded_case_ids:
             continue
         if pilot_mode() and case_dir.name in {

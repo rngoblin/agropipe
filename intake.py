@@ -876,6 +876,8 @@ def recent_case_dir(user_id) -> Path | None:
     if (datetime.now() - assembled_at).total_seconds() > LAST_CASE_WINDOW_MINUTES * 60:
         return None
     case_dir = CASES_DIR / data["case_id"]
+    if (case_dir / "V7_HANDOFF.json").exists():
+        return None  # New material must not mutate the transferred snapshot.
     return case_dir if case_dir.is_dir() else None
 
 

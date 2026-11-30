@@ -621,7 +621,20 @@ def summary(store):
             "opening_exposure_micro": policy.opening_exposure_micro if policy else 0,
             "retained_exposure_micro": (policy.opening_exposure_micro if policy else 0)
             + sum(max(r["reserved_micro"], r["actual_micro"] or 0) for r in rows),
-            "live_hold": True,
+            "live_hold": not (
+                public
+                and policy.expires > store.now()
+                and policy.evidence_expires > store.now()
+                and not db.execute("SELECT inference_hold FROM controls").fetchone()[0]
+                and not any(r["status"] in ("UNKNOWN", "DISCREPANCY") for r in rows)
+                and min(
+                    policy.global_micro - retained,
+                    policy.activation_exposure_micro
+                    + policy.external_headroom_micro
+                    - retained,
+                )
+                >= policy.request_micro
+            ),
             "scope": policy.scope if policy else "offline",
             "local_authorization_limit_micro": policy.case_micro if policy else 0,
             "authorization_basis": policy.authorization_basis if policy else None,
