@@ -1,3 +1,7 @@
+# Актуальная передача — 2026-12-02
+
+**Production NO-GO; авторизация истекла, HOLD сохранить.** Актуальные состояние, backlog и ограничения: [handoff партнёру](../handover/V7_PARTNER_HANDOFF_2026-12-02.md). Ниже — исторические записи; они не являются новым разрешением.
+
 ## Budget comparison correction — 2026-11-20
 
 The owner supplied key settings showing limit70 RUB, balance-query permission
