@@ -105,6 +105,21 @@ def create_app(
     return api
 
 
+def public_authority_ready(store):
+    """An expired authority disables executors, not health/inspection startup."""
+    from .budget import FinancialHold, policy_for, _public_gate
+
+    try:
+        with store.db() as db:
+            policy = policy_for(db)
+            if policy.scope != "public_beta" or policy.expires <= store.now():
+                return False
+            _public_gate(store, db, policy)
+        return True
+    except FinancialHold:
+        return False
+
+
 def main():
     import uvicorn
 
@@ -128,7 +143,9 @@ def main():
         media_hosts={"st.max.ru", "api.max.ru"},
         recipient=user,
     )
-    public_worker = os.environ.get("AGROSCAN_V7_PUBLIC_WORKER") == "1"
+    public_worker = os.environ.get(
+        "AGROSCAN_V7_PUBLIC_WORKER"
+    ) == "1" and public_authority_ready(store)
     receiver = Receiver(
         store,
         MAXAdapter(

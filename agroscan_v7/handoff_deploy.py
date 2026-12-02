@@ -113,8 +113,10 @@ def check():
         health["release"] != doc["v7_release"]
         or health["completed_handoff_enabled"]
         or not health["financial_hold"]
+        or not health.get("inference_executor")
+        or not health.get("delivery_executor")
     ):
-        raise Conflict("isolated_release_or_hold_mismatch")
+        raise Conflict("isolated_release_holds_or_executors_mismatch")
     return s, doc, available
 
 

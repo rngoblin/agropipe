@@ -125,6 +125,24 @@ class PublicBudgetTests(unittest.TestCase):
         with self.assertRaises(budget.FinancialHold):
             QwenProvider.for_public_beta(self.cfg, self.store)
 
+    def test_expired_authority_keeps_health_available_without_executors(self):
+        from agroscan_v7.service import public_authority_ready, create_app
+        from fastapi.testclient import TestClient
+
+        self.install()
+        self.assertTrue(public_authority_ready(self.store))
+        self.now[0] = 4600
+        self.assertFalse(public_authority_ready(self.store))
+        with TestClient(create_app(self.store, None)) as client:
+            response = client.get("/health")
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.json()["financial_hold"])
+            self.assertFalse(response.json()["inference_executor"])
+            self.assertFalse(response.json()["delivery_executor"])
+        self.assertEqual(
+            budget.summary(self.store)["retained_exposure_micro"], 172947400
+        )
+
     def test_external_headroom_must_cover_both_stages(self):
         self.install(external_headroom_micro=40_000_000)
         job = self.job("two-stage-budget")
