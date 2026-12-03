@@ -170,8 +170,8 @@ def run_once(store, renderer=render, *, case_id=None, commercial=False):
         return False
     case = job["case_id"]
     try:
-        normalized = store.checkpoint(case, "NORMALIZING")
-        result = store.checkpoint(case, "VALIDATING")
+        normalized = store.checkpoint(case, "NORMALIZING", cycle=job["cycle"])
+        result = store.checkpoint(case, "VALIDATING", cycle=job["cycle"])
         with store.db() as db:
             revision = db.execute(
                 "SELECT coalesce(max(revision),0)+1 FROM reports WHERE case_id=?",

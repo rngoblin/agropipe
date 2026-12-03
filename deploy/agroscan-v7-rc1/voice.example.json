@@ -1,0 +1,10 @@
+{
+  "schema": "agro.v7.voice/v1",
+  "model_dir": "/var/lib/agroscan-v7/models/approved-ctranslate2-model",
+  "sha256": {
+    "config.json": "REPLACE_WITH_APPROVED_SHA256",
+    "model.bin": "REPLACE_WITH_APPROVED_SHA256",
+    "tokenizer.json": "REPLACE_WITH_APPROVED_SHA256",
+    "vocabulary.txt": "REPLACE_WITH_APPROVED_SHA256"
+  }
+}

@@ -496,7 +496,7 @@ class M6Tests(unittest.TestCase):
             self.assertEqual(
                 db.execute("SELECT policy FROM budget_authority").fetchone()[0], before
             )
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
             self.assertEqual(
                 tuple(
                     db.execute(

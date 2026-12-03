@@ -1,4 +1,4 @@
-"""V7 commercial bridge. Contract v1 is exercised only by isolated transports."""
+"""Versioned CRM transport and an isolated commercial executor."""
 
 import base64
 import hashlib
@@ -13,6 +13,7 @@ from .store import Conflict, canonical
 
 VERSION = "agro.v7.crm/v1"
 BASE = "https://crm.invalid/api/agroscan-v1.php"
+PRODUCTION_BASE = "https://agroscan.pro/api/agroscan-v1.php"
 STATES = {
     "INTAKE_CLARIFY": "CLARIFY",
     "QUALITY_CLARIFY": "CLARIFY",
@@ -88,22 +89,74 @@ class CRM:
         if type(transport) is not httpx.MockTransport:
             raise Conflict("commercial_live_transport_disabled")
         self._transport = transport
+        self._token = None
+
+    @property
+    def live(self):
+        return self._token is not None
+
+    @classmethod
+    def for_deployment(cls, token_file):
+        from .private_files import private_read
+
+        try:
+            token = private_read(token_file, 129).decode("ascii").removesuffix("\n")
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{43,128}", token):
+                raise ValueError()
+        except (OSError, ValueError, TypeError):
+            raise Conflict("crm_credentials_invalid") from None
+        obj = object.__new__(cls)
+        obj._transport, obj._token = None, token
+        return obj
+
+    @classmethod
+    def from_profile(cls, path):
+        from .private_files import private_read
+        from .provider import strict_json
+
+        try:
+            config = strict_json(private_read(path, 4096))
+            if (set(config) != {"schema", "endpoint", "token_file"}
+                    or config["schema"] != VERSION or config["endpoint"] != PRODUCTION_BASE):
+                raise ValueError()
+            return cls.for_deployment(config["token_file"])
+        except (OSError, ValueError, TypeError, KeyError):
+            raise Conflict("crm_profile_invalid") from None
 
     def request(self, method, path, body, *, key=None):
-        headers = {"Idempotency-Key": key} if key else {}
+        if not (
+            (method == "POST" and path == "?resource=entitlement")
+            or (method == "PUT" and re.fullmatch(r"\?resource=case&key=[a-f0-9]{32}", path))
+        ):
+            raise Conflict("crm_operation_invalid")
+        headers = {"Accept-Encoding": "identity"}
+        if key:
+            headers["Idempotency-Key"] = key
+        if self.live:
+            headers["Authorization"] = "Bearer " + self._token
         try:
             with httpx.Client(
-                transport=self._transport, trust_env=False, follow_redirects=False, timeout=5
-            ) as client:
-                reply = client.request(method, BASE + path, json={"schema": VERSION, **body}, headers=headers)
-            if reply.status_code in (403, 404):
-                raise Conflict("crm_access_denied")
-            if reply.status_code == 422:
-                raise Conflict("crm_quota_exhausted")
-            if reply.status_code == 409:
-                raise Conflict("crm_sync_conflict")
-            reply.raise_for_status()
-            data = reply.json()
+                transport=httpx.HTTPTransport(retries=0, trust_env=False) if self.live else self._transport,
+                trust_env=False, follow_redirects=False, timeout=5,
+            ) as client, client.stream(
+                method, (PRODUCTION_BASE if self.live else BASE) + path,
+                json={"schema": VERSION, **body}, headers=headers,
+            ) as reply:
+                if reply.status_code in (403, 404):
+                    raise Conflict("crm_access_denied")
+                if reply.status_code == 422:
+                    raise Conflict("crm_quota_exhausted")
+                if reply.status_code == 409:
+                    raise Conflict("crm_sync_conflict")
+                reply.raise_for_status()
+                if reply.headers.get("content-encoding", "identity") != "identity":
+                    raise ValueError()
+                raw = bytearray()
+                for chunk in reply.iter_bytes():
+                    if len(raw) + len(chunk) > 32768:
+                        raise ValueError()
+                    raw.extend(chunk)
+            data = json.loads(raw)
             if type(data) is not dict or data.get("schema") != VERSION:
                 raise ValueError()
             return data
@@ -297,7 +350,7 @@ class Flow:
         from .max_adapter import MockMAX
         from .provider import QwenProvider
 
-        if (type(crm) is not CRM or type(max_transport) is not MockMAX
+        if (type(crm) is not CRM or crm.live or type(max_transport) is not MockMAX
                 or type(notice_transport) is not httpx.MockTransport
                 or type(provider) is not QwenProvider or type(provider._transport) is not httpx.MockTransport):
             raise Conflict("commercial_live_transport_disabled")
@@ -329,7 +382,7 @@ class Flow:
         reconcile(self.store, actor, row["id"], self.max, commercial_case=case)
 
     def tick(self, case):
-        from . import budget, clarifications, delivery, release, report
+        from . import budget, clarifications, delivery, reanalysis, release, report
         from .lifecycle import Actor
         from .max_pilot import authorize_delivery
         from .pipeline import Pipeline
@@ -353,6 +406,8 @@ class Flow:
                 if state in ("QUALITY_HOLD", "BLOCKED", "FAILED", "UNKNOWN_PROVIDER_OUTCOME"):
                     clarifications.prepare(db, case)
             if clarifications.run_mock_once(self.store, self.notices, commercial_case=case):
+                return True
+            if state == "QUALITY_INPUT_RECEIVED" and reanalysis.schedule(self.store, case):
                 return True
             if Pipeline(self.store, self.provider, case_id=case).run_once(commercial=True):
                 return True

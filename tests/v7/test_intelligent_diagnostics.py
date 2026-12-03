@@ -194,7 +194,7 @@ class IntakeRegressions(unittest.TestCase):
         recovered.migrate()
         self.assertEqual(recovered.payload(case), self.store.payload(case))
         with recovered.db() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
             self.assertEqual(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()[:], (1, 1))
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
         pipeline = Pipeline(self.store, QwenProvider(QwenConfig(), transport=transport()))
@@ -257,5 +257,5 @@ class IntakeRegressions(unittest.TestCase):
         self.assertEqual(self.store.inspect(case)["state"], "RECEIVED")
         self.assertEqual(self.store.payload(case)["crop"], "sunflower")
         with self.store.db() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
             self.assertEqual(db.execute("SELECT count(*) FROM intake_revisions").fetchone()[0], 0)

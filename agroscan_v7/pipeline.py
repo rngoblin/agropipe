@@ -77,7 +77,7 @@ class Pipeline:
     def __init__(self, store, provider, *, case_id=None):
         with store.db() as db:
             if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
-                raise Conflict("explicit_v5_migration_required")
+                raise Conflict("explicit_v6_migration_required")
         self.case_id = case_id
         self.store = store
         self.provider = provider
@@ -106,14 +106,15 @@ class Pipeline:
         lease = job["lease"]
         case = job["case_id"]
         stage = job["stage"]
+        cycle = job["cycle"]
         reserved = False
         try:
             if stage == "NORMALIZING":
-                self.store.complete(lease, normalize(self.store.payload(case)))
+                self.store.complete(lease, normalize(self.store.payload(case, cycle=cycle)))
             elif stage == "VALIDATING":
-                normalized = self.store.checkpoint(case, "NORMALIZING")
-                obs = self.store.checkpoint(case, "OBSERVING")
-                reason = self.store.checkpoint(case, "REASONING")
+                normalized = self.store.checkpoint(case, "NORMALIZING", cycle=cycle)
+                obs = self.store.checkpoint(case, "OBSERVING", cycle=cycle)
+                reason = self.store.checkpoint(case, "REASONING", cycle=cycle)
                 accepted = observations(
                     obs["data"], photo_ids=[i["id"] for i in normalized["images"]]
                 )
@@ -127,6 +128,9 @@ class Pipeline:
                 ):
                     raise InvalidEvidence("knowledge_changed")
                 gate = quality.evaluate(normalized, accepted, assessment)
+                if cycle == 1 and gate["status"] == "CLARIFY":
+                    gate.update(status="HOLD", reason="clarification_round_limit")
+                    gate.pop("requested_fields", None)
                 projection = gate.pop("projection", None)
                 if projection:
                     accepted = projection["observations"]
@@ -168,7 +172,7 @@ class Pipeline:
                     ),
                 )
             else:
-                normalized = self.store.checkpoint(case, "NORMALIZING")
+                normalized = self.store.checkpoint(case, "NORMALIZING", cycle=cycle)
                 selected = knowledge(normalized["crop"])
                 prompt_path = (
                     ROOT
@@ -181,7 +185,7 @@ class Pipeline:
                 )
                 prompt = prompt_path.read_text()
                 previous = (
-                    self.store.checkpoint(case, "OBSERVING")
+                    self.store.checkpoint(case, "OBSERVING", cycle=cycle)
                     if stage == "REASONING"
                     else None
                 )

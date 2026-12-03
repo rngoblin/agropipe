@@ -249,6 +249,11 @@ async def lifespan(app: FastAPI):
     app.state.webhook_secret = secret
     app.state.ingress_store = store
     app.state.ingress_wakeup = asyncio.Event()
+    app.state.v7_max_forwarder = None
+    if route_profile := os.environ.get("AGROSCAN_V7_MAX_ROUTE_PROFILE"):
+        from agroscan_v7.ingress_bridge import MAXForwarder
+
+        app.state.v7_max_forwarder = MAXForwarder.from_file(route_profile, secret)
 
     api = intake.MaxAPI(TOKEN)
     app.state.api = api
@@ -1431,6 +1436,18 @@ async def webhook(request: Request):
         return _json_error(422, "invalid_update")
 
     store: webhook_ingress.IngressStore = request.app.state.ingress_store
+    forwarder = getattr(request.app.state, "v7_max_forwarder", None)
+    if forwarder is not None:
+        try:
+            forwarded = await forwarder.forward(
+                raw_body, request.headers, legacy_owned=store.event_state(event.event_key) is not None,
+                legacy_subject=event.serialization_key, legacy_event_type=event.event_type,
+            )
+            if forwarded is not None:
+                return {"ok": True, "status": "v7_" + forwarded}
+        except Exception:
+            # An ambiguous V7 acceptance must never enter the legacy queue.
+            return _json_error(503, "v7_ingress_retry_required", retry_after=60)
     try:
         result = store.accept(event)
     except Exception:

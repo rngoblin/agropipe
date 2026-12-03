@@ -12,6 +12,8 @@ import httpx
 from .store import Conflict
 
 API = "https://platform-api2.max.ru"
+AUDIO_MIME = frozenset(("audio/ogg", "audio/opus", "application/ogg", "audio/mpeg",
+                        "audio/mp4", "audio/x-m4a", "audio/wav", "audio/x-wav"))
 
 
 class MAXHTTPTransport:
@@ -124,20 +126,28 @@ class MAXHTTPTransport:
             raise Conflict("max_response_invalid") from None
 
     def attachment(self, url):
+        return self._download(url, {"image/jpeg", "image/png", "image/webp"}, 2_000_000)
+
+    def audio(self, url):
+        from .voice import MAX_BYTES
+
+        return self._download(url, AUDIO_MIME, MAX_BYTES)
+
+    def _download(self, url, formats, limit):
         url = self._media_url(url)
         try:
             with self.client.stream(
-                "GET", url, timeout=10, follow_redirects=False
+                "GET", url, timeout=10, follow_redirects=False, headers={"Accept-Encoding": "identity"},
             ) as r:
                 if r.status_code != 200:
                     raise Conflict("max_attachment_unavailable")
                 media = r.headers.get("content-type", "").split(";")[0].lower()
-                if media not in ("image/jpeg", "image/png", "image/webp"):
+                if media not in formats or r.headers.get("content-encoding", "identity") != "identity":
                     raise Conflict("max_attachment_type")
                 data = bytearray()
                 for chunk in r.iter_bytes():
                     data.extend(chunk)
-                    if len(data) > 2_000_000:
+                    if len(data) > limit:
                         raise Conflict("max_attachment_too_large")
             return bytes(data), media
         except httpx.HTTPError:

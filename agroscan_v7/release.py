@@ -17,10 +17,11 @@ ACTOR = "quality-gate"
 
 def system_digest():
     root = Path(__file__).parent
-    names = ("release.py", "quality.py", "lifecycle.py", "report.py", "report_composer.py",
+    names = ("__init__.py", "release.py", "quality.py", "lifecycle.py", "report.py", "report_composer.py",
              "provider.py", "max_adapter.py", "completed_handoff.py", "images.py", "intake.py",
              "delivery.py", "max_pilot.py", "budget.py", "store.py", "public_worker.py", "service.py",
-             "commercial.py", "clarifications.py")
+             "commercial.py", "clarifications.py", "reanalysis.py", "voice.py", "max_http.py",
+             "../transcribe.py", "../audio_safety.py")
     return quality.digest({
         "templates": budget.template_digest(),
         "files": {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in names},

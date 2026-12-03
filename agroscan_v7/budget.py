@@ -161,7 +161,8 @@ class BudgetPolicy:
                 or len(getattr(self, name)) > 2000
             ):
                 raise FinancialHold("invalid_authority_field")
-        if not self.budget_id.strip() or self.max_calls != 2:
+        if not self.budget_id.strip() or (self.max_calls != 2
+                and not (self.scope == "public_beta" and self.max_calls == 4)):
             raise FinancialHold("invalid_case_authority")
         if self.provider == "proxyapi" and (
             self.model != "qwen/qwen4-max"
@@ -264,6 +265,7 @@ def template_digest():
                 "knowledge/context-v2.json",
                 "contracts.py",
                 "pipeline.py",
+                "reanalysis.py",
                 "privacy.py",
                 "intake.py",
                 "quality.py",
@@ -384,7 +386,9 @@ def reserve(store, lease, request, config, *, live=False):
         ):
             raise FinancialHold("mixed_currency")
         case_rows = [r for r in rows if r["case_id"] == job["case_id"]]
-        if len(case_rows) >= policy.max_calls:
+        round_calls = 2 if job["stage"] == "OBSERVING" and not policy.observing_only else 1
+        if (len(case_rows) + round_calls > policy.max_calls
+                or (job["cycle"] == 1 and (policy.scope != "public_beta" or policy.max_calls != 4))):
             raise FinancialHold("case_call_limit")
         if any(r["status"] in ("UNKNOWN", "DISCREPANCY") for r in rows):
             raise FinancialHold("unresolved_exposure")
@@ -410,9 +414,7 @@ def reserve(store, lease, request, config, *, live=False):
             for r in rows
             if int(r["created"] // 86400) == int(store.now() // 86400)
         )
-        remaining = (
-            2 if job["stage"] == "OBSERVING" and not policy.observing_only else 1
-        ) * reserve_micro
+        remaining = round_calls * reserve_micro
         if (
             policy.scope == "public_beta"
             and total + remaining
@@ -716,8 +718,8 @@ def validate_checkpoint(store, db, job, call, response, result):
         row = db.execute(
             "SELECT o.result FROM outcomes o JOIN attempts a ON a.id=o.attempt_id "
             "JOIN jobs j ON j.id=a.job_id WHERE j.case_id=? AND j.stage=? "
-            "AND o.status='SUCCEEDED'",
-            (job["case_id"], stage),
+            "AND j.cycle=? AND o.status='SUCCEEDED'",
+            (job["case_id"], stage, job["cycle"]),
         ).fetchone()
         if row is None:
             raise Conflict("missing_checkpoint")
@@ -842,6 +844,8 @@ def dispatch(store, lease, request, config, *, live):
         if policy.scope == "public_beta":
             _require_active_case(db, job["case_id"])
             _public_gate(store, db, policy)
+        if job["cycle"] == 1 and (policy.scope != "public_beta" or policy.max_calls != 4):
+            raise FinancialHold("reauthorize_reanalysis")
         call = db.execute(
             "SELECT * FROM provider_calls WHERE job_id=?", (job["id"],)
         ).fetchone()
@@ -908,7 +912,9 @@ def _public_gate(store, db, policy):
         raise FinancialHold("public_budget_evidence_expired_or_mismatched")
 
 
-def authorize_public_beta(store, policy, *, expected_exposure_micro):
+def authorize_public_beta(
+    store, policy, *, expected_exposure_micro, expected_previous_template_sha256=None,
+):
     """Append a bounded public authority; never overwrite the historic canary ledger.
 
     External headroom is an expiring conservative snapshot, not a provider guarantee.
@@ -939,10 +945,13 @@ def authorize_public_beta(store, policy, *, expected_exposure_micro):
                 "input_rate",
                 "output_rate",
                 "pricing_version",
-                "template_sha256",
             )
         ):
             raise FinancialHold("public_renewal_contract_changed")
+        if (previous.scope == "public_beta" and previous.template_sha256 != policy.template_sha256
+                and (expected_previous_template_sha256 != previous.template_sha256
+                     or policy.template_sha256 != template_digest())):
+            raise FinancialHold("public_renewal_template_mismatch")
         rows = db.execute(
             "SELECT c.*,s.actual_micro FROM provider_calls c LEFT JOIN call_settlements s ON s.job_id=c.job_id"
         ).fetchall()

@@ -14,6 +14,11 @@ from .store import Conflict, Store, canonical
 
 def migrate(db):
     db.execute(
+        "CREATE TABLE IF NOT EXISTS analysis_retries("
+        "case_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, created REAL NOT NULL,"
+        "FOREIGN KEY(case_id,revision) REFERENCES intake_revisions(case_id,revision))"
+    )
+    db.execute(
         "CREATE TABLE IF NOT EXISTS intake_reanalyses("
         "case_id TEXT NOT NULL, revision INTEGER NOT NULL, payload_sha256 TEXT NOT NULL,"
         "evidence_sha256 TEXT NOT NULL, result TEXT NOT NULL, created REAL NOT NULL,"
@@ -25,6 +30,43 @@ def migrate(db):
             f"CREATE TRIGGER IF NOT EXISTS reanalysis_no_{action.lower()} BEFORE {action} "
             "ON intake_reanalyses BEGIN SELECT RAISE(ABORT,'immutable'); END"
         )
+        db.execute(
+            f"CREATE TRIGGER IF NOT EXISTS analysis_retry_no_{action.lower()} BEFORE {action} "
+            "ON analysis_retries BEGIN SELECT RAISE(ABORT,'immutable'); END"
+        )
+
+
+def schedule(store, case):
+    """Schedule one new round on the same case and its original financial ledger."""
+    from . import budget
+    from .commercial import _inference_authorized, binding_for
+
+    with store.db(write=True) as db:
+        binding = binding_for(db, case)
+        if (not binding or not binding["charged"] or binding["error"]
+                or not _inference_authorized(store, db) or budget.policy_for(db).max_calls != 4):
+            return False
+        access.require_active(db, binding["identity"])
+        if db.execute("SELECT state FROM cases WHERE id=?", (case,)).fetchone()[0] != "QUALITY_INPUT_RECEIVED":
+            return False
+        latest = db.execute(
+            "SELECT revision,payload,state,issues FROM intake_revisions WHERE case_id=? "
+            "ORDER BY revision DESC LIMIT 1", (case,),
+        ).fetchone()
+        original = db.execute(
+            "SELECT payload FROM intake_revisions WHERE case_id=? AND state='accepted' "
+            "ORDER BY revision DESC LIMIT 1", (case,),
+        ).fetchone()
+        if (not latest or latest["state"] != "review_pending" or json.loads(latest["issues"])
+                or not original or original["payload"] == latest["payload"]):
+            return False
+        if not db.execute("INSERT OR IGNORE INTO analysis_retries VALUES(?,?,?)",
+                          (case, latest["revision"], store.now())).rowcount:
+            return False
+        store._job(db, case, "NORMALIZING", cycle=1)
+        db.execute("UPDATE cases SET state='RECEIVED',updated=? WHERE id=?", (store.now(), case))
+        store._audit(db, case, "REANALYSIS_SCHEDULED", str(latest["revision"]))
+        return True
 
 
 def evaluate_recording(store, actor, case, recording):

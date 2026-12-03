@@ -27,7 +27,7 @@ def initialize(store, user_id, bot_id):
     bot_id = access.identity(str(bot_id))
     with store.db(write=True) as db:
         if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
-            raise Conflict("explicit_v5_migration_required")
+            raise Conflict("explicit_v6_migration_required")
         db.execute(
             "CREATE TABLE IF NOT EXISTS max_pilot_config(id INTEGER PRIMARY KEY CHECK(id=1), user_id TEXT, bot_id TEXT)"
         )
@@ -174,9 +174,10 @@ class Receiver:
             if not row:
                 return False
             lease = secrets.token_hex(24)
+            lease_seconds = 240 if self.adapter.voice is not None else 120
             db.execute(
                 "UPDATE max_events SET state='RUNNING',lease=?,deadline=? WHERE event_key=?",
-                (lease, self.store.now() + 120, row["event_key"]),
+                (lease, self.store.now() + lease_seconds, row["event_key"]),
             )
         try:
             result = self.adapter.receive(

@@ -65,6 +65,15 @@ class MockMAX:
             raise Conflict("attachment_unavailable")
         return self.attachments[url]
 
+    def audio(self, url):
+        from .max_http import AUDIO_MIME
+        from .voice import MAX_BYTES
+
+        data, mime = self.attachment(url)
+        if mime not in AUDIO_MIME or len(data) > MAX_BYTES:
+            raise Conflict("voice_unusable")
+        return data, mime
+
     def send_pdf(self, operation, recipient, pdf):
         if self.mode == "fail_before_send":
             raise TimeoutError("mock_transport_failure")
@@ -108,12 +117,14 @@ class MAXAdapter:
         pilot_user=None,
         public_beta=False,
         crm=None,
+        voice=None,
     ):
         from .max_http import MAXHTTPTransport
 
-        if crm is not None and (type(crm) is not commercial.CRM or type(transport) is not MockMAX):
+        if crm is not None and (type(crm) is not commercial.CRM or crm.live or type(transport) is not MockMAX):
             raise Conflict("commercial_live_transport_disabled")
         self.crm = crm
+        self.voice = voice
         self.public_beta = public_beta
         if public_beta:
             from .budget import policy_for, _public_gate
@@ -184,6 +195,8 @@ class MAXAdapter:
             body = message["body"]
             mid = body["mid"]
             text = body.get("text", "")
+            if text is None and self.voice is not None:
+                text = ""
             if (
                 not isinstance(mid, str)
                 or not re.fullmatch(r"[A-Za-z0-9:._-]{1,160}", mid)
@@ -216,7 +229,7 @@ class MAXAdapter:
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
         try:
             guided, target, payload = intake.parse(text)
-            guided = guided or type(self.transport) is not MockMAX or self.crm is not None
+            guided = guided or type(self.transport) is not MockMAX or self.crm is not None or self.voice is not None
         except ValueError:
             return {"status": "invalid_message", "message": ERRORS["invalid_message"]}
         entitlement = self.crm.resolve(self.scope, client, self.store.now()) if self.crm else None
@@ -257,7 +270,21 @@ class MAXAdapter:
             if len(payload["text"]) > 8000:
                 raise ValueError()
             attachments = body.get("attachments", [])
-            if not isinstance(attachments, list) or not (0 if guided else 1) <= len(attachments) <= 4:
+            if not isinstance(attachments, list) or not (0 if guided else 1) <= len(attachments) <= (
+                5 if self.voice is not None else 4
+            ):
+                raise ValueError()
+            if any(not isinstance(item, dict) for item in attachments):
+                raise ValueError()
+            audio = [item for item in attachments if item.get("type") == "audio"]
+            if audio:
+                if self.voice is None or len(audio) != 1:
+                    raise Conflict("voice_unusable")
+                transcript = self.voice(*self.transport.audio(audio[0]["payload"]["url"]))
+                payload["text"] = "\n\n".join(filter(None, (payload["text"], transcript)))
+                if len(payload["text"]) > 8000:
+                    raise Conflict("voice_unusable")
+            if sum(item.get("type") == "image" for item in attachments) > 4:
                 raise ValueError()
             photos = []
             for index, item in enumerate(attachments):
@@ -283,7 +310,9 @@ class MAXAdapter:
             if not guided:
                 normalize_images(photos)
             payload["photos"] = photos
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError) as error:
+            if isinstance(error, Conflict) and str(error) == "voice_unusable":
+                return {"status": "invalid_message", "message": "Не удалось принять голосовое сообщение. Пришлите описание текстом."}
             return {
                 "status": "invalid_message",
                 "message": "Пришлите от одной до четырёх корректных фотографий и кратко опишите проблему."

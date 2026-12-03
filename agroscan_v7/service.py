@@ -29,6 +29,8 @@ def create_app(
     worker_interval=1,
     worker_timeout=600,
 ):
+    if enabled and completed_bridge is not None:
+        raise Conflict("max_ingress_ownership_conflict")
     worker_required = enabled or completed_bridge is not None
     lock = threading.Lock()
     worker = {"state": "starting" if worker_required else "disabled", "errors": 0}
@@ -172,16 +174,22 @@ def main():
     parser.add_argument("--db", required=True)
     parser.add_argument("--port", type=int, default=8077)
     parser.add_argument("--release", required=True)
+    parser.add_argument("--voice-config")
     args = parser.parse_args()
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
     store = Store(args.db)
+    voice = None
+    if args.voice_config:
+        from .voice import LocalVoice
+
+        voice = LocalVoice.from_file(args.voice_config)
     # No network operation in constructors. The closed endpoint cannot trigger a download.
     secret = os.environ["AGROSCAN_V7_BRIDGE_SECRET"]
     user = os.environ["AGROSCAN_V7_MAX_USER_ID"]
     bot = os.environ["AGROSCAN_V7_MAX_BOT_ID"]
     initialize(store, user, bot)
-    client = httpx.Client()
+    client = httpx.Client(trust_env=False, follow_redirects=False)
     transport = MAXHTTPTransport(
         os.environ.get("AGROSCAN_V7_MAX_BOT_TOKEN", "UNCONFIGURED"),
         client=client,
@@ -200,6 +208,7 @@ def main():
             bot_scope=bot,
             pilot_user=None if public_worker else user,
             public_beta=public_worker,
+            voice=voice,
         ),
     )
     pipeline = None

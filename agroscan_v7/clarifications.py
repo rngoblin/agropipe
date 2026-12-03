@@ -44,7 +44,8 @@ def prepare(db, case):
             gate = db.execute(
                 "SELECT json_extract(o.result,'$.quality_gate.reason') FROM jobs j "
                 "JOIN attempts a ON a.job_id=j.id JOIN outcomes o ON o.attempt_id=a.id "
-                "WHERE j.case_id=? AND j.stage='VALIDATING' AND o.status='SUCCEEDED'", (case,),
+                "WHERE j.case_id=? AND j.stage='VALIDATING' AND o.status='SUCCEEDED' "
+                "ORDER BY j.cycle DESC,a.number DESC LIMIT 1", (case,),
             ).fetchone()
             if gate and gate[0] in ("crop_conflict", "contradictory_evidence", "unresolved_alternatives"):
                 message = CONTRADICTION_MESSAGE

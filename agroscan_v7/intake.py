@@ -169,7 +169,7 @@ def pending_request(db, case):
         result = db.execute(
             "SELECT o.result FROM jobs j JOIN attempts a ON a.job_id=j.id "
             "JOIN outcomes o ON o.attempt_id=a.id WHERE j.case_id=? AND j.stage='VALIDATING' "
-            "AND o.status='SUCCEEDED' ORDER BY a.number DESC LIMIT 1",
+            "AND o.status='SUCCEEDED' ORDER BY j.cycle DESC,a.number DESC LIMIT 1",
             (case,),
         ).fetchone()
         gate = json.loads(result["result"]).get("quality_gate", {}) if result else {}

@@ -2,16 +2,25 @@
 
 import hashlib
 import hmac
+import re
+import httpx
+
+from . import access
 from .store import Conflict, canonical
 from .provider import strict_json
 
 
 class IngressBridge:
-    def __init__(self, store, *, secret, pilot_user, enabled=False, legacy_users=()):
+    def __init__(self, store, *, secret, pilot_user, enabled=False, legacy_users=(),
+                 v7_users=(), bot_id=None):
         if not secret or len(secret) < 24:
             raise Conflict("bridge_secret_required")
         self.store, self.secret = store, secret
-        self.pilot_user, self.enabled = str(pilot_user), enabled
+        self.enabled = enabled
+        self.v7_users = {str(user) for user in v7_users}
+        if pilot_user is not None:
+            self.v7_users.add(str(pilot_user))
+        self.bot_id = str(bot_id) if bot_id is not None else None
         self.legacy_users = {str(x) for x in legacy_users}
         with store.db(write=True) as db:
             db.execute(
@@ -22,7 +31,7 @@ class IngressBridge:
                     f"CREATE TRIGGER IF NOT EXISTS bridge_routes_no_{verb.lower()} BEFORE {verb} ON bridge_routes BEGIN SELECT RAISE(ABORT,'immutable route'); END"
                 )
 
-    def route(self, raw, headers):
+    def route(self, raw, headers, *, legacy_owned=False):
         supplied = next(
             (v for k, v in headers.items() if k.lower() == "x-max-bot-api-secret"), ""
         )
@@ -47,6 +56,8 @@ class IngressBridge:
                 raise ValueError()
         except (KeyError, TypeError, ValueError):
             raise Conflict("invalid_message") from None
+        if self.bot_id is not None and bot != self.bot_id:
+            raise Conflict("wrong_bot")
         key = hashlib.sha256(canonical([bot, mid]).encode()).hexdigest()
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
         with self.store.db(write=True) as db:
@@ -60,8 +71,11 @@ class IngressBridge:
             route = (
                 "v7"
                 if self.enabled
-                and user == self.pilot_user
+                and not legacy_owned
+                and user in self.v7_users
                 and user not in self.legacy_users
+                and message["sender"].get("is_bot") is False
+                and message["recipient"].get("chat_type") == "dialog"
                 else "v66"
             )
             db.execute("INSERT INTO bridge_routes VALUES(?,?,?)", (key, digest, route))
@@ -71,3 +85,68 @@ class IngressBridge:
         # An ambiguous v7 acceptance never falls back to v6 (which would duplicate work).
         target = forward_v7 if self.route(raw, headers) == "v7" else forward_v66
         return await target(raw, headers)
+
+
+class MAXForwarder:
+    """Hook for the one authenticated legacy webhook. No independent subscription."""
+
+    URL = "http://127.0.0.1:8077/internal/max"
+
+    def __init__(self, bridge, target_secret, *, transport=None):
+        if (not re.fullmatch(r"[a-zA-Z0-9_-]{24,256}", target_secret)
+                or (transport is not None and type(transport) is not httpx.MockTransport)):
+            raise Conflict("invalid_local_forwarder")
+        self.bridge, self.target_secret, self.transport = bridge, target_secret, transport
+
+    @classmethod
+    def from_file(cls, path, webhook_secret):
+        from .private_files import private_read
+        from .store import Store
+
+        try:
+            config = strict_json(private_read(path, 8192))
+            if (set(config) != {"schema", "accept_new_v7", "route_db", "bot", "v7_users",
+                               "legacy_users", "internal_secret_file"}
+                    or config["schema"] != "agro.v7.max-route/v1"
+                    or type(config["accept_new_v7"]) is not bool
+                    or not isinstance(config["v7_users"], list)
+                    or not isinstance(config["legacy_users"], list)):
+                raise ValueError()
+            bot = access.identity(config["bot"])
+            users = [access.identity(item) for item in config["v7_users"]]
+            legacy = [access.identity(item) for item in config["legacy_users"]]
+            if config["accept_new_v7"] and (not users or set(users) & set(legacy)):
+                raise ValueError()
+            store = Store(config["route_db"])
+            token = private_read(config["internal_secret_file"], 257).decode("ascii").removesuffix("\n")
+            return cls(IngressBridge(
+                store, secret=webhook_secret, pilot_user=None, enabled=config["accept_new_v7"],
+                v7_users=users, legacy_users=legacy, bot_id=bot,
+            ), token)
+        except (OSError, ValueError, TypeError, KeyError):
+            raise Conflict("invalid_local_route_profile") from None
+
+    async def forward(self, raw, headers, *, legacy_owned=False, legacy_subject=None, legacy_event_type=None):
+        if self.bridge.route(raw, headers, legacy_owned=legacy_owned) != "v7":
+            if (legacy_event_type not in (None, "message_created") and not legacy_owned
+                    and self.bridge.enabled and legacy_subject in self.bridge.v7_users
+                    and legacy_subject not in self.bridge.legacy_users):
+                # This update has no V7 handler. Do not start a parallel legacy session.
+                return "ignored"
+            return None
+        if legacy_owned:
+            raise Conflict("max_ingress_ownership_conflict")
+        try:
+            async with httpx.AsyncClient(
+                transport=self.transport, trust_env=False, follow_redirects=False, timeout=5,
+            ) as client:
+                reply = await client.post(self.URL, content=raw, headers={
+                    "Content-Type": "application/json", "X-Max-Bot-Api-Secret": self.target_secret,
+                })
+            data = reply.json() if reply.status_code == 200 and len(reply.content) <= 8192 else {}
+            if (data.get("route") != "v7" or data.get("status") not in ("persisted", "duplicate")
+                    or not re.fullmatch(r"[a-f0-9]{64}", data.get("event_id", ""))):
+                raise ValueError()
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+            raise Conflict("v7_ingress_retry_required") from None
+        return "persisted"

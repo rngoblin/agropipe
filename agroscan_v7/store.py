@@ -12,7 +12,7 @@ import time
 import uuid
 
 APP_ID = 0x41475237
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 STAGES = ("NORMALIZING", "OBSERVING", "REASONING", "VALIDATING", "RENDERING")
 EXTERNAL = frozenset(("OBSERVING", "REASONING"))
 
@@ -90,7 +90,7 @@ class Store:
         return store
 
     @contextmanager
-    def db(self, *, write=False):
+    def db(self, *, write=False, _migration=False):
         if (
             any(p.is_symlink() for p in self.path.parents)
             or not self.path.is_file()
@@ -101,7 +101,7 @@ class Store:
         db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=5)
         db.row_factory = sqlite3.Row
         try:
-            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA foreign_keys=" + ("OFF" if _migration else "ON"))
             db.execute("PRAGMA synchronous=FULL")
             if write:
                 db.execute("BEGIN IMMEDIATE")
@@ -112,6 +112,7 @@ class Store:
                 2,
                 3,
                 4,
+                5,
                 SCHEMA_VERSION,
             ):
                 raise Conflict("unsupported_database")
@@ -127,11 +128,11 @@ class Store:
             (case, event, reference, self.now()),
         )
 
-    def _job(self, db, case, stage, max_attempts=3):
+    def _job(self, db, case, stage, max_attempts=3, *, cycle=0):
         ident = uuid.uuid4().hex
         db.execute(
-            "INSERT INTO jobs(id,case_id,stage,state,available,lease,deadline,attempts,max_attempts) VALUES(?,?,?,?,?,NULL,NULL,0,?)",
-            (ident, case, stage, "READY", self.now(), max_attempts),
+            "INSERT INTO jobs(id,case_id,stage,state,available,max_attempts,cycle) VALUES(?,?,?,?,?,?,?)",
+            (ident, case, stage, "READY", self.now(), max_attempts, cycle),
         )
         if db.execute("PRAGMA user_version").fetchone()[0] >= 2:
             db.execute("UPDATE jobs SET tracked_dispatch=1 WHERE id=?", (ident,))
@@ -269,7 +270,7 @@ class Store:
         index = STAGES.index(job["stage"]) + 1
         state = quality_state or (STAGES[index] if index < len(STAGES) else "AWAITING_APPROVAL")
         if quality_state is None and index < len(STAGES):
-            self._job(db, job["case_id"], state)
+            self._job(db, job["case_id"], state, cycle=job["cycle"])
         db.execute(
             "UPDATE cases SET state=?,updated=? WHERE id=?",
             (state, self.now(), job["case_id"]),
@@ -332,7 +333,7 @@ class Store:
                 jobs=[
                     dict(r)
                     for r in db.execute(
-                        "SELECT id,stage,state,attempts FROM jobs WHERE case_id=? ORDER BY rowid",
+                        "SELECT id,stage,state,attempts,cycle FROM jobs WHERE case_id=? ORDER BY rowid",
                         (case,),
                     )
                 ],
@@ -345,13 +346,14 @@ class Store:
                 ],
             )
 
-    def checkpoint(self, case, stage):
+    def checkpoint(self, case, stage, *, cycle=None):
         with self.db() as db:
             row = db.execute(
                 "SELECT o.result FROM outcomes o JOIN attempts a ON a.id=o.attempt_id "
                 "JOIN jobs j ON j.id=a.job_id WHERE j.case_id=? AND j.stage=? "
+                "AND j.cycle=coalesce(?,(SELECT max(cycle) FROM jobs WHERE case_id=?)) "
                 "AND o.status='SUCCEEDED' ORDER BY a.number DESC LIMIT 1",
-                (case, stage),
+                (case, stage, cycle, case),
             ).fetchone()
             return json.loads(row[0]) if row else None
 
@@ -381,7 +383,7 @@ class Store:
         from .reanalysis import migrate as migrate_reanalysis
         from .commercial import migrate as migrate_commercial
 
-        with self.db(write=True) as db:
+        with self.db(write=True, _migration=True) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 1:
                 for statement in SCHEMA:
@@ -412,15 +414,40 @@ class Store:
                     db.execute("INSERT INTO max_delivery_permits SELECT * FROM previous_permits")
                     db.execute("DROP TABLE previous_permits")
                     create_permit_table(db)
-                db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                db.execute("PRAGMA user_version=5")
+            if version < 6 and not any(r["name"] == "cycle" for r in db.execute("PRAGMA table_info(jobs)")):
+                # Preserve job IDs, leases, outcomes and every foreign key to jobs.
+                db.execute("""CREATE TABLE jobs_v6(
+                    id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id),
+                    stage TEXT NOT NULL, state TEXT NOT NULL, available REAL NOT NULL,
+                    lease TEXT, deadline REAL, attempts INTEGER NOT NULL DEFAULT 0,
+                    max_attempts INTEGER NOT NULL CHECK(max_attempts BETWEEN 1 AND 10),
+                    tracked_dispatch INTEGER NOT NULL DEFAULT 0,
+                    cycle INTEGER NOT NULL DEFAULT 0 CHECK(cycle IN (0,1)),
+                    UNIQUE(case_id,stage,cycle))""")
+                db.execute(
+                    "INSERT INTO jobs_v6(id,case_id,stage,state,available,lease,deadline,attempts,"
+                    "max_attempts,tracked_dispatch) SELECT id,case_id,stage,state,available,lease,"
+                    "deadline,attempts,max_attempts,tracked_dispatch FROM jobs"
+                )
+                db.execute("DROP TABLE jobs")
+                db.execute("ALTER TABLE jobs_v6 RENAME TO jobs")
+                db.execute("CREATE INDEX claimable_jobs ON jobs(state,available)")
             migrate_intake(db)
             migrate_clarifications(db)
             migrate_reanalysis(db)
             migrate_commercial(db)
+            if db.execute("PRAGMA foreign_key_check").fetchone():
+                raise Conflict("migration_foreign_key_check_failed")
+            db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
-    def payload(self, case):
+    def payload(self, case, *, cycle=0):
         with self.db() as db:
             row = db.execute(
+                "SELECT r.payload FROM analysis_retries a JOIN intake_revisions r "
+                "ON r.case_id=a.case_id AND r.revision=a.revision WHERE a.case_id=?",
+                (case,),
+            ).fetchone() if cycle == 1 else db.execute(
                 "SELECT coalesce((SELECT payload FROM intake_revisions "
                 "WHERE case_id=c.id AND state='accepted' ORDER BY revision DESC LIMIT 1),c.payload) "
                 "FROM cases c WHERE c.id=?", (case,)

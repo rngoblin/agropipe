@@ -166,7 +166,7 @@ def require_report(db, report_id):
         "SELECT r.evidence_digest,o.result FROM reports r "
         "JOIN jobs j ON j.case_id=r.case_id AND j.stage='VALIDATING' "
         "JOIN attempts a ON a.job_id=j.id JOIN outcomes o ON o.attempt_id=a.id "
-        "WHERE r.id=? AND o.status='SUCCEEDED' ORDER BY a.number DESC LIMIT 1",
+        "WHERE r.id=? AND o.status='SUCCEEDED' ORDER BY j.cycle DESC,a.number DESC LIMIT 1",
         (report_id,),
     ).fetchone()
     if not row:

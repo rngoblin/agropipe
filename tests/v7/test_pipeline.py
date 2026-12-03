@@ -469,7 +469,7 @@ class PipelineTests(unittest.TestCase):
             source="fixture", message_id="legacy", payload={"text": "preserve"}
         )
         upgraded = Store(old.path, now=lambda: 1000)
-        with self.assertRaisesRegex(Conflict, "explicit_v5_migration_required"):
+        with self.assertRaisesRegex(Conflict, "explicit_v6_migration_required"):
             Pipeline(upgraded, self.provider)
         upgraded.migrate()
         upgraded.migrate()

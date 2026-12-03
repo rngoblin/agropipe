@@ -101,7 +101,7 @@ class CommercialTests(unittest.TestCase):
         source = public.PublicBudgetTests()
         source.setUp()
         self.addCleanup(source.doCleanups)
-        source.install()
+        source.install(**getattr(self, "policy_overrides", {}))
         self.store, self.now, self.cfg = source.store, source.now, source.cfg
         self.actor = lifecycle.Actor("test", "admin")
         lifecycle.set_hold(self.store, self.actor, "delivery", False)
