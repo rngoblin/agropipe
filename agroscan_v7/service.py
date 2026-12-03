@@ -26,11 +26,19 @@ def create_app(
     pipeline=None,
     transport_for_recipient=None,
     completed_bridge=None,
+    commercial_flow=None,
     worker_interval=1,
     worker_timeout=600,
 ):
     if enabled and completed_bridge is not None:
         raise Conflict("max_ingress_ownership_conflict")
+    if commercial_flow is not None and (
+        not enabled or pipeline is not None or transport_for_recipient is not None
+        or completed_bridge is not None
+        or commercial_flow.profile is not receiver.adapter.commercial_profile
+        or commercial_flow.profile is None
+    ):
+        raise Conflict("commercial_runtime_ownership_conflict")
     worker_required = enabled or completed_bridge is not None
     lock = threading.Lock()
     worker = {"state": "starting" if worker_required else "disabled", "errors": 0}
@@ -56,6 +64,8 @@ def create_app(
                     try:
                         if enabled:
                             receiver.work_once()
+                        if commercial_flow is not None:
+                            commercial_flow.run_once()
                         handoff_active = False
                         if completed_bridge is not None:
                             handoff_active = completed_bridge.enabled()
@@ -126,8 +136,9 @@ def create_app(
             "worker": worker_status,
             "controls": controls,
             "financial_hold": financial_hold,
-            "inference_executor": pipeline is not None,
-            "delivery_executor": transport_for_recipient is not None,
+            "inference_executor": pipeline is not None or commercial_flow is not None,
+            "delivery_executor": transport_for_recipient is not None or commercial_flow is not None,
+            "commercial_executor": commercial_flow is not None,
         }, status_code=200 if ready else 503)
 
     @api.post("/internal/max")
@@ -144,7 +155,9 @@ def create_app(
             if result.get("route") == "v66":
                 return JSONResponse({"error": "wrong_route"}, status_code=409)
             return result
-        except Conflict:
+        except Conflict as exc:
+            if str(exc) in ("crm_unavailable", "commercial_route_unavailable"):
+                return JSONResponse({"error": "dependency_unavailable"}, status_code=503)
             return JSONResponse({"error": "intake_rejected"}, status_code=403)
         except Exception:
             return JSONResponse({"error": "storage_unavailable"}, status_code=503)
@@ -175,7 +188,17 @@ def main():
     parser.add_argument("--port", type=int, default=8077)
     parser.add_argument("--release", required=True)
     parser.add_argument("--voice-config")
+    parser.add_argument("--commercial-config")
     args = parser.parse_args()
+    api = build_app(args)
+    uvicorn.run(api, host="127.0.0.1", port=args.port, access_log=False)
+
+
+def build_app(args):
+    from .commercial import Flow
+    from .commercial_profile import CommercialProfile
+    from .completed_handoff import Bridge, guard_ready
+
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
     store = Store(args.db)
@@ -188,8 +211,17 @@ def main():
     secret = os.environ["AGROSCAN_V7_BRIDGE_SECRET"]
     user = os.environ["AGROSCAN_V7_MAX_USER_ID"]
     bot = os.environ["AGROSCAN_V7_MAX_BOT_ID"]
+    direct = os.environ.get("AGROSCAN_V7_DIRECT_MAX") == "1"
+    commercial = os.environ.get("AGROSCAN_V7_COMMERCIAL_RUNTIME") == "1"
+    if commercial != bool(args.commercial_config):
+        raise Conflict("explicit_commercial_profile_required")
+    if not commercial and direct and CommercialProfile.is_bound(store):
+        raise Conflict("commercial_runtime_profile_required")
     initialize(store, user, bot)
-    client = httpx.Client(trust_env=False, follow_redirects=False)
+    client = httpx.Client(
+        transport=httpx.HTTPTransport(retries=0, trust_env=False),
+        trust_env=False, follow_redirects=False,
+    )
     max_token = os.environ.get("AGROSCAN_V7_MAX_BOT_TOKEN", "UNCONFIGURED")
     transport = MAXHTTPTransport(
         max_token,
@@ -200,19 +232,25 @@ def main():
     public_worker = os.environ.get(
         "AGROSCAN_V7_PUBLIC_WORKER"
     ) == "1" and public_authority_ready(store)
-    receiver = Receiver(
+    profile = None
+    completed_bridge = Bridge(
         store,
-        MAXAdapter(
-            store,
-            transport,
-            webhook_secret=secret,
-            bot_scope=bot,
-            pilot_user=None if public_worker else user,
-            public_beta=public_worker,
-            voice=voice,
+        guard_verified=lambda: guard_ready(
+            os.environ.get("AGROSCAN_V7_LEGACY_GUARD_MANIFEST", "")
         ),
     )
-    pipeline = None
+    if direct and completed_bridge.enabled():
+        raise Conflict("max_ingress_ownership_conflict")
+    if direct and public_worker and max_token == "UNCONFIGURED":
+        raise Conflict("max_transport_unconfigured")
+    if commercial:
+        if (not direct or not public_worker or not max_token.isascii()
+                or not 20 <= len(max_token) <= 512 or any(ord(char) < 33 or ord(char) > 126 for char in max_token)):
+            raise Conflict("commercial_runtime_not_authorized")
+        profile = CommercialProfile.load(args.commercial_config, store, release=args.release,
+                                         bot=bot, secret=secret)
+
+    pipeline = provider = None
     if public_worker:
         from .provider import QwenConfig, QwenProvider
         from .pipeline import Pipeline
@@ -225,7 +263,20 @@ def main():
             write_timeout_seconds=30,
             pool_timeout_seconds=10,
         )
-        pipeline = Pipeline(store, QwenProvider.for_public_beta(config, store))
+        provider = QwenProvider.for_public_beta(config, store)
+        if profile is None:
+            pipeline = Pipeline(store, provider)
+        else:
+            profile.bind(store)
+
+    receiver = Receiver(
+        store,
+        MAXAdapter(
+            store, transport, webhook_secret=secret, bot_scope=bot,
+            pilot_user=None if public_worker else user, public_beta=public_worker,
+            crm=profile.crm if profile else None, commercial_profile=profile, voice=voice,
+        ),
+    )
 
     def for_recipient(recipient):
         return MAXHTTPTransport(
@@ -235,29 +286,17 @@ def main():
             recipient=recipient,
         )
 
-    from .completed_handoff import Bridge, guard_ready
-
-    completed_bridge = Bridge(
-        store,
-        guard_verified=lambda: guard_ready(
-            os.environ.get("AGROSCAN_V7_LEGACY_GUARD_MANIFEST", "")
-        ),
-    )
-    direct = os.environ.get("AGROSCAN_V7_DIRECT_MAX") == "1"
-    if direct and completed_bridge.enabled():
-        raise Conflict("max_ingress_ownership_conflict")
-    if direct and public_worker and max_token == "UNCONFIGURED":
-        raise Conflict("max_transport_unconfigured")
-    api = create_app(
+    flow = Flow(store, profile.crm, provider, for_recipient, profile=profile) if profile else None
+    return create_app(
         store,
         receiver,
         enabled=direct and public_worker,
         release=args.release,
         pipeline=pipeline,
-        transport_for_recipient=for_recipient if public_worker else None,
+        transport_for_recipient=for_recipient if public_worker and not profile else None,
         completed_bridge=None if direct else completed_bridge,
+        commercial_flow=flow,
     )
-    uvicorn.run(api, host="127.0.0.1", port=args.port, access_log=False)
 
 
 if __name__ == "__main__":

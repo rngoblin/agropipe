@@ -128,6 +128,11 @@ class MAXHTTPTransport:
     def attachment(self, url):
         return self._download(url, {"image/jpeg", "image/png", "image/webp"}, 2_000_000)
 
+    def send_notice(self, recipient, text):
+        if recipient != self.recipient:
+            raise Conflict("max_recipient_mismatch")
+        return self._json("POST", "/messages", params={"user_id": recipient}, json={"text": text})
+
     def audio(self, url):
         from .voice import MAX_BYTES
 

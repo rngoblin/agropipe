@@ -82,12 +82,17 @@ class Pipeline:
         self.store = store
         self.provider = provider
 
-    def run_once(self, *, commercial=False):
+    def run_once(self, *, commercial=False, commercial_profile=None):
         if commercial:
             import httpx
+            from .commercial_profile import CommercialProfile
             from .provider import QwenProvider
 
-            if type(self.provider) is not QwenProvider or type(self.provider._transport) is not httpx.MockTransport:
+            if type(self.provider) is not QwenProvider:
+                raise Conflict("commercial_live_transport_disabled")
+            if type(commercial_profile) is CommercialProfile:
+                commercial_profile.require_runtime(self.store, provider=self.provider)
+            elif commercial_profile is not None or type(self.provider._transport) is not httpx.MockTransport:
                 raise Conflict("commercial_live_transport_disabled")
         with self.store.db() as db:
             if (

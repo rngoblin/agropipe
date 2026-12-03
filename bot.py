@@ -247,8 +247,6 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("qwen_only_route_profile_required")
     store = webhook_ingress.IngressStore(Path(os.environ.get("AGROPIPE_INGRESS_DB", INGRESS_DB)))
     store.initialize()
-    recovery = _recover_ingress_on_start(store)
-    state_recovery = startup_recovery_scan(intake.CASES_DIR)
     app.state.webhook_secret = secret
     app.state.ingress_store = store
     app.state.ingress_wakeup = asyncio.Event()
@@ -257,7 +255,14 @@ async def lifespan(app: FastAPI):
         from agroscan_v7.ingress_bridge import MAXForwarder
 
         app.state.v7_max_forwarder = MAXForwarder.from_file(route_profile, secret)
+        if app.state.v7_max_forwarder.bridge.exclusive_v7:
+            # Keep the one authenticated webhook and ownership lookup only.
+            # No legacy recovery, intake worker, owner inference or delivery.
+            yield
+            return
 
+    recovery = _recover_ingress_on_start(store)
+    state_recovery = startup_recovery_scan(intake.CASES_DIR)
     api = intake.MaxAPI(TOKEN)
     app.state.api = api
     task = asyncio.create_task(intake.run_delivery_loop(api, log=_log))

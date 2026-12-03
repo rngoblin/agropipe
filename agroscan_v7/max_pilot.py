@@ -104,6 +104,7 @@ class Receiver:
             config = db.execute("SELECT * FROM max_pilot_config").fetchone()
         if str(m["recipient"].get("user_id")) != config["bot_id"]:
             raise Conflict("wrong_bot")
+        self.adapter.require_commercial_event(event, user, mid)
         # Activation is committed by access.activate; its plaintext never enters queue.
         command = str(m["body"].get("text", ""))
         if (self.adapter.public_beta or user == config["user_id"]) and (
@@ -115,6 +116,8 @@ class Receiver:
         ):
             return self.adapter.receive(raw, headers)
         if self.adapter.crm is not None:
+            with self.store.db() as db:
+                access.require_active(db, user)
             resolved = self.adapter.crm.resolve(config["bot_id"], user, self.store.now())
             try:
                 _, target, _ = intake.parse(command)
@@ -186,7 +189,8 @@ class Receiver:
             state = "DONE" if result.get("case_id") else "REJECTED"
         except Conflict as exc:
             result = {}
-            state = "READY" if self.adapter.crm is not None and str(exc) == "crm_unavailable" else "FAILED"
+            retriable = str(exc) in ("crm_unavailable", "commercial_route_unavailable")
+            state = "READY" if self.adapter.crm is not None and retriable else "FAILED"
         except Exception:
             result = {}
             state = "FAILED"

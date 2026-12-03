@@ -3,8 +3,10 @@
 import base64
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -13,7 +15,9 @@ from .store import Conflict, canonical
 
 VERSION = "agro.v7.crm/v1"
 BASE = "https://crm.invalid/api/agroscan-v1.php"
-PRODUCTION_BASE = "https://agroscan.pro/api/agroscan-v1.php"
+CRM_PATH = "/api/agroscan-v1.php"
+PRODUCTION_ORIGIN = "https://agroscan.pro"
+PRODUCTION_BASE = PRODUCTION_ORIGIN + CRM_PATH
 STATES = {
     "INTAKE_CLARIFY": "CLARIFY",
     "QUALITY_CLARIFY": "CLARIFY",
@@ -97,6 +101,10 @@ class CRM:
 
     @classmethod
     def for_deployment(cls, token_file):
+        return cls._from_token(token_file, PRODUCTION_BASE)
+
+    @classmethod
+    def _from_token(cls, token_file, endpoint):
         from .private_files import private_read
 
         try:
@@ -106,21 +114,28 @@ class CRM:
         except (OSError, ValueError, TypeError):
             raise Conflict("crm_credentials_invalid") from None
         obj = object.__new__(cls)
-        obj._transport, obj._token = None, token
+        obj._transport, obj._token, obj._endpoint = None, token, endpoint
         return obj
 
     @classmethod
-    def from_profile(cls, path):
+    def from_profile(cls, path, *, allowed_origin=PRODUCTION_ORIGIN):
         from .private_files import private_read
         from .provider import strict_json
 
         try:
             config = strict_json(private_read(path, 4096))
-            if (set(config) != {"schema", "endpoint", "token_file"}
-                    or config["schema"] != VERSION or config["endpoint"] != PRODUCTION_BASE):
+            origin = urlsplit(allowed_origin)
+            host = origin.hostname or ""
+            if (len(host) > 253 or not all(
+                    re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                    for label in host.split(".")
+                ) or "." not in host or not host.rsplit(".", 1)[-1][0].isalpha()
+                    or allowed_origin != "https://" + host
+                    or set(config) != {"schema", "endpoint", "token_file"}
+                    or config["schema"] != VERSION or config["endpoint"] != allowed_origin + CRM_PATH):
                 raise ValueError()
-            return cls.for_deployment(config["token_file"])
-        except (OSError, ValueError, TypeError, KeyError):
+            return cls._from_token(config["token_file"], config["endpoint"])
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
             raise Conflict("crm_profile_invalid") from None
 
     def request(self, method, path, body, *, key=None):
@@ -139,7 +154,7 @@ class CRM:
                 transport=httpx.HTTPTransport(retries=0, trust_env=False) if self.live else self._transport,
                 trust_env=False, follow_redirects=False, timeout=5,
             ) as client, client.stream(
-                method, (PRODUCTION_BASE if self.live else BASE) + path,
+                method, (self._endpoint if self.live else BASE) + path,
                 json={"schema": VERSION, **body}, headers=headers,
             ) as reply:
                 if reply.status_code in (403, 404):
@@ -221,7 +236,9 @@ def overview(db, now):
         "FROM commercial_cases cc JOIN cases c ON c.id=cc.case_id GROUP BY c.state", (now,),
     )
     return {
-        "mode": "mock_only",
+        "mode": "protected_scope" if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='commercial_runtime_scope'"
+        ).fetchone() else "mock_only",
         "states": [dict(row) for row in rows],
         "queue": [dict(row) for row in db.execute(
             "SELECT j.stage,j.state,count(*) AS count,max(max(?,j.available)-j.available) AS oldest_wait_seconds "
@@ -258,14 +275,15 @@ def _wire_status(case, charged):
     return STATES.get(state, "HOLD")
 
 
-def _inference_authorized(store, db):
+def _inference_authorized(store, db, config_hash):
     from . import budget
 
     if db.execute("SELECT inference_hold FROM controls").fetchone()[0]:
         return False
     try:
         policy = budget.policy_for(db)
-        if policy.scope != "public_beta":
+        if (policy.scope != "public_beta" or policy.expires <= store.now()
+                or policy.config_hash != config_hash):
             return False
         budget._public_gate(store, db, policy)
     except budget.FinancialHold:
@@ -273,7 +291,7 @@ def _inference_authorized(store, db):
     return True
 
 
-def _update(store, case, crm):
+def _update(store, case, crm, config_hash):
     """Persist the exact operation before transport; even a lost ACK keeps its key."""
     with store.db(write=True) as db:
         row = binding_for(db, case)
@@ -288,7 +306,8 @@ def _update(store, case, crm):
         ).fetchone()
         if not row["pending"]:
             status = _wire_status(current, row["charged"])
-            if status == "RUNNING" and not row["charged"] and not _inference_authorized(store, db):
+            if (status == "RUNNING" and not row["charged"]
+                    and not _inference_authorized(store, db, config_hash)):
                 status = "QUEUED"
             document = {"status": status, "revision": current["revision"],
                         "charge": bool(row["charged"] or status == "RUNNING")}
@@ -309,7 +328,8 @@ def _update(store, case, crm):
         else:
             pending, sequence = row["pending"], row["sequence"]
             document = json.loads(pending)
-            if document["charge"] and not row["charged"] and not _inference_authorized(store, db):
+            if (document["charge"] and not row["charged"]
+                    and not _inference_authorized(store, db, config_hash)):
                 return False
         payload = {
             "company": row["company"], "employee": row["employee"], "bot": row["bot"],
@@ -344,32 +364,89 @@ def _update(store, case, crm):
 
 
 class Flow:
-    """Offline commercial executor. The service and production workers never install it."""
+    """Run commercial cases without sharing claims with non-CRM workers."""
 
-    def __init__(self, store, crm, provider, max_transport, notice_transport):
+    def __init__(self, store, crm, provider, max_transport, notice_transport=None, *, profile=None):
+        from .commercial_profile import CommercialProfile
         from .max_adapter import MockMAX
         from .provider import QwenProvider
 
-        if (type(crm) is not CRM or crm.live or type(max_transport) is not MockMAX
+        if type(crm) is not CRM or type(provider) is not QwenProvider:
+            raise Conflict("commercial_live_transport_disabled")
+        if profile is not None:
+            if (type(profile) is not CommercialProfile or not crm.live
+                    or not callable(max_transport) or notice_transport is not None):
+                raise Conflict("commercial_live_transport_disabled")
+            profile.require_runtime(store, crm=crm, provider=provider)
+        elif (crm.live or type(max_transport) is not MockMAX
                 or type(notice_transport) is not httpx.MockTransport
-                or type(provider) is not QwenProvider or type(provider._transport) is not httpx.MockTransport):
+                or type(provider._transport) is not httpx.MockTransport):
             raise Conflict("commercial_live_transport_disabled")
         self.store, self.crm, self.provider = store, crm, provider
         self.max, self.notices = max_transport, notice_transport
+        self.profile = profile
+        self.cursor = ""
 
     def _active(self, case):
         with self.store.db() as db:
             row = binding_for(db, case)
             if not row:
                 raise Conflict("intake_case_unavailable")
+            if self.profile and (row["bot"] != self.profile.bot or row["identity"] not in self.profile.users):
+                raise Conflict("crm_access_denied")
             access.require_active(db, row["identity"])
         entitlement = self.crm.resolve(row["bot"], row["identity"], self.store.now())
         with self.store.db() as db:
             require_binding(db, case, entitlement, row["bot"], row["identity"])
+        return row["identity"]
+
+    def run_once(self):
+        """Round-robin, with no wire checks for settled or parked cases."""
+        from . import clarifications, delivery, release
+
+        self.store.recover()
+        delivery.recover(self.store)
+        with self.store.db() as db:
+            rows = db.execute(
+                "SELECT c.id,c.state,cc.pending,cc.synced,cc.charged,"
+                "coalesce((SELECT max(revision) FROM intake_revisions WHERE case_id=c.id),0) AS revision,"
+                "EXISTS(SELECT 1 FROM reports WHERE case_id=c.id) AS has_report,"
+                "(SELECT state FROM clarification_outbox WHERE case_id=c.id AND phase=c.state "
+                " AND revision=coalesce((SELECT max(revision) FROM intake_revisions WHERE case_id=c.id),0)) AS notice,"
+                "EXISTS(SELECT 1 FROM jobs WHERE case_id=c.id AND state='READY' AND available<=?) AS work "
+                "FROM commercial_cases cc JOIN cases c ON c.id=cc.case_id "
+                "WHERE c.id>? AND cc.retry_at<=? ORDER BY c.id LIMIT 32",
+                (self.store.now(), self.cursor, self.store.now()),
+            ).fetchall()
+            delivery_hold = db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
+            config_hash = self.provider.config.digest
+            inference_enabled = _inference_authorized(self.store, db, config_hash)
+        for row in rows:
+            self.cursor = row["id"]
+            state = row["state"]
+            status = _wire_status(row, row["charged"])
+            if status == "RUNNING" and not row["charged"] and not inference_enabled:
+                status = "QUEUED"
+            previous = json.loads(row["synced"] or "{}")
+            should_sync = (
+                previous.get("status") != status or previous.get("revision") != row["revision"]
+            )
+            needs_notice = (row["notice"] == "READY" and not delivery_hold
+                            or row["notice"] is None and state in clarifications.HOLD_STATES)
+            if (row["pending"] or should_sync or needs_notice
+                    or inference_enabled and (row["work"] or state == "QUALITY_INPUT_RECEIVED")
+                    or state == "AWAITING_APPROVAL" and os.environ.get(release.FLAG) == "1"
+                    or state == "DELIVERING" and not delivery_hold):
+                return self.tick(row["id"])
+        if len(rows) < 32:
+            self.cursor = ""
+        return False
 
     def reconcile_mock_delivery(self, case, actor):
         from .delivery import reconcile
 
+        if self.profile is not None:
+            raise Conflict("live_reconciliation_required")
         actor.require("admin")
         self._active(case)
         with self.store.db() as db:
@@ -394,8 +471,8 @@ class Flow:
         self.store.recover()
         delivery.recover(self.store)
         try:
-            self._active(case)
-            if _update(self.store, case, self.crm):
+            recipient = self._active(case)
+            if _update(self.store, case, self.crm, self.provider.config.digest):
                 return True
             with self.store.db(write=True) as db:
                 db.execute(
@@ -405,11 +482,21 @@ class Flow:
                 state = db.execute("SELECT state FROM cases WHERE id=?", (case,)).fetchone()[0]
                 if state in ("QUALITY_HOLD", "BLOCKED", "FAILED", "UNKNOWN_PROVIDER_OUTCOME"):
                     clarifications.prepare(db, case)
-            if clarifications.run_mock_once(self.store, self.notices, commercial_case=case):
+            if self.profile is not None:
+                sent = clarifications.run_commercial_once(
+                    self.store, self.max(recipient), self.profile, case,
+                )
+            else:
+                sent = clarifications.run_mock_once(self.store, self.notices, commercial_case=case)
+            if sent:
                 return True
-            if state == "QUALITY_INPUT_RECEIVED" and reanalysis.schedule(self.store, case):
+            if state == "QUALITY_INPUT_RECEIVED" and reanalysis.schedule(
+                self.store, case, self.provider.config.digest,
+            ):
                 return True
-            if Pipeline(self.store, self.provider, case_id=case).run_once(commercial=True):
+            if Pipeline(self.store, self.provider, case_id=case).run_once(
+                commercial=True, commercial_profile=self.profile,
+            ):
                 return True
             if report.run_once(self.store, case_id=case, commercial=True):
                 return True
@@ -419,16 +506,21 @@ class Flow:
                 order = db.execute(delivery.READY_REPORT + " AND r.case_id=?", (
                     int(access.mode() == "open_beta"), self.store.now(), case,
                 )).fetchone()
-                expires = budget.policy_for(db).evidence_expires if order else None
+                policy = budget.policy_for(db) if order else None
             if not order:
                 return False
             self._active(case)
             permit = authorize_delivery(
-                self.store, Actor("commercial-mock", "admin"), order["id"],
-                expires=min(self.store.now() + 180, expires), public_beta=True,
+                self.store, Actor("commercial-runtime" if self.profile else "commercial-mock", "admin"),
+                order["id"], expires=min(self.store.now() + 180, policy.evidence_expires, policy.expires),
+                public_beta=True,
                 commercial_case=case,
             )
-            return delivery.run_once(self.store, self.max, permit_id=permit, commercial_case=case)
+            transport = self.max(recipient) if self.profile else self.max
+            return delivery.run_once(
+                self.store, transport, permit_id=permit, commercial_case=case,
+                commercial_profile=self.profile, confirm_entitlement=lambda: self._active(case),
+            )
         except Conflict as exc:
             error = str(exc) if str(exc) in (
                 "crm_unavailable", "crm_ack_mismatch", "crm_quota_exhausted", "crm_access_denied",

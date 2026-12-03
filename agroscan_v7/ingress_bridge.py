@@ -12,7 +12,7 @@ from .provider import strict_json
 
 class IngressBridge:
     def __init__(self, store, *, secret, pilot_user, enabled=False, legacy_users=(),
-                 v7_users=(), bot_id=None, legacy_new_events=True):
+                 v7_users=(), bot_id=None, legacy_new_events=True, exclusive_v7=False):
         if not secret or len(secret) < 24:
             raise Conflict("bridge_secret_required")
         self.store, self.secret = store, secret
@@ -24,6 +24,7 @@ class IngressBridge:
         self.bot_id = str(bot_id) if bot_id is not None else None
         self.legacy_users = {str(x) for x in legacy_users}
         self.legacy_new_events = legacy_new_events
+        self.exclusive_v7 = exclusive_v7
         with store.db(write=True) as db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS bridge_routes(event_id TEXT PRIMARY KEY,digest TEXT NOT NULL,route TEXT NOT NULL CHECK(route IN ('v7','v66')))"
@@ -91,8 +92,42 @@ class IngressBridge:
 
     async def dispatch(self, raw, headers, *, forward_v7, forward_v66):
         # An ambiguous v7 acceptance never falls back to v6 (which would duplicate work).
-        target = forward_v7 if self.route(raw, headers) == "v7" else forward_v66
-        return await target(raw, headers)
+        if self.route(raw, headers) == "v7":
+            return await forward_v7(raw, headers)
+        if self.exclusive_v7:
+            raise Conflict("legacy_ingress_paused")
+        return await forward_v66(raw, headers)
+
+
+def read_route_profile(path):
+    from .private_files import private_read
+
+    try:
+        config = strict_json(private_read(path, 8192))
+        required = {"schema", "accept_new_v7", "route_db", "bot", "v7_users",
+                    "legacy_users", "internal_secret_file"}
+        if (not isinstance(config, dict) or set(config) - {"legacy_new_events", "exclusive_v7"} != required
+                or config["schema"] != "agro.v7.max-route/v1"
+                or type(config["accept_new_v7"]) is not bool
+                or type(config.get("legacy_new_events", True)) is not bool
+                or type(config.get("exclusive_v7", False)) is not bool
+                or not isinstance(config["v7_users"], list)
+                or not isinstance(config["legacy_users"], list)):
+            raise ValueError()
+        config["legacy_new_events"] = config.get("legacy_new_events", True)
+        config["exclusive_v7"] = config.get("exclusive_v7", False)
+        config["bot"] = access.identity(config["bot"])
+        users = [access.identity(item) for item in config["v7_users"]]
+        legacy = [access.identity(item) for item in config["legacy_users"]]
+        if ((config["accept_new_v7"] and not users) or set(users) & set(legacy)
+                or (config["exclusive_v7"] and config["legacy_new_events"])):
+            raise ValueError()
+        token = private_read(config["internal_secret_file"], 257).decode("ascii").removesuffix("\n")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{24,256}", token):
+            raise ValueError()
+        return config, token
+    except (OSError, ValueError, TypeError, KeyError):
+        raise Conflict("invalid_local_route_profile") from None
 
 
 class MAXForwarder:
@@ -108,37 +143,21 @@ class MAXForwarder:
 
     @classmethod
     def from_file(cls, path, webhook_secret):
-        from .private_files import private_read
         from .store import Store
 
-        try:
-            config = strict_json(private_read(path, 8192))
-            required = {"schema", "accept_new_v7", "route_db", "bot", "v7_users",
-                        "legacy_users", "internal_secret_file"}
-            if (not isinstance(config, dict) or set(config) - {"legacy_new_events"} != required
-                    or config["schema"] != "agro.v7.max-route/v1"
-                    or type(config["accept_new_v7"]) is not bool
-                    or type(config.get("legacy_new_events", True)) is not bool
-                    or not isinstance(config["v7_users"], list)
-                    or not isinstance(config["legacy_users"], list)):
-                raise ValueError()
-            bot = access.identity(config["bot"])
-            users = [access.identity(item) for item in config["v7_users"]]
-            legacy = [access.identity(item) for item in config["legacy_users"]]
-            if (config["accept_new_v7"] and not users) or set(users) & set(legacy):
-                raise ValueError()
-            store = Store(config["route_db"])
-            token = private_read(config["internal_secret_file"], 257).decode("ascii").removesuffix("\n")
-            return cls(IngressBridge(
-                store, secret=webhook_secret, pilot_user=None, enabled=config["accept_new_v7"],
-                v7_users=users, legacy_users=legacy, bot_id=bot,
-                legacy_new_events=config.get("legacy_new_events", True),
-            ), token)
-        except (OSError, ValueError, TypeError, KeyError):
-            raise Conflict("invalid_local_route_profile") from None
+        config, token = read_route_profile(path)
+        return cls(IngressBridge(
+            Store(config["route_db"]), secret=webhook_secret, pilot_user=None,
+            enabled=config["accept_new_v7"], v7_users=config["v7_users"],
+            legacy_users=config["legacy_users"], bot_id=config["bot"],
+            legacy_new_events=config["legacy_new_events"],
+            exclusive_v7=config["exclusive_v7"],
+        ), token)
 
     async def forward(self, raw, headers, *, legacy_owned=False, legacy_subject=None, legacy_event_type=None):
         if self.bridge.route(raw, headers, legacy_owned=legacy_owned) != "v7":
+            if self.bridge.exclusive_v7:
+                raise Conflict("legacy_ingress_paused")
             if (legacy_event_type not in (None, "message_created") and not legacy_owned
                     and self.bridge.enabled and legacy_subject in self.bridge.v7_users
                     and legacy_subject not in self.bridge.legacy_users):

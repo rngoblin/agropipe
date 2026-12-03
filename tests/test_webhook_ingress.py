@@ -866,3 +866,50 @@ def test_log_redaction_removes_auth_secrets_and_tokens():
     for secret in ("bot token", "shared secret", "sensitive", "temporary"):
         assert secret not in rendered
     assert safe["nested"]["state"] == "accepted"
+
+
+def test_exclusive_v7_router_does_not_start_or_recover_legacy_workers(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from agroscan_v7.store import Store
+
+    root = tmp_path.resolve() / "commercial"
+    root.mkdir(mode=0o700)
+    ledger = Store.create(root / "route.sqlite")
+    private_secret = root / "internal.secret"
+    private_secret.write_text("offline-commercial-internal-secret")
+    private_secret.chmod(0o600)
+    profile = root / "route.json"
+    profile.write_text(json.dumps({
+        "schema": "agro.v7.max-route/v1", "accept_new_v7": True,
+        "exclusive_v7": True, "legacy_new_events": False,
+        "route_db": str(ledger.path), "bot": "99999",
+        "v7_users": ["910000001"], "legacy_users": [],
+        "internal_secret_file": str(private_secret),
+    }))
+    profile.chmod(0o600)
+    secret = "offline-commercial-router-secret"
+    store = _store(tmp_path)
+    old = _message("already-owned")
+    old["message"]["sender"]["is_bot"] = False
+    old["message"]["recipient"].update(user_id=99999, chat_type="dialog")
+    event = webhook_ingress.normalize_event(old)
+    store.accept(event)
+    before = store.event_state(event.event_key)
+    monkeypatch.setenv("AGROPIPE_INGRESS_DB", str(store.path))
+    monkeypatch.setenv("MAX_WEBHOOK_SECRET", secret)
+    monkeypatch.setenv("AGROSCAN_V7_REQUIRE_MAX_ROUTE", "1")
+    monkeypatch.setenv("AGROSCAN_V7_MAX_ROUTE_PROFILE", str(profile))
+    legacy = Mock(side_effect=AssertionError("legacy invoked in exclusive mode"))
+    monkeypatch.setattr(bot, "_recover_ingress_on_start", legacy)
+    monkeypatch.setattr(bot, "startup_recovery_scan", legacy)
+    monkeypatch.setattr(bot, "_run_ingress_worker", legacy)
+    monkeypatch.setattr(intake, "MaxAPI", legacy)
+    monkeypatch.setattr(bot.owner_workflow, "run_owner_workflow_loop", legacy)
+    with TestClient(bot.app) as client:
+        try:
+            assert _post(client, old, secret=secret).status_code == 503
+            assert store.event_state(event.event_key) == before
+        finally:
+            bot.app.state.v7_max_forwarder = None
+    legacy.assert_not_called()

@@ -36,7 +36,7 @@ def migrate(db):
         )
 
 
-def schedule(store, case):
+def schedule(store, case, config_hash):
     """Schedule one new round on the same case and its original financial ledger."""
     from . import budget
     from .commercial import _inference_authorized, binding_for
@@ -44,7 +44,7 @@ def schedule(store, case):
     with store.db(write=True) as db:
         binding = binding_for(db, case)
         if (not binding or not binding["charged"] or binding["error"]
-                or not _inference_authorized(store, db) or budget.policy_for(db).max_calls != 4):
+                or not _inference_authorized(store, db, config_hash) or budget.policy_for(db).max_calls != 4):
             return False
         access.require_active(db, binding["identity"])
         if db.execute("SELECT state FROM cases WHERE id=?", (case,)).fetchone()[0] != "QUALITY_INPUT_RECEIVED":

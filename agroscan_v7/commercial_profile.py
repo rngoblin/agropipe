@@ -1,0 +1,105 @@
+"""Private, database-bound scope for the exclusive commercial executor."""
+
+import hmac
+import re
+import sqlite3
+
+from . import access
+from .ingress_bridge import read_route_profile
+from .private_files import private_read
+from .provider import strict_json
+from .store import APP_ID, Conflict, Store, canonical
+
+
+class CommercialProfile:
+    @classmethod
+    def load(cls, path, store, *, release, bot, secret):
+        from .commercial import CRM
+
+        try:
+            config = strict_json(private_read(path, 8192))
+            if (set(config) != {"schema", "database_path", "release", "bot", "route_profile",
+                                "crm_profile", "crm_origin"}
+                    or config["schema"] != "agro.v7.commercial-runtime/v1"
+                    or config["database_path"] != str(store.path) or config["bot"] != access.identity(bot)
+                    or not re.fullmatch(r"[a-f0-9]{40}", release) or config["release"] != release):
+                raise ValueError()
+            route, token = read_route_profile(config["route_profile"])
+            if (not route["exclusive_v7"] or not route["accept_new_v7"] or route["bot"] != bot
+                    or not hmac.compare_digest(token, secret)):
+                raise ValueError()
+            ledger = Store(route["route_db"])
+            if ledger.path == store.path or ledger.path.samefile(store.path):
+                raise ValueError()
+            crm = CRM.from_profile(config["crm_profile"], allowed_origin=config["crm_origin"])
+            result = cls(store, bot, ledger, tuple(route["v7_users"]), crm, config["crm_origin"])
+            result._route_query("SELECT 1 FROM bridge_routes LIMIT 1")
+            return result
+        except Conflict:
+            raise
+        except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+            raise Conflict("commercial_profile_invalid") from None
+
+    def __init__(self, store, bot, ledger, users, crm, origin):
+        self.store_path, self.bot, self.ledger, self.crm = store.path, bot, ledger, crm
+        self.users = frozenset(users)
+        self.scope = canonical([bot, str(ledger.path), origin])
+
+    def bind(self, store):
+        with store.db(write=True) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS commercial_runtime_scope("
+                       "id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL)")
+            old = db.execute("SELECT scope FROM commercial_runtime_scope WHERE id=1").fetchone()
+            if old:
+                if old["scope"] != self.scope:
+                    raise Conflict("commercial_runtime_scope_changed")
+                return
+            if (db.execute("SELECT 1 FROM cases LIMIT 1").fetchone()
+                    or db.execute("SELECT 1 FROM max_events LIMIT 1").fetchone()
+                    or db.execute("SELECT 1 FROM completed_handoff_config WHERE enabled=1").fetchone()):
+                raise Conflict("commercial_database_must_be_dedicated")
+            db.execute("INSERT INTO commercial_runtime_scope VALUES(1,?)", (self.scope,))
+
+    @staticmethod
+    def is_bound(store):
+        with store.db() as db:
+            return bool(db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='commercial_runtime_scope'"
+            ).fetchone())
+
+    def _route_query(self, query, parameters=()):
+        path = self.ledger.path
+        if (path.is_symlink() or any(parent.is_symlink() for parent in path.parents)
+                or not path.is_file() or path.parent.stat().st_mode & 0o077
+                or path.stat().st_mode & 0o077):
+            raise Conflict("private_route_ledger_required")
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
+        try:
+            if db.execute("PRAGMA application_id").fetchone()[0] != APP_ID:
+                raise Conflict("invalid_route_ledger")
+            return db.execute(query, parameters).fetchone()
+        finally:
+            db.close()
+
+    def require_runtime(self, store, *, crm=None, provider=None):
+        if (store.path != self.store_path or (crm is not None and crm is not self.crm)
+                or (provider is not None and not provider.live)):
+            raise Conflict("commercial_runtime_scope_mismatch")
+        if provider is not None:
+            provider.config.require_live_profile()
+        with store.db() as db:
+            row = db.execute("SELECT scope FROM commercial_runtime_scope WHERE id=1").fetchone()
+            if not row or row["scope"] != self.scope:
+                raise Conflict("commercial_runtime_scope_mismatch")
+
+    def require_event(self, user, key, digest):
+        if user not in self.users:
+            raise Conflict("commercial_route_required")
+        try:
+            route = self._route_query(
+                "SELECT route,digest FROM bridge_routes WHERE event_id=?", (key,)
+            )
+        except (OSError, sqlite3.Error):
+            raise Conflict("commercial_route_unavailable") from None
+        if route != ("v7", digest):
+            raise Conflict("commercial_route_required")

@@ -1,4 +1,4 @@
-"""MAX event contract with replaceable mock-only transport. No subscriptions."""
+"""MAX event contract with isolated commercial intake. No subscriptions."""
 
 import base64
 import hashlib
@@ -117,13 +117,22 @@ class MAXAdapter:
         pilot_user=None,
         public_beta=False,
         crm=None,
+        commercial_profile=None,
         voice=None,
     ):
+        from .commercial_profile import CommercialProfile
         from .max_http import MAXHTTPTransport
 
-        if crm is not None and (type(crm) is not commercial.CRM or crm.live or type(transport) is not MockMAX):
+        if commercial_profile is not None:
+            if (type(commercial_profile) is not CommercialProfile or type(crm) is not commercial.CRM
+                    or not crm.live or type(transport) is not MAXHTTPTransport or not public_beta
+                    or bot_scope != commercial_profile.bot or pilot_user is not None):
+                raise Conflict("commercial_live_transport_disabled")
+            commercial_profile.require_runtime(store, crm=crm)
+        elif crm is not None and (type(crm) is not commercial.CRM or crm.live or type(transport) is not MockMAX):
             raise Conflict("commercial_live_transport_disabled")
         self.crm = crm
+        self.commercial_profile = commercial_profile
         self.voice = voice
         self.public_beta = public_beta
         if public_beta:
@@ -155,6 +164,12 @@ class MAXAdapter:
         self.transport = transport
         self.secret = webhook_secret
         self.scope = bot_scope
+
+    def require_commercial_event(self, event, user, mid):
+        if self.commercial_profile is not None:
+            key = hashlib.sha256(canonical([self.scope, mid]).encode()).hexdigest()
+            digest = hashlib.sha256(canonical(event).encode()).hexdigest()
+            self.commercial_profile.require_event(user, key, digest)
 
     def receive(self, raw, headers):
         secret = next(
@@ -207,6 +222,7 @@ class MAXAdapter:
             raise Conflict("invalid_message") from None
         if self.pilot_user is not None and client != self.pilot_user:
             raise Conflict("pilot_user_denied")
+        self.require_commercial_event(event, client, mid)
         beta = access.mode() == "open_beta"
         if self.crm is not None and text.split(maxsplit=1)[:1] in (["/start"], ["/activate"]):
             raise Conflict("commercial_identity_required")
@@ -232,6 +248,9 @@ class MAXAdapter:
             guided = guided or type(self.transport) is not MockMAX or self.crm is not None or self.voice is not None
         except ValueError:
             return {"status": "invalid_message", "message": ERRORS["invalid_message"]}
+        if self.crm:
+            with self.store.db() as db:
+                access.require_active(db, client)
         entitlement = self.crm.resolve(self.scope, client, self.store.now()) if self.crm else None
         with self.store.db(write=True) as db:
             access.require_active(db, client)

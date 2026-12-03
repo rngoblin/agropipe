@@ -1,4 +1,4 @@
-"""Durable clarification intents and an offline-only MAX wire runner."""
+"""Durable, recipient-bound MAX notices with no automatic repeat."""
 
 import re
 
@@ -58,7 +58,36 @@ def prepare(db, case):
 def run_mock_once(store, transport, *, commercial_case=None):
     if type(transport) is not httpx.MockTransport:
         raise Conflict("clarification_live_transport_disabled")
+
+    def send(recipient, text):
+        with httpx.Client(transport=transport, follow_redirects=False, trust_env=False, timeout=5) as client:
+            result = client.post(API + "/messages", params={"user_id": recipient}, json={"text": text})
+            result.raise_for_status()
+            return result.json()
+
+    return _run_once(store, send, commercial_case, "MOCK_ACK")
+
+
+def run_commercial_once(store, transport, profile, case):
+    from .commercial_profile import CommercialProfile
+    from .max_http import MAXHTTPTransport
+
+    if type(profile) is not CommercialProfile or type(transport) is not MAXHTTPTransport:
+        raise Conflict("clarification_live_transport_disabled")
+    profile.require_runtime(store)
+    return _run_once(store, transport.send_notice, case, "API_ACK", recipient=transport.recipient)
+
+
+def _run_once(store, send, commercial_case, ack_state, *, recipient=None):
     with store.db(write=True) as db:
+        if recipient is not None:
+            from .budget import policy_for, _public_gate
+
+            policy = policy_for(db)
+            if (policy.scope != "public_beta" or policy.expires <= store.now()
+                    or db.execute("SELECT delivery_hold FROM controls").fetchone()[0]):
+                return False
+            _public_gate(store, db, policy)
         row = db.execute(
             "SELECT q.* FROM clarification_outbox q JOIN cases c ON c.id=q.case_id "
             "JOIN admissions a ON a.case_id=c.id AND a.identity=q.recipient "
@@ -73,6 +102,8 @@ def run_mock_once(store, transport, *, commercial_case=None):
         ).fetchone()
         if not row:
             return False
+        if recipient is not None and row["recipient"] != recipient:
+            raise Conflict("max_recipient_mismatch")
         access.require_active(db, row["recipient"])
         key = (row["case_id"], row["revision"], row["phase"])
         # A lost response or engine crash is terminal until external reconciliation.
@@ -80,23 +111,18 @@ def run_mock_once(store, transport, *, commercial_case=None):
             "UPDATE clarification_outbox SET state='UNKNOWN' WHERE case_id=? AND revision=? AND phase=?", key
         )
     try:
-        with httpx.Client(transport=transport, follow_redirects=False, trust_env=False, timeout=5) as client:
-            result = client.post(
-                API + "/messages", params={"user_id": row["recipient"]}, json={"text": row["message"]}
-            )
-            result.raise_for_status()
-            message = result.json()["message"]
+        message = send(row["recipient"], row["message"])["message"]
         mid = message["body"]["mid"]
         if (
             str(message["recipient"]["user_id"]) != row["recipient"]
             or not isinstance(mid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", mid)
         ):
             return True
-    except (httpx.HTTPError, KeyError, TypeError, ValueError):
+    except (Conflict, httpx.HTTPError, KeyError, TypeError, ValueError):
         return True
     with store.db(write=True) as db:
         db.execute(
-            "UPDATE clarification_outbox SET state='MOCK_ACK',mid=? "
-            "WHERE case_id=? AND revision=? AND phase=? AND state='UNKNOWN'", (mid, *key)
+            "UPDATE clarification_outbox SET state=?,mid=? "
+            "WHERE case_id=? AND revision=? AND phase=? AND state='UNKNOWN'", (ack_state, mid, *key)
         )
     return True

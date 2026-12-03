@@ -60,16 +60,23 @@ def recover(store):
         return len(rows)
 
 
-def run_once(store, transport, *, permit_id=None, commercial_case=None):
+def run_once(store, transport, *, permit_id=None, commercial_case=None,
+             commercial_profile=None, confirm_entitlement=None):
     from .max_http import MAXHTTPTransport
     from .commercial import case_filter
+    from .commercial_profile import CommercialProfile
 
+    live_commercial = commercial_case is not None and type(transport) is MAXHTTPTransport
     if type(transport) not in (MockMAX, MAXHTTPTransport) or (
         type(transport) is MAXHTTPTransport and not permit_id
     ) or (
-        commercial_case is not None and (type(transport) is not MockMAX or not permit_id)
+        commercial_case is not None and not permit_id
     ):
         raise Conflict("live_max_hold")
+    if live_commercial:
+        if type(commercial_profile) is not CommercialProfile or not callable(confirm_entitlement):
+            raise Conflict("live_max_hold")
+        commercial_profile.require_runtime(store)
     with store.db(write=True) as db:
         permit = None
         if permit_id:
@@ -90,7 +97,8 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None):
             policy = policy_for(db) if public else None
             if public:
                 _public_gate(store, db, policy)
-                if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
+                if (db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
+                        or (live_commercial and (policy.scope != "public_beta" or policy.expires <= store.now()))):
                     return False
             if (not public and permit["recipient"] != config["user_id"]) or permit[
                 "bot_id"
@@ -174,6 +182,8 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None):
                 )
 
         def persist_event(operation, event):
+            if live_commercial and event["category"] == "send_started":
+                confirm_entitlement()
             with store.db(write=True) as db:
                 live = db.execute(
                     "SELECT * FROM outbox WHERE id=?", (operation,)
@@ -186,6 +196,14 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None):
                     raise Conflict("stale_delivery_lease")
                 if event["category"] == "send_started":
                     access.require_active(db, row["recipient"])
+                    if live_commercial:
+                        current = policy_for(db)
+                        _public_gate(store, db, current)
+                        if (current.scope != "public_beta" or current.expires <= store.now()
+                                or db.execute("SELECT delivery_hold FROM controls").fetchone()[0]):
+                            raise Conflict("public_delivery_hold")
+                        require_report(db, row["report_id"])
+                        require_current_decision(store, db, row["report_id"])
                 store._audit(
                     db,
                     row["case_id"],
