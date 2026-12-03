@@ -258,4 +258,8 @@ def record(store, db, client, key, digest, payload, target):
             ("INTAKE_CLARIFY" if issues else "RECEIVED", store.now(), case),
         )
     store._audit(db, case, "INTAKE_" + state.upper(), str(revision))
+    if state == "clarify":
+        from .clarifications import prepare
+
+        prepare(db, case)
     return response(case, state, issues)

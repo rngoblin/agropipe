@@ -76,7 +76,7 @@ def set_hold(store, actor, kind, enabled):
     # These pause offline operations only; neither enables live transport/spending.
 
 
-def decide(store, actor, report_id, action):
+def decide(store, actor, report_id, action, *, qualification=None):
     actor.require()
     if action not in ("APPROVE", "REJECT"):
         raise Conflict("invalid_decision")
@@ -105,6 +105,11 @@ def decide(store, actor, report_id, action):
         ).fetchone()
         if action == "APPROVE" and recipient is None:
             raise Conflict("client_binding_missing")
+        reference = report_id
+        if qualification is not None:
+            if action != "APPROVE":
+                raise Conflict("invalid_automatic_decision")
+            reference = report_id + ":" + qualification(db, report, recipient[0])
         db.execute(
             "INSERT INTO decisions VALUES(?,?,?,?)",
             (report_id, actor.name, action, store.now()),
@@ -122,7 +127,7 @@ def decide(store, actor, report_id, action):
                 report["case_id"],
             ),
         )
-        audit(store, db, actor, action, report_id)
+        audit(store, db, actor, "AUTO_APPROVE" if qualification else action, reference)
 
 
 def revise(store, actor, case):

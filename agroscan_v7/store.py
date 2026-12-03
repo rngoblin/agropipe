@@ -270,6 +270,10 @@ class Store:
             "UPDATE cases SET state=?,updated=? WHERE id=?",
             (state, self.now(), job["case_id"]),
         )
+        if state == "QUALITY_CLARIFY":
+            from .clarifications import prepare
+
+            prepare(db, job["case_id"])
 
     def _stop(self, db, job, *, uncertain):
         from .budget import expire_call
@@ -369,6 +373,8 @@ class Store:
         """Explicit transactional migration; never opens a foreign database."""
         from .budget import SCHEMA
         from .intake import migrate as migrate_intake
+        from .clarifications import migrate as migrate_clarifications
+        from .reanalysis import migrate as migrate_reanalysis
 
         with self.db(write=True) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -403,6 +409,8 @@ class Store:
                     create_permit_table(db)
                 db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             migrate_intake(db)
+            migrate_clarifications(db)
+            migrate_reanalysis(db)
 
     def payload(self, case):
         with self.db() as db:

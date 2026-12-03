@@ -180,3 +180,4 @@ def require_report(db, report_id):
         or gate.get("catalog_sha256") != digest(load_catalog())
     ):
         raise Conflict("quality_gate_required")
+    return evidence

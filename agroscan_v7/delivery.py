@@ -116,8 +116,10 @@ def run_once(store, transport, *, permit_id=None):
             return False
         if permit and public:
             from .quality import require_report
+            from .release import require_current_decision
 
             require_report(db, row["report_id"])
+            require_current_decision(store, db, row["report_id"])
         if hashlib.sha256(row["pdf"]).hexdigest() != row["digest"]:
             raise Conflict("report_integrity")
         if permit and (

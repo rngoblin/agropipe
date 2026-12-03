@@ -79,6 +79,11 @@ def detail(store, case):
         clarification = pending_request(db, case)
         if clarification:
             result["clarification"] = clarification
+        result["reanalyses"] = [dict(row) for row in db.execute(
+            "SELECT revision,payload_sha256,evidence_sha256,created,"
+            "json_extract(result,'$.quality_gate.status') AS gate "
+            "FROM intake_reanalyses WHERE case_id=? ORDER BY revision", (case,)
+        )]
     result["evidence"] = store.checkpoint(case, "VALIDATING")
     return result
 
