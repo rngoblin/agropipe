@@ -4,6 +4,7 @@ from . import access, delivery, quality, release, report
 from .budget import policy_for, _public_gate
 from .lifecycle import Actor
 from .max_pilot import authorize_delivery
+from .commercial import case_filter
 import os
 
 
@@ -14,7 +15,8 @@ def run_once(store, pipeline, transport_for_recipient, *, handoff_only=False):
     if handoff_only:
         with store.db() as db:
             selected = db.execute(
-                "SELECT j.case_id FROM jobs j JOIN completed_handoffs h ON h.case_id=j.case_id WHERE j.state='READY' AND j.available<=? ORDER BY j.available LIMIT 1",
+                "SELECT j.case_id FROM jobs j JOIN completed_handoffs h ON h.case_id=j.case_id WHERE j.state='READY' AND j.available<=?"
+                + case_filter(db, "j.case_id", False) + " ORDER BY j.available LIMIT 1",
                 (store.now(),),
             ).fetchone()
     progressed = False
@@ -52,6 +54,7 @@ def run_once(store, pipeline, transport_for_recipient, *, handoff_only=False):
                 if handoff_only
                 else ""
             )
+            + case_filter(db, "r.case_id", False)
             + " ORDER BY r.created,o.id LIMIT 1",
             (
                 int(access.mode() == "open_beta"), store.now(), quality.VERSION,

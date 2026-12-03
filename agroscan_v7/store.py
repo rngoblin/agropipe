@@ -173,7 +173,9 @@ class Store:
         self._audit(db, ident, "RECEIVED", key)
         return ident
 
-    def claim(self, *, lease_seconds=60, stages=STAGES, case_id=None):
+    def claim(self, *, lease_seconds=60, stages=STAGES, case_id=None, commercial=False):
+        from .commercial import case_filter
+
         positive(lease_seconds)
         if not stages or not set(stages) <= set(STAGES):
             raise ValueError("invalid_stages")
@@ -181,7 +183,9 @@ class Store:
             marks = ",".join("?" for _ in stages)
             job = db.execute(
                 "SELECT * FROM jobs WHERE state='READY' AND available<=? "
-                f"AND stage IN ({marks}) AND (? IS NULL OR case_id=?) ORDER BY available,id LIMIT 1",
+                f"AND stage IN ({marks}) AND (? IS NULL OR case_id=?)"
+                + case_filter(db, "jobs.case_id", commercial)
+                + " ORDER BY available,id LIMIT 1",
                 (self.now(), *stages, case_id, case_id),
             ).fetchone()
             if job is None:
@@ -375,6 +379,7 @@ class Store:
         from .intake import migrate as migrate_intake
         from .clarifications import migrate as migrate_clarifications
         from .reanalysis import migrate as migrate_reanalysis
+        from .commercial import migrate as migrate_commercial
 
         with self.db(write=True) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -411,6 +416,7 @@ class Store:
             migrate_intake(db)
             migrate_clarifications(db)
             migrate_reanalysis(db)
+            migrate_commercial(db)
 
     def payload(self, case):
         with self.db() as db:

@@ -179,27 +179,35 @@ def pending_request(db, case):
     return None
 
 
-def owned_case(db, case, client):
+def owned_case(db, case, client, *, commercial=False):
+    from .commercial import is_bound
+
     row = db.execute(
         "SELECT c.state FROM cases c JOIN admissions a ON a.case_id=c.id "
         "WHERE c.id=? AND a.identity=?", (case, client)
     ).fetchone()
-    if not row or row["state"] not in ("INTAKE_CLARIFY", "QUALITY_CLARIFY", "QUALITY_INPUT_RECEIVED"):
+    if not row or is_bound(db, case) != commercial or row["state"] not in (
+        "INTAKE_CLARIFY", "QUALITY_CLARIFY", "QUALITY_INPUT_RECEIVED",
+    ):
         raise Conflict("intake_case_unavailable")
     return row["state"]
 
 
-def record(store, db, client, key, digest, payload, target):
+def record(store, db, client, key, digest, payload, target, *, commercial=False):
+    from .commercial import is_bound
+
     access.require_active(db, client)
     old_event = replay(db, key, digest)
     if old_event:
+        if is_bound(db, old_event["case_id"]) != commercial:
+            raise Conflict("intake_case_unavailable")
         return old_event
     if db.execute("SELECT 1 FROM ingress WHERE event_id=?", (key,)).fetchone():
         raise Conflict("event_content_conflict")
     revision = 1
     case_state = None
     if target:
-        case_state = owned_case(db, target, client)
+        case_state = owned_case(db, target, client, commercial=commercial)
         previous = db.execute(
             "SELECT revision,payload FROM intake_revisions WHERE case_id=? ORDER BY revision DESC LIMIT 1",
             (target,),

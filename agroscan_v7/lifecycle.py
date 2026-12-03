@@ -77,6 +77,9 @@ def set_hold(store, actor, kind, enabled):
 
 
 def decide(store, actor, report_id, action, *, qualification=None):
+    from .commercial import is_bound
+    from .release import ACTOR
+
     actor.require()
     if action not in ("APPROVE", "REJECT"):
         raise Conflict("invalid_decision")
@@ -84,6 +87,11 @@ def decide(store, actor, report_id, action, *, qualification=None):
         report = db.execute("SELECT * FROM reports WHERE id=?", (report_id,)).fetchone()
         if report is None:
             raise Conflict("report_missing")
+        if (
+            action == "APPROVE" and is_bound(db, report["case_id"])
+            and (qualification is None or actor.name != ACTOR)
+        ):
+            raise Conflict("commercial_release_authority_required")
         old = db.execute(
             "SELECT action FROM decisions WHERE report_id=?", (report_id,)
         ).fetchone()

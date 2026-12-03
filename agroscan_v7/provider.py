@@ -299,6 +299,8 @@ class QwenProvider:
 
         dispatch(store, lease, request, self.config, live=self.live)
         if self.live:
+            if type(self._transport) is httpx.MockTransport:
+                return _exchange(self.config, request, self._transport)
             return _exchange(
                 self.config,
                 request,

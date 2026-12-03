@@ -60,11 +60,14 @@ def recover(store):
         return len(rows)
 
 
-def run_once(store, transport, *, permit_id=None):
+def run_once(store, transport, *, permit_id=None, commercial_case=None):
     from .max_http import MAXHTTPTransport
+    from .commercial import case_filter
 
     if type(transport) not in (MockMAX, MAXHTTPTransport) or (
         type(transport) is MAXHTTPTransport and not permit_id
+    ) or (
+        commercial_case is not None and (type(transport) is not MockMAX or not permit_id)
     ):
         raise Conflict("live_max_hold")
     with store.db(write=True) as db:
@@ -104,22 +107,34 @@ def run_once(store, transport, *, permit_id=None):
         ):
             return False
         row = db.execute(
-            READY_REPORT + " AND (? IS NULL OR o.id=?) ORDER BY r.created LIMIT 1",
+            READY_REPORT + case_filter(db, "r.case_id", commercial_case is not None)
+            + " AND (? IS NULL OR o.id=?) AND (? IS NULL OR r.case_id=?) ORDER BY r.created LIMIT 1",
             (
                 int(access.mode() == "open_beta"),
                 store.now(),
                 permit["outbox_id"] if permit else None,
                 permit["outbox_id"] if permit else None,
+                commercial_case,
+                commercial_case,
             ),
         ).fetchone()
         if row is None:
             return False
+        if commercial_case is not None and not public:
+            raise Conflict("public_delivery_hold")
         if permit and public:
             from .quality import require_report
             from .release import require_current_decision
 
             require_report(db, row["report_id"])
             require_current_decision(store, db, row["report_id"])
+            if commercial_case is not None:
+                from .release import ACTOR
+
+                if db.execute(
+                    "SELECT actor FROM decisions WHERE report_id=?", (row["report_id"],)
+                ).fetchone()[0] != ACTOR:
+                    raise Conflict("commercial_release_authority_required")
         if hashlib.sha256(row["pdf"]).hexdigest() != row["digest"]:
             raise Conflict("report_integrity")
         if permit and (
@@ -222,7 +237,9 @@ def run_once(store, transport, *, permit_id=None):
     return True
 
 
-def reconcile(store, actor, outbox_id, transport):
+def reconcile(store, actor, outbox_id, transport, *, commercial_case=None):
+    from .commercial import is_bound
+
     actor.require()
     if type(transport) is not MockMAX:
         raise Conflict("live_max_hold")
@@ -234,14 +251,24 @@ def reconcile(store, actor, outbox_id, transport):
         ).fetchone()
         if not row or row["state"] != "UNKNOWN":
             raise Conflict("not_unknown_delivery")
+        if is_bound(db, row["case_id"]) != (commercial_case is not None):
+            raise Conflict("delivery_scope")
+        if commercial_case is not None:
+            actor.require("admin")
+            access.require_active(db, row["recipient"])
+            if row["case_id"] != commercial_case or not db.execute(
+                "SELECT 1 FROM delivery_attempts a JOIN max_delivery_use u ON u.attempt_id=a.id "
+                "WHERE a.outbox_id=?", (outbox_id,),
+            ).fetchone():
+                raise Conflict("delivery_scope")
         _proof(row, receipt)
         db.execute(
-            "UPDATE outbox SET state='SENT',receipt=? WHERE id=?",
-            (receipt["mid"], outbox_id),
+            "UPDATE outbox SET state=?,receipt=? WHERE id=?",
+            ("API_ACCEPTED" if commercial_case else "SENT", receipt["mid"], outbox_id),
         )
         db.execute(
-            "UPDATE cases SET state='SENT',updated=? WHERE id=?",
-            (store.now(), row["case_id"]),
+            "UPDATE cases SET state=?,updated=? WHERE id=?",
+            ("DELIVERY_ACCEPTED" if commercial_case else "SENT", store.now(), row["case_id"]),
         )
         audit(store, db, actor, "DELIVERY_RECONCILED", outbox_id + ":" + receipt["mid"])
         store._audit(db, row["case_id"], "DELIVERY_RECONCILED", outbox_id)

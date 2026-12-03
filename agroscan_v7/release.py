@@ -19,7 +19,8 @@ def system_digest():
     root = Path(__file__).parent
     names = ("release.py", "quality.py", "lifecycle.py", "report.py", "report_composer.py",
              "provider.py", "max_adapter.py", "completed_handoff.py", "images.py", "intake.py",
-             "delivery.py", "max_pilot.py", "budget.py", "store.py", "public_worker.py", "service.py")
+             "delivery.py", "max_pilot.py", "budget.py", "store.py", "public_worker.py", "service.py",
+             "commercial.py", "clarifications.py")
     return quality.digest({
         "templates": budget.template_digest(),
         "files": {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in names},
@@ -86,7 +87,9 @@ def require_current_decision(store, db, report_id):
             raise Conflict("automatic_release_hold")
 
 
-def run_once(store, *, handoff_only=False):
+def run_once(store, *, handoff_only=False, commercial_case=None):
+    from .commercial import case_filter
+
     approval = _approval(store)
     if approval is None:
         return False
@@ -109,9 +112,10 @@ def run_once(store, *, handoff_only=False):
             "AND NOT EXISTS(SELECT 1 FROM grants g WHERE g.identity=admission.identity AND g.revoked=1) "
             "AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.report_id=r.id) "
             "AND r.revision=(SELECT max(revision) FROM reports WHERE case_id=c.id) "
-            + scope + "ORDER BY r.created,r.id LIMIT 1",
+            + scope + case_filter(db, "c.id", commercial_case is not None)
+            + " AND (? IS NULL OR c.id=?) ORDER BY r.created,r.id LIMIT 1",
             (approval["catalog_sha256"], approval["model_config_sha256"],
-             int(access.mode() == "open_beta"), store.now()),
+             int(access.mode() == "open_beta"), store.now(), commercial_case, commercial_case),
         ).fetchone()
     if not row:
         return False

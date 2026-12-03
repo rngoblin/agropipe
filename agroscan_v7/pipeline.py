@@ -82,7 +82,13 @@ class Pipeline:
         self.store = store
         self.provider = provider
 
-    def run_once(self):
+    def run_once(self, *, commercial=False):
+        if commercial:
+            import httpx
+            from .provider import QwenProvider
+
+            if type(self.provider) is not QwenProvider or type(self.provider._transport) is not httpx.MockTransport:
+                raise Conflict("commercial_live_transport_disabled")
         with self.store.db() as db:
             if (
                 db.execute("PRAGMA user_version").fetchone()[0] >= 3
@@ -93,6 +99,7 @@ class Pipeline:
             lease_seconds=self.provider.config.request_window_seconds + 30,
             stages=PIPELINE_STAGES,
             case_id=self.case_id,
+            commercial=commercial,
         )
         if job is None:
             return False

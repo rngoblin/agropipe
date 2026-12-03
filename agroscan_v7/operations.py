@@ -2,6 +2,7 @@
 
 from . import __version__, budget, report, delivery
 from .lifecycle import controls
+from .commercial import overview as commercial_overview
 
 
 def overview(store):
@@ -24,10 +25,14 @@ def overview(store):
             "SELECT max(updated) FROM cases WHERE state='SENT'"
         ).fetchone()[0]
         integrity = db.execute("PRAGMA quick_check").fetchone()[0]
+        commercial = commercial_overview(db, store.now()) if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='commercial_cases'"
+        ).fetchone() else None
     return {
         "version": __version__,
         "cases": cases,
         "queue": queue,
+        "commercial": commercial,
         "workers": workers,
         "budget": budget.summary(store),
         "holds": controls(store),

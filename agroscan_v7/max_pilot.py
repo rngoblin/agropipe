@@ -3,7 +3,7 @@
 import hashlib
 import hmac
 import secrets
-from . import access, intake
+from . import access, commercial, intake
 from .store import Conflict, SCHEMA_VERSION, canonical
 from .provider import strict_json
 
@@ -114,6 +114,15 @@ class Receiver:
             )
         ):
             return self.adapter.receive(raw, headers)
+        if self.adapter.crm is not None:
+            resolved = self.adapter.crm.resolve(config["bot_id"], user, self.store.now())
+            try:
+                _, target, _ = intake.parse(command)
+            except ValueError:
+                raise Conflict("invalid_message") from None
+            with self.store.db() as db:
+                if target:
+                    commercial.require_binding(db, target, resolved, config["bot_id"], user)
         key = hashlib.sha256(canonical([config["bot_id"], mid]).encode()).hexdigest()
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
         with self.store.db(write=True) as db:
@@ -125,7 +134,8 @@ class Receiver:
                 if old["digest"] != digest:
                     raise Conflict("event_content_conflict")
                 reply = {"route": old["route"], "event_id": key, "status": "duplicate"}
-                if old["case_id"] and (request := intake.pending_request(db, old["case_id"])):
+                if (self.adapter.crm is None and old["case_id"] and not commercial.is_bound(db, old["case_id"])
+                        and (request := intake.pending_request(db, old["case_id"]))):
                     reply["clarification"] = request
                 return reply
             route = (
@@ -137,7 +147,7 @@ class Receiver:
                 except ValueError:
                     raise Conflict("invalid_message") from None
                 if target:
-                    intake.owned_case(db, target, user)
+                    intake.owned_case(db, target, user, commercial=self.adapter.crm is not None)
                 else:
                     access.grant_for(self.store, db, user)
             db.execute(
@@ -156,8 +166,10 @@ class Receiver:
         # Download may repeat after restart, but adapter admission is durably deduplicated.
         with self.store.db(write=True) as db:
             row = db.execute(
-                "SELECT * FROM max_events WHERE route='v7' AND (state='READY' OR (state='RUNNING' AND deadline<=?)) LIMIT 1",
-                (self.store.now(),),
+                "SELECT * FROM max_events WHERE route='v7' AND ("
+                "(state='READY' AND (deadline IS NULL OR deadline<=?)) OR "
+                "(state='RUNNING' AND deadline<=?)) ORDER BY rowid LIMIT 1",
+                (self.store.now(), self.store.now()),
             ).fetchone()
             if not row:
                 return False
@@ -171,15 +183,19 @@ class Receiver:
                 row["raw"].encode(), {"X-Max-Bot-Api-Secret": self.adapter.secret}
             )
             state = "DONE" if result.get("case_id") else "REJECTED"
+        except Conflict as exc:
+            result = {}
+            state = "READY" if self.adapter.crm is not None and str(exc) == "crm_unavailable" else "FAILED"
         except Exception:
             result = {}
             state = "FAILED"
         with self.store.db(write=True) as db:
             changed = db.execute(
-                "UPDATE max_events SET state=?,case_id=?,lease=NULL,deadline=NULL WHERE event_key=? AND lease=? AND deadline>?",
+                "UPDATE max_events SET state=?,case_id=?,lease=NULL,deadline=? WHERE event_key=? AND lease=? AND deadline>?",
                 (
                     state,
                     result.get("case_id"),
+                    self.store.now() + 30 if state == "READY" else None,
                     row["event_key"],
                     lease,
                     self.store.now(),
@@ -190,7 +206,7 @@ class Receiver:
         return True
 
 
-def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False):
+def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False, commercial_case=None):
     """Operator command only after owner authorization; never called by preparation."""
     actor.require("admin")
     if not store.now() < expires <= store.now() + 3600:
@@ -235,9 +251,12 @@ def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False):
         ).fetchone():
             raise Conflict("delivery_attempt_already_started")
         from .delivery import READY_REPORT
+        from .commercial import case_filter
 
         if not db.execute(
-            READY_REPORT + " AND o.id=?", (int(access.mode() == "open_beta"), store.now(), outbox_id)
+            READY_REPORT + case_filter(db, "r.case_id", commercial_case is not None)
+            + " AND o.id=? AND (? IS NULL OR r.case_id=?)",
+            (int(access.mode() == "open_beta"), store.now(), outbox_id, commercial_case, commercial_case),
         ).fetchone():
             raise Conflict("delivery_gate_closed")
         prior = db.execute(
@@ -305,6 +324,8 @@ def app(receiver, *, forward_v66=None):
                 )
             return result
         except Conflict as e:
+            if str(e) == "crm_unavailable":
+                return JSONResponse({"error": "commercial_service_unavailable"}, status_code=503)
             return JSONResponse({"error": str(e)}, status_code=403)
         except Exception:
             return JSONResponse({"error": "storage_unavailable"}, status_code=503)

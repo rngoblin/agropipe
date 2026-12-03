@@ -164,8 +164,8 @@ def render(case, revision, normalized, result, *, report_date=None):
     return pdf
 
 
-def run_once(store, renderer=render, *, case_id=None):
-    job = store.claim(stages=("RENDERING",), lease_seconds=120, case_id=case_id)
+def run_once(store, renderer=render, *, case_id=None, commercial=False):
+    job = store.claim(stages=("RENDERING",), lease_seconds=120, case_id=case_id, commercial=commercial)
     if job is None:
         return False
     case = job["case_id"]

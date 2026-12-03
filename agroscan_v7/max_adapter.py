@@ -8,7 +8,7 @@ import secrets
 import os
 import sqlite3
 from pathlib import Path
-from . import access, intake
+from . import access, commercial, intake
 from .images import normalize_images
 from .store import Conflict, canonical
 from .provider import strict_json
@@ -107,9 +107,13 @@ class MAXAdapter:
         bot_scope="offline-bot",
         pilot_user=None,
         public_beta=False,
+        crm=None,
     ):
         from .max_http import MAXHTTPTransport
 
+        if crm is not None and (type(crm) is not commercial.CRM or type(transport) is not MockMAX):
+            raise Conflict("commercial_live_transport_disabled")
+        self.crm = crm
         self.public_beta = public_beta
         if public_beta:
             from .budget import policy_for, _public_gate
@@ -154,7 +158,7 @@ class MAXAdapter:
         event = strict_json(raw)
         if not isinstance(event, dict):
             raise Conflict("invalid_message")
-        if access.mode() == "open_beta" and event.get("update_type") == "bot_started":
+        if self.crm is None and access.mode() == "open_beta" and event.get("update_type") == "bot_started":
             try:
                 client = access.identity(str(event["user"]["user_id"]))
                 if event["user"].get("is_bot") is not False:
@@ -175,6 +179,8 @@ class MAXAdapter:
                 raise ValueError()
             if message["recipient"].get("chat_type") != "dialog":
                 raise ValueError()
+            if self.crm is not None and str(message["recipient"].get("user_id")) != self.scope:
+                raise ValueError()
             body = message["body"]
             mid = body["mid"]
             text = body.get("text", "")
@@ -189,14 +195,16 @@ class MAXAdapter:
         if self.pilot_user is not None and client != self.pilot_user:
             raise Conflict("pilot_user_denied")
         beta = access.mode() == "open_beta"
-        if beta and (
+        if self.crm is not None and text.split(maxsplit=1)[:1] in (["/start"], ["/activate"]):
+            raise Conflict("commercial_identity_required")
+        if self.crm is None and beta and (
             text.split(maxsplit=1)[:1] == ["/start"] or text.startswith("/activate")
         ):
             with self.store.db(write=True) as db:
                 access.register_beta(self.store, db, client)
             return {"status": "open_beta", "message": access.WELCOME}
         # Tokens never reach durable ingress, case payload, logs or model prompts.
-        if text.startswith("/activate "):
+        if self.crm is None and text.startswith("/activate "):
             try:
                 access.activate(
                     self.store, text.removeprefix("/activate ").strip(), client
@@ -208,12 +216,17 @@ class MAXAdapter:
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
         try:
             guided, target, payload = intake.parse(text)
-            guided = guided or type(self.transport) is not MockMAX
+            guided = guided or type(self.transport) is not MockMAX or self.crm is not None
         except ValueError:
             return {"status": "invalid_message", "message": ERRORS["invalid_message"]}
+        entitlement = self.crm.resolve(self.scope, client, self.store.now()) if self.crm else None
         with self.store.db(write=True) as db:
             access.require_active(db, client)
             if guided and (saved := intake.replay(db, key, digest)):
+                if entitlement:
+                    commercial.require_binding(db, saved["case_id"], entitlement, self.scope, client)
+                elif commercial.is_bound(db, saved["case_id"]):
+                    raise Conflict("intake_case_unavailable")
                 return saved
             old = db.execute(
                 "SELECT * FROM ingress WHERE event_id=?", (key,)
@@ -228,8 +241,12 @@ class MAXAdapter:
                 }
             try:
                 if target:
-                    intake.owned_case(db, target, client)
+                    if entitlement:
+                        commercial.require_binding(db, target, entitlement, self.scope, client)
+                    intake.owned_case(db, target, client, commercial=entitlement is not None)
                 else:
+                    if entitlement and entitlement.remaining == 0:
+                        raise Conflict("crm_quota_exhausted")
                     access.grant_for(self.store, db, client)
             except Conflict:
                 return {"status": "access_denied", "message": ERRORS["access_denied"]}
@@ -276,7 +293,12 @@ class MAXAdapter:
         with self.store.db(write=True) as db:
             access.require_active(db, client)
             if guided:
-                return intake.record(self.store, db, client, key, digest, payload, target)
+                result = intake.record(
+                    self.store, db, client, key, digest, payload, target, commercial=entitlement is not None,
+                )
+                if entitlement:
+                    commercial.bind(db, result["case_id"], entitlement, self.scope, client)
+                return result
             old = db.execute(
                 "SELECT * FROM ingress WHERE event_id=?", (key,)
             ).fetchone()
