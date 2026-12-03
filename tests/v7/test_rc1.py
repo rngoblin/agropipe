@@ -152,8 +152,9 @@ class RC1Tests(unittest.TestCase):
         checkout.mkdir()
         archive = self.root / "previous.tar"
         with archive.open("wb") as stream:
+            # Use the Stage 6–7 tree so that author metadata changes do not break the fixture.
             subprocess.run(
-                ["git", "archive", "cd2bbb6439db8eb70621e925d3d320ed74de033b", "agroscan_v7"],
+                ["git", "archive", "9fabf408ca3b14f414ca26b0ed2a8f6ec6563250", "agroscan_v7"],
                 cwd=ROOT, stdout=stream, check=True,
             )
         with tarfile.open(archive) as tree:
