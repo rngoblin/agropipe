@@ -12,16 +12,18 @@ from .provider import strict_json
 
 class IngressBridge:
     def __init__(self, store, *, secret, pilot_user, enabled=False, legacy_users=(),
-                 v7_users=(), bot_id=None):
+                 v7_users=(), bot_id=None, legacy_new_events=True):
         if not secret or len(secret) < 24:
             raise Conflict("bridge_secret_required")
         self.store, self.secret = store, secret
         self.enabled = enabled
-        self.v7_users = {str(user) for user in v7_users}
+        self.cutover_users = {str(user) for user in v7_users}
+        self.v7_users = self.cutover_users.copy()
         if pilot_user is not None:
             self.v7_users.add(str(pilot_user))
         self.bot_id = str(bot_id) if bot_id is not None else None
         self.legacy_users = {str(x) for x in legacy_users}
+        self.legacy_new_events = legacy_new_events
         with store.db(write=True) as db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS bridge_routes(event_id TEXT PRIMARY KEY,digest TEXT NOT NULL,route TEXT NOT NULL CHECK(route IN ('v7','v66')))"
@@ -46,7 +48,9 @@ class IngressBridge:
             raise Conflict("invalid_message")
         # Callback/legacy assembly semantics remain owned by v6 until a reviewed cutover.
         if event.get("update_type") != "message_created":
-            return "v66"
+            if legacy_owned or self.legacy_new_events:
+                return "v66"
+            raise Conflict("legacy_ingress_paused")
         try:
             message = event["message"]
             user = str(message["sender"]["user_id"])
@@ -68,16 +72,20 @@ class IngressBridge:
                 if old["digest"] != digest:
                     raise Conflict("event_content_conflict")
                 return old["route"]
-            route = (
-                "v7"
-                if self.enabled
-                and not legacy_owned
-                and user in self.v7_users
-                and user not in self.legacy_users
+            eligible = (
+                user in self.v7_users and user not in self.legacy_users
                 and message["sender"].get("is_bot") is False
                 and message["recipient"].get("chat_type") == "dialog"
-                else "v66"
             )
+            if legacy_owned:
+                route = "v66"
+            elif eligible and self.enabled:
+                route = "v7"
+            elif user in self.cutover_users or not self.legacy_new_events:
+                # Pause new work without transferring ownership or acknowledging it.
+                raise Conflict("v7_ingress_paused" if eligible else "legacy_ingress_paused")
+            else:
+                route = "v66"
             db.execute("INSERT INTO bridge_routes VALUES(?,?,?)", (key, digest, route))
         return route
 
@@ -105,23 +113,26 @@ class MAXForwarder:
 
         try:
             config = strict_json(private_read(path, 8192))
-            if (set(config) != {"schema", "accept_new_v7", "route_db", "bot", "v7_users",
-                               "legacy_users", "internal_secret_file"}
+            required = {"schema", "accept_new_v7", "route_db", "bot", "v7_users",
+                        "legacy_users", "internal_secret_file"}
+            if (not isinstance(config, dict) or set(config) - {"legacy_new_events"} != required
                     or config["schema"] != "agro.v7.max-route/v1"
                     or type(config["accept_new_v7"]) is not bool
+                    or type(config.get("legacy_new_events", True)) is not bool
                     or not isinstance(config["v7_users"], list)
                     or not isinstance(config["legacy_users"], list)):
                 raise ValueError()
             bot = access.identity(config["bot"])
             users = [access.identity(item) for item in config["v7_users"]]
             legacy = [access.identity(item) for item in config["legacy_users"]]
-            if config["accept_new_v7"] and (not users or set(users) & set(legacy)):
+            if (config["accept_new_v7"] and not users) or set(users) & set(legacy):
                 raise ValueError()
             store = Store(config["route_db"])
             token = private_read(config["internal_secret_file"], 257).decode("ascii").removesuffix("\n")
             return cls(IngressBridge(
                 store, secret=webhook_secret, pilot_user=None, enabled=config["accept_new_v7"],
                 v7_users=users, legacy_users=legacy, bot_id=bot,
+                legacy_new_events=config.get("legacy_new_events", True),
             ), token)
         except (OSError, ValueError, TypeError, KeyError):
             raise Conflict("invalid_local_route_profile") from None

@@ -265,6 +265,7 @@ def template_digest():
                 "knowledge/context-v2.json",
                 "contracts.py",
                 "pipeline.py",
+                "provider.py",
                 "reanalysis.py",
                 "privacy.py",
                 "intake.py",

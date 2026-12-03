@@ -190,8 +190,9 @@ def main():
     bot = os.environ["AGROSCAN_V7_MAX_BOT_ID"]
     initialize(store, user, bot)
     client = httpx.Client(trust_env=False, follow_redirects=False)
+    max_token = os.environ.get("AGROSCAN_V7_MAX_BOT_TOKEN", "UNCONFIGURED")
     transport = MAXHTTPTransport(
-        os.environ.get("AGROSCAN_V7_MAX_BOT_TOKEN", "UNCONFIGURED"),
+        max_token,
         client=client,
         media_hosts={"st.max.ru", "api.max.ru"},
         recipient=user,
@@ -218,7 +219,7 @@ def main():
         from dataclasses import replace
 
         config = replace(
-            QwenConfig.from_env(),
+            QwenConfig.from_env(live=True),
             connect_timeout_seconds=10,
             read_timeout_seconds=180,
             write_timeout_seconds=30,
@@ -228,7 +229,7 @@ def main():
 
     def for_recipient(recipient):
         return MAXHTTPTransport(
-            os.environ.get("AGROSCAN_V7_MAX_BOT_TOKEN", "UNCONFIGURED"),
+            max_token,
             client=client,
             media_hosts={"st.max.ru", "api.max.ru"},
             recipient=recipient,
@@ -242,14 +243,19 @@ def main():
             os.environ.get("AGROSCAN_V7_LEGACY_GUARD_MANIFEST", "")
         ),
     )
+    direct = os.environ.get("AGROSCAN_V7_DIRECT_MAX") == "1"
+    if direct and completed_bridge.enabled():
+        raise Conflict("max_ingress_ownership_conflict")
+    if direct and public_worker and max_token == "UNCONFIGURED":
+        raise Conflict("max_transport_unconfigured")
     api = create_app(
         store,
         receiver,
-        enabled=False,
+        enabled=direct and public_worker,
         release=args.release,
         pipeline=pipeline,
         transport_for_recipient=for_recipient if public_worker else None,
-        completed_bridge=completed_bridge,
+        completed_bridge=None if direct else completed_bridge,
     )
     uvicorn.run(api, host="127.0.0.1", port=args.port, access_log=False)
 

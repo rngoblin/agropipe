@@ -112,6 +112,7 @@ def check():
     if (
         health["release"] != doc["v7_release"]
         or health["completed_handoff_enabled"]
+        or health.get("intake_enabled")
         or not health["financial_hold"]
         or not health.get("inference_executor")
         or not health.get("delivery_executor")

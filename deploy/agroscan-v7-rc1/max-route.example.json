@@ -1,6 +1,7 @@
 {
   "schema": "agro.v7.max-route/v1",
   "accept_new_v7": false,
+  "legacy_new_events": true,
   "route_db": "/var/lib/agroscan-v7/private/route.sqlite",
   "bot": "REPLACE_WITH_VERIFIED_MAX_BOT_ID",
   "v7_users": [],

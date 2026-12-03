@@ -9,8 +9,8 @@ import tempfile
 import unittest
 import httpx
 from agroscan_v7 import budget
-from agroscan_v7.store import Store
-from agroscan_v7.provider import QwenConfig, QwenProvider, build_request, _exchange
+from agroscan_v7.store import Conflict, Store
+from agroscan_v7.provider import QwenConfig, QwenProvider, build_request
 from agroscan_v7.pipeline import Pipeline, normalize
 from agroscan_v7.fixtures import (
     synthetic_case,
@@ -217,6 +217,66 @@ class PublicBudgetTests(unittest.TestCase):
         with self.store.db() as db:
             self.assertEqual(budget.policy_for(db).global_micro, 3000000000)
 
+    def test_qwen_outage_is_terminal_without_fallback_or_replay(self):
+        from agroscan_v7 import access, lifecycle
+
+        self.install()
+        case = self.store.accept(source="public", message_id="provider-outage", payload=synthetic_case())
+        grant = access.issue(self.store, lifecycle.Actor("test", "admin"), "10001", quota=2, expires=3000)
+        with self.store.db(write=True) as db:
+            db.execute("INSERT INTO admissions VALUES(?,?,?)", (case, grant["id"], "10001"))
+        calls = []
+
+        def respond(request):
+            calls.append((str(request.url), json.loads(request.content)["model"]))
+            return httpx.Response(503)
+
+        provider = QwenProvider.for_public_beta(self.cfg, self.store)
+        provider._transport = httpx.MockTransport(respond)
+        with patch.dict(os.environ, {}, clear=True), patch.object(httpx, "HTTPTransport") as transport:
+            pipe = Pipeline(self.store, provider, case_id=case)
+            self.assertTrue(pipe.run_once())  # normalization
+            self.assertTrue(pipe.run_once())  # one reserved dispatch
+            self.store.recover()
+            self.assertFalse(pipe.run_once())
+            transport.assert_not_called()
+        self.assertEqual(calls, [(self.cfg.endpoint, "qwen/qwen4-max")])
+        self.assertIsNone(self.store.checkpoint(case, "OBSERVING"))
+        with self.store.db() as db:
+            self.assertEqual(db.execute("SELECT state FROM cases WHERE id=?", (case,)).fetchone()[0],
+                             "UNKNOWN_PROVIDER_OUTCOME")
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM dispatch_receipts").fetchone()[0], 1)
+
+    def test_service_direct_ingress_requires_authority_and_excludes_completed_handoff(self):
+        import sys
+        from agroscan_v7 import service
+        from fastapi.testclient import TestClient
+
+        env = {
+            "AGROSCAN_V7_DIRECT_MAX": "1",
+            "AGROSCAN_V7_PUBLIC_WORKER": "1",
+            "AGROSCAN_V7_QWEN_API_KEY": self.cfg.api_key,
+            "AGROSCAN_V7_BRIDGE_SECRET": "offline-service-bridge-secret",
+            "AGROSCAN_V7_MAX_USER_ID": "10001",
+            "AGROSCAN_V7_MAX_BOT_ID": "99999",
+            "AGROSCAN_V7_MAX_BOT_TOKEN": "offline-service-max-token",
+        }
+        argv = ["service", "--db", str(self.store.path), "--release", "offline-fixture"]
+        with patch.dict(os.environ, env, clear=True), patch.object(sys, "argv", argv), patch.object(
+            service, "Store", return_value=self.store
+        ), patch("uvicorn.run") as start:
+            service.main()
+            self.assertEqual(TestClient(start.call_args.args[0]).post("/internal/max", json={}).status_code, 503)
+            self.install()
+            service.main()
+            health = TestClient(start.call_args.args[0]).get("/health").json()
+            self.assertTrue(health["intake_enabled"])
+            self.assertTrue(health["inference_executor"])
+            with self.store.db(write=True) as db:
+                db.execute("INSERT INTO completed_handoff_config VALUES(1,1,'fixture','fixture','[]')")
+            with self.assertRaisesRegex(Conflict, "max_ingress_ownership_conflict"):
+                service.main()
+
     def test_two_stage_mock_pipeline(self):
         from test_intelligent_diagnostics import CASE_TEXT, catalog_fixture, control_outputs
 
@@ -228,10 +288,16 @@ class PublicBudgetTests(unittest.TestCase):
 
         def respond(req):
             calls.append(1)
-            content = json.loads(req.content)["messages"][1]["content"]
+            body = json.loads(req.content)
+            self.assertEqual(str(req.url), self.cfg.endpoint)
+            self.assertEqual(body["model"], "qwen/qwen4-max")
+            self.assertEqual(body["reasoning_effort"], "minimal")
+            self.assertEqual(body["response_format"], {"type": "json_object"})
+            content = body["messages"][1]["content"]
             context = json.loads(content[0]["text"])["context"]
             self.assertEqual(context["field_distribution"], "край поля")
             self.assertEqual(context["weather"], "дождь")
+            self.assertEqual(any(part["type"] == "image_url" for part in content), len(calls) == 1)
             value = envelope(
                 control_outputs()[len(calls) - 1],
                 ident="mock-" + str(len(calls)),
@@ -239,19 +305,14 @@ class PublicBudgetTests(unittest.TestCase):
             value["model"] = self.cfg.model
             return httpx.Response(200, json=value)
 
-        class MockPublic(QwenProvider):
-            def execute_reserved(obj, store, lease, request):
-                budget.dispatch(store, lease, request, obj.config, live=True)
-                return _exchange(obj.config, request, obj._transport)
-
-        provider = MockPublic(self.cfg, transport=httpx.MockTransport(respond))
-        provider.live = True
+        provider = QwenProvider.for_public_beta(self.cfg, self.store)
+        provider._transport = httpx.MockTransport(respond)
         from agroscan_v7.max_adapter import MAXAdapter, MockMAX
         from agroscan_v7.max_pilot import initialize, Receiver, authorize_delivery
         from agroscan_v7.store import canonical
         from agroscan_v7 import report, lifecycle, public_worker
 
-        env = patch.dict(os.environ, {"AGROSCAN_ACCESS_MODE": "open_beta"})
+        env = patch.dict(os.environ, {"AGROSCAN_ACCESS_MODE": "open_beta"}, clear=True)
         env.start()
         self.addCleanup(env.stop)
         initialize(self.store, "130068606", "390349358")

@@ -32,14 +32,18 @@ def _strings(value, *, allow_empty=False):
     return value
 
 
-def observations(value, *, photo_ids):
+def observations(value, *, photo_ids, has_client_text=True):
     _keys(value, ("schema", "crop", "uncertainty", "observations", "missing_evidence"))
     if value["schema"] != "agro.v7.observations/v1":
         raise InvalidEvidence("schema_version")
     photos = _strings(photo_ids)
     if len(photos) > 4:
         raise InvalidEvidence("photo_limit")
-    _text(value["crop"])
+    if _text(value["crop"]) not in ("sunflower", "corn", "winter_wheat", "UNKNOWN"):
+        raise InvalidEvidence("unsupported_observed_crop")
+    sources = set(photos)
+    if has_client_text:
+        sources.add("client_text")
     _text(value["uncertainty"])
     _strings(value["missing_evidence"], allow_empty=True)
     items = value["observations"]
@@ -56,7 +60,7 @@ def observations(value, *, photo_ids):
             raise InvalidEvidence("observation_kind")
         _text(item["text"])
         refs = _strings(item["source_refs"])
-        if not set(refs) <= set(photos) | {"client_text"}:
+        if not set(refs) <= sources:
             raise InvalidEvidence("unknown_source")
     # A detached copy prevents a caller mutating validated evidence by alias.
     import json
@@ -112,7 +116,9 @@ def reasoning_v2(value, *, accepted_observations):
     if value["schema"] != "agro.v7.reasoning/v2":
         raise InvalidEvidence("schema_version")
     _text(value["uncertainty"])
-    _strings(value["missing_information"], allow_empty=True)
+    missing = _strings(value["missing_information"], allow_empty=True)
+    missing_labels = {s.strip().casefold().rstrip(".?:")
+                      for s in (*missing, *accepted_observations["missing_evidence"])}
     hypotheses = value["hypotheses"]
     if not isinstance(hypotheses, list) or len(hypotheses) > 5:
         raise InvalidEvidence("hypothesis_limit")
@@ -135,7 +141,9 @@ def reasoning_v2(value, *, accepted_observations):
         if ident in seen:
             raise InvalidEvidence("duplicate_hypothesis")
         seen.add(ident)
-        _text(hypothesis["label"])
+        label = _text(hypothesis["label"])
+        if label.strip().casefold().rstrip(".?:") in missing_labels:
+            raise InvalidEvidence("missing_fact_as_hypothesis")
         if hypothesis["kind"] != "HYPOTHESIS":
             raise InvalidEvidence("hypothesis_kind")
         support = set(_strings(hypothesis["supporting_refs"]))

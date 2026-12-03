@@ -1,4 +1,4 @@
-"""Qwen Chat Completions contract; M2 permits httpx.MockTransport ONLY."""
+"""Qwen Chat Completions. Real inference is restricted to ProxyAPI Qwen4-Max."""
 
 from dataclasses import dataclass, field, asdict, InitVar
 import hashlib
@@ -15,6 +15,9 @@ from .store import canonical
 
 
 _PHONE_ID = re.compile(r"[0-9]{1,4}(?:-[0-9]{2,4}){2,4}")
+LIVE_PROVIDER = "proxyapi"
+LIVE_MODEL = "qwen/qwen4-max"
+LIVE_ENDPOINT = "https://api.proxyapi.ru/v1/chat/completions"
 
 
 class ProviderContractError(ValueError):
@@ -95,7 +98,7 @@ class QwenConfig:
         ):
             raise ProviderContractError("invalid_endpoint")
         model_valid = (
-            (self.model == "qwen/qwen4-max")
+            (self.model == LIVE_MODEL)
             if self.provider == "proxyapi"
             else (
                 re.fullmatch(r"qwen[0-9a-z.-]+", self.model)
@@ -147,20 +150,25 @@ class QwenConfig:
         )
 
     @classmethod
-    def from_env(cls):
-        # No legacy/OpenAI variables and no dotenv imports.
-        provider = os.environ.get("AGROSCAN_V7_QWEN_PROVIDER", "alibaba")
+    def from_env(cls, *, live=False):
+        provider = os.environ.get("AGROSCAN_V7_QWEN_PROVIDER", LIVE_PROVIDER if live else "alibaba")
+        if live and provider != LIVE_PROVIDER:
+            raise ProviderContractError("proxyapi_profile_required")
         return cls(
             provider=provider,
-            model="qwen/qwen4-max" if provider == "proxyapi" else "qwen4-max",
+            model=LIVE_MODEL if provider == LIVE_PROVIDER else "qwen4-max",
             endpoint=os.environ.get(
                 "AGROSCAN_V7_QWEN_ENDPOINT",
-                "https://api.proxyapi.ru/v1/chat/completions"
-                if provider == "proxyapi"
-                else cls.endpoint,
+                LIVE_ENDPOINT if provider == LIVE_PROVIDER else cls.endpoint,
             ),
             api_key=os.environ.get("AGROSCAN_V7_QWEN_API_KEY", ""),
         )
+
+    def require_live_profile(self):
+        if (self.provider, self.model, self.endpoint) != (LIVE_PROVIDER, LIVE_MODEL, LIVE_ENDPOINT):
+            raise ProviderContractError("proxyapi_profile_required")
+        if not self.api_key:
+            raise ProviderContractError("canary_proxyapi_credentials_required")
 
     @property
     def output_reservation_tokens(self):
@@ -277,8 +285,7 @@ class QwenProvider:
 
     @classmethod
     def for_canary(cls, config):
-        if config.provider != "proxyapi" or not config.api_key:
-            raise ProviderContractError("canary_proxyapi_credentials_required")
+        config.require_live_profile()
         obj = object.__new__(cls)
         obj.config, obj._transport, obj.live = config, None, True
         return obj
@@ -297,6 +304,8 @@ class QwenProvider:
     def execute_reserved(self, store, lease, request):
         from .budget import dispatch
 
+        if self.live:
+            self.config.require_live_profile()
         dispatch(store, lease, request, self.config, live=self.live)
         if self.live:
             if type(self._transport) is httpx.MockTransport:
@@ -356,12 +365,10 @@ def _quiet_http_diagnostics():
 @_quiet_http_diagnostics()
 def _exchange(config, request, transport, *, _authorized_probe=False):
     """Wire exchange only. Caller must reserve authority before live transport."""
-    if (
-        config.provider == "proxyapi"
-        and type(transport) is not httpx.MockTransport
-        and not _authorized_probe
-    ):
-        raise ProviderContractError("proxyapi_live_hold")
+    if type(transport) is not httpx.MockTransport:
+        config.require_live_profile()
+        if not _authorized_probe:
+            raise ProviderContractError("proxyapi_live_hold")
     validate_request(config, request)
     started = time.monotonic()
     metadata = {}

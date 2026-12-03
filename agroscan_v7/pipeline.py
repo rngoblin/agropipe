@@ -231,7 +231,8 @@ class Pipeline:
                         raw = strict_json(response.content)
                         accepted = (
                             observations(
-                                raw, photo_ids=[i["id"] for i in normalized["images"]]
+                                raw, photo_ids=[i["id"] for i in normalized["images"]],
+                                has_client_text=bool(data["client_text"].strip()),
                             )
                             if stage == "OBSERVING"
                             else reasoning_v2(

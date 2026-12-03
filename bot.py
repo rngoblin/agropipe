@@ -242,6 +242,9 @@ def _recover_ingress_on_start(store: webhook_ingress.IngressStore) -> dict[str, 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     secret = webhook_ingress.validate_secret(os.environ.get("MAX_WEBHOOK_SECRET"))
+    route_profile = os.environ.get("AGROSCAN_V7_MAX_ROUTE_PROFILE")
+    if os.environ.get("AGROSCAN_V7_REQUIRE_MAX_ROUTE") == "1" and not route_profile:
+        raise RuntimeError("qwen_only_route_profile_required")
     store = webhook_ingress.IngressStore(Path(os.environ.get("AGROPIPE_INGRESS_DB", INGRESS_DB)))
     store.initialize()
     recovery = _recover_ingress_on_start(store)
@@ -250,7 +253,7 @@ async def lifespan(app: FastAPI):
     app.state.ingress_store = store
     app.state.ingress_wakeup = asyncio.Event()
     app.state.v7_max_forwarder = None
-    if route_profile := os.environ.get("AGROSCAN_V7_MAX_ROUTE_PROFILE"):
+    if route_profile:
         from agroscan_v7.ingress_bridge import MAXForwarder
 
         app.state.v7_max_forwarder = MAXForwarder.from_file(route_profile, secret)

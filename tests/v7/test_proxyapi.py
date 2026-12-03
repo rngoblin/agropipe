@@ -128,3 +128,20 @@ class ProxyTests(unittest.TestCase):
             QwenConfig(
                 endpoint="https://<WorkspaceId>.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions"
             )
+
+    def test_live_default_and_wire_gate_reject_alternate_providers(self):
+        with patch.dict(os.environ, {"AGROSCAN_V7_QWEN_API_KEY": "synthetic-key"}, clear=True):
+            self.assertEqual(QwenConfig.from_env(live=True).model, "qwen/qwen4-max")
+        for provider in ("alibaba", "anthropic", "openai"):
+            with self.subTest(provider=provider), patch.dict(
+                os.environ, {"AGROSCAN_V7_QWEN_PROVIDER": provider}
+            ), self.assertRaisesRegex(ProviderContractError, "proxyapi_profile_required"):
+                QwenConfig.from_env(live=True)
+        direct = QwenConfig(endpoint="https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+                            api_key="synthetic-key")
+        with self.assertRaisesRegex(ProviderContractError, "proxyapi_profile_required"):
+            QwenProvider.for_canary(direct)
+        with patch("agroscan_v7.provider.httpx.Client") as client:
+            with self.assertRaisesRegex(ProviderContractError, "proxyapi_profile_required"):
+                _exchange(direct, None, None, _authorized_probe=True)
+            client.assert_not_called()

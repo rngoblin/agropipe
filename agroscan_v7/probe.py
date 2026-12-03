@@ -337,6 +337,13 @@ def execute(authorization_path, approval_sha256):
         or ledger.parent.stat().st_mode & 0o077
     ):
         raise ProbeHold("private_ledger_required")
+    wire_transport = httpx.HTTPTransport(retries=0)
+    if type(wire_transport) is not httpx.MockTransport:
+        try:
+            cfg.require_live_profile()
+        except ValueError:
+            wire_transport.close()
+            raise ProbeHold("proxyapi_profile_required") from None
     # Exclusive creation makes the authorization one-shot across crashes/restarts.
     fd = os.open(ledger, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     os.close(fd)
@@ -372,7 +379,6 @@ def execute(authorization_path, approval_sha256):
             (attempt_id, request.digest, request.body_json, reserved, time.time()),
         )
     # Durable UNKNOWN precedes all possible network side effects. No HTTP retries.
-    wire_transport = httpx.HTTPTransport(retries=0)
     response = _exchange(cfg, request, wire_transport, _authorized_probe=proxy)
     result = {
         "evidence_source": "offline_simulation"

@@ -65,6 +65,24 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaises(Conflict):
             bridge.route(raw, {})
 
+    def test_legacy_intake_freeze_keeps_existing_owners(self):
+        raw = canonical(EVENT).encode()
+        self.assertEqual(self.bridge(enabled=False).route(raw, HEADERS), "v66")
+        frozen = self.bridge(enabled=True, legacy_new_events=False, v7_users=["10001"])
+        self.assertEqual(frozen.route(raw, HEADERS), "v66")
+
+        event = json.loads(raw)
+        event["message"]["body"]["mid"] = "new-v7"
+        self.assertEqual(frozen.route(canonical(event).encode(), HEADERS), "v7")
+        event["message"]["sender"]["user_id"] = 20002
+        event["message"]["body"]["mid"] = "legacy-open-case"
+        self.assertEqual(frozen.route(canonical(event).encode(), HEADERS, legacy_owned=True), "v66")
+        event["message"]["body"]["mid"] = "new-legacy"
+        with self.assertRaisesRegex(Conflict, "legacy_ingress_paused"):
+            frozen.route(canonical(event).encode(), HEADERS)
+        with self.s.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM bridge_routes").fetchone()[0], 3)
+
     def test_bridge_to_existing_pipeline_pdf_delivery_and_restore(self):
         initialize(self.s, "10001", "99999")
         remote = MockMAX(

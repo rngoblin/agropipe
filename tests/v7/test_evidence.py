@@ -1,6 +1,6 @@
 import copy
 import unittest
-from agroscan_v7.contracts import observations, reasoning, InvalidEvidence
+from agroscan_v7.contracts import observations, reasoning, reasoning_v2, InvalidEvidence
 
 
 class EvidenceTests(unittest.TestCase):
@@ -68,3 +68,25 @@ class EvidenceTests(unittest.TestCase):
         self.reason["schema"] = "v999"
         with self.assertRaises(InvalidEvidence):
             reasoning(self.reason, accepted_observations=self.obs)
+
+    def test_observation_cannot_invent_crop_code_or_absent_text_source(self):
+        self.obs["crop"] = "озимая пшеница"
+        with self.assertRaisesRegex(InvalidEvidence, "unsupported_observed_crop"):
+            observations(self.obs, photo_ids=self.photos)
+        self.obs["crop"] = "UNKNOWN"
+        self.obs["observations"][0]["source_refs"] = ["client_text"]
+        with self.assertRaisesRegex(InvalidEvidence, "unknown_source"):
+            observations(self.obs, photo_ids=self.photos, has_client_text=False)
+
+    def test_intake_question_is_not_a_supported_hypothesis(self):
+        assessment = {
+            "schema": "agro.v7.reasoning/v2",
+            "hypotheses": [{**self.reason["hypotheses"][0], "id": "h1", "label": "история поля?"}],
+            "actions": [{"code": "capture_whole_plant", "observation_refs": []}],
+            "uncertainty": self.reason["uncertainty"],
+            "missing_information": [],
+        }
+        with self.assertRaisesRegex(InvalidEvidence, "missing_fact_as_hypothesis"):
+            reasoning_v2(assessment, accepted_observations=self.obs)
+        assessment["hypotheses"] = []
+        self.assertEqual(reasoning_v2(assessment, accepted_observations=self.obs)["hypotheses"], [])

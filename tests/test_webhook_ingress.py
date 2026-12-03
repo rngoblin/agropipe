@@ -108,6 +108,17 @@ def _post(client: TestClient, body: dict, secret: str = SECRET):
     )
 
 
+def test_qwen_only_webhook_never_starts_without_route_profile(tmp_path, monkeypatch):
+    database = tmp_path / "ingress.sqlite3"
+    monkeypatch.setenv("AGROPIPE_INGRESS_DB", str(database))
+    monkeypatch.setenv("AGROSCAN_V7_REQUIRE_MAX_ROUTE", "1")
+    monkeypatch.delenv("AGROSCAN_V7_MAX_ROUTE_PROFILE", raising=False)
+    with pytest.raises(RuntimeError, match="qwen_only_route_profile_required"):
+        with TestClient(bot.app):
+            pytest.fail("webhook started without a verified route profile")
+    assert not database.exists()
+
+
 def test_bot_release_health_reports_process_loaded_code_identity(tmp_path):
     client = _client(_store(tmp_path))
 

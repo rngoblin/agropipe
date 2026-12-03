@@ -229,7 +229,8 @@ print(c)
             asyncio.run(forwarder(True).forward(raw, HEADERS))
         self.assertEqual(asyncio.run(forwarder(False).forward(raw, HEADERS)), "persisted")
         event["message"]["body"]["mid"] = "after-rollback"
-        self.assertIsNone(asyncio.run(forwarder(False).forward(canonical(event).encode(), HEADERS)))
+        with self.assertRaisesRegex(Conflict, "v7_ingress_paused"):
+            asyncio.run(forwarder(False).forward(canonical(event).encode(), HEADERS))
         self.assertEqual(len(calls), 2)
 
     def test_crm_production_configuration_has_tls_no_redirect_and_private_token(self):

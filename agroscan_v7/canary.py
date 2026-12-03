@@ -18,9 +18,7 @@ from .store import Store, Conflict, canonical
 
 
 def configuration(output_tokens=1024):
-    base = QwenConfig.from_env()
-    if base.provider != "proxyapi":
-        raise Conflict("proxyapi_profile_required")
+    base = QwenConfig.from_env(live=True)
     return QwenConfig(
         provider=base.provider,
         endpoint=base.endpoint,
@@ -122,6 +120,7 @@ def preflight(store, case_id, config):
 
 
 def execute(store, authorization, approval_sha256, config):
+    provider = QwenProvider.for_canary(config)
     budget.authorize_canary(store, authorization, approval_sha256)
     with store.db() as db:
         policy = budget.policy_for(db)
@@ -133,7 +132,7 @@ def execute(store, authorization, approval_sha256, config):
         # Delivery must remain held, even though this command has no delivery path.
         if not db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
             raise budget.FinancialHold("delivery_hold_required")
-    runner = Pipeline(store, QwenProvider.for_canary(config), case_id=policy.case_id)
+    runner = Pipeline(store, provider, case_id=policy.case_id)
     store.recover()
     for _ in range(4):
         if policy.observing_only and store.checkpoint(policy.case_id, "OBSERVING"):
