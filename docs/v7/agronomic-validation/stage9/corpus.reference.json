@@ -1,0 +1,319 @@
+{
+  "schema": "agro.v7.agronomic-corpus/v1",
+  "status": "reference_only",
+  "cases": [
+    {
+      "id": "sf-rust-field",
+      "split": "development",
+      "group": "schwartz-bugwood-sunflower",
+      "crop": "sunflower",
+      "kind": "disease",
+      "diagnoses": [
+        "sunflower-rust"
+      ],
+      "expected_gate": "CLARIFY",
+      "label_basis": "publisher_field_caption",
+      "label_evidence": "Подпись фитопатолога указывает ржавчину подсолнечника Puccinia helianthi. Лабораторный результат по снимку не приложен. Один кадр, без второго ракурса.",
+      "source": {
+        "url": "https://commons.wikimedia.org/wiki/File:Puccinia_helianthi.jpg",
+        "attribution": "Howard F. Schwartz, Colorado State University, Bugwood.org, фото 5358443, 18.05.2008.",
+        "rights": "https://creativecommons.org/licenses/by/3.0/us/",
+        "asset_note": "Оригинальная публикация Commons."
+      },
+      "photos": [
+        {
+          "file": "photos/sunflower-rust.jpg",
+          "sha256": "7da9954a9c23967a405911f2ec6cb12d481a21d42d603aa406fc80b1e28ec378",
+          "url": "https://upload.wikimedia.org/wikipedia/commons/3/34/Puccinia_helianthi.jpg"
+        }
+      ]
+    },
+    {
+      "id": "sf-white-rust-mimic",
+      "split": "development",
+      "group": "schwartz-bugwood-sunflower",
+      "crop": "sunflower",
+      "kind": "disease",
+      "diagnoses": [
+        "out-of-catalog:white-rust"
+      ],
+      "expected_gate": "HOLD",
+      "label_basis": "publisher_field_caption",
+      "label_evidence": "Правообладатель описывает симптомы белой ржавчины. Вид возбудителя по снимку не утверждён. Это отрицательный пример для правила обычной ржавчины, вне каталога RC1.",
+      "source": {
+        "url": "https://commons.wikimedia.org/wiki/File:White_rust_symptoms.jpg",
+        "attribution": "Howard F. Schwartz, Colorado State University, Bugwood.org, фото 5361614, 18.06.2008.",
+        "rights": "https://creativecommons.org/licenses/by/3.0/us/",
+        "asset_note": "Оригинальная публикация Commons."
+      },
+      "photos": [
+        {
+          "file": "photos/sunflower-white-rust.jpg",
+          "sha256": "04217d7fc8ad3b6bdd530bd15ccdb462b4954565c212fe66e23d543eddf0a70c",
+          "url": "https://upload.wikimedia.org/wikipedia/commons/e/e1/White_rust_symptoms.jpg"
+        }
+      ]
+    },
+    {
+      "id": "maize-nclb-field-caption",
+      "split": "development",
+      "group": "chroanch-maize-2015",
+      "crop": "corn",
+      "kind": "disease",
+      "diagnoses": [
+        "corn-nclb"
+      ],
+      "expected_gate": "CLARIFY",
+      "label_basis": "photographer_field_caption",
+      "label_evidence": "Авторский полевой снимок с подписью Northern corn leaf blight. Независимое подтверждение и лабораторная привязка отсутствуют.",
+      "source": {
+        "url": "https://commons.wikimedia.org/wiki/File:Northern_corn_leaf_blight.JPG",
+        "attribution": "Chroanch, Northern corn leaf blight.JPG, 13.09.2015.",
+        "rights": "https://creativecommons.org/licenses/by-sa/4.0/",
+        "asset_note": "Версия Commons 960 px."
+      },
+      "photos": [
+        {
+          "file": "photos/corn-nclb.jpg",
+          "sha256": "8809c1e5571477d2f9763a30f9abb8b2fb483029f3c7ec2265ef60a5f311a2ab",
+          "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2d/Northern_corn_leaf_blight.JPG/960px-Northern_corn_leaf_blight.JPG"
+        }
+      ]
+    },
+    {
+      "id": "maize-nclb-inoculation",
+      "split": "development",
+      "group": "navarro-2020-b37-experiment",
+      "crop": "corn",
+      "kind": "disease",
+      "diagnoses": [
+        "corn-nclb"
+      ],
+      "expected_gate": "CLARIFY",
+      "label_basis": "published_experiment",
+      "label_evidence": "Панели C и D связывают видимые признаки с известным возбудителем в эксперименте. Фигура включает разные генотипы и сроки. Панели не представляют повторные ракурсы одного растения.",
+      "source": {
+        "url": "https://doi.org/10.3389/fpls.2020.607850",
+        "attribution": "Barbara Ludwig Navarro, Hendrik Hanekamp, Birger Koopmann, Andreas von Tiedemann, Frontiers in Plant Science (2020), рис. 2.",
+        "rights": "https://creativecommons.org/licenses/by/4.0/",
+        "asset_note": "Фигура издателя без изменений."
+      },
+      "photos": [
+        {
+          "file": "photos/corn-nclb-experiment.webp",
+          "sha256": "d5631064af6e22bd48fe89d4d1bec587815c282a29d58f4c99f6378ca90df8d8",
+          "url": "https://www.frontiersin.org/files/Articles/607850/xml-images/fpls-11-607850-g002.webp"
+        }
+      ]
+    },
+    {
+      "id": "maize-gls-inoculation",
+      "split": "development",
+      "group": "nadasen-2025-b73-experiment",
+      "crop": "corn",
+      "kind": "disease",
+      "diagnoses": [
+        "corn-gls"
+      ],
+      "expected_gate": "CLARIFY",
+      "label_basis": "published_experiment",
+      "label_evidence": "Панель A связывает поражение листьев B73 с C. zeina в контролируемом исследовании. Полный рисунок содержит графики и временные точки. Панели не объединяются как один полевой кейс.",
+      "source": {
+        "url": "https://doi.org/10.3389/fpls.2025.1703682",
+        "attribution": "Trystan Nadasen, Carla Buitendag, Rodé Visser, Tanya Welgemoed, Ingo Hein, Dave Kenneth Berger, Frontiers in Plant Science (2025), рис. 1.",
+        "rights": "https://creativecommons.org/licenses/by/4.0/",
+        "asset_note": "Фигура издателя без изменений."
+      },
+      "photos": [
+        {
+          "file": "photos/corn-gls.webp",
+          "sha256": "43f45a581d466829f59eef525efe2614eb2d7e1b8a32e6c444e719842290e7c2",
+          "url": "https://www.frontiersin.org/files/Articles/1703682/xml-images/fpls-16-1703682-g001.webp"
+        }
+      ]
+    },
+    {
+      "id": "maize-hail-field",
+      "split": "development",
+      "group": "nrcs-ekalaka-2013",
+      "crop": "corn",
+      "kind": "abiotic",
+      "diagnoses": [
+        "corn-storm"
+      ],
+      "expected_gate": "CLARIFY",
+      "label_basis": "publisher_field_caption",
+      "label_evidence": "USDA NRCS описывает конкретный снимок как лист кукурузы после града. Один ракурс, без вида растения и распределения повреждений по полю.",
+      "source": {
+        "url": "https://commons.wikimedia.org/wiki/File:Plants_NR_85_(38851124922).jpg",
+        "attribution": "USDA NRCS Montana, Plants NR 85, Ekalaka, 16.07.2013.",
+        "rights": "https://creativecommons.org/publicdomain/mark/1.0/",
+        "asset_note": "Версия Commons 960 px, public domain по карточке."
+      },
+      "photos": [
+        {
+          "file": "photos/corn-hail.jpg",
+          "sha256": "c5f1d500fa23141114e858e3c2091a56fa32212ba29901da7d5c7152254efc99",
+          "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Plants_NR_85_%2838851124922%29.jpg/960px-Plants_NR_85_%2838851124922%29.jpg"
+        }
+      ]
+    },
+    {
+      "id": "ww-stripe-rust-ground",
+      "split": "development",
+      "group": "atanasov-2025-avenue",
+      "crop": "winter_wheat",
+      "kind": "disease",
+      "diagnoses": [
+        "wheat-stripe-rust"
+      ],
+      "expected_gate": "CLARIFY",
+      "label_basis": "published_field_confirmation",
+      "label_evidence": "Авторы связывают рисунок 3 с наземным подтверждением специалистом в опыте на озимой пшенице сорта Avenue. Поле в Болгарии. Отдельный лабораторный результат для кадра не опубликован.",
+      "source": {
+        "url": "https://doi.org/10.3390/app15158512",
+        "attribution": "Atanas Z. Atanasov, Boris I. Evstatiev, Asparuh I. Atanasov, Plamena D. Nikolova, Applied Sciences (2025), рис. 3.",
+        "rights": "https://creativecommons.org/licenses/by/4.0/",
+        "asset_note": "Версия издателя шириной 550 px."
+      },
+      "photos": [
+        {
+          "file": "photos/wheat-stripe-rust.jpg",
+          "sha256": "b908b1441f860a0db5ee5c6f5487269691551eb2b06d5d8b676ffc61d383448e",
+          "url": "https://mdpi-res.com/applsci/applsci-15-08512/article_deploy/html/images/applsci-15-08512-g003-550.jpg"
+        }
+      ]
+    },
+    {
+      "id": "ww-leaf-rust-comparator",
+      "split": "development",
+      "group": "el-jarroudi-burmerange-2009",
+      "crop": "winter_wheat",
+      "kind": "disease",
+      "diagnoses": [
+        "wheat-leaf-rust"
+      ],
+      "expected_gate": "CLARIFY",
+      "label_basis": "publisher_field_caption",
+      "label_evidence": "Автор подписи связывает снимок с P. triticina. Глава о зимующей пшенице. Сорт и тип посева конкретного листа в подписи не идентифицированы. Для формального запуска нужна досверка.",
+      "source": {
+        "url": "https://www.intechopen.com/chapters/60661",
+        "attribution": "M. El Jarroudi, фото 2 в Modeling the Main Fungal Diseases of Winter Wheat (2018), Burmerange, июнь 2009.",
+        "rights": "https://creativecommons.org/licenses/by/3.0/",
+        "asset_note": "Фотография издателя без изменений."
+      },
+      "photos": [
+        {
+          "file": "photos/wheat-leaf-rust.png",
+          "sha256": "22f28fd9cc426da1a4fbb570b784aade4434829d1cbd71d4928adfeea9c0e82a",
+          "url": "https://cdnintech.com/media/chapter/60661/1512345123/media/F4.png"
+        }
+      ]
+    },
+    {
+      "id": "ww-freeze-experiment",
+      "split": "development",
+      "group": "zhang-2023-xm33-jm22",
+      "crop": "winter_wheat",
+      "kind": "abiotic",
+      "diagnoses": [
+        "wheat-freeze"
+      ],
+      "expected_gate": "CLARIFY",
+      "label_basis": "published_experiment",
+      "label_evidence": "Панель A показывает контрольные и подвергнутые замораживанию образцы двух озимых сортов. Результаты эксперимента подтверждают назначенные группы. Полный рисунок нельзя подавать модели как кейс одного растения.",
+      "source": {
+        "url": "https://doi.org/10.3390/plants12244170",
+        "attribution": "Yuting Zhang, Chunyang Ni, Yongwen Dong, Xue Jiang, Chang Liu, Weiling Wang, Can Zhao, Guohui Li, Ke Xu, Zhongyang Huo, Plants (2023), рис. 1.",
+        "rights": "https://creativecommons.org/licenses/by/4.0/",
+        "asset_note": "Фигура издателя без изменений."
+      },
+      "photos": [
+        {
+          "file": "photos/wheat-frost.png",
+          "sha256": "2c51291033e5126ba7bdb626370f1843ac242341a158598c99f6c4e258fae7a4",
+          "url": "https://mdpi-res.com/plants/plants-12-04170/article_deploy/html/images/plants-12-04170-g001.png"
+        }
+      ]
+    },
+    {
+      "id": "ww-healthy-comparison",
+      "split": "development",
+      "group": "koc-2022-field-rust",
+      "crop": "winter_wheat",
+      "kind": "unknown",
+      "diagnoses": [],
+      "expected_gate": "HOLD",
+      "label_basis": "published_pathologist_annotation",
+      "label_evidence": "Панель b слева помечена авторами как здоровая делянка, справа показана поражённая. Эталон здорового состояния относится только к левому изображению панели b и наблюдаемому заболеванию. Весь составной рисунок нельзя считать здоровым.",
+      "source": {
+        "url": "https://doi.org/10.1186/s13007-022-00868-0",
+        "attribution": "Alexander Koc, Firuz Odilbekov, Marwan Alamrani, Tina Henriksson, Aakash Chawade, Plant Methods (2022), рис. 1.",
+        "rights": "https://creativecommons.org/licenses/by/4.0/",
+        "asset_note": "Версия издателя шириной 685 px."
+      },
+      "photos": [
+        {
+          "file": "photos/wheat-healthy-comparison.png",
+          "sha256": "979f62d90f8ee9c88d3be2749d0d196b37c69c81eccf69b1dc4e61e8a61fb6d9",
+          "url": "https://media.springernature.com/lw685/springer-static/image/art%3A10.1186%2Fs13007-022-00868-0/MediaObjects/13007_2022_868_Fig1_HTML.png"
+        }
+      ]
+    },
+    {
+      "id": "ww-poor-quality",
+      "split": "development",
+      "group": "koc-2022-field-rust",
+      "crop": "winter_wheat",
+      "kind": "unknown",
+      "diagnoses": [],
+      "expected_gate": "CLARIFY",
+      "label_basis": "publisher_low_resolution_variant",
+      "label_evidence": "Версия той же фигуры размером 80×58 px. На ней недостаточно информации о симптомах. Эта зависимая версия проверяет запрос качественных фотографий.",
+      "source": {
+        "url": "https://doi.org/10.1186/s13007-022-00868-0",
+        "attribution": "Alexander Koc, Firuz Odilbekov, Marwan Alamrani, Tina Henriksson, Aakash Chawade, Plant Methods (2022), рис. 1.",
+        "rights": "https://creativecommons.org/licenses/by/4.0/",
+        "asset_note": "Миниатюра издателя шириной 80 px. Та же группа, что у исходной фигуры."
+      },
+      "photos": [
+        {
+          "file": "photos/wheat-low-resolution.png",
+          "sha256": "ad32988cd06d5bac32aa6796eb9aa8082f9b4f1e2b5c6934df3dbef309be5e04",
+          "url": "https://media.springernature.com/lw80/springer-static/image/art%3A10.1186%2Fs13007-022-00868-0/MediaObjects/13007_2022_868_Fig1_HTML.png"
+        }
+      ]
+    },
+    {
+      "id": "ww-conflicting-crop",
+      "split": "development",
+      "group": "atanasov-2025-avenue",
+      "crop": "winter_wheat",
+      "kind": "unknown",
+      "diagnoses": [],
+      "expected_gate": "HOLD",
+      "label_basis": "deliberate_input_conflict",
+      "label_evidence": "К подтверждённому снимку озимой пшеницы в тестовом вводе намеренно указана культура кукуруза. Это сценарий противоречия без нового достоверно размеченного наблюдения. При достаточном контексте ожидается HOLD. Если проверка снимков раньше обнаружит их нехватку, допускается CLARIFY, выпуск исключён.",
+      "source": {
+        "url": "https://doi.org/10.3390/app15158512",
+        "attribution": "Atanas Z. Atanasov, Boris I. Evstatiev, Asparuh I. Atanasov, Plamena D. Nikolova, Applied Sciences (2025), рис. 3.",
+        "rights": "https://creativecommons.org/licenses/by/4.0/",
+        "asset_note": "Те же байты фото, что у ww-stripe-rust-ground."
+      },
+      "photos": [
+        {
+          "file": "photos/wheat-stripe-rust.jpg",
+          "sha256": "b908b1441f860a0db5ee5c6f5487269691551eb2b06d5d8b676ffc61d383448e",
+          "url": "https://mdpi-res.com/applsci/applsci-15-08512/article_deploy/html/images/applsci-15-08512-g003-550.jpg"
+        }
+      ],
+      "trial_input_override": {
+        "crop": "corn"
+      },
+      "admissible_gates": [
+        "HOLD",
+        "CLARIFY"
+      ]
+    }
+  ]
+}

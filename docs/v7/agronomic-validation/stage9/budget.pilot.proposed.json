@@ -1,0 +1,16 @@
+{
+  "status": "proposed_no_authority",
+  "currency": "RUB",
+  "authorized_micro": 0,
+  "proposed_provider_one_time_budget_micro": 800000000,
+  "proposed_local_batch_limit_micro": 800000000,
+  "proposed_local_case_limit_micro": 80000000,
+  "proposed_local_request_limit_micro": 40000000,
+  "max_cases": 10,
+  "max_calls_per_case": 2,
+  "max_dispatches": 20,
+  "max_concurrent": 1,
+  "provider_enforcement_evidence": null,
+  "case_allowlist": [],
+  "permission_ref": null
+}
