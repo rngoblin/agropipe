@@ -3,7 +3,9 @@
 import argparse
 import logging
 import os
+import sqlite3
 import threading
+import time
 from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, Request
@@ -24,14 +26,31 @@ def create_app(
     pipeline=None,
     transport_for_recipient=None,
     completed_bridge=None,
+    worker_interval=1,
+    worker_timeout=600,
 ):
+    worker_required = enabled or completed_bridge is not None
+    lock = threading.Lock()
+    worker = {"state": "starting" if worker_required else "disabled", "errors": 0}
+    last_progress = time.monotonic()
+    thread = None
+
+    def mark(state):
+        nonlocal last_progress
+        with lock:
+            worker["state"] = state
+            last_progress = time.monotonic()
+            if state == "error":
+                worker["errors"] += 1
+
     @asynccontextmanager
     async def lifespan(app):
+        nonlocal thread
         stop = threading.Event()
 
         def work():
-            while not stop.wait(1):
-                if enabled or completed_bridge is not None:
+            try:
+                while not stop.is_set():
                     try:
                         if enabled:
                             receiver.work_once()
@@ -50,38 +69,64 @@ def create_app(
                                 handoff_only=handoff_active,
                             )
                     except Exception:
-                        pass  # Durable state is authoritative; no sensitive logs.
+                        mark("error")  # Do not log arbitrary exception text.
+                    else:
+                        mark("running")
+                    stop.wait(worker_interval)
+            finally:
+                mark("stopped")
 
-        thread = threading.Thread(target=work, daemon=True)
-        thread.start()
-        yield
-        stop.set()
-        thread.join(timeout=2)
+        if worker_required:
+            mark("starting")
+            thread = threading.Thread(target=work, daemon=True, name="agroscan-v7-worker")
+            thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            if thread is not None:
+                thread.join(timeout=2)
+                mark("stopped")
 
     api = FastAPI(lifespan=lifespan)
 
+    @api.get("/livez")
+    def live():
+        return {"status": "alive"}
+
     @api.get("/health")
     def health():
-        with store.db() as db:
-            controls = dict(
-                db.execute(
-                    "SELECT inference_hold,delivery_hold FROM controls"
-                ).fetchone()
-            )
-            db.execute("SELECT count(*) FROM cases").fetchone()
-        return {
-            "status": "ready",
+        with lock:
+            worker_status = dict(worker)
+            if worker_status["state"] in ("starting", "running"):
+                if thread is None or not thread.is_alive():
+                    worker_status["state"] = "stopped"
+                elif time.monotonic() - last_progress >= worker_timeout:
+                    worker_status["state"] = "stalled"
+        try:
+            with store.db() as db:
+                controls = dict(
+                    db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()
+                )
+                db.execute("SELECT count(*) FROM cases").fetchone()
+            handoff_enabled = completed_bridge.enabled() if completed_bridge else False
+            financial_hold = summary(store)["live_hold"]
+        except (sqlite3.Error, Conflict, OSError, TypeError):
+            return JSONResponse({"status": "unavailable", "reason": "storage"}, status_code=503)
+        ready = worker_status["state"] in ("running", "disabled")
+        return JSONResponse({
+            "status": "ready" if ready else "unavailable",
             "release": release,
             "ingress_connected": False,
             "intake_enabled": enabled,
-            "completed_handoff_enabled": completed_bridge.enabled()
-            if completed_bridge
-            else False,
+            "completed_handoff_enabled": handoff_enabled,
+            "handoff_rejected": getattr(completed_bridge, "rejected", 0),
+            "worker": worker_status,
             "controls": controls,
-            "financial_hold": summary(store)["live_hold"],
+            "financial_hold": financial_hold,
             "inference_executor": pipeline is not None,
             "delivery_executor": transport_for_recipient is not None,
-        }
+        }, status_code=200 if ready else 503)
 
     @api.post("/internal/max")
     async def accept(request: Request):

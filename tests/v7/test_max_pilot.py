@@ -1,6 +1,8 @@
 import base64
 from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
 import json
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
@@ -298,7 +300,65 @@ class PilotTests(unittest.TestCase):
             self.assertEqual(
                 db.execute("SELECT state FROM outbox").fetchone()[0], "UNKNOWN"
             )
+            outbox = db.execute("SELECT id FROM outbox").fetchone()[0]
+        with self.assertRaises(Conflict):
+            authorize_delivery(s, ADMIN, outbox, expires=3000)
         self.assertEqual(len(calls), 3)
+
+    def test_expired_permit_migration_and_concurrent_renewal(self):
+        s, expired = self.prepared()
+        # Reconstruct the v4 uniqueness rule with its real permit row intact.
+        with s.db(write=True) as db:
+            db.execute("ALTER TABLE max_delivery_permits RENAME TO v5_permits")
+            db.execute(
+                "CREATE TABLE max_delivery_permits(id TEXT PRIMARY KEY,outbox_id TEXT UNIQUE,"
+                "recipient TEXT,digest TEXT,bot_id TEXT,expires REAL,actor TEXT)"
+            )
+            db.execute("INSERT INTO max_delivery_permits SELECT * FROM v5_permits")
+            db.execute("DROP TABLE v5_permits")
+            db.execute("PRAGMA user_version=4")
+            outbox = db.execute("SELECT id FROM outbox").fetchone()[0]
+        s.migrate()
+        s.migrate()
+        self.clock[0] = 2000
+        wire, calls = self.wire()
+        self.assertFalse(delivery.run_once(s, wire, permit_id=expired))
+        self.assertEqual(calls, [])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            permits = list(pool.map(
+                lambda _: authorize_delivery(s, ADMIN, outbox, expires=3000), range(2)
+            ))
+        self.assertEqual(len(set(permits)), 1)
+        self.assertNotEqual(permits[0], expired)
+        self.assertFalse(delivery.run_once(s, wire, permit_id=expired))
+        self.assertTrue(delivery.run_once(s, wire, permit_id=permits[0]))
+        self.assertFalse(delivery.run_once(s, wire, permit_id=permits[0]))
+        self.assertEqual(calls.count("/messages"), 1)
+        with s.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM max_delivery_permits").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM max_delivery_use").fetchone()[0], 1)
+        with s.db(write=True) as db, self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+            db.execute("UPDATE max_delivery_permits SET expires=9999")
+
+    def test_pdf_dispatch_rejects_recipient_different_from_admission(self):
+        s, permit = self.prepared()
+        with s.db(write=True) as db:
+            db.execute("UPDATE outbox SET recipient='20002'")
+        wire, calls = self.wire()
+        self.assertFalse(delivery.run_once(s, wire, permit_id=permit))
+        self.assertEqual(calls, [])
+
+    def test_revocation_after_upload_stops_message_and_prevents_replay(self):
+        s, permit = self.prepared()
+        wire, calls = self.wire()
+        with s.db() as db:
+            grant = db.execute("SELECT grant_id FROM admissions").fetchone()[0]
+        with patch.object(wire, "_wait_for_processing", side_effect=lambda: access.revoke(s, ADMIN, grant)):
+            self.assertTrue(delivery.run_once(s, wire, permit_id=permit))
+        self.assertEqual(calls, ["/uploads", "/file"])
+        self.assertFalse(delivery.run_once(s, wire, permit_id=permit))
+        with s.db() as db:
+            self.assertEqual(db.execute("SELECT state FROM outbox").fetchone()[0], "UNKNOWN")
 
     def test_crash_delivery_recovery_no_resend(self):
         s, permit = self.prepared()

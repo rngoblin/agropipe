@@ -4,14 +4,30 @@ import hashlib
 import hmac
 import secrets
 from . import access
-from .store import Conflict, canonical
+from .store import Conflict, SCHEMA_VERSION, canonical
 from .provider import strict_json
+
+
+def create_permit_table(db):
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS max_delivery_permits(id TEXT PRIMARY KEY,outbox_id TEXT NOT NULL,recipient TEXT,digest TEXT,bot_id TEXT,expires REAL,actor TEXT)"
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS delivery_permits_outbox ON max_delivery_permits(outbox_id,expires)"
+    )
+    for verb in ("UPDATE", "DELETE"):
+        db.execute(
+            f"CREATE TRIGGER IF NOT EXISTS max_delivery_permits_no_{verb.lower()} "
+            f"BEFORE {verb} ON max_delivery_permits BEGIN SELECT RAISE(ABORT,'immutable'); END"
+        )
 
 
 def initialize(store, user_id, bot_id):
     user_id = access.identity(str(user_id))
     bot_id = access.identity(str(bot_id))
     with store.db(write=True) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+            raise Conflict("explicit_v5_migration_required")
         db.execute(
             "CREATE TABLE IF NOT EXISTS max_pilot_config(id INTEGER PRIMARY KEY CHECK(id=1), user_id TEXT, bot_id TEXT)"
         )
@@ -27,9 +43,7 @@ def initialize(store, user_id, bot_id):
         db.execute(
             "CREATE TRIGGER IF NOT EXISTS max_route_immutable BEFORE UPDATE OF event_key,digest,route,raw ON max_events BEGIN SELECT RAISE(ABORT,'immutable'); END"
         )
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS max_delivery_permits(id TEXT PRIMARY KEY,outbox_id TEXT UNIQUE,recipient TEXT,digest TEXT,bot_id TEXT,expires REAL,actor TEXT)"
-        )
+        create_permit_table(db)
         db.execute(
             "CREATE TABLE IF NOT EXISTS max_delivery_use(permit_id TEXT PRIMARY KEY,attempt_id TEXT UNIQUE)"
         )
@@ -37,7 +51,6 @@ def initialize(store, user_id, bot_id):
             "CREATE TABLE IF NOT EXISTS max_upload_receipts(outbox_id TEXT PRIMARY KEY,token TEXT,digest TEXT,occurred REAL)"
         )
         for table in (
-            "max_delivery_permits",
             "max_delivery_use",
             "max_upload_receipts",
         ):
@@ -104,6 +117,7 @@ class Receiver:
         key = hashlib.sha256(canonical([config["bot_id"], mid]).encode()).hexdigest()
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
         with self.store.db(write=True) as db:
+            access.require_active(db, user)
             old = db.execute(
                 "SELECT * FROM max_events WHERE event_key=?", (key,)
             ).fetchone()
@@ -201,6 +215,29 @@ def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False):
             or (not public_beta and row["recipient"] != config["user_id"])
         ):
             raise Conflict("permit_scope")
+        if db.execute(
+            "SELECT 1 FROM delivery_attempts WHERE outbox_id=? LIMIT 1", (outbox_id,)
+        ).fetchone() or db.execute(
+            "SELECT 1 FROM max_delivery_permits p JOIN max_delivery_use u ON u.permit_id=p.id "
+            "WHERE p.outbox_id=? LIMIT 1", (outbox_id,)
+        ).fetchone():
+            raise Conflict("delivery_attempt_already_started")
+        from .delivery import READY_REPORT
+
+        if not db.execute(
+            READY_REPORT + " AND o.id=?", (int(access.mode() == "open_beta"), store.now(), outbox_id)
+        ).fetchone():
+            raise Conflict("delivery_gate_closed")
+        prior = db.execute(
+            "SELECT * FROM max_delivery_permits WHERE outbox_id=? AND expires>? ORDER BY expires DESC LIMIT 1",
+            (outbox_id, store.now()),
+        ).fetchone()
+        if prior:
+            if (prior["recipient"], prior["digest"], prior["bot_id"]) != (
+                row["recipient"], row["digest"], config["bot_id"]
+            ):
+                raise Conflict("permit_scope")
+            return prior["id"]
         ident = secrets.token_hex(16)
         db.execute(
             "INSERT INTO max_delivery_permits VALUES(?,?,?,?,?,?,?)",

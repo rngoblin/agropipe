@@ -445,8 +445,8 @@ class LifecycleTests(unittest.TestCase):
         event["message"]["body"]["text"] = "corn\nchanged"
         with self.assertRaises(Conflict):
             self.receive(event)
-        access.revoke(self.store, ADMIN, self.grant["id"])
-        grant = access.issue(self.store, ADMIN, "10001", quota=1, expires=9000)
+        self.clock[0] = 9001  # Renewal after expiry; explicit revocation blocks identity.
+        grant = access.issue(self.store, ADMIN, "10001", quota=1, expires=10000)
         access.activate(self.store, grant["token"], "10001")
         event = deepcopy(EVENT)
         event["message"]["body"]["mid"] = "second"
@@ -512,6 +512,13 @@ class LifecycleTests(unittest.TestCase):
         webhook = client.post("/webhook", headers=HEADERS, json=EVENT)
         self.assertEqual(webhook.status_code, 200)
         case, rid = self.rendered()
+        for path in ("/api/cases/" + case, "/api/cases/" + case + "/photos/photo-1", "/api/reports/" + rid):
+            self.assertEqual(client.get(path).status_code, 401)
+            self.assertEqual(
+                client.get(path, headers={"Authorization": "Bearer " + self.grant["token"]}).status_code,
+                401,
+            )
+        self.assertEqual(client.get("/api/reports/" + rid, headers={"Authorization": op_token}).status_code, 401)
         self.assertEqual(
             client.get("/api/reports/" + rid, headers=oh).headers["content-type"],
             "application/pdf",

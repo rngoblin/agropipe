@@ -180,13 +180,29 @@ class CompletedHandoffTests(unittest.TestCase):
         with self.assertRaises(Conflict):
             bridge.run_once()
         (case / "photos/1.jpg").write_bytes(b"bad")
-        with self.assertRaises(Conflict):
-            handoff.Bridge(self.store, guard_verified=lambda: True).run_once()
+        bridge = handoff.Bridge(self.store, guard_verified=lambda: True)
+        self.assertFalse(bridge.run_once())
+        self.assertEqual(bridge.rejected, 1)
         self.assertFalse((case / handoff.MARKER).exists())
         handoff.stop(self.store)
         self.clock[0] = 4600
         with self.assertRaises(Conflict):
             self.activate()
+
+    def test_corrupt_manifest_isolated_across_ticks(self):
+        self.activate()
+        broken = self.source("a-broken")
+        (broken / "assembly.json").write_text("{")
+        good = self.source("b-good")
+        bridge = handoff.Bridge(self.store, guard_verified=lambda: True)
+        self.assertTrue(bridge.run_once())
+        self.assertEqual(bridge.rejected, 1)
+        self.assertTrue((good / handoff.MARKER).exists())
+        self.assertFalse((broken / handoff.MARKER).exists())
+        self.assertFalse(bridge.run_once())
+        self.assertEqual(bridge.rejected, 1)
+        with self.store.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM cases").fetchone()[0], 1)
 
     def test_completed_case_to_pdf_approved_mock_delivery(self):
         self.activate()

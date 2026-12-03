@@ -24,7 +24,7 @@ def mode():
 
 
 def register_beta(store, db, client):
-    client = identity(client)
+    client = require_active(db, client)
     ident = "open-beta:" + client
     # Zero quota/expiry are sentinels, not limits. Invite-only excludes these rows.
     changed = db.execute(
@@ -43,6 +43,16 @@ def identity(value):
     if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", value):
         raise Conflict("invalid_client_identity")
     return value
+
+
+def require_active(db, client):
+    """A revoked grant blocks its MAX identity, across modes and invitations."""
+    client = identity(client)
+    if db.execute(
+        "SELECT 1 FROM grants WHERE identity=? AND revoked=1 LIMIT 1", (client,)
+    ).fetchone():
+        raise Conflict("client_blocked")
+    return client
 
 
 def verifier(token):
@@ -64,6 +74,7 @@ def issue(store, actor, client, *, quota, expires):
     token = secrets.token_urlsafe(32)
     ident = secrets.token_hex(16)
     with store.db(write=True) as db:
+        require_active(db, client)
         db.execute(
             "INSERT INTO grants(id,verifier,identity,expires,quota) VALUES(?,?,?,?,?)",
             (ident, verifier(token), client, expires, quota),
@@ -79,6 +90,7 @@ def activate(store, token, client):
     digest = verifier(token)
     identity(client)
     with store.db(write=True) as db:
+        require_active(db, client)
         row = db.execute("SELECT * FROM grants WHERE verifier=?", (digest,)).fetchone()
         if (
             not row
@@ -102,6 +114,7 @@ def validate(store, token, client):
         with store.db(write=True) as db:
             return register_beta(store, db, client)
     with store.db() as db:
+        require_active(db, client)
         row = db.execute(
             "SELECT * FROM grants WHERE verifier=?", (verifier(token),)
         ).fetchone()
@@ -121,7 +134,7 @@ def grant_for(store, db, client):
         return register_beta(store, db, client)
     rows = db.execute(
         "SELECT * FROM grants WHERE identity=? AND activated=1 AND revoked=0 AND expires>? ORDER BY expires,id",
-        (identity(client), store.now()),
+        (require_active(db, client), store.now()),
     ).fetchall()
     for row in rows:
         used = db.execute(

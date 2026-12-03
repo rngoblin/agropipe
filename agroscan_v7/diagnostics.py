@@ -1,4 +1,4 @@
-"""Owner-only, bounded failure bodies. Never logs content or credentials."""
+"""Private provider receipts and bounded, content-free response summaries."""
 
 import argparse
 import fcntl
@@ -15,24 +15,14 @@ MAX_TOTAL_BYTES = 16_000_000
 RETENTION_SECONDS = 7 * 86400
 
 
-def redact(raw, secret=""):
-    text = raw[:MAX_BYTES].decode("utf-8", errors="replace")
-    # Normalize valid JSON, including escaped secrets; handle unicode escapes in
-    # incomplete JSON too. This is diagnostic text, not a reparsed model result.
-    try:
-        text = json.dumps(json.loads(text), ensure_ascii=False)
-    except (ValueError, RecursionError):
-        text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), text)
-    if secret:
-        for variant in (secret, json.dumps(secret)[1:-1]):
-            text = text.replace(variant, "[REDACTED]")
-    text = re.sub(r'(?i)Bearer\s+[^\s"\\]+', "Bearer [REDACTED]", text)
-    text = re.sub(r'data:image/[^\s"\\]+', "[IMAGE REDACTED]", text)
-    if "@" in text:
-        text = re.sub(
-            r"[\w.+-]{1,128}@[\w.-]{1,128}\.[A-Za-z]{2,32}", "[EMAIL REDACTED]", text
-        )
-    return text.encode("utf-8", errors="replace")[:MAX_BYTES]
+def summarize_body(received_bytes):
+    if not received_bytes:
+        return b""
+    return json.dumps({
+        "body_omitted": True,
+        "received_bytes": min(received_bytes, MAX_BYTES),
+        "byte_count_capped": received_bytes > MAX_BYTES,
+    }, sort_keys=True).encode()
 
 
 def directory(database):

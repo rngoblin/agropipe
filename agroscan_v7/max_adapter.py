@@ -207,6 +207,7 @@ class MAXAdapter:
         key = hashlib.sha256(canonical([self.scope, mid]).encode()).hexdigest()
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
         with self.store.db(write=True) as db:
+            access.require_active(db, client)
             old = db.execute(
                 "SELECT * FROM ingress WHERE event_id=?", (key,)
             ).fetchone()
@@ -263,6 +264,7 @@ class MAXAdapter:
                 else ERRORS["invalid_message"],
             }
         with self.store.db(write=True) as db:
+            access.require_active(db, client)
             old = db.execute(
                 "SELECT * FROM ingress WHERE event_id=?", (key,)
             ).fetchone()

@@ -22,19 +22,22 @@ class DiagnosticTests(unittest.TestCase):
         v["choices"][0]["message"]["content"] = (
             "partial "
             + self.cfg.api_key
-            + " user@example.com data:image/png;base64,AAAA"
+            + " user@example.com data:image/png;base64,AAAA +7 (000) 000-00-00"
         )
-        self.start_with(lambda _: httpx.Response(200, json=v))
+        self.start_with(lambda _: httpx.Response(
+            200, json=v, headers={"x-request-id": "000-000-0000"}
+        ))
         m = self.metadata()
         entry = m["diagnostic"]
         p = self.root / "response-diagnostics" / entry["file"]
         self.assertEqual(p.stat().st_mode & 0o777, 0o600)
         self.assertEqual(p.parent.stat().st_mode & 0o777, 0o700)
         raw = p.read_text()
-        for private in (self.cfg.api_key, "user@example.com", "AAAA"):
+        for private in (self.cfg.api_key, "user@example.com", "AAAA", "000-00-00", "partial"):
             self.assertNotIn(private, raw)
-        self.assertIn("partial", raw)
+        self.assertTrue(json.loads(raw)["body_omitted"])
         self.assertNotIn("partial", json.dumps(m))
+        self.assertIsNone(m["transport_request_id"])
         self.assertEqual(m["finish_reason"], "length")
         self.assertEqual(m["validation_outcome"], "not_validated")
 
@@ -74,8 +77,9 @@ class DiagnosticTests(unittest.TestCase):
         self.assertFalse(self.pipe.run_once())
 
     def test_bounds_retention_and_symlink_refusal(self):
-        body = diagnostics.redact(b"x" * (diagnostics.MAX_BYTES + 100))
-        self.assertEqual(len(body), diagnostics.MAX_BYTES)
+        body = diagnostics.summarize_body(diagnostics.MAX_BYTES + 100)
+        self.assertEqual(json.loads(body)["received_bytes"], diagnostics.MAX_BYTES)
+        self.assertTrue(json.loads(body)["byte_count_capped"])
         e = diagnostics.save(self.store.path, "a" * 32, body)
         p = self.root / "response-diagnostics" / e["file"]
         self.assertEqual(

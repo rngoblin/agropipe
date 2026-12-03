@@ -261,6 +261,7 @@ class Bridge:
         self.store = store
         self.guard_verified = guard_verified
         self.acceptor = acceptor or (lambda doc: accept(store, doc))
+        self.rejected = 0
         setup(store)
 
     def enabled(self):
@@ -269,6 +270,7 @@ class Bridge:
         return bool(row and row[0])
 
     def run_once(self):
+        self.rejected = 0
         with self.store.db() as db:
             cfg = db.execute("SELECT * FROM completed_handoff_config").fetchone()
         if not cfg or not cfg["enabled"]:
@@ -288,42 +290,28 @@ class Bridge:
             manifest = case / "assembly.json"
             if not manifest.is_file():
                 continue
-            a = json.loads(read(manifest, 100000))
-            if a.get("status") != "committed":
+            try:
+                a = json.loads(read(manifest, 100000))
+                if not isinstance(a, dict):
+                    raise ValueError("handoff_manifest")
+                if a.get("status") != "committed":
+                    continue
+                user = access.identity(str(a["user_id"]))
+            except (OSError, ValueError, KeyError, RecursionError):
+                self.rejected += 1
                 continue
-            user = access.identity(str(a["user_id"]))
             with ingress_user_lock(root, user), case_operation_lock(case):
-                if (case / MARKER).exists():
-                    doc = json.loads(
-                        read(case / "V7_HANDOFF_ENVELOPE.json", 12_000_000)
-                    )
-                    if (
-                        doc["source_id"] != a["assembly_id"]
-                        or doc["original_case_id"] != case.name
-                        or doc["max_user_id"] != user
-                    ):
-                        raise Conflict("handoff_snapshot_identity")
-                else:
-                    doc = envelope(case, cfg["ingress_db"])
-                    # Snapshot the complete envelope before the ownership claim.
-                    # Later ingress events cannot change source-ID matching on a
-                    # retry while v7 was unavailable.
-                    atomic_write_json(case / "V7_HANDOFF_ENVELOPE.json", doc)
-                digest = hashlib.sha256(canonical(doc).encode()).hexdigest()
-                marker = {
-                    "schema": "agro.v7.handoff-owner/v1",
-                    "owner": "v7",
-                    "source_id": doc["source_id"],
-                    "digest": digest,
-                }
-                if (case / MARKER).exists():
-                    if json.loads(read(case / MARKER, 2000)) != marker:
-                        raise Conflict("handoff_ownership_conflict")
-                else:
-                    # Irreversible ownership claim before acceptance. If v7 fails,
-                    # source files and claim survive; the same case is retried only
-                    # for acceptance, never an inference dispatch.
-                    atomic_write_json(case / MARKER, marker, expected_sha256=None)
+                with self.store.db() as db:
+                    try:
+                        access.require_active(db, user)
+                    except Conflict:
+                        self.rejected += 1
+                        continue
+                try:
+                    doc, digest = self._claim_snapshot(case, a, user, cfg["ingress_db"])
+                except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError):
+                    self.rejected += 1
+                    continue
                 with self.store.db() as db:
                     old = db.execute(
                         "SELECT digest FROM completed_handoffs WHERE source_id=?",
@@ -331,11 +319,45 @@ class Bridge:
                     ).fetchone()
                 if old:
                     if old["digest"] != digest:
-                        raise Conflict("handoff_content_changed")
+                        self.rejected += 1
                     continue
-                self.acceptor(doc)
+                try:
+                    self.acceptor(doc)
+                except Conflict as exc:
+                    if str(exc) not in ("client_blocked", "access_denied_or_exhausted"):
+                        raise
+                    self.rejected += 1
+                    continue
                 return True
         return False
+
+    def _claim_snapshot(self, case, assembly, user, ingress_db):
+        if (case / MARKER).exists():
+            doc = json.loads(read(case / "V7_HANDOFF_ENVELOPE.json", 12_000_000))
+            if (
+                doc["source_id"] != assembly["assembly_id"]
+                or doc["original_case_id"] != case.name
+                or doc["max_user_id"] != user
+            ):
+                raise Conflict("handoff_snapshot_identity")
+        else:
+            doc = envelope(case, ingress_db)
+            # Freeze source IDs before claiming ownership. On an outage, retries
+            # reuse the same snapshot and leave the legacy ownership fence intact.
+            atomic_write_json(case / "V7_HANDOFF_ENVELOPE.json", doc)
+        digest = hashlib.sha256(canonical(doc).encode()).hexdigest()
+        marker = {
+            "schema": "agro.v7.handoff-owner/v1",
+            "owner": "v7",
+            "source_id": doc["source_id"],
+            "digest": digest,
+        }
+        if (case / MARKER).exists():
+            if json.loads(read(case / MARKER, 2000)) != marker:
+                raise Conflict("handoff_ownership_conflict")
+        else:
+            atomic_write_json(case / MARKER, marker, expected_sha256=None)
+        return doc, digest
 
 
 def guard_ready(manifest):

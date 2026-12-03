@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import secrets
-from .store import Store, Conflict, canonical
+from .store import Store, Conflict, SCHEMA_VERSION, canonical
 from .lifecycle import Actor, audit
 from . import budget
 from .provider import strict_json
@@ -211,7 +211,7 @@ def main():
     try:
         if args.command == "migrate":
             store.migrate()
-            result = {"schema_version": 4, "network_calls": 0}
+            result = {"schema_version": SCHEMA_VERSION, "network_calls": 0}
         elif args.command == "health":
             result = health(store)
         elif args.command in ("reconcile", "record-reconciliation"):

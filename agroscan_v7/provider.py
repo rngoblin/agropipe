@@ -14,6 +14,9 @@ import httpx
 from .store import canonical
 
 
+_PHONE_ID = re.compile(r"[0-9]{1,4}(?:-[0-9]{2,4}){2,4}")
+
+
 class ProviderContractError(ValueError):
     pass
 
@@ -362,10 +365,10 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
     metadata = {}
     observed_id = None
     usage = None
-    received = bytearray()
+    received_bytes = 0
 
     def result(category, content="", usage=None, request_id=None):
-        from .diagnostics import redact
+        from .diagnostics import summarize_body
 
         return Response(
             category,
@@ -373,7 +376,7 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
             usage,
             request_id or observed_id,
             time.monotonic() - started,
-            diagnostic_content=redact(bytes(received), config.api_key),
+            diagnostic_content=summarize_body(received_bytes),
             **metadata,
         )
 
@@ -396,15 +399,16 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
                 status = response.status_code
                 metadata["http_status"] = status
                 header_id = response.headers.get("x-request-id", "")
-                if re.fullmatch(r"[A-Za-z0-9_-]{1,160}", header_id) and not (
-                    config.api_key and config.api_key in header_id
+                if (
+                    re.fullmatch(r"[A-Za-z0-9_-]{1,160}", header_id)
+                    and not _PHONE_ID.fullmatch(header_id)
+                    and not (config.api_key and config.api_key in header_id)
                 ):
                     metadata["transport_request_id"] = header_id
-                chunks, size = [], 0
+                chunks = []
                 for chunk in response.iter_bytes():
-                    received.extend(chunk[: max(0, 1_000_000 - len(received))])
-                    size += len(chunk)
-                    if size > 1_000_000:
+                    received_bytes += len(chunk)
+                    if received_bytes > 1_000_000:
                         return result("response_too_large")
                     chunks.append(chunk)
         raw = b"".join(chunks)
@@ -439,7 +443,7 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
             r"[A-Za-z0-9_-]{1,160}", ident
         ):
             raise ProviderContractError("invalid_request_id")
-        if config.api_key and config.api_key in ident:
+        if _PHONE_ID.fullmatch(ident) or (config.api_key and config.api_key in ident):
             raise ProviderContractError("invalid_request_id")
         observed_id = ident
         if envelope.get("model") != config.model:

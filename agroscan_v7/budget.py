@@ -263,6 +263,8 @@ def template_digest():
                 "prompts/reasoning-v2.txt",
                 "knowledge/context-v2.json",
                 "contracts.py",
+                "pipeline.py",
+                "privacy.py",
             )
         )
     ).hexdigest()
@@ -347,6 +349,7 @@ def reserve(store, lease, request, config, *, live=False):
         ):
             raise FinancialHold("authority_mode_mismatch")
         if policy.scope == "public_beta":
+            _require_active_case(db, job["case_id"])
             _public_gate(store, db, policy)
         if policy.scope == "canary":
             if (
@@ -809,6 +812,15 @@ def authorize_canary(store, path, approval_sha256):
     _install_authority(store, policy)
 
 
+def _require_active_case(db, case_id):
+    if db.execute(
+        "SELECT 1 FROM admissions a JOIN grants g ON g.identity=a.identity "
+        "WHERE a.case_id=? AND g.revoked=1 LIMIT 1",
+        (case_id,),
+    ).fetchone():
+        raise FinancialHold("client_blocked")
+
+
 def dispatch(store, lease, request, config, *, live):
     """Consume a reservation once immediately before I/O; fenced and durable."""
     with store.db(write=True) as db:
@@ -825,6 +837,7 @@ def dispatch(store, lease, request, config, *, live):
         if db.execute("SELECT inference_hold FROM controls").fetchone()[0]:
             raise FinancialHold("inference_paused")
         if policy.scope == "public_beta":
+            _require_active_case(db, job["case_id"])
             _public_gate(store, db, policy)
         call = db.execute(
             "SELECT * FROM provider_calls WHERE job_id=?", (job["id"],)

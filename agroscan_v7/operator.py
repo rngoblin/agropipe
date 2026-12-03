@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import threading
 import uvicorn
-from .store import Store
+from .store import Store, SCHEMA_VERSION
 from .provider import QwenConfig, QwenProvider
 from .fixtures import transport, synthetic_case
 from .pipeline import Pipeline
@@ -29,8 +29,8 @@ def main():
     directory = args.directory.resolve()
     store = Store(directory / "v7.sqlite")
     with store.db() as db:
-        if db.execute("PRAGMA user_version").fetchone()[0] != 4:
-            parser.error("explicit v3 migration required")
+        if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+            parser.error("explicit v5 migration required")
     attachments = {
         f"https://fixtures.invalid/photo-{n + 1}": (
             base64.b64decode(p["base64"]),

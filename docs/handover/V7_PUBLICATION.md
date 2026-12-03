@@ -1,5 +1,7 @@
 # Состав публикации v7 и проверка безопасности — 02.12.2026
 
+Этот файл фиксирует исходную передачу. Stage 1 добавляет независимый workflow `V7 offline gate` с сохранением общего `Regression gate`. Локальная приёмка Stage 1 не изменяет опубликованные ревизии или результаты GitHub Actions.
+
 Назначение: приватный https://github.com/rngoblin/agropipe, существующий `origin`.
 Ветки для передачи: `feature/agroscan-v7` (включает исходный `4ec2393` и handoff) и `codex/open-beta-hotfix` (`12b81869e832fc7e04408f7f6f72b7cae39ab59c`). Сохранены предки и история; main не изменяется. Push — обычный, без force и без всех refs/tags.
 

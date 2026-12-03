@@ -7,7 +7,8 @@ from . import budget, __version__
 from .contracts import observations, reasoning_v2, ACTION_TEXT, InvalidEvidence
 from .images import normalize_images, InvalidImage
 from .provider import build_request, strict_json, ProviderContractError
-from .store import canonical, Conflict
+from .store import canonical, Conflict, SCHEMA_VERSION
+from .privacy import minimize_observations, minimize_text
 
 ROOT = Path(__file__).parent
 PIPELINE_STAGES = ("NORMALIZING", "OBSERVING", "REASONING", "VALIDATING")
@@ -64,8 +65,8 @@ def knowledge(crop):
 class Pipeline:
     def __init__(self, store, provider, *, case_id=None):
         with store.db() as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] not in (4,):
-                raise Conflict("explicit_v2_migration_required")
+            if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                raise Conflict("explicit_v5_migration_required")
         self.case_id = case_id
         self.store = store
         self.provider = provider
@@ -149,12 +150,16 @@ class Pipeline:
                 )
                 data = {
                     "crop_context": normalized["crop"],
-                    "client_text": normalized["client_text"],
-                    "context": normalized["context"],
+                    "context": {
+                        key: minimize_text(value)
+                        for key, value in normalized["context"].items()
+                    },
                     "knowledge": selected,
                 }
                 if previous:
-                    data["accepted_observations"] = previous["data"]
+                    data["accepted_observations"] = minimize_observations(previous["data"])
+                else:
+                    data["client_text"] = minimize_text(normalized["client_text"])
                 request = build_request(
                     self.provider.config,
                     prompt=prompt,

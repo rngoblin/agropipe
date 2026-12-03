@@ -25,7 +25,9 @@ def create_app(store, transport, credentials, *, max_adapter=None):
     async def secure(request, call_next):
         # No ambient cookie authentication: custom bearer header on every API call.
         if request.url.path not in ("/", "/webhook"):
-            token = request.headers.get("authorization", "").removeprefix("Bearer ")
+            scheme, _, token = request.headers.get("authorization", "").partition(" ")
+            if scheme.lower() != "bearer" or not token:
+                return Response("Unauthorized", 401)
             actor = next(
                 (
                     a

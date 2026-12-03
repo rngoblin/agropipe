@@ -125,6 +125,27 @@ class PublicBudgetTests(unittest.TestCase):
         with self.assertRaises(budget.FinancialHold):
             QwenProvider.for_public_beta(self.cfg, self.store)
 
+    def test_client_revocation_prevents_reservation_and_dispatch(self):
+        from agroscan_v7 import access, lifecycle
+
+        self.install()
+        actor = lifecycle.Actor("test", "admin")
+        grant = access.issue(self.store, actor, "10001", quota=2, expires=3000)
+        first, second = [self.job(name) for name in ("reserved", "unreserved")]
+        with self.store.db(write=True) as db:
+            for job in (first, second):
+                db.execute("INSERT INTO admissions VALUES(?,?,?)",
+                           (job["case_id"], grant["id"], "10001"))
+        request = self.request()
+        budget.reserve(self.store, first["lease"], request, self.cfg, live=True)
+        access.revoke(self.store, actor, grant["id"])
+        with self.assertRaisesRegex(budget.FinancialHold, "client_blocked"):
+            budget.reserve(self.store, second["lease"], request, self.cfg, live=True)
+        with self.assertRaisesRegex(budget.FinancialHold, "client_blocked"):
+            budget.dispatch(self.store, first["lease"], request, self.cfg, live=True)
+        with self.store.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM dispatch_receipts").fetchone()[0], 0)
+
     def test_expired_authority_keeps_health_available_without_executors(self):
         from agroscan_v7.service import public_authority_ready, create_app
         from fastapi.testclient import TestClient
@@ -219,7 +240,7 @@ class PublicBudgetTests(unittest.TestCase):
         provider = MockPublic(self.cfg, transport=httpx.MockTransport(respond))
         provider.live = True
         from agroscan_v7.max_adapter import MAXAdapter, MockMAX
-        from agroscan_v7.max_pilot import initialize, Receiver
+        from agroscan_v7.max_pilot import initialize, Receiver, authorize_delivery
         from agroscan_v7.store import canonical
         from agroscan_v7 import report, lifecycle, public_worker
 
@@ -269,6 +290,12 @@ class PublicBudgetTests(unittest.TestCase):
         self.assertFalse(public_worker.run_once(self.store, pipe, lambda _: remote))
         lifecycle.decide(self.store, actor, rid, "APPROVE")
         lifecycle.set_hold(self.store, actor, "delivery", False)
+        with self.store.db() as db:
+            outbox = db.execute("SELECT id FROM outbox").fetchone()[0]
+        old = authorize_delivery(self.store, actor, outbox, expires=1001, public_beta=True)
+        self.now[0] = 1001
         self.assertTrue(public_worker.run_once(self.store, pipe, lambda _: remote))
         self.assertEqual(remote.count(), 1)
         self.assertFalse(public_worker.run_once(self.store, pipe, lambda _: remote))
+        with self.store.db() as db:
+            self.assertNotEqual(db.execute("SELECT permit_id FROM max_delivery_use").fetchone()[0], old)

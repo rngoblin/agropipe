@@ -9,6 +9,18 @@ from .lifecycle import audit
 from . import access
 
 
+READY_REPORT = (
+    "SELECT o.*,r.pdf,r.digest,r.case_id FROM outbox o JOIN reports r ON r.id=o.report_id "
+    "JOIN decisions d ON d.report_id=r.id AND d.action='APPROVE' "
+    "JOIN cases c ON c.id=r.case_id AND c.state='DELIVERING' "
+    "JOIN admissions a ON a.case_id=r.case_id AND a.identity=o.recipient "
+    "JOIN grants g ON g.id=a.grant_id AND g.identity=a.identity "
+    "WHERE o.state='READY' AND (?=1 OR g.expires>?) "
+    "AND NOT EXISTS(SELECT 1 FROM grants blocked WHERE blocked.identity=a.identity AND blocked.revoked=1) "
+    "AND NOT EXISTS(SELECT 1 FROM delivery_attempts t WHERE t.outbox_id=o.id)"
+)
+
+
 def _proof(row, receipt):
     if (
         not isinstance(receipt, dict)
@@ -92,9 +104,7 @@ def run_once(store, transport, *, permit_id=None):
         ):
             return False
         row = db.execute(
-            "SELECT o.*,r.pdf,r.digest,r.case_id FROM outbox o JOIN reports r ON r.id=o.report_id "
-            "JOIN admissions a ON a.case_id=r.case_id JOIN grants g ON g.id=a.grant_id "
-            "WHERE o.state='READY' AND (?=1 OR (g.revoked=0 AND g.expires>?)) AND (? IS NULL OR o.id=?) ORDER BY r.created LIMIT 1",
+            READY_REPORT + " AND (? IS NULL OR o.id=?) ORDER BY r.created LIMIT 1",
             (
                 int(access.mode() == "open_beta"),
                 store.now(),
@@ -104,27 +114,6 @@ def run_once(store, transport, *, permit_id=None):
         ).fetchone()
         if row is None:
             return False
-        approved = db.execute(
-            "SELECT 1 FROM decisions WHERE report_id=? AND action='APPROVE'",
-            (row["report_id"],),
-        ).fetchone()
-        case = db.execute(
-            "SELECT state FROM cases WHERE id=?", (row["case_id"],)
-        ).fetchone()
-        grant = db.execute(
-            "SELECT g.* FROM grants g JOIN admissions a ON a.grant_id=g.id WHERE a.case_id=?",
-            (row["case_id"],),
-        ).fetchone()
-        if (
-            not approved
-            or case[0] != "DELIVERING"
-            or not grant
-            or (
-                access.mode() != "open_beta"
-                and (grant["revoked"] or grant["expires"] <= store.now())
-            )
-        ):
-            raise Conflict("delivery_gate_closed")
         if hashlib.sha256(row["pdf"]).hexdigest() != row["digest"]:
             raise Conflict("report_integrity")
         if permit and (
@@ -174,6 +163,8 @@ def run_once(store, transport, *, permit_id=None):
                     or live["deadline"] <= store.now()
                 ):
                     raise Conflict("stale_delivery_lease")
+                if event["category"] == "send_started":
+                    access.require_active(db, row["recipient"])
                 store._audit(
                     db,
                     row["case_id"],

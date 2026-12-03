@@ -69,7 +69,6 @@ class OpenBetaTests(unittest.TestCase):
 
     def test_invalid_old_invite_ignored_without_mutating_history(self):
         g = access.issue(self.s, self.admin, "10001", quota=1, expires=self.s.now() + 1)
-        access.revoke(self.s, self.admin, g["id"])
         with self.s.db() as db:
             before = dict(
                 db.execute("SELECT * FROM grants WHERE id=?", (g["id"],)).fetchone()
@@ -196,7 +195,8 @@ class OpenBetaTests(unittest.TestCase):
             while pipeline.run_once():
                 pass
             report.run_once(self.s)
-            access.revoke(self.s, self.admin, g["id"])
+        original_now = self.s.now()
+        self.s.now = lambda: original_now + 2
         with self.s.db() as db:
             rid = db.execute(
                 "SELECT id FROM reports WHERE case_id=?", (case,)
@@ -204,3 +204,25 @@ class OpenBetaTests(unittest.TestCase):
         lifecycle.decide(self.s, self.admin, rid, "APPROVE")
         lifecycle.set_hold(self.s, self.admin, "delivery", False)
         self.assertTrue(delivery.run_once(self.s, self.max))
+
+    def test_revocation_blocks_replay_new_grants_and_delivery_in_both_modes(self):
+        config = QwenConfig()
+        authorize_offline(self.s, OfflinePolicy(config.digest, 10000))
+        case = self.receive()["case_id"]
+        pipeline = Pipeline(self.s, QwenProvider(config, transport=transport()))
+        while pipeline.run_once():
+            pass
+        report.run_once(self.s)
+        rid = self.s.checkpoint(case, "RENDERING")["report_id"]
+        lifecycle.decide(self.s, self.admin, rid, "APPROVE")
+        lifecycle.set_hold(self.s, self.admin, "delivery", False)
+        invitation = access.issue(self.s, self.admin, "10001", quota=1, expires=9000)
+        access.revoke(self.s, self.admin, invitation["id"])
+        for mode in ("invite_only", "open_beta"):
+            with self.subTest(mode=mode), patch.dict(os.environ, {"AGROSCAN_ACCESS_MODE": mode}):
+                with self.assertRaisesRegex(Conflict, "client_blocked"):
+                    self.receive()
+                with self.assertRaisesRegex(Conflict, "client_blocked"):
+                    access.issue(self.s, self.admin, "10001", quota=1, expires=9000)
+                self.assertFalse(delivery.run_once(self.s, self.max))
+        self.assertEqual(self.max.count(), 0)

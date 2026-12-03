@@ -12,6 +12,7 @@ import time
 import uuid
 
 APP_ID = 0x41475237
+SCHEMA_VERSION = 5
 STAGES = ("NORMALIZING", "OBSERVING", "REASONING", "VALIDATING", "RENDERING")
 EXTERNAL = frozenset(("OBSERVING", "REASONING"))
 
@@ -111,6 +112,7 @@ class Store:
                 2,
                 3,
                 4,
+                SCHEMA_VERSION,
             ):
                 raise Conflict("unsupported_database")
             yield db
@@ -358,7 +360,7 @@ class Store:
         return target
 
     def migrate(self):
-        """Explicit additive v1 -> v2 migration; never opens a foreign database."""
+        """Explicit transactional migration; never opens a foreign database."""
         from .budget import SCHEMA
 
         with self.db(write=True) as db:
@@ -379,6 +381,20 @@ class Store:
                 for statement in SCHEMA_V4:
                     db.execute(statement)
                 db.execute("PRAGMA user_version=4")
+            if version < 5:
+                # Preserve all historical permits and uses while allowing a new ID
+                # for an expired, unused permit. No data or dispatch history is reset.
+                from .max_pilot import create_permit_table
+
+                if db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='max_delivery_permits'"
+                ).fetchone():
+                    db.execute("ALTER TABLE max_delivery_permits RENAME TO previous_permits")
+                    create_permit_table(db)
+                    db.execute("INSERT INTO max_delivery_permits SELECT * FROM previous_permits")
+                    db.execute("DROP TABLE previous_permits")
+                    create_permit_table(db)
+                db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     def payload(self, case):
         with self.db() as db:

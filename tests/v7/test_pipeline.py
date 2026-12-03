@@ -156,6 +156,30 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(self.pipeline.run_once())
         self.assertEqual(len(self.calls), 1)
 
+    def test_provider_payload_minimizes_contacts_on_both_stages(self):
+        self.authorize()
+        payload = synthetic_case()
+        payload["text"] = "Пятна на листьях. +7 (000) 000-00-00 user@example.com"
+        payload["context"]["management_history"] = "Дождь. https://example.invalid/client"
+        observations = observation_fixture()
+        observations["observations"][0]["text"] += " Контакт @example_contact"
+        answers = iter([envelope(observations), envelope(reasoning_fixture(), "request-2")])
+        self.provider_with(lambda _: httpx.Response(200, json=next(answers)))
+        case = self.accept(payload)
+        for _ in range(3):
+            self.assertTrue(self.pipeline.run_once())
+        observe, reason = [json.loads(call.content)["messages"][1]["content"] for call in self.calls]
+        self.assertEqual(sum(part["type"] == "image_url" for part in observe), 4)
+        self.assertFalse(any(part["type"] == "image_url" for part in reason))
+        outbound_observe, outbound_reason = [json.loads(parts[0]["text"]) for parts in (observe, reason)]
+        self.assertIn("Пятна на листьях", outbound_observe["client_text"])
+        self.assertNotIn("client_text", outbound_reason)
+        self.assertNotIn("@example_contact", reason[0]["text"])
+        for private in ("000-00-00", "user@example.com", "example.invalid/client"):
+            self.assertNotIn(private, observe[0]["text"])
+            self.assertNotIn(private, reason[0]["text"])
+        self.assertEqual(self.store.payload(case)["text"], payload["text"])
+
     def test_unknown_envelope_usage_fails_closed(self):
         raw = envelope(observation_fixture())
         raw.pop("usage")
@@ -445,7 +469,7 @@ class PipelineTests(unittest.TestCase):
             source="fixture", message_id="legacy", payload={"text": "preserve"}
         )
         upgraded = Store(old.path, now=lambda: 1000)
-        with self.assertRaisesRegex(Conflict, "explicit_v2_migration_required"):
+        with self.assertRaisesRegex(Conflict, "explicit_v5_migration_required"):
             Pipeline(upgraded, self.provider)
         upgraded.migrate()
         upgraded.migrate()
