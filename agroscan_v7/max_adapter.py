@@ -8,7 +8,7 @@ import secrets
 import os
 import sqlite3
 from pathlib import Path
-from . import access
+from . import access, intake
 from .images import normalize_images
 from .store import Conflict, canonical
 from .provider import strict_json
@@ -206,8 +206,15 @@ class MAXAdapter:
             return {"status": "activated", "message": "Доступ активирован."}
         key = hashlib.sha256(canonical([self.scope, mid]).encode()).hexdigest()
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
+        try:
+            guided, target, payload = intake.parse(text)
+            guided = guided or type(self.transport) is not MockMAX
+        except ValueError:
+            return {"status": "invalid_message", "message": ERRORS["invalid_message"]}
         with self.store.db(write=True) as db:
             access.require_active(db, client)
+            if guided and (saved := intake.replay(db, key, digest)):
+                return saved
             old = db.execute(
                 "SELECT * FROM ingress WHERE event_id=?", (key,)
             ).fetchone()
@@ -220,26 +227,33 @@ class MAXAdapter:
                     "message": acceptance_message(self.store),
                 }
             try:
-                access.grant_for(self.store, db, client)
+                if target:
+                    intake.owned_case(db, target, client)
+                else:
+                    access.grant_for(self.store, db, client)
             except Conflict:
                 return {"status": "access_denied", "message": ERRORS["access_denied"]}
         try:
             # Explicit lightweight intake syntax; no crop inferred from arbitrary text.
-            crop, sep, description = text.partition("\n")
-            if crop not in ("sunflower", "corn", "winter_wheat"):
-                if not beta:
-                    raise ValueError()
-                crop, description = "UNKNOWN", text
-            if len(description) > 8000:
+            if not guided and payload["crop"] == "UNKNOWN" and not beta:
                 raise ValueError()
-            attachments = body["attachments"]
-            if not isinstance(attachments, list) or not 1 <= len(attachments) <= 4:
+            if len(payload["text"]) > 8000:
+                raise ValueError()
+            attachments = body.get("attachments", [])
+            if not isinstance(attachments, list) or not (0 if guided else 1) <= len(attachments) <= 4:
                 raise ValueError()
             photos = []
             for index, item in enumerate(attachments):
                 if item["type"] != "image":
+                    if guided:
+                        continue
                     raise ValueError()
-                content, media = self.transport.attachment(item["payload"]["url"])
+                try:
+                    content, media = self.transport.attachment(item["payload"]["url"])
+                except Conflict as exc:
+                    if guided and str(exc) in ("max_attachment_type", "max_attachment_too_large"):
+                        continue
+                    raise
                 if len(content) > 2_000_000:
                     raise ValueError()
                 photos.append(
@@ -249,13 +263,9 @@ class MAXAdapter:
                         "base64": base64.b64encode(content).decode(),
                     }
                 )
-            normalize_images(photos)
-            payload = {
-                "crop": crop,
-                "text": description,
-                "photos": photos,
-                "context": {},
-            }
+            if not guided:
+                normalize_images(photos)
+            payload["photos"] = photos
         except (KeyError, TypeError, ValueError):
             return {
                 "status": "invalid_message",
@@ -265,6 +275,8 @@ class MAXAdapter:
             }
         with self.store.db(write=True) as db:
             access.require_active(db, client)
+            if guided:
+                return intake.record(self.store, db, client, key, digest, payload, target)
             old = db.execute(
                 "SELECT * FROM ingress WHERE event_id=?", (key,)
             ).fetchone()

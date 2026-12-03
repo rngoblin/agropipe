@@ -77,8 +77,11 @@ def render(case, revision, normalized, result, *, report_date=None):
         + "</span></div>"
         for n, i in enumerate(normalized["images"])
     )
+    gate = result.get("quality_gate", {})
     try:
-        model = ReportComposer().compose(obs, reason)
+        model = ReportComposer().compose(
+            obs, reason, allow_legacy_edition=gate.get("status") != "PASS"
+        )
     except CompositionError as exc:
         raise ReportError(str(exc)) from exc
     source_labels = {
@@ -103,6 +106,13 @@ def render(case, revision, normalized, result, *, report_date=None):
         '<p class="counter">' + e(t) + "</p>" for t in counter_evidence
     )
     date = report_date or datetime.now(timezone.utc).strftime("%d.%m.%Y")
+    citation = ""
+    if gate.get("status") == "PASS":
+        source = gate["source"]
+        citation = (
+            f'<p class="crop">Источник: {e(source["title"])} · '
+            f'{e(source["revision"])} · {e(source["locator"])}</p>'
+        )
     body = f"""<div class="brand">AGROSCAN <span>{e(date)} · {e(case[:12])}</span></div>
     <h1>Агрономическое заключение</h1>
     <p class="crop">Культура со слов клиента: {e(CROPS[normalized["crop"]])}</p>
@@ -112,6 +122,7 @@ def render(case, revision, normalized, result, *, report_date=None):
     <h2>02 / Возможные причины</h2>{rows(hypotheses or ["Обоснованная диагностическая гипотеза отсутствует."])}{contrary_html}
     <h2>03 / Практические действия</h2><ol>{"".join("<li>" + e(a) + "</li>" for a in model.actions)}</ol>
     <div class="caveat"><strong>Ограничения оценки.</strong> {e(model.uncertainty)}</div>
+    {citation}
     <footer>Report {model.version} · Редакция {revision} · Кейс {e(case)}<br>
     Предварительное заключение · Для внутренней приёмки</footer>"""
     css = f"""@font-face{{font-family:Plex;src:url('{(FONTS / "IBMPlexSans-Regular.woff").as_uri()}')}}

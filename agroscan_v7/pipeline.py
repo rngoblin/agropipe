@@ -3,7 +3,7 @@
 from dataclasses import replace
 import hashlib
 from pathlib import Path
-from . import budget, __version__
+from . import budget, quality, __version__
 from .contracts import observations, reasoning_v2, ACTION_TEXT, InvalidEvidence
 from .images import normalize_images, InvalidImage
 from .provider import build_request, strict_json, ProviderContractError
@@ -35,6 +35,7 @@ def normalize(payload):
         "growth_stage",
         "weather",
         "management_history",
+        "field_distribution",
     }:
         raise InvalidEvidence("context_fields")
     if any(not isinstance(v, str) or len(v) > 1000 for v in context.values()):
@@ -45,7 +46,7 @@ def normalize(payload):
         "client_text": payload["text"],
         "context": {
             k: context.get(k, "UNKNOWN")
-            for k in ("growth_stage", "weather", "management_history")
+            for k in ("growth_stage", "weather", "management_history", "field_distribution")
         },
         "images": normalize_images(payload["photos"]),
     }
@@ -54,11 +55,21 @@ def normalize(payload):
 def knowledge(crop):
     raw = (ROOT / "knowledge/context-v2.json").read_bytes()
     book = strict_json(raw)
+    catalog = quality.load_catalog()
+    rules = quality.approved_rules(catalog, crop)
     return {
         "schema": book["schema"],
         "review_status": book["review_status"],
         "entry": book["crops"][crop],
-        "version_sha256": hashlib.sha256(raw).hexdigest(),
+        "version_sha256": hashlib.sha256(raw + canonical(catalog).encode()).hexdigest(),
+        "diagnostic_rules": {
+            code: {
+                "label": rule["label"],
+                "required_signs": [catalog["signs"][key] for key in rule["required_signs"]],
+                "excluding_signs": [catalog["signs"][key] for key in rule["excluding_signs"]],
+            }
+            for code, rule in rules.items()
+        },
     }
 
 
@@ -104,6 +115,21 @@ class Pipeline:
                 )
                 if reason["provenance"]["observations_sha256"] != digest(accepted):
                     raise InvalidEvidence("observation_checkpoint_changed")
+                if obs["provenance"]["knowledge_sha256"] != reason["provenance"]["knowledge_sha256"] or (
+                    reason["provenance"]["knowledge_sha256"] != knowledge(normalized["crop"])["version_sha256"]
+                ):
+                    raise InvalidEvidence("knowledge_changed")
+                gate = quality.evaluate(normalized, accepted, assessment)
+                projection = gate.pop("projection", None)
+                if projection:
+                    accepted = projection["observations"]
+                    assessment = projection["assessment"]
+                with self.store.db() as db:
+                    managed = db.execute(
+                        "SELECT 1 FROM intake_revisions WHERE case_id=? LIMIT 1", (case,)
+                    ).fetchone()
+                    public = budget.policy_for(db).scope == "public_beta"
+                enforce = bool(managed) or public or gate["reason"] == "unverified_treatment_text"
                 self.store.complete(
                     lease,
                     {
@@ -127,8 +153,12 @@ class Pipeline:
                             "reasoning_attempt": reason["provenance"],
                         },
                         "approval": "required",
-                        "quality": "structural_and_evidence_checks_only",
+                        "quality_gate": gate,
                     },
+                    quality_state=(
+                        "QUALITY_" + gate["status"]
+                        if enforce and gate["status"] != "PASS" else None
+                    ),
                 )
             else:
                 normalized = self.store.checkpoint(case, "NORMALIZING")

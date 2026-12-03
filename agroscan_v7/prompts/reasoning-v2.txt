@@ -6,3 +6,5 @@ hypotheses: [{id: string, label: string, kind: "HYPOTHESIS", supporting_refs: [o
 actions: [{code: "compare_affected_healthy"|"inspect_leaf_underside"|"capture_whole_plant"|"ask_management_history"|"consult_agronomist", observation_refs: [observation ID]}].
 missing_information is a list of distinct strings. Emit no chemical product, rate, treatment or free-text action; chemical registration/label checks are unavailable. Action wording is generated deterministically by the application. An empty hypothesis list is correct when evidence is insufficient. Provide at least one next verification action.
 Knowledge entries in this milestone are questions for context collection, not reviewed diagnostic or treatment authority.
+If diagnostic_rules contains a matching rule, use its exact key as the hypothesis label. A hypothesis will only be eligible for client issue when an independent gate matches its cited signs against a verified rule.
+If there are no additional caveats, use the exact uncertainty text "Неопределённость сохраняется."; otherwise record the caveat truthfully.

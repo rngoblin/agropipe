@@ -14,8 +14,6 @@ from agroscan_v7.provider import QwenConfig, QwenProvider, build_request, _excha
 from agroscan_v7.pipeline import Pipeline, normalize
 from agroscan_v7.fixtures import (
     synthetic_case,
-    observation_fixture,
-    reasoning_fixture,
     envelope,
 )
 
@@ -220,13 +218,22 @@ class PublicBudgetTests(unittest.TestCase):
             self.assertEqual(budget.policy_for(db).global_micro, 3000000000)
 
     def test_two_stage_mock_pipeline(self):
+        from test_intelligent_diagnostics import CASE_TEXT, catalog_fixture, control_outputs
+
         self.install()
+        catalog = patch("agroscan_v7.quality.load_catalog", return_value=catalog_fixture())
+        catalog.start()
+        self.addCleanup(catalog.stop)
         calls = []
 
         def respond(req):
             calls.append(1)
+            content = json.loads(req.content)["messages"][1]["content"]
+            context = json.loads(content[0]["text"])["context"]
+            self.assertEqual(context["field_distribution"], "край поля")
+            self.assertEqual(context["weather"], "дождь")
             value = envelope(
-                observation_fixture() if len(calls) == 1 else reasoning_fixture(),
+                control_outputs()[len(calls) - 1],
                 ident="mock-" + str(len(calls)),
             )
             value["model"] = self.cfg.model
@@ -253,6 +260,7 @@ class PublicBudgetTests(unittest.TestCase):
         )
         event["message"]["recipient"]["user_id"] = 390349358
         event["message"]["body"]["mid"] = "mid.public.1"
+        event["message"]["body"]["text"] = CASE_TEXT
         photos = synthetic_case()["photos"]
         remote = MockMAX(
             Path(self.tmp.name).resolve() / "max.sqlite",

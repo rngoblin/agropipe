@@ -42,6 +42,9 @@ def overview(store):
 
 
 def detail(store, case):
+    from .intake import pending_request, response
+    import json
+
     result = store.inspect(case)
     with store.db() as db:
         result["reports"] = [
@@ -65,6 +68,17 @@ def detail(store, case):
                 (case,),
             )
         ]
+        latest = db.execute(
+            "SELECT revision,state,issues FROM intake_revisions "
+            "WHERE case_id=? ORDER BY revision DESC LIMIT 1", (case,),
+        ).fetchone()
+        if latest:
+            result["intake"] = {"revision": latest["revision"], **response(
+                case, latest["state"], json.loads(latest["issues"])
+            )}
+        clarification = pending_request(db, case)
+        if clarification:
+            result["clarification"] = clarification
     result["evidence"] = store.checkpoint(case, "VALIDATING")
     return result
 

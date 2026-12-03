@@ -3,7 +3,7 @@
 import hashlib
 import hmac
 import secrets
-from . import access
+from . import access, intake
 from .store import Conflict, SCHEMA_VERSION, canonical
 from .provider import strict_json
 
@@ -124,12 +124,22 @@ class Receiver:
             if old:
                 if old["digest"] != digest:
                     raise Conflict("event_content_conflict")
-                return {"route": old["route"], "event_id": key, "status": "duplicate"}
+                reply = {"route": old["route"], "event_id": key, "status": "duplicate"}
+                if old["case_id"] and (request := intake.pending_request(db, old["case_id"])):
+                    reply["clarification"] = request
+                return reply
             route = (
                 "v7" if self.adapter.public_beta or user == config["user_id"] else "v66"
             )
             if route == "v7":
-                access.grant_for(self.store, db, user)
+                try:
+                    _, target, _ = intake.parse(command)
+                except ValueError:
+                    raise Conflict("invalid_message") from None
+                if target:
+                    intake.owned_case(db, target, user)
+                else:
+                    access.grant_for(self.store, db, user)
             db.execute(
                 "INSERT INTO max_events VALUES(?,?,?,?,?,NULL,NULL,NULL)",
                 (
@@ -193,6 +203,7 @@ def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False):
         config = db.execute("SELECT * FROM max_pilot_config").fetchone()
         if public_beta:
             from .budget import policy_for, _public_gate
+            from .quality import require_report
 
             policy = policy_for(db)
             if (
@@ -209,6 +220,7 @@ def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False):
                 ).fetchone()
             ):
                 raise Conflict("approval_required")
+            require_report(db, row["report_id"])
         if (
             not row
             or row["state"] != "READY"

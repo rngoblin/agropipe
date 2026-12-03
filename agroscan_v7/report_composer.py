@@ -40,7 +40,7 @@ def unique(items):
 class ReportComposer:
     """Stable evidence ranking, extractive headings, fixed safe action vocabulary."""
 
-    def compose(self, obs, reason):
+    def compose(self, obs, reason, *, allow_legacy_edition=True):
         visual = [
             o
             for o in obs["observations"]
@@ -199,7 +199,7 @@ class ReportComposer:
             tuple(h["id"] for h in reason["hypotheses"] if h["id"] not in selected_h),
         )
 
-        return reviewed_edition(model, obs, reason)
+        return reviewed_edition(model, obs, reason) if allow_legacy_edition else model
 
 
 def reviewed_edition(model, obs, reason):

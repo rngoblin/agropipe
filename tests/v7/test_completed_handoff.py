@@ -15,8 +15,6 @@ from agroscan_v7 import (
 )
 from agroscan_v7.fixtures import (
     synthetic_case,
-    observation_fixture,
-    reasoning_fixture,
     envelope,
 )
 from agroscan_v7.max_adapter import MockMAX
@@ -24,6 +22,7 @@ from agroscan_v7.max_pilot import initialize
 from agroscan_v7.pipeline import Pipeline
 from agroscan_v7.provider import QwenProvider, _exchange
 from agroscan_v7.store import Store, Conflict
+from test_intelligent_diagnostics import CASE_TEXT, catalog_fixture, control_outputs
 
 
 class CompletedHandoffTests(unittest.TestCase):
@@ -206,7 +205,11 @@ class CompletedHandoffTests(unittest.TestCase):
 
     def test_completed_case_to_pdf_approved_mock_delivery(self):
         self.activate()
-        self.source("new")
+        source = self.source("new")
+        (source / "intake.md").write_text(CASE_TEXT)
+        catalog = patch("agroscan_v7.quality.load_catalog", return_value=catalog_fixture())
+        catalog.start()
+        self.addCleanup(catalog.stop)
         bridge = handoff.Bridge(self.store, guard_verified=lambda: True)
         bridge.run_once()
         initialize(self.store, "130068606", "390349358")
@@ -215,7 +218,7 @@ class CompletedHandoffTests(unittest.TestCase):
         def respond(req):
             calls.append(1)
             v = envelope(
-                observation_fixture() if len(calls) == 1 else reasoning_fixture(),
+                control_outputs()[len(calls) - 1],
                 ident="fixture-" + str(len(calls)),
             )
             v["model"] = self.cfg.model

@@ -265,6 +265,9 @@ def template_digest():
                 "contracts.py",
                 "pipeline.py",
                 "privacy.py",
+                "intake.py",
+                "quality.py",
+                "knowledge/diagnostic-rules-v1.json",
             )
         )
     ).hexdigest()

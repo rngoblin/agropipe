@@ -234,7 +234,7 @@ class Store:
         )
         self._audit(db, job["case_id"], status, attempt)
 
-    def complete(self, lease, result):
+    def complete(self, lease, result, *, quality_state=None):
         if (
             not isinstance(result, dict)
             or not isinstance(result.get("schema"), str)
@@ -248,17 +248,23 @@ class Store:
             job = self._leased(db, lease)
             if job["stage"] in EXTERNAL or job["stage"] == "RENDERING":
                 raise Conflict("inference_requires_atomic_settlement")
-            self._complete(db, job, raw)
+            if quality_state is not None and (
+                job["stage"] != "VALIDATING"
+                or quality_state not in ("QUALITY_CLARIFY", "QUALITY_HOLD")
+                or quality_state != "QUALITY_" + result.get("quality_gate", {}).get("status", "")
+            ):
+                raise Conflict("invalid_quality_transition")
+            self._complete(db, job, raw, quality_state=quality_state)
 
-    def _complete(self, db, job, raw):
+    def _complete(self, db, job, raw, *, quality_state=None):
         self._outcome(db, job, "SUCCEEDED", raw)
         db.execute(
             "UPDATE jobs SET state='DONE',lease=NULL,deadline=NULL WHERE id=?",
             (job["id"],),
         )
         index = STAGES.index(job["stage"]) + 1
-        state = STAGES[index] if index < len(STAGES) else "AWAITING_APPROVAL"
-        if index < len(STAGES):
+        state = quality_state or (STAGES[index] if index < len(STAGES) else "AWAITING_APPROVAL")
+        if quality_state is None and index < len(STAGES):
             self._job(db, job["case_id"], state)
         db.execute(
             "UPDATE cases SET state=?,updated=? WHERE id=?",
@@ -362,6 +368,7 @@ class Store:
     def migrate(self):
         """Explicit transactional migration; never opens a foreign database."""
         from .budget import SCHEMA
+        from .intake import migrate as migrate_intake
 
         with self.db(write=True) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -395,10 +402,15 @@ class Store:
                     db.execute("DROP TABLE previous_permits")
                     create_permit_table(db)
                 db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            migrate_intake(db)
 
     def payload(self, case):
         with self.db() as db:
-            row = db.execute("SELECT payload FROM cases WHERE id=?", (case,)).fetchone()
+            row = db.execute(
+                "SELECT coalesce((SELECT payload FROM intake_revisions "
+                "WHERE case_id=c.id AND state='accepted' ORDER BY revision DESC LIMIT 1),c.payload) "
+                "FROM cases c WHERE c.id=?", (case,)
+            ).fetchone()
             if row is None:
                 raise Conflict("case_missing")
             return json.loads(row[0])

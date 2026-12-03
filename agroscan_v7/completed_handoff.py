@@ -18,7 +18,7 @@ from state_atomicity import (
     case_operation_lock,
     case_tree_lock,
 )
-from . import access
+from . import access, intake
 from .images import normalize_images
 from .store import Conflict, canonical
 
@@ -215,6 +215,8 @@ def envelope(case, ingress_db):
                 }
             )
     normalize_images(photos)
+    _, _, payload = intake.parse(text)
+    payload["photos"] = photos
     return {
         "schema": "agro.v7.completed-handoff/v1",
         "source_id": assembly["assembly_id"],
@@ -222,7 +224,7 @@ def envelope(case, ingress_db):
         "max_user_id": user,
         "assembly_sha256": hashlib.sha256(canonical(assembly).encode()).hexdigest(),
         "source_photos": refs,
-        "payload": {"crop": "UNKNOWN", "text": text, "photos": photos, "context": {}},
+        "payload": payload,
     }
 
 
@@ -239,15 +241,10 @@ def accept(store, doc):
             if old["digest"] != digest:
                 raise Conflict("handoff_content_changed")
             return old["case_id"]
-        grant = access.grant_for(store, db, doc["max_user_id"])
-        payload = canonical(doc["payload"])
         key = hashlib.sha256(("completed-v66:" + doc["source_id"]).encode()).hexdigest()
-        case = store._accept(
-            db, key, hashlib.sha256(payload.encode()).hexdigest(), payload
-        )
-        db.execute(
-            "INSERT INTO admissions VALUES(?,?,?)", (case, grant, doc["max_user_id"])
-        )
+        case = intake.record(
+            store, db, doc["max_user_id"], key, digest, doc["payload"], None
+        )["case_id"]
         db.execute(
             "INSERT INTO completed_handoffs VALUES(?,?,?,?,?)",
             (doc["source_id"], digest, case, raw, store.now()),

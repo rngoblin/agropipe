@@ -1,0 +1,19 @@
+{
+  "notice": "Synthetic rule and source for software tests only. No agronomic claims or reviewed labels.",
+  "cases": [
+    {"id": "reviewed_control", "expected": "PASS"},
+    {"id": "empty_production_catalog", "expected": "HOLD"},
+    {"id": "poor_photo", "expected": "CLARIFY"},
+    {"id": "unknown_stage", "expected": "CLARIFY"},
+    {"id": "invented_hypothesis", "expected": "HOLD"},
+    {"id": "invented_observation", "expected": "HOLD"},
+    {"id": "free_text_treatment", "expected": "HOLD"},
+    {"id": "unverified_free_text", "expected": "HOLD"},
+    {"id": "observational_contradiction", "expected": "HOLD"},
+    {"id": "unresolved_alternative", "expected": "HOLD"},
+    {"id": "one_photo_support", "expected": "CLARIFY"},
+    {"id": "unverified_source", "expected": "HOLD"},
+    {"id": "source_hash_mismatch", "expected": "HOLD"},
+    {"id": "crop_conflict", "expected": "HOLD"}
+  ]
+}

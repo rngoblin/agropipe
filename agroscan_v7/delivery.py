@@ -114,6 +114,10 @@ def run_once(store, transport, *, permit_id=None):
         ).fetchone()
         if row is None:
             return False
+        if permit and public:
+            from .quality import require_report
+
+            require_report(db, row["report_id"])
         if hashlib.sha256(row["pdf"]).hexdigest() != row["digest"]:
             raise Conflict("report_integrity")
         if permit and (

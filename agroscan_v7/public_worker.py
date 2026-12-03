@@ -1,6 +1,6 @@
 """Existing pipeline/report/outbox orchestration, disabled by service cutover gate."""
 
-from . import access, delivery, report
+from . import access, delivery, quality, report
 from .budget import policy_for, _public_gate
 from .lifecycle import Actor
 from .max_pilot import authorize_delivery
@@ -38,13 +38,22 @@ def run_once(store, pipeline, transport_for_recipient, *, handoff_only=False):
         _public_gate(store, db, policy)
         row = db.execute(
             delivery.READY_REPORT
+            + " AND EXISTS (SELECT 1 FROM jobs q JOIN attempts a ON a.job_id=q.id "
+            "JOIN outcomes o ON o.attempt_id=a.id WHERE q.case_id=r.case_id "
+            "AND q.stage='VALIDATING' AND o.status='SUCCEEDED' "
+            "AND json_extract(o.result,'$.quality_gate.status')='PASS' "
+            "AND json_extract(o.result,'$.quality_gate.schema')=? "
+            "AND json_extract(o.result,'$.quality_gate.catalog_sha256')=?) "
             + (
                 "AND EXISTS(SELECT 1 FROM completed_handoffs h WHERE h.case_id=r.case_id) "
                 if handoff_only
                 else ""
             )
             + " ORDER BY r.created,o.id LIMIT 1",
-            (int(access.mode() == "open_beta"), store.now()),
+            (
+                int(access.mode() == "open_beta"), store.now(), quality.VERSION,
+                quality.digest(quality.load_catalog()),
+            ),
         ).fetchone()
         if not row:
             return progressed
