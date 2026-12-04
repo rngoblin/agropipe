@@ -64,6 +64,27 @@ class Receiver:
     def __init__(self, store, adapter):
         self.store, self.adapter = store, adapter
 
+    def _replay(self, db, key, digest):
+        old = db.execute("SELECT * FROM max_events WHERE event_key=?", (key,)).fetchone()
+        if not old:
+            return None
+        if old["digest"] != digest:
+            raise Conflict("event_content_conflict")
+        status = "denied" if old["state"] == "DENIED" else "duplicate"
+        reply = {"route": old["route"], "event_id": key, "status": status}
+        if (self.adapter.crm is None and old["case_id"] and not commercial.is_bound(db, old["case_id"])
+                and (request := intake.pending_request(db, old["case_id"]))):
+            reply["clarification"] = request
+        return reply
+
+    def _deny(self, key, digest):
+        with self.store.db(write=True) as db:
+            if old := self._replay(db, key, digest):
+                return old
+            db.execute("INSERT INTO max_events VALUES(?,?,'v7',NULL,'DENIED',NULL,NULL,NULL)",
+                       (key, digest))
+        return {"route": "v7", "event_id": key, "status": "denied"}
+
     def accept(self, raw, headers):
         secret = next(
             (v for k, v in headers.items() if k.lower() == "x-max-bot-api-secret"), ""
@@ -105,8 +126,21 @@ class Receiver:
         if str(m["recipient"].get("user_id")) != config["bot_id"]:
             raise Conflict("wrong_bot")
         self.adapter.require_commercial_event(event, user, mid)
+        profile = self.adapter.commercial_profile
+        crm_admission = profile is not None and profile.crm_admission
+        key = hashlib.sha256(canonical([config["bot_id"], mid]).encode()).hexdigest()
+        digest = hashlib.sha256(canonical(event).encode()).hexdigest()
+        if crm_admission:
+            with self.store.db() as db:
+                if old := self._replay(db, key, digest):
+                    return old
         # Activation is committed by access.activate; its plaintext never enters queue.
         command = str(m["body"].get("text", ""))
+        if crm_admission and (
+            command.lstrip().casefold().startswith("/activate")
+            or command.casefold().split(maxsplit=1)[:1] == ["/start"]
+        ):
+            return self._deny(key, digest)
         if (self.adapter.public_beta or user == config["user_id"]) and (
             command.startswith("/activate")
             or (
@@ -116,31 +150,30 @@ class Receiver:
         ):
             return self.adapter.receive(raw, headers)
         if self.adapter.crm is not None:
-            with self.store.db() as db:
-                access.require_active(db, user)
-            resolved = self.adapter.crm.resolve(config["bot_id"], user, self.store.now())
             try:
-                _, target, _ = intake.parse(command)
-            except ValueError:
-                raise Conflict("invalid_message") from None
-            with self.store.db() as db:
-                if target:
-                    commercial.require_binding(db, target, resolved, config["bot_id"], user)
-        key = hashlib.sha256(canonical([config["bot_id"], mid]).encode()).hexdigest()
-        digest = hashlib.sha256(canonical(event).encode()).hexdigest()
+                with self.store.db() as db:
+                    access.require_active(db, user)
+                resolved = self.adapter.crm.resolve(config["bot_id"], user, self.store.now())
+                try:
+                    _, target, _ = intake.parse(command)
+                except ValueError:
+                    raise Conflict("invalid_message") from None
+                with self.store.db() as db:
+                    if target:
+                        commercial.require_binding(db, target, resolved, config["bot_id"], user)
+                if crm_admission and not target and resolved.remaining == 0:
+                    raise Conflict("crm_quota_exhausted")
+            except Conflict as exc:
+                if crm_admission and str(exc) in (
+                    "client_blocked", "crm_access_denied", "crm_quota_exhausted",
+                    "intake_case_unavailable", "invalid_message",
+                ):
+                    return self._deny(key, digest)
+                raise
         with self.store.db(write=True) as db:
             access.require_active(db, user)
-            old = db.execute(
-                "SELECT * FROM max_events WHERE event_key=?", (key,)
-            ).fetchone()
-            if old:
-                if old["digest"] != digest:
-                    raise Conflict("event_content_conflict")
-                reply = {"route": old["route"], "event_id": key, "status": "duplicate"}
-                if (self.adapter.crm is None and old["case_id"] and not commercial.is_bound(db, old["case_id"])
-                        and (request := intake.pending_request(db, old["case_id"]))):
-                    reply["clarification"] = request
-                return reply
+            if old := self._replay(db, key, digest):
+                return old
             route = (
                 "v7" if self.adapter.public_beta or user == config["user_id"] else "v66"
             )
@@ -163,6 +196,8 @@ class Receiver:
                     "READY" if route == "v7" else "FORWARD",
                 ),
             )
+            if crm_admission:
+                profile.remember_membership(db, key, resolved)
         return {"route": route, "event_id": key, "status": "persisted"}
 
     def work_once(self):

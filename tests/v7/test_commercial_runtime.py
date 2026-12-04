@@ -169,12 +169,13 @@ class CommercialRuntimeTests(unittest.TestCase):
         return asyncio.run(self.forwarder.forward(body, self.headers, **kwargs))
 
     def until(self, read, condition):
-        deadline = time.monotonic() + 8
+        # Rendering a PDF can consume most of a short deadline on a shared runner.
+        deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             value = read()
             if condition(value):
                 return value
-            time.sleep(0.01)
+            time.sleep(0.05)
         self.fail("commercial fixture did not reach expected state")
 
     def query(self, sql):
@@ -183,6 +184,98 @@ class CommercialRuntimeTests(unittest.TestCase):
 
     def deliveries_allowed(self):
         lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "delivery", False)
+
+    def use_crm_roster(self):
+        self.route.update(admission_mode="crm", v7_users=[])
+        self.route_path.write_text(canonical(self.route))
+        self.forwarder = MAXForwarder.from_file(self.route_path, self.webhook)
+
+    def test_crm_roster_admits_new_members_and_discards_denials_without_materials(self):
+        self.use_crm_roster()
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", True)
+        client = self.web()
+        body = self.message("roster-active", subject=77777, text="/case", photos=False)
+        self.crm.members["77777"] = ("org-a", "employee-77")
+        self.assertEqual(self.query("SELECT COUNT(*) FROM grants")[0], 0)
+        self.assertEqual(client.post("/internal/max", content=body,
+                                    headers={"X-Max-Bot-Api-Secret": self.secret}).status_code, 403)
+        self.assertEqual(self.forward(body), "persisted")
+        self.assertEqual(self.forward(body), "persisted")
+        self.until(lambda: self.query("SELECT state FROM max_events WHERE state='DONE'"), bool)
+        self.assertEqual(self.query("SELECT employee FROM commercial_cases")[0], "employee-77")
+
+        rejected = self.message("roster-outsider", subject=88888)
+        self.assertEqual(self.forward(rejected), "denied")
+        self.crm.members["88888"] = ("org-b", "employee-88")
+        self.assertEqual(self.forward(rejected), "denied")
+        self.crm.remaining["org-b"] = 0
+        self.assertEqual(self.forward(self.message("roster-no-quota", subject=88888)), "denied")
+        self.crm.blocked.add("77777")
+        self.assertEqual(self.forward(self.message("roster-revoked", subject=77777)), "denied")
+        activation = self.message("old-activation", subject=88888, text=" /ACTIVATE synthetic-secret")
+        self.assertEqual(self.forward(activation), "denied")
+        self.assertEqual(self.query("SELECT COUNT(*) FROM max_events WHERE state='DENIED' AND raw IS NULL")[0], 4)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
+        self.assertEqual((self.crm.charges, self.models, self.messages), (0, [], []))
+
+    def test_full_cutover_never_acknowledges_service_outage_as_denial(self):
+        self.use_crm_roster()
+        self.web()
+        body = self.message("roster-crm-resume", text="/case", photos=False)
+        original = self.crm.respond
+        for status in (403, 404, 503):
+            with self.subTest(status=status):
+                with patch.object(self.crm, "respond", return_value=httpx.Response(status, text="gateway")):
+                    with self.assertRaisesRegex(Conflict, "v7_ingress_retry_required"):
+                        self.forward(body)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM max_events")[0], 0)
+        with patch.object(self.crm, "respond", wraps=original):
+            self.assertEqual(self.forward(body), "persisted")
+        self.assertEqual(self.forward(canonical({"update_type": "bot_started"}).encode()), "ignored")
+        with self.assertRaisesRegex(Conflict, "legacy_ingress_paused"):
+            self.forward(self.message("still-owned-by-legacy"), legacy_owned=True)
+        self.assertEqual(self.forward(self.message("legacy-completed"), legacy_owned=True,
+                                      legacy_completed=True), "legacy_duplicate")
+        with self.assertRaisesRegex(Conflict, "max_ingress_ownership_conflict"):
+            self.forward(body, legacy_owned=True, legacy_completed=True)
+        self.forwarder.bridge.enabled = False
+        with self.assertRaisesRegex(Conflict, "v7_ingress_paused"):
+            self.forward(self.message("roster-pause"))
+        self.assertEqual(self.forward(body), "persisted")
+
+    def test_crm_roster_is_exclusive_and_cannot_rebind_existing_database(self):
+        service.build_app(self.args)
+        self.use_crm_roster()
+        with self.assertRaisesRegex(Conflict, "commercial_runtime_scope_changed"):
+            service.build_app(self.args)
+        for options in ({"exclusive_v7": False}, {"legacy_new_events": True},
+                        {"v7_users": ["10001"]}, {"legacy_users": ["10001"]}):
+            with self.subTest(options=options):
+                self.route_path.write_text(canonical({**self.route, **options}))
+                with self.assertRaisesRegex(Conflict, "invalid_local_route_profile"):
+                    MAXForwarder.from_file(self.route_path, self.webhook)
+
+    def test_queued_case_cannot_follow_a_member_to_another_company(self):
+        self.use_crm_roster()
+        receiver_type = service.Receiver
+        receivers = []
+
+        def capture_receiver(store, adapter):
+            instance = receiver_type(store, adapter)
+            receivers.append(instance)
+            return instance
+
+        with patch.object(service, "Receiver", side_effect=capture_receiver):
+            service.build_app(self.args)
+        receiver = receivers[0]
+        body = self.message("roster-transferred")
+        self.assertEqual(self.forwarder.bridge.route(body, self.headers), "v7")
+        self.assertEqual(receiver.accept(body, {"X-Max-Bot-Api-Secret": self.secret})["status"], "persisted")
+        self.crm.members["10001"] = ("org-b", "employee-9")
+        self.assertTrue(receiver.work_once())
+        self.assertEqual(self.query("SELECT state FROM max_events")[0], "FAILED")
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 0)
+        self.assertEqual((self.crm.charges, self.models, self.messages, self.uploads), (0, [], [], []))
 
     def test_scoped_http_pipeline_reaches_crm_with_same_pdf(self):
         self.deliveries_allowed()

@@ -254,6 +254,8 @@ class MAXAdapter:
         entitlement = self.crm.resolve(self.scope, client, self.store.now()) if self.crm else None
         with self.store.db(write=True) as db:
             access.require_active(db, client)
+            if self.commercial_profile is not None and self.commercial_profile.crm_admission:
+                self.commercial_profile.require_membership(db, key, entitlement)
             if guided and (saved := intake.replay(db, key, digest)):
                 if entitlement:
                     commercial.require_binding(db, saved["case_id"], entitlement, self.scope, client)

@@ -92,10 +92,15 @@ def evaluate(normalized, obs, reason, *, catalog=None):
         **normalized, "text": normalized["client_text"],
         "photos": suitable,
     })
-    if issues or obs["missing_evidence"] or reason["missing_information"] or obs["crop"] == "UNKNOWN":
+    observed_crop = obs["crop"]
+    if observed_crop == "UNKNOWN" and "crop" not in issues:
+        issues.insert(0, "crop")
+    if crop != observed_crop and "UNKNOWN" not in (crop, observed_crop):
+        if any(suitable.intersection(item["source_refs"]) for item in obs["observations"]):
+            return outcome("HOLD", "crop_conflict")
+        issues.insert(0, "crop")
+    if issues or obs["missing_evidence"] or reason["missing_information"]:
         return outcome("CLARIFY", "insufficient_evidence", requested_fields=issues)
-    if crop != obs["crop"]:
-        return outcome("HOLD", "crop_conflict")
     rules = approved_rules(book, crop)
     if not rules:
         return outcome("HOLD", "no_reviewed_rules")

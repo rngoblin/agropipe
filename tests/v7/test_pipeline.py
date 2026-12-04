@@ -3,6 +3,7 @@ from dataclasses import replace
 from io import BytesIO
 import base64
 import copy
+import hashlib
 import json
 from pathlib import Path
 import socket
@@ -13,9 +14,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import httpx
-from PIL import Image
+from PIL import Image, PngImagePlugin
 from agroscan_v7.store import Store, Conflict
-from agroscan_v7 import budget
+from agroscan_v7 import budget, canary
 from agroscan_v7.budget import OfflinePolicy, FinancialHold
 from agroscan_v7.provider import (
     QwenConfig,
@@ -23,8 +24,8 @@ from agroscan_v7.provider import (
     ProviderContractError,
     build_request,
 )
-from agroscan_v7.pipeline import Pipeline
-from agroscan_v7.images import normalize_images, InvalidImage
+from agroscan_v7.pipeline import Pipeline, inference_request, normalize
+from agroscan_v7.images import normalize_images, validate_inline, InvalidImage
 from agroscan_v7.fixtures import (
     synthetic_case,
     observation_fixture,
@@ -144,6 +145,66 @@ class PipelineTests(unittest.TestCase):
         provenance = self.store.checkpoint(case, "OBSERVING")["provenance"]
         self.assertEqual(provenance["provider_request_id"], "request-123")
         self.assertEqual(provenance["input_tokens"], 1000)
+
+    def test_research_candidates_are_crop_scoped_and_reasoning_only(self):
+        normalized = normalize(synthetic_case("corn"))
+        _, obs_payload, _, _ = inference_request(self.config, normalized)
+        self.assertNotIn("research_candidates", obs_payload["knowledge"])
+        for crop in ("UNKNOWN", "sunflower", "corn"):
+            obs = {**observation_fixture(), "crop": crop}
+            request, data, _, _ = inference_request(self.config, normalized, accepted=obs)
+            book = data["knowledge"]
+            self.assertEqual(book["version_sha256"], obs_payload["knowledge"]["version_sha256"])
+            self.assertEqual(book["diagnostic_rules"], {})
+            if crop != "corn":
+                self.assertNotIn("research_candidates", book)
+                continue
+            candidates = book["research_candidates"]
+            self.assertEqual(candidates["status"], "expert_review_required")
+            self.assertEqual({rule["id"] for rule in candidates["rules"]},
+                             {"corn-nclb", "corn-gls", "corn-rootworm", "corn-storm"})
+            self.assertNotIn("https://", json.dumps(candidates))
+            self.assertNotIn("image_url", request.body_json)
+
+    def test_candidate_version_change_blocks_second_call_before_reservation(self):
+        case = self.advance_observation()
+        original = inference_request
+
+        def changed(*args, **kwargs):
+            request, data, path, prompt = original(*args, **kwargs)
+            data["knowledge"]["version_sha256"] = "changed"
+            return request, data, path, prompt
+
+        with patch("agroscan_v7.pipeline.inference_request", changed):
+            self.assertTrue(self.pipeline.run_once())
+        self.assertEqual(self.store.inspect(case)["state"], "BLOCKED")
+        self.assertEqual(budget.summary(self.store)["calls"], 1)
+
+    def test_missing_observation_checkpoint_blocks_second_call_before_reservation(self):
+        case = self.advance_observation()
+        checkpoint = self.store.checkpoint
+
+        def without_observation(case_id, stage, **options):
+            return None if stage == "OBSERVING" else checkpoint(case_id, stage, **options)
+
+        with patch.object(self.store, "checkpoint", side_effect=without_observation):
+            self.assertTrue(self.pipeline.run_once())
+        self.assertEqual(self.store.inspect(case)["state"], "BLOCKED")
+        self.assertEqual(budget.summary(self.store)["calls"], 1)
+
+    def test_canary_preflight_pins_the_minimized_worker_request(self):
+        self.authorize()
+        payload = synthetic_case()
+        payload["text"] += " owner@example.test"
+        payload["context"]["weather"] = "Дождь. owner@example.test"
+        case = self.accept(payload)
+        self.provider_with(lambda _: httpx.Response(200, json=envelope(observation_fixture())))
+        expected = canary.preflight(self.store, case, self.config)["observation_request_sha256"]
+        self.pipeline.run_once()
+        self.pipeline.run_once()
+        checkpoint = self.store.checkpoint(case, "OBSERVING")
+        self.assertEqual(checkpoint["provenance"]["request_sha256"], expected)
+        self.assertNotIn(b"owner@example.test", self.calls[0].content)
 
     def test_invalid_json_billed_once_no_checkpoint(self):
         raw = envelope(observation_fixture())
@@ -556,7 +617,7 @@ os._exit(9)
         exif = photo.getexif()
         exif[315] = "private-person"
         out = BytesIO()
-        photo.save(out, format="JPEG", exif=exif)
+        photo.save(out, format="JPEG", exif=exif, comment=b"private-comment")
         items = [
             {
                 "id": "photo-1",
@@ -567,8 +628,11 @@ os._exit(9)
         normalized = normalize_images(items)
         clean = base64.b64decode(normalized[0]["data_uri"].split(",")[1])
         self.assertNotIn(b"private-person", clean)
+        self.assertNotIn(b"private-comment", clean)
         with Image.open(BytesIO(clean)) as decoded:
             self.assertFalse(decoded.getexif())
+            self.assertNotIn("comment", decoded.info)
+        validate_inline(normalized)
         import struct, zlib
 
         raw = bytearray(base64.b64decode(synthetic_case()["photos"][0]["base64"]))
@@ -584,6 +648,39 @@ os._exit(9)
                     }
                 ]
             )
+
+    def test_png_comments_and_inline_jpeg_metadata_are_removed_or_rejected(self):
+        comment = b"private-image-comment"
+        image = Image.new("RGB", (192, 192), (109, 125, 70))
+        pnginfo = PngImagePlugin.PngInfo()
+        pnginfo.add_text("comment", comment.decode())
+        png = BytesIO()
+        image.save(png, format="PNG", pnginfo=pnginfo)
+        normalized = normalize_images(
+            [{
+                "id": "photo-1",
+                "media_type": "image/png",
+                "base64": base64.b64encode(png.getvalue()).decode(),
+            }]
+        )
+        validate_inline(normalized)
+        clean = base64.b64decode(normalized[0]["data_uri"].split(",")[1])
+        self.assertNotIn(comment, clean)
+
+        for marker, content in (
+            (b"\xff\xfe", comment),
+            (b"\xff\xe1", b"http://ns.adobe.com/xap/1.0/\x00" + comment),
+        ):
+            with self.subTest(marker=marker):
+                injected = clean[:2] + marker + (len(content) + 2).to_bytes(2, "big") + content + clean[2:]
+                with self.assertRaises(InvalidImage):
+                    validate_inline(
+                        [{
+                            **normalized[0],
+                            "sha256": hashlib.sha256(injected).hexdigest(),
+                            "data_uri": "data:image/jpeg;base64," + base64.b64encode(injected).decode(),
+                        }]
+                    )
 
     def test_truncation_refusal_tool_usage_and_duplicate_json(self):
         for category in (

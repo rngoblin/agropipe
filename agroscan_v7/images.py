@@ -51,6 +51,8 @@ def normalize_images(items):
                 with Image.open(BytesIO(raw)) as source:
                     clean = ImageOps.exif_transpose(source).convert("RGB")
                     clean.thumbnail((1600, 1600))
+                    # Pillow can inherit a source comment when encoding JPEG.
+                    clean.info.clear()
                     out = BytesIO()
                     clean.save(out, format="JPEG", quality=85)
             data = out.getvalue()
@@ -112,6 +114,13 @@ def validate_inline(images):
                     or min(photo.size) < 32
                     or max(photo.size) > 1600
                     or photo.getexif()
+                    or any(
+                        marker != "APP0"
+                        or len(segment) != 14
+                        or not segment.startswith(b"JFIF\x00")
+                        or segment[-2:] != b"\x00\x00"
+                        for marker, segment in photo.applist
+                    )
                 ):
                     raise InvalidImage("photo_not_sanitized")
                 photo.verify()

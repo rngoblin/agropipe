@@ -39,7 +39,7 @@ class MockCRM:
         subject = data["max_user"]
         binding = self.members.get(subject)
         if not binding or subject in self.blocked:
-            return httpx.Response(403)
+            return httpx.Response(403, json={"schema": commercial.VERSION, "error": "access_denied"})
         company, employee = binding
         if request.method == "POST":
             assert request.url.params["resource"] == "entitlement"
@@ -57,7 +57,7 @@ class MockCRM:
         assert set(data) <= {"schema", "max_user", "bot", "company", "employee", "sequence",
                              "revision", "status", "charge", "report"}
         if (data["company"], data["employee"]) != binding:
-            return httpx.Response(403)
+            return httpx.Response(403, json={"schema": commercial.VERSION, "error": "access_denied"})
         self.requests.append((case, data))
         if self.fail_before == data["status"]:
             return httpx.Response(503)
@@ -69,7 +69,7 @@ class MockCRM:
         else:
             record = self.records.get(case)
             if record and (record["company"], record["employee"]) != binding:
-                return httpx.Response(403)
+                return httpx.Response(403, json={"schema": commercial.VERSION, "error": "access_denied"})
             assert data["sequence"] == (record["sequence"] + 1 if record else 1)
             if data["charge"] and not (record and record["charge"]):
                 if self.remaining[company] < 1:

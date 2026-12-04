@@ -84,6 +84,33 @@ def control_outputs():
 
 
 class QualityScenarios(unittest.TestCase):
+    def test_unknown_crop_prompts_for_crop_even_if_declared(self):
+        obs, reason = control_outputs()
+        obs["crop"] = "UNKNOWN"
+        result = quality.evaluate(control_input(), obs, reason, catalog=catalog_fixture())
+        self.assertEqual(result["status"], "CLARIFY")
+        self.assertIn("crop", result["requested_fields"])
+
+    def test_visual_crop_conflict_precedes_other_missing_inputs(self):
+        normalized = control_input()
+        normalized["context"]["growth_stage"] = "UNKNOWN"
+        obs, reason = control_outputs()
+        obs["crop"] = "corn"
+        result = quality.evaluate(normalized, obs, reason, catalog=catalog_fixture())
+        self.assertEqual((result["status"], result["reason"]), ("HOLD", "crop_conflict"))
+        for item in obs["observations"]:
+            item["source_refs"] = ["client_text"]
+        result = quality.evaluate(normalized, obs, reason, catalog=catalog_fixture())
+        self.assertEqual(result["status"], "CLARIFY")
+        self.assertIn("crop", result["requested_fields"])
+
+    def test_unreviewed_candidate_cannot_be_issued(self):
+        obs, reason = control_outputs()
+        reason["hypotheses"][0]["label"] = "sunflower-rust"
+        result = quality.evaluate(control_input(), obs, reason)
+        self.assertEqual((result["status"], result["reason"]), ("HOLD", "no_reviewed_rules"))
+        self.assertNotIn("projection", result)
+
     def test_quality_matrix(self):
         matrix = json.loads((ROOT / "intelligent-diagnostics.json").read_text())
         for case in matrix["cases"]:

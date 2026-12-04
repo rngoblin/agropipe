@@ -52,16 +52,21 @@ def normalize(payload):
     }
 
 
-def knowledge(crop):
+def knowledge(crop, *, observed_crop=None):
     raw = (ROOT / "knowledge/context-v2.json").read_bytes()
+    candidate_raw = (ROOT / "knowledge/candidate-rules-v1.json").read_bytes()
     book = strict_json(raw)
     catalog = quality.load_catalog()
     rules = quality.approved_rules(catalog, crop)
-    return {
+    selected = {
         "schema": book["schema"],
         "review_status": book["review_status"],
         "entry": book["crops"][crop],
-        "version_sha256": hashlib.sha256(raw + canonical(catalog).encode()).hexdigest(),
+        "version_sha256": digest({
+            "context": hashlib.sha256(raw).hexdigest(),
+            "reviewed_catalog": quality.digest(catalog),
+            "candidate_catalog": hashlib.sha256(candidate_raw).hexdigest(),
+        }),
         "diagnostic_rules": {
             code: {
                 "label": rule["label"],
@@ -71,6 +76,45 @@ def knowledge(crop):
             for code, rule in rules.items()
         },
     }
+    if observed_crop == crop and crop != "UNKNOWN":
+        candidates = strict_json(candidate_raw)
+        if (
+            candidates["schema"] != "agro.v7.candidate-catalog/v1"
+            or candidates["status"] != "expert_review_required"
+        ):
+            raise InvalidEvidence("candidate_catalog_status")
+        selected["research_candidates"] = {
+            "status": candidates["status"],
+            "revision": candidates["revision"],
+            "rules": [
+                {key: rule[key] for key in ("id", "label", "signs", "alternatives", "insufficient_if")}
+                for rule in candidates["rules"] if rule["crop"] == crop
+            ],
+        }
+    return selected
+
+
+def inference_request(config, normalized, *, accepted=None):
+    prompt_path = ROOT / "prompts" / (
+        "observations-v1.txt" if accepted is None else "reasoning-v2.txt"
+    )
+    prompt = prompt_path.read_text()
+    selected = knowledge(
+        normalized["crop"], observed_crop=accepted["crop"] if accepted is not None else None
+    )
+    data = {
+        "crop_context": normalized["crop"],
+        "context": {key: minimize_text(value) for key, value in normalized["context"].items()},
+        "knowledge": selected,
+    }
+    if accepted is None:
+        data["client_text"] = minimize_text(normalized["client_text"])
+    else:
+        data["accepted_observations"] = minimize_observations(accepted)
+    request = build_request(
+        config, prompt=prompt, context=data, images=normalized["images"] if accepted is None else (),
+    )
+    return request, data, prompt_path, prompt
 
 
 class Pipeline:
@@ -178,40 +222,19 @@ class Pipeline:
                 )
             else:
                 normalized = self.store.checkpoint(case, "NORMALIZING", cycle=cycle)
-                selected = knowledge(normalized["crop"])
-                prompt_path = (
-                    ROOT
-                    / "prompts"
-                    / (
-                        "observations-v1.txt"
-                        if stage == "OBSERVING"
-                        else "reasoning-v2.txt"
-                    )
-                )
-                prompt = prompt_path.read_text()
                 previous = (
                     self.store.checkpoint(case, "OBSERVING", cycle=cycle)
                     if stage == "REASONING"
                     else None
                 )
-                data = {
-                    "crop_context": normalized["crop"],
-                    "context": {
-                        key: minimize_text(value)
-                        for key, value in normalized["context"].items()
-                    },
-                    "knowledge": selected,
-                }
-                if previous:
-                    data["accepted_observations"] = minimize_observations(previous["data"])
-                else:
-                    data["client_text"] = minimize_text(normalized["client_text"])
-                request = build_request(
-                    self.provider.config,
-                    prompt=prompt,
-                    context=data,
-                    images=normalized["images"] if stage == "OBSERVING" else (),
+                if stage == "REASONING" and previous is None:
+                    raise InvalidEvidence("observation_checkpoint_required")
+                request, data, prompt_path, prompt = inference_request(
+                    self.provider.config, normalized, accepted=previous["data"] if previous else None,
                 )
+                knowledge_sha256 = data["knowledge"]["version_sha256"]
+                if previous and previous["provenance"]["knowledge_sha256"] != knowledge_sha256:
+                    raise InvalidEvidence("knowledge_changed")
                 budget.reserve(
                     self.store,
                     lease,
@@ -258,7 +281,7 @@ class Pipeline:
                             "prompt_sha256": hashlib.sha256(
                                 prompt.encode()
                             ).hexdigest(),
-                            "knowledge_sha256": selected["version_sha256"],
+                            "knowledge_sha256": knowledge_sha256,
                             "request_sha256": request.digest,
                             "response_sha256": response.content_hash,
                             "provider_request_id": response.request_id,

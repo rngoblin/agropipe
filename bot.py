@@ -1447,8 +1447,11 @@ async def webhook(request: Request):
     forwarder = getattr(request.app.state, "v7_max_forwarder", None)
     if forwarder is not None:
         try:
+            legacy = store.event_state(event.event_key)
             forwarded = await forwarder.forward(
-                raw_body, request.headers, legacy_owned=store.event_state(event.event_key) is not None,
+                raw_body, request.headers, legacy_owned=legacy is not None,
+                legacy_completed=bool(legacy and legacy["state"] == "processed"
+                                      and legacy["payload_hash"] == event.payload_hash),
                 legacy_subject=event.serialization_key, legacy_event_type=event.event_type,
             )
             if forwarded is not None:

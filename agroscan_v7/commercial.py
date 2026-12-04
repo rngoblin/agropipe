@@ -157,13 +157,13 @@ class CRM:
                 method, (self._endpoint if self.live else BASE) + path,
                 json={"schema": VERSION, **body}, headers=headers,
             ) as reply:
-                if reply.status_code in (403, 404):
-                    raise Conflict("crm_access_denied")
                 if reply.status_code == 422:
                     raise Conflict("crm_quota_exhausted")
                 if reply.status_code == 409:
                     raise Conflict("crm_sync_conflict")
-                reply.raise_for_status()
+                forbidden = reply.status_code == 403
+                if not forbidden:
+                    reply.raise_for_status()
                 if reply.headers.get("content-encoding", "identity") != "identity":
                     raise ValueError()
                 raw = bytearray()
@@ -174,6 +174,11 @@ class CRM:
             data = json.loads(raw)
             if type(data) is not dict or data.get("schema") != VERSION:
                 raise ValueError()
+            if forbidden:
+                # A reverse proxy's 403 or a missing endpoint is an outage, not a customer's denial.
+                if data.get("error") != "access_denied":
+                    raise ValueError()
+                raise Conflict("crm_access_denied")
             return data
         except Conflict:
             raise

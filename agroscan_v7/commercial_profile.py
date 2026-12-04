@@ -28,11 +28,14 @@ class CommercialProfile:
             if (not route["exclusive_v7"] or not route["accept_new_v7"] or route["bot"] != bot
                     or not hmac.compare_digest(token, secret)):
                 raise ValueError()
+            if route["admission_mode"] == "crm" and access.mode() != "open_beta":
+                raise Conflict("commercial_crm_grant_mode_required")
             ledger = Store(route["route_db"])
             if ledger.path == store.path or ledger.path.samefile(store.path):
                 raise ValueError()
             crm = CRM.from_profile(config["crm_profile"], allowed_origin=config["crm_origin"])
-            result = cls(store, bot, ledger, tuple(route["v7_users"]), crm, config["crm_origin"])
+            result = cls(store, bot, ledger, tuple(route["v7_users"]), crm, config["crm_origin"],
+                         crm_admission=route["admission_mode"] == "crm")
             result._route_query("SELECT 1 FROM bridge_routes LIMIT 1")
             return result
         except Conflict:
@@ -40,15 +43,31 @@ class CommercialProfile:
         except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
             raise Conflict("commercial_profile_invalid") from None
 
-    def __init__(self, store, bot, ledger, users, crm, origin):
+    def __init__(self, store, bot, ledger, users, crm, origin, *, crm_admission=False):
         self.store_path, self.bot, self.ledger, self.crm = store.path, bot, ledger, crm
         self.users = frozenset(users)
-        self.scope = canonical([bot, str(ledger.path), origin])
+        self.crm_admission = crm_admission
+        scope = [bot, str(ledger.path), origin]
+        if crm_admission:
+            scope.append("crm")
+        self.scope = canonical(scope)
 
     def bind(self, store):
         with store.db(write=True) as db:
             db.execute("CREATE TABLE IF NOT EXISTS commercial_runtime_scope("
                        "id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL)")
+            if self.crm_admission:
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS commercial_event_membership("
+                    "event_key TEXT PRIMARY KEY REFERENCES max_events(event_key),"
+                    "company TEXT NOT NULL, employee TEXT NOT NULL)"
+                )
+                for verb in ("UPDATE", "DELETE"):
+                    db.execute(
+                        f"CREATE TRIGGER IF NOT EXISTS commercial_event_membership_no_{verb.lower()} "
+                        f"BEFORE {verb} ON commercial_event_membership "
+                        "BEGIN SELECT RAISE(ABORT,'immutable membership'); END"
+                    )
             old = db.execute("SELECT scope FROM commercial_runtime_scope WHERE id=1").fetchone()
             if old:
                 if old["scope"] != self.scope:
@@ -93,7 +112,7 @@ class CommercialProfile:
                 raise Conflict("commercial_runtime_scope_mismatch")
 
     def require_event(self, user, key, digest):
-        if user not in self.users:
+        if not self.crm_admission and user not in self.users:
             raise Conflict("commercial_route_required")
         try:
             route = self._route_query(
@@ -103,3 +122,17 @@ class CommercialProfile:
             raise Conflict("commercial_route_unavailable") from None
         if route != ("v7", digest):
             raise Conflict("commercial_route_required")
+
+    def remember_membership(self, db, key, entitlement):
+        db.execute(
+            "INSERT INTO commercial_event_membership(event_key, company, employee) VALUES(?,?,?)",
+            (key, entitlement.company, entitlement.employee),
+        )
+
+    def require_membership(self, db, key, entitlement):
+        row = db.execute(
+            "SELECT company, employee FROM commercial_event_membership WHERE event_key=?",
+            (key,),
+        ).fetchone()
+        if not row or tuple(row) != (entitlement.company, entitlement.employee):
+            raise Conflict("intake_case_unavailable")

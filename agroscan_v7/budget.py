@@ -263,6 +263,7 @@ def template_digest():
                 "prompts/observations-v1.txt",
                 "prompts/reasoning-v2.txt",
                 "knowledge/context-v2.json",
+                "knowledge/candidate-rules-v1.json",
                 "contracts.py",
                 "pipeline.py",
                 "provider.py",

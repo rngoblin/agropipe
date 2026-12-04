@@ -12,8 +12,8 @@ from pathlib import Path
 
 from . import budget, report
 from .canary_operator import termination_signals
-from .pipeline import Pipeline, normalize, knowledge
-from .provider import QwenConfig, QwenProvider, build_request, strict_json
+from .pipeline import Pipeline, inference_request, normalize
+from .provider import QwenConfig, QwenProvider, strict_json
 from .store import Store, Conflict, canonical
 
 
@@ -36,19 +36,7 @@ def configuration(output_tokens=1024):
 def preflight(store, case_id, config):
     payload = store.payload(case_id)
     normalized = normalize(payload)
-    root = Path(__file__).parent
-    prompt = (root / "prompts/observations-v1.txt").read_text()
-    request = build_request(
-        config,
-        prompt=prompt,
-        context={
-            "crop_context": normalized["crop"],
-            "client_text": normalized["client_text"],
-            "context": normalized["context"],
-            "knowledge": knowledge(normalized["crop"]),
-        },
-        images=normalized["images"],
-    )
+    request, _, _, _ = inference_request(config, normalized)
     policy = budget.BudgetPolicy(
         config.digest,
         expires=0,
