@@ -85,6 +85,20 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(response.category, "success")
         self.assertTrue(probe.validate_visual_response(json.loads(response.content)))
 
+    def test_impossible_cache_count_has_no_settleable_usage(self):
+        from agroscan_v7.fixtures import envelope
+
+        cfg, request = probe.prepare()
+        data = envelope({}, input_tokens=100)
+        data["model"] = cfg.model
+        data["usage"]["prompt_tokens_details"] = {"cached_tokens": 101}
+        provider = QwenProvider(cfg, transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, json=data)
+        ))
+        response = provider.execute(request)
+        self.assertEqual(response.category, "invalid_envelope")
+        self.assertIsNone(response.usage)
+
     def test_live_and_old_accounting_rejected_before_io(self):
         cfg, request = probe.prepare()
         with self.assertRaisesRegex(probe.ProbeHold, "private_authorization_required"):

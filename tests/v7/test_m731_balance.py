@@ -4,6 +4,27 @@ from agroscan_v7.proxyapi_balance import inspect
 
 
 class BalanceTests(unittest.TestCase):
+    def test_provider_float_tail_preserves_microruble_precision(self):
+        value = inspect(
+            "synthetic",
+            transport=httpx.MockTransport(lambda req: httpx.Response(
+                200, content=b'{"budget":{"limit":237,"used":2.5167},"balance":234.48329999999999}',
+            )),
+        )
+        self.assertEqual(value["used_micro"], 2_516_700)
+        self.assertEqual(value["limit_micro"], value["used_micro"] + value["remaining_micro"])
+
+    def test_real_fractional_microruble_and_fractional_limit_fail_closed(self):
+        for body in (
+            b'{"budget":{"limit":237,"used":2.5167},"balance":234.4833001}',
+            b'{"budget":{"limit":237.00000000001,"used":2.5167},"balance":234.4833}',
+        ):
+            with self.subTest(body=body):
+                result = inspect("synthetic", transport=httpx.MockTransport(
+                    lambda req: httpx.Response(200, content=body)
+                ))
+                self.assertEqual(result["reason"], "balance_read_failed")
+
     def test_get_only_and_filtered_result(self):
         calls = []
 

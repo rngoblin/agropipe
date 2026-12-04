@@ -261,6 +261,27 @@ class Store:
                 raise Conflict("invalid_quality_transition")
             self._complete(db, job, raw, quality_state=quality_state)
 
+    def defer_reasoning_for_crop(self, lease):
+        """Record a local clarification checkpoint, without a provider reservation."""
+        with self.db(write=True) as db:
+            job = self._leased(db, lease)
+            case, cycle = job["case_id"], job["cycle"]
+            if job["stage"] != "REASONING" or db.execute(
+                "SELECT 1 FROM provider_calls WHERE job_id=?", (job["id"],)
+            ).fetchone():
+                raise Conflict("reasoning_already_started")
+            normalized = self._checkpoint(db, case, "NORMALIZING", cycle)
+            observed = self._checkpoint(db, case, "OBSERVING", cycle)
+            if not normalized or not observed or (
+                normalized["crop"] != "UNKNOWN" and normalized["crop"] == observed["data"]["crop"]
+            ):
+                raise Conflict("crop_clarification_not_required")
+            result = {
+                "schema": "agro.v7.deferred-reasoning/v1",
+                "observation_attempt": observed["provenance"]["attempt_id"],
+            }
+            self._complete(db, job, canonical(result))
+
     def _complete(self, db, job, raw, *, quality_state=None):
         self._outcome(db, job, "SUCCEEDED", raw)
         db.execute(
@@ -348,14 +369,18 @@ class Store:
 
     def checkpoint(self, case, stage, *, cycle=None):
         with self.db() as db:
-            row = db.execute(
-                "SELECT o.result FROM outcomes o JOIN attempts a ON a.id=o.attempt_id "
-                "JOIN jobs j ON j.id=a.job_id WHERE j.case_id=? AND j.stage=? "
-                "AND j.cycle=coalesce(?,(SELECT max(cycle) FROM jobs WHERE case_id=?)) "
-                "AND o.status='SUCCEEDED' ORDER BY a.number DESC LIMIT 1",
-                (case, stage, cycle, case),
-            ).fetchone()
-            return json.loads(row[0]) if row else None
+            return self._checkpoint(db, case, stage, cycle)
+
+    @staticmethod
+    def _checkpoint(db, case, stage, cycle):
+        row = db.execute(
+            "SELECT o.result FROM outcomes o JOIN attempts a ON a.id=o.attempt_id "
+            "JOIN jobs j ON j.id=a.job_id WHERE j.case_id=? AND j.stage=? "
+            "AND j.cycle=coalesce(?,(SELECT max(cycle) FROM jobs WHERE case_id=?)) "
+            "AND o.status='SUCCEEDED' ORDER BY a.number DESC LIMIT 1",
+            (case, stage, cycle, case),
+        ).fetchone()
+        return json.loads(row[0]) if row else None
 
     def backup(self, destination):
         target = Store(destination, now=self.now)

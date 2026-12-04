@@ -46,6 +46,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.crm = MockCRM()
         self.models, self.messages, self.uploads = [], [], []
         self.outputs = guided.control_outputs()
+        self.cached_input_tokens = 0
         self.fail_qwen = self.lose_notice = self.revoke_at_upload = False
         self.photos = {
             f"/photo-{i}": (base64.b64decode(photo["base64"]), photo["media_type"])
@@ -116,6 +117,7 @@ class CommercialRuntimeTests(unittest.TestCase):
                 raise httpx.ReadTimeout("synthetic Qwen response loss")
             data = envelope(self.outputs[(len(self.models) - 1) % 2],
                             ident=f"synthetic-{len(self.models)}")
+            data["usage"]["prompt_tokens_details"] = {"cached_tokens": self.cached_input_tokens}
             return httpx.Response(200, json={**data, "model": model})
         if request.url.host == "st.max.ru":
             self.assertNotIn("Authorization", request.headers)
@@ -214,9 +216,12 @@ class CommercialRuntimeTests(unittest.TestCase):
         }
         path = self.private("closed-authority.json", canonical(document))
 
-        def balance(_key):
+        def balance(_key, *, timeout):
             with fresh.db() as db:
-                used = db.execute("SELECT coalesce(sum(actual_micro),0) FROM call_settlements").fetchone()[0]
+                estimate, calls = db.execute(
+                    "SELECT coalesce(sum(actual_micro),0),count(*) FROM call_settlements"
+                ).fetchone()
+            used = estimate - calls * self.cached_input_tokens * 285
             return {"source": "authenticated_balance", "limit_micro": limit, "used_micro": used,
                     "remaining_micro": limit - used}
 
@@ -236,6 +241,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         return reported
 
     def test_closed_e2e_single_recipient_one_case_and_four_calls(self):
+        self.cached_input_tokens = 512
         reported = self.prepare_closed()
         self.outputs[0]["missing_evidence"] = ["Нужен дополнительный снимок."]
         self.outputs[1]["hypotheses"][0]["confidence"] = "medium"
@@ -260,21 +266,44 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.forward(second)
         self.until(lambda: self.crm.records.get(case), lambda row: row and row["status"] == "DELIVERED")
         self.assertEqual((len(self.models), len(self.uploads), self.crm.charges, reported.call_count),
-                         (4, 1, 1, 5))
+                         (4, 1, 1, 7))
         self.assertEqual({recipient for recipient, _ in self.messages}, {10001})
         self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
         self.assertEqual(self.query("SELECT COUNT(*) FROM analysis_retries")[0], 1)
         self.assertEqual(budget.summary(self.store)["cumulative_limit_micro"], 250_000_000)
+        billing = self.store.checkpoint(case, "VALIDATING")["provider_billing"]
+        estimate = self.query("SELECT sum(actual_micro) FROM call_settlements")[0]
+        self.assertEqual(billing["billed_micro"], estimate - 4 * 512 * 285)
+
+    def test_closed_e2e_waits_for_matching_debit_and_rejects_larger_charge(self):
+        policy = SimpleNamespace(global_micro=250_000_000)
+
+        def observation(used):
+            return {"source": "authenticated_balance", "limit_micro": policy.global_micro,
+                    "used_micro": used, "remaining_micro": policy.global_micro - used}
+
+        with patch("agroscan_v7.closed_e2e.time.sleep"), patch(
+            "agroscan_v7.proxyapi_balance.inspect",
+            side_effect=(observation(0), observation(1_819_980)),
+        ) as inspect:
+            result = closed_e2e._require_balance(self.cfg, policy, used=1_819_980)
+            self.assertEqual(result["billed_micro"], 1_819_980)
+            self.assertEqual(inspect.call_count, 2)
+        with patch("agroscan_v7.proxyapi_balance.inspect",
+                   return_value=observation(1_819_981)) as inspect:
+            with self.assertRaisesRegex(budget.FinancialHold, "provider_budget_unconfirmed"):
+                closed_e2e._require_balance(self.cfg, policy, used=1_819_980)
+            inspect.assert_called_once()
 
     def test_closed_e2e_rejects_an_unlimited_key(self):
         with self.assertRaisesRegex(budget.FinancialHold, "provider_budget_unconfirmed"):
-            self.prepare_closed(change=lambda _: {"source": "authenticated_balance",
+            self.prepare_closed(change=lambda _, **kwargs: {"source": "authenticated_balance",
                                                    "remaining_micro": 900_000_000})
 
     def test_closed_e2e_blocks_dispatch_when_provider_limit_changes(self):
         reported = self.prepare_closed()
         lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", False)
-        reported.side_effect = lambda _: {"source": "authenticated_balance", "limit_micro": 500_000_000,
+        reported.side_effect = lambda _, **kwargs: {"source": "authenticated_balance", "limit_micro": 500_000_000,
                                           "used_micro": 0, "remaining_micro": 500_000_000}
         self.web()
         self.forward(self.message("closed-budget-changed"))

@@ -3,14 +3,22 @@
 import argparse
 import hashlib
 import hmac
+import json
 import os
 import re
+import time
 from pathlib import Path
 
 from . import access, budget
 from .private_files import private_read
 from .provider import QwenConfig, strict_json
 from .store import Conflict, Store, canonical
+
+
+# Qwen4-Max ProxyAPI rates in microrubles per million tokens.
+INPUT_RATE = 300_000_000
+CACHED_INPUT_RATE = 15_000_000
+OUTPUT_RATE = 900_000_000
 
 
 def _scope(db):
@@ -60,30 +68,70 @@ def limit_new_case(store, db, recipient):
 def _require_balance(config, policy, *, used, reserve=0):
     from .proxyapi_balance import inspect
 
-    reading = inspect(config.api_key)
-    if (reading.get("source") != "authenticated_balance"
-            or reading.get("limit_micro") != policy.global_micro
-            or reading.get("used_micro") != used
-            or reading.get("remaining_micro") != policy.global_micro - used
-            or policy.global_micro - used < reserve):
-        raise budget.FinancialHold("closed_e2e_provider_budget_unconfirmed")
+    for delay in (0, 0.5, 1.0):
+        if delay:
+            time.sleep(delay)
+        reading = inspect(config.api_key, timeout=3)
+        debit = reading.get("used_micro")
+        remaining = reading.get("remaining_micro")
+        if (reading.get("source") != "authenticated_balance"
+                or reading.get("limit_micro") != policy.global_micro
+                or type(debit) is not int or type(remaining) is not int
+                or not 0 <= debit <= used or remaining != policy.global_micro - debit
+                or policy.global_micro - used < reserve):
+            break
+        if debit == used:
+            return {"currency": "RUB", "billed_micro": used, "limit_micro": policy.global_micro}
+        # A lower debit can be a delayed charge. GET polling never retries inference.
+    raise budget.FinancialHold("closed_e2e_provider_budget_unconfirmed")
 
 
-def verify_dispatch(store, config):
+def _billed_micro(db, policy):
+    rows = db.execute(
+        "SELECT s.status,s.actual_micro,s.input_tokens,s.output_tokens,s.provider_id,m.document "
+        "FROM dispatch_receipts d LEFT JOIN call_settlements s ON s.job_id=d.job_id "
+        "LEFT JOIN provider_metadata m ON m.job_id=d.job_id"
+    )
+    total = 0
+    ids = set()
+    for status, estimate, input_tokens, output_tokens, provider_id, document in rows:
+        if status != "REPORTED":
+            raise budget.FinancialHold("unresolved_exposure")
+        try:
+            metadata = json.loads(document)
+            reported = metadata["usage"]
+            cached = reported.get("cached_input_tokens", 0)
+            if (not provider_id or provider_id in ids or metadata["request_id"] != provider_id
+                    or reported["input_tokens"] != input_tokens
+                    or reported["output_tokens"] != output_tokens
+                    or type(cached) is not int or not 0 <= cached <= input_tokens
+                    or estimate != budget.cost(policy, input_tokens, output_tokens)):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise budget.FinancialHold("closed_e2e_usage_unconfirmed") from None
+        ids.add(provider_id)
+        # The full-rate settlement remains in the immutable local exposure ledger.
+        total += (
+            (input_tokens - cached) * INPUT_RATE + cached * CACHED_INPUT_RATE
+            + output_tokens * OUTPUT_RATE + 999_999
+        ) // 1_000_000
+    return total
+
+
+def verify_billing(store, config, *, before_dispatch=False):
     with store.db() as db:
         policy = budget.policy_for(db)
         if policy.scope != "closed_e2e":
             raise budget.FinancialHold("closed_e2e_authority_required")
         budget.require_worker_authority(store, db, policy, config=config)
-        settled = db.execute(
-            "SELECT coalesce(sum(s.actual_micro),0), "
-            "count(CASE WHEN s.status IS NULL OR s.status!='REPORTED' THEN 1 END) "
-            "FROM dispatch_receipts d LEFT JOIN call_settlements s ON d.job_id=s.job_id"
-        ).fetchone()
-    if settled[1]:
-        raise budget.FinancialHold("unresolved_exposure")
-    reserve = budget.cost(policy, config.max_input_tokens, config.output_reservation_tokens)
-    _require_balance(config, policy, used=settled[0], reserve=reserve)
+        if (policy.input_rate, policy.output_rate) != (INPUT_RATE, OUTPUT_RATE):
+            raise budget.FinancialHold("closed_e2e_tariff_mismatch")
+        used = _billed_micro(db, policy)
+    reserve = (
+        budget.cost(policy, config.max_input_tokens, config.output_reservation_tokens)
+        if before_dispatch else 0
+    )
+    return _require_balance(config, policy, used=used, reserve=reserve)
 
 
 def _require_fresh_database(store, db):
@@ -126,6 +174,7 @@ def install(store, path, approval_sha256, config):
     policy.validate()
     if (policy.scope != "closed_e2e" or policy.database_path != str(store.path)
             or policy.config_hash != config.digest or policy.template_sha256 != budget.template_digest()
+            or (policy.input_rate, policy.output_rate) != (INPUT_RATE, OUTPUT_RATE)
             or not store.now() < policy.expires <= policy.evidence_expires <= store.now() + 3600
             or not hmac.compare_digest(hashlib.sha256(config.api_key.encode()).hexdigest(), scope[3])):
         raise budget.FinancialHold("closed_e2e_authority_mismatch")

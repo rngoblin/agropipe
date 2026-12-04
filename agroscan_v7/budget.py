@@ -291,6 +291,7 @@ def template_digest():
                 "knowledge/candidate-rules-v1.json",
                 "contracts.py",
                 "pipeline.py",
+                "store.py",
                 "provider.py",
                 "closed_e2e.py",
                 "proxyapi_balance.py",

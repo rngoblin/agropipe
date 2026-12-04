@@ -71,12 +71,28 @@ def _result(book, normalized, obs, reason, status, code, **extra):
     }
 
 
+def compare_rules(rules, signs_by_observation):
+    """Compare reviewed rules to photo-backed sign codes, with no model ranking."""
+    present = set(signs_by_observation.values())
+    return {
+        rule_id: {
+            "supporting_signs": sorted(present.intersection(rule["required_signs"])),
+            "excluding_signs": sorted(present.intersection(rule["excluding_signs"])),
+            "missing_signs": sorted(set(rule["required_signs"]) - present),
+            "supporting_refs": sorted(
+                ref for ref, sign in signs_by_observation.items() if sign in rule["required_signs"]
+            ),
+            "excluding_refs": sorted(
+                ref for ref, sign in signs_by_observation.items() if sign in rule["excluding_signs"]
+            ),
+        }
+        for rule_id, rule in sorted(rules.items())
+    }
+
+
 def evaluate(normalized, obs, reason, *, catalog=None):
     """Only vetted phrases and rule IDs can reach the outbound projection."""
     book = load_catalog() if catalog is None else catalog
-
-    def outcome(status, code, **extra):
-        return _result(book, normalized, obs, reason, status, code, **extra)
 
     free = [
         obs["crop"], obs["uncertainty"], reason["uncertainty"],
@@ -84,32 +100,43 @@ def evaluate(normalized, obs, reason, *, catalog=None):
         *(item["text"] for item in obs["observations"]),
         *(item["label"] for item in reason["hypotheses"]),
     ]
-    if any(_TREATMENT.search(unicodedata.normalize("NFKC", value)) for value in free):
-        return outcome("HOLD", "unverified_treatment_text")
     crop = normalized["crop"]
     suitable = {image["id"] for image in normalized["images"] if usable_photo(image)}
+    observed_crop = obs["crop"]
+    rules = approved_rules(book, crop) if crop != "UNKNOWN" and crop == observed_crop else {}
+    vocabulary = {label: code for code, label in book["signs"].items()}
+    by_id = {}
+    for item in obs["observations"]:
+        code = vocabulary.get(item["text"])
+        photos = set(item["source_refs"])
+        if code is not None and photos and photos <= suitable:
+            by_id[item["id"]] = (code, photos)
+    comparisons = compare_rules(rules, {key: value[0] for key, value in by_id.items()})
+
+    def outcome(status, code, **extra):
+        return _result(book, normalized, obs, reason, status, code,
+                       rule_evidence=comparisons, **extra)
+
+    if any(_TREATMENT.search(unicodedata.normalize("NFKC", value)) for value in free):
+        return outcome("HOLD", "unverified_treatment_text")
     issues = ascertain({
         **normalized, "text": normalized["client_text"],
         "photos": suitable,
     })
-    observed_crop = obs["crop"]
-    if observed_crop == "UNKNOWN" and "crop" not in issues:
-        issues.insert(0, "crop")
     if crop != observed_crop and "UNKNOWN" not in (crop, observed_crop):
         if any(suitable.intersection(item["source_refs"]) for item in obs["observations"]):
             return outcome("HOLD", "crop_conflict")
-        issues.insert(0, "crop")
+        return outcome("CLARIFY", "insufficient_evidence", requested_fields=["crop"])
+    if "UNKNOWN" in (crop, observed_crop):
+        return outcome("CLARIFY", "insufficient_evidence", requested_fields=["crop"])
     if issues or obs["missing_evidence"] or reason["missing_information"]:
         return outcome("CLARIFY", "insufficient_evidence", requested_fields=issues)
-    rules = approved_rules(book, crop)
     if not rules:
         return outcome("HOLD", "no_reviewed_rules")
     if not reason["hypotheses"]:
         return outcome("HOLD", "no_supported_hypothesis")
     if obs["uncertainty"] != NEUTRAL_UNCERTAINTY or reason["uncertainty"] != NEUTRAL_UNCERTAINTY:
         return outcome("HOLD", "unverified_free_text")
-    vocabulary = {label: code for code, label in book["signs"].items()}
-    by_id = {}
     for item in obs["observations"]:
         code = vocabulary.get(item["text"])
         photos = set(item["source_refs"]) - {"client_text"}
@@ -117,19 +144,22 @@ def evaluate(normalized, obs, reason, *, catalog=None):
             return outcome("HOLD", "unverified_observation")
         if not photos <= suitable:
             return outcome("CLARIFY", "unsupported_photo_reference", requested_fields=["photos"])
-        by_id[item["id"]] = (code, photos)
-    observed_codes = {code for code, _ in by_id.values()}
+        if item["id"] not in by_id:
+            return outcome("HOLD", "unverified_observation")
     candidates = []
     for h in reason["hypotheses"]:
         rule = rules.get(h["label"])
         if rule is None:
             return outcome("HOLD", "unverified_hypothesis")
-        if h["contradicting_refs"] or observed_codes.intersection(rule["excluding_signs"]):
+        match = comparisons[h["label"]]
+        if h["contradicting_refs"] or match["excluding_signs"]:
             return outcome("HOLD", "contradictory_evidence")
-        supports = [by_id[ident] for ident in h["supporting_refs"]]
+        relevant = set(h["supporting_refs"]).intersection(match["supporting_refs"])
+        supports = [by_id[ident] for ident in relevant]
         individually_cited = {next(iter(photos)) for _, photos in supports if len(photos) == 1}
         if (
-            not set(rule["required_signs"]) <= {code for code, _ in supports}
+            match["missing_signs"]
+            or not set(rule["required_signs"]) <= {code for code, _ in supports}
             or len(individually_cited) < 2
         ):
             return outcome("CLARIFY", "insufficient_hypothesis_support", requested_fields=["photos"])
@@ -139,21 +169,30 @@ def evaluate(normalized, obs, reason, *, catalog=None):
     hypothesis, rule = candidates[0]
     alternatives = list(rule["alternatives"])
     if any(
-        alternative == hypothesis["label"] or alternative not in rules
-        or not observed_codes.intersection(rules[alternative]["excluding_signs"])
+        alternative == hypothesis["label"] or alternative not in comparisons
+        or not comparisons[alternative]["excluding_signs"]
         for alternative in alternatives
     ):
         return outcome("HOLD", "unresolved_alternatives")
     caveat = "Предварительная гипотеза по представленным материалам. Диагноз не подтверждён."
     safe_observations = {**obs, "uncertainty": caveat}
+    confirmed_refs = sorted(set(hypothesis["supporting_refs"]).intersection(
+        comparisons[hypothesis["label"]]["supporting_refs"]
+    ))
     safe_reason = {
         **reason,
-        "hypotheses": [{**hypothesis, "label": rule["label"], "confidence": "medium"}],
+        "hypotheses": [{**hypothesis, "label": rule["label"], "confidence": "medium",
+                        "supporting_refs": confirmed_refs}],
         "uncertainty": caveat,
     }
     source = book["sources"][rule["source_id"]]
     return outcome(
         "PASS", "reviewed_evidence",
+        conclusion={
+            "kind": "SUPPORTED_PRELIMINARY_HYPOTHESIS",
+            "rule_id": hypothesis["label"],
+            "supporting_refs": confirmed_refs,
+        },
         source={
             "id": rule["source_id"],
             "locator": rule["locator"],

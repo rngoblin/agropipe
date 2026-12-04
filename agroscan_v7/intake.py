@@ -25,7 +25,7 @@ CROPS = {
     "winter_wheat": "winter_wheat", "озимая пшеница": "winter_wheat",
 }
 REQUESTS = {
-    "crop": "Укажите культуру.",
+    "crop": "Подтвердите культуру и пришлите чёткое фото целого растения.",
     "symptoms": "Кратко опишите видимые симптомы.",
     "growth_stage": "Укажите фазу развития растения.",
     "field_distribution": "Опишите, как симптомы распределены по полю.",
@@ -120,9 +120,9 @@ def merge_photos(previous, incoming):
 
 
 def ascertain(payload):
-    issues = []
     if payload["crop"] == "UNKNOWN":
-        issues.append("crop")
+        return ["crop"]
+    issues = []
     if not payload["text"].strip():
         issues.append("symptoms")
     for key in ("growth_stage", "field_distribution"):

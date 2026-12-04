@@ -11,23 +11,28 @@ from .provider import _quiet_http_diagnostics
 ENDPOINT = "https://api.proxyapi.ru/proxyapi/balance"
 
 
-def micro(value):
+def micro(value, *, provider_balance=False):
     if isinstance(value, bool) or not isinstance(value, (int, Decimal)):
         raise ValueError("invalid_amount")
     amount = Decimal(value) * 1000000
-    if not amount.is_finite() or amount < 0 or amount != amount.to_integral_value():
+    if not amount.is_finite() or amount < 0:
         raise ValueError("invalid_amount")
-    return int(amount)
+    integral = amount.to_integral_value()
+    # Only debit and remaining balance can have a sub-microruble float tail.
+    tolerance = Decimal("0.05") if provider_balance else Decimal(0)
+    if abs(amount - integral) > tolerance:
+        raise ValueError("invalid_amount")
+    return int(integral)
 
 
 @_quiet_http_diagnostics()
-def inspect(key, *, transport=None):
+def inspect(key, *, transport=None, timeout=15):
     if not key or len(key) > 512 or any(ord(c) < 32 for c in key):
         return {"decision": "NO_GO", "reason": "credential_missing_or_invalid"}
     try:
         with httpx.Client(
             transport=transport or httpx.HTTPTransport(retries=0),
-            timeout=15,
+            timeout=timeout,
             trust_env=False,
             follow_redirects=False,
         ) as client:
@@ -46,7 +51,7 @@ def inspect(key, *, transport=None):
                     if len(body) > 16384:
                         raise ValueError("response_size")
         value = json.loads(body, parse_float=Decimal)
-        remaining = micro(value["balance"])
+        remaining = micro(value["balance"], provider_balance=True)
         result = {
             "source": "authenticated_balance",
             "provider": "proxyapi",
@@ -66,7 +71,7 @@ def inspect(key, *, transport=None):
             )
         result.update(
             limit_micro=micro(value["budget"]["limit"]),
-            used_micro=micro(value["budget"]["used"]),
+            used_micro=micro(value["budget"]["used"], provider_balance=True),
         )
         result.update(
             provider_budget_review(

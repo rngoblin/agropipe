@@ -143,6 +143,7 @@ class OpenBetaTests(unittest.TestCase):
     def test_existing_pipeline_to_pdf_and_mock_delivery(self):
         config = QwenConfig()
         authorize_offline(self.s, OfflinePolicy(config.digest, 10000))
+        self.event["message"]["body"]["text"] = "sunflower\nНа листьях появились пятна."
         case = self.receive()["case_id"]
         pipeline = Pipeline(self.s, QwenProvider(config, transport=transport()))
         while pipeline.run_once():
@@ -208,6 +209,7 @@ class OpenBetaTests(unittest.TestCase):
     def test_revocation_blocks_replay_new_grants_and_delivery_in_both_modes(self):
         config = QwenConfig()
         authorize_offline(self.s, OfflinePolicy(config.digest, 10000))
+        self.event["message"]["body"]["text"] = "sunflower\nНа листьях появились пятна."
         case = self.receive()["case_id"]
         pipeline = Pipeline(self.s, QwenProvider(config, transport=transport()))
         while pipeline.run_once():

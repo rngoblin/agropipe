@@ -191,6 +191,7 @@ class QwenConfig:
 class Usage:
     input_tokens: int
     output_tokens: int
+    cached_input_tokens: int = 0
 
 
 @dataclass(frozen=True)
@@ -320,9 +321,9 @@ class QwenProvider:
             with store.db() as db:
                 closed = policy_for(db).scope == "closed_e2e"
             if closed:
-                from .closed_e2e import verify_dispatch
+                from .closed_e2e import verify_billing
 
-                verify_dispatch(store, self.config)
+                verify_billing(store, self.config, before_dispatch=True)
         dispatch(store, lease, request, self.config, live=self.live)
         if self.live:
             if type(self._transport) is httpx.MockTransport:
@@ -506,8 +507,16 @@ def _exchange(config, request, transport, *, _authorized_probe=False):
         if type(reasoning) is not int or not 0 <= reasoning <= counts[1]:
             raise ProviderContractError("invalid_reasoning_usage")
         metadata["reasoning_tokens"] = details.get("reasoning_tokens")
+        prompt_details = raw_usage.get("prompt_tokens_details")
+        if prompt_details is None:
+            prompt_details = {}
+        if not isinstance(prompt_details, dict):
+            raise ProviderContractError("invalid_cached_usage")
+        cached = prompt_details.get("cached_tokens", 0)
+        if type(cached) is not int or not 0 <= cached <= counts[0]:
+            raise ProviderContractError("invalid_cached_usage")
         # Reasoning is included in completion_tokens, never added a second time.
-        usage = Usage(*counts[:2])
+        usage = Usage(*counts[:2], cached_input_tokens=cached)
         choices = envelope["choices"]
         if not isinstance(choices, list) or len(choices) != 1:
             raise ProviderContractError("invalid_choices")

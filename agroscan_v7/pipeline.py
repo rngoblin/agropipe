@@ -57,7 +57,10 @@ def knowledge(crop, *, observed_crop=None):
     candidate_raw = (ROOT / "knowledge/candidate-rules-v1.json").read_bytes()
     book = strict_json(raw)
     catalog = quality.load_catalog()
-    rules = quality.approved_rules(catalog, crop)
+    rules = (
+        quality.approved_rules(catalog, crop)
+        if observed_crop is None or crop == observed_crop else {}
+    )
     selected = {
         "schema": book["schema"],
         "review_status": book["review_status"],
@@ -167,15 +170,27 @@ class Pipeline:
                 accepted = observations(
                     obs["data"], photo_ids=[i["id"] for i in normalized["images"]]
                 )
-                assessment = reasoning_v2(
-                    reason["data"], accepted_observations=accepted
-                )
-                if reason["provenance"]["observations_sha256"] != digest(accepted):
-                    raise InvalidEvidence("observation_checkpoint_changed")
-                if obs["provenance"]["knowledge_sha256"] != reason["provenance"]["knowledge_sha256"] or (
-                    reason["provenance"]["knowledge_sha256"] != knowledge(normalized["crop"])["version_sha256"]
-                ):
+                deferred = reason["schema"] == "agro.v7.deferred-reasoning/v1"
+                if obs["provenance"]["knowledge_sha256"] != knowledge(normalized["crop"])["version_sha256"]:
                     raise InvalidEvidence("knowledge_changed")
+                if deferred:
+                    if reason["observation_attempt"] != obs["provenance"]["attempt_id"] or (
+                        normalized["crop"] != "UNKNOWN" and normalized["crop"] == accepted["crop"]
+                    ):
+                        raise InvalidEvidence("invalid_crop_clarification")
+                    assessment = {
+                        "schema": "agro.v7.reasoning/v2",
+                        "hypotheses": [],
+                        "actions": [{"code": "capture_whole_plant", "observation_refs": []}],
+                        "uncertainty": quality.NEUTRAL_UNCERTAINTY,
+                        "missing_information": [],
+                    }
+                else:
+                    assessment = reasoning_v2(reason["data"], accepted_observations=accepted)
+                    if reason["provenance"]["observations_sha256"] != digest(accepted):
+                        raise InvalidEvidence("observation_checkpoint_changed")
+                    if obs["provenance"]["knowledge_sha256"] != reason["provenance"]["knowledge_sha256"]:
+                        raise InvalidEvidence("knowledge_changed")
                 gate = quality.evaluate(normalized, accepted, assessment)
                 if cycle == 1 and gate["status"] == "CLARIFY":
                     gate.update(status="HOLD", reason="clarification_round_limit")
@@ -184,12 +199,27 @@ class Pipeline:
                 if projection:
                     accepted = projection["observations"]
                     assessment = projection["assessment"]
+                else:
+                    # The original model proposals remain in the private REASONING checkpoint.
+                    assessment = {
+                        **assessment,
+                        "hypotheses": [],
+                        "uncertainty": quality.NEUTRAL_UNCERTAINTY,
+                        "missing_information": [],
+                    }
                 with self.store.db() as db:
                     managed = db.execute(
                         "SELECT 1 FROM intake_revisions WHERE case_id=? LIMIT 1", (case,)
                     ).fetchone()
-                    public = budget.policy_for(db).scope == "public_beta"
-                enforce = bool(managed) or public or gate["reason"] == "unverified_treatment_text"
+                    scope = budget.policy_for(db).scope
+                enforce = deferred or bool(managed) or scope in budget.COMMERCIAL_SCOPES or (
+                    gate["reason"] == "unverified_treatment_text"
+                )
+                billing = {}
+                if scope == "closed_e2e":
+                    from .closed_e2e import verify_billing
+
+                    billing["provider_billing"] = verify_billing(self.store, self.provider.config)
                 self.store.complete(
                     lease,
                     {
@@ -210,10 +240,11 @@ class Pipeline:
                         ],
                         "provenance": {
                             "observation_attempt": obs["provenance"],
-                            "reasoning_attempt": reason["provenance"],
+                            "reasoning_attempt": None if deferred else reason["provenance"],
                         },
                         "approval": "required",
                         "quality_gate": gate,
+                        **billing,
                     },
                     quality_state=(
                         "QUALITY_" + gate["status"]
@@ -229,6 +260,11 @@ class Pipeline:
                 )
                 if stage == "REASONING" and previous is None:
                     raise InvalidEvidence("observation_checkpoint_required")
+                if previous and (
+                    normalized["crop"] == "UNKNOWN" or previous["data"]["crop"] != normalized["crop"]
+                ):
+                    self.store.defer_reasoning_for_crop(lease)
+                    return True
                 request, data, prompt_path, prompt = inference_request(
                     self.provider.config, normalized, accepted=previous["data"] if previous else None,
                 )

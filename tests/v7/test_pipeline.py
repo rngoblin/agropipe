@@ -91,9 +91,9 @@ class PipelineTests(unittest.TestCase):
                 final = restarted.checkpoint(case, "VALIDATING")
                 self.assertEqual(final["schema"], "agro.v7.validated-assessment/v1")
                 self.assertEqual(len(final["photos"]), 4)
-                self.assertEqual(
-                    final["assessment"]["hypotheses"][0]["supporting_refs"], ["obs-1"]
-                )
+                self.assertEqual(final["assessment"]["hypotheses"], [])
+                tentative = restarted.checkpoint(case, "REASONING")["data"]["hypotheses"]
+                self.assertEqual(tentative[0]["supporting_refs"], ["obs-1"])
                 self.assertEqual(restarted.inspect(case)["state"], "RENDERING")
                 self.assertFalse(runner.run_once())
             restored = self.store.backup(self.root / "restore.sqlite")
@@ -165,6 +165,21 @@ class PipelineTests(unittest.TestCase):
                              {"corn-nclb", "corn-gls", "corn-rootworm", "corn-storm"})
             self.assertNotIn("https://", json.dumps(candidates))
             self.assertNotIn("image_url", request.body_json)
+
+    def test_unknown_crop_requests_confirmation_without_reasoning_call(self):
+        response = {**observation_fixture(), "crop": "UNKNOWN"}
+        self.provider_with(lambda _: httpx.Response(200, json=envelope(response)))
+        case = self.advance_observation()
+        restarted = Pipeline(Store(self.store.path, now=lambda: self.clock[0]), self.provider)
+        self.assertTrue(restarted.run_once())
+        self.assertTrue(restarted.run_once())
+        result = self.store.checkpoint(case, "VALIDATING")
+        self.assertEqual(result["quality_gate"]["requested_fields"], ["crop"])
+        self.assertEqual(result["assessment"]["hypotheses"], [])
+        self.assertIsNone(result["provenance"]["reasoning_attempt"])
+        self.assertEqual(self.store.inspect(case)["state"], "QUALITY_CLARIFY")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(budget.summary(self.store)["calls"], 1)
 
     def test_candidate_version_change_blocks_second_call_before_reservation(self):
         case = self.advance_observation()

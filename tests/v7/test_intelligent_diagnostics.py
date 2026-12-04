@@ -84,6 +84,28 @@ def control_outputs():
 
 
 class QualityScenarios(unittest.TestCase):
+    def test_sign_comparison_is_photo_bound_and_independent_of_model_order(self):
+        obs, reason = control_outputs()
+        book = catalog_fixture()
+        initial = quality.evaluate(control_input(), obs, reason, catalog=book)
+        matches = initial["rule_evidence"]
+        self.assertEqual(matches["control-a"],
+                         {"supporting_signs": ["a"], "excluding_signs": [], "missing_signs": [],
+                          "supporting_refs": ["o1", "o2"], "excluding_refs": []})
+        self.assertEqual(matches["control-b"],
+                         {"supporting_signs": [], "excluding_signs": ["a"], "missing_signs": ["b"],
+                          "supporting_refs": [], "excluding_refs": ["o1", "o2"]})
+        self.assertEqual(initial["conclusion"]["rule_id"], "control-a")
+        reason["hypotheses"].insert(0, {**reason["hypotheses"][0], "id": "h2", "label": "control-b"})
+        with_alternative = quality.evaluate(control_input(), obs, reason, catalog=book)
+        self.assertEqual(with_alternative["rule_evidence"], matches)
+        self.assertEqual(with_alternative["status"], "HOLD")
+        self.assertNotIn("conclusion", with_alternative)
+        obs["observations"][0]["source_refs"] = ["client_text"]
+        obs["observations"][1]["source_refs"] = ["client_text"]
+        without_photo = quality.evaluate(control_input(), obs, reason, catalog=book)
+        self.assertEqual(without_photo["rule_evidence"]["control-a"]["missing_signs"], ["a"])
+
     def test_unknown_crop_prompts_for_crop_even_if_declared(self):
         obs, reason = control_outputs()
         obs["crop"] = "UNKNOWN"

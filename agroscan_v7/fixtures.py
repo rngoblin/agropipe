@@ -34,10 +34,10 @@ def synthetic_case(crop="sunflower"):
     }
 
 
-def observation_fixture():
+def observation_fixture(crop="sunflower"):
     return {
         "schema": "agro.v7.observations/v1",
-        "crop": "UNKNOWN",
+        "crop": crop,
         "uncertainty": "Синтетические иллюстрации не подтверждают диагноз или культуру.",
         "observations": [
             {
@@ -97,6 +97,7 @@ def envelope(
 def transport():
     def respond(request):
         body = json.loads(request.content)
+        context = json.loads(body["messages"][1]["content"][0]["text"])
         stage = (
             "observations"
             if "observation stage" in body["messages"][0]["content"]
@@ -105,7 +106,7 @@ def transport():
         return httpx.Response(
             200,
             json=envelope(
-                observation_fixture()
+                observation_fixture(context["crop_context"])
                 if stage == "observations"
                 else reasoning_fixture(),
                 ident="chatcmpl-offline-" + stage,

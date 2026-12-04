@@ -60,8 +60,9 @@ class M6Tests(unittest.TestCase):
     def respond(self, req):
         body = json.loads(req.content)
         self.calls.append(body)
+        context = json.loads(body["messages"][1]["content"][0]["text"])
         data = (
-            observation_fixture()
+            observation_fixture(context["crop_context"])
             if "observation stage" in body["messages"][0]["content"]
             else reasoning_fixture()
         )

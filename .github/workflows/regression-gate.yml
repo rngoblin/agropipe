@@ -6,11 +6,16 @@ on:
 
 jobs:
   regression:
+    name: Regression ${{ matrix.shard }}
     # Ровно ОС Server B (bootstrap_ubuntu_24_04.sh), не ubuntu-latest: метка
     # latest с 19.10.2026 переезжает на Ubuntu 26, а гейт должен совпадать
     # с сервером (TAILS.md, запись рядом с хвостом про Node.js 24).
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
     permissions:
       contents: read
 
@@ -50,11 +55,32 @@ jobs:
         env:
           MAX_BOT_TOKEN: regression-fake-token
           OWNER_USER_ID: "900000099"
-        run: ./scripts/test.sh
+        run: ./scripts/test.sh all -p scripts.regression_shard --regression-shard "${{ matrix.shard }}/6"
 
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: regression-reports
+          name: regression-reports-${{ matrix.shard }}
           path: build/test-results/
+
+  regression-complete:
+    name: Regression gate
+    if: always()
+    needs: regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: regression-reports-*
+          path: regression-results
+      - name: Verify full coverage and shard conclusions
+        env:
+          SHARD_RESULT: ${{ needs.regression.result }}
+        run: |
+          python3 scripts/regression_shard.py regression-results 6
+          test "$SHARD_RESULT" = success
