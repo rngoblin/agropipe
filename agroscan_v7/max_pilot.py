@@ -258,16 +258,18 @@ def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False, c
         ).fetchone()
         config = db.execute("SELECT * FROM max_pilot_config").fetchone()
         if public_beta:
-            from .budget import policy_for, _public_gate
+            from .budget import COMMERCIAL_SCOPES, policy_for, require_worker_authority
             from .quality import require_report
 
             policy = policy_for(db)
             if (
-                policy.scope != "public_beta"
+                policy.scope not in COMMERCIAL_SCOPES
+                or (policy.scope == "closed_e2e" and commercial_case is None)
                 or db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
             ):
                 raise Conflict("public_delivery_hold")
-            _public_gate(store, db, policy)
+            require_worker_authority(store, db, policy, case=commercial_case,
+                                     recipient=row["recipient"] if row else None)
             if (
                 not row
                 or not db.execute(

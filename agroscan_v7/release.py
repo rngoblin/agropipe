@@ -21,7 +21,7 @@ def system_digest():
              "provider.py", "max_adapter.py", "completed_handoff.py", "images.py", "intake.py",
              "delivery.py", "max_pilot.py", "budget.py", "store.py", "public_worker.py", "service.py",
              "commercial.py", "commercial_profile.py", "ingress_bridge.py",
-             "clarifications.py", "reanalysis.py", "voice.py", "max_http.py",
+             "clarifications.py", "reanalysis.py", "voice.py", "max_http.py", "closed_e2e.py",
              "../transcribe.py", "../audio_safety.py")
     return quality.digest({
         "templates": budget.template_digest(),
@@ -130,11 +130,12 @@ def run_once(store, *, handoff_only=False, commercial_case=None):
             os.environ.get(FLAG) != "1"
             or approval["expires"] <= store.now()
             or db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
-            or policy.scope != "public_beta" or policy.expires <= store.now()
+            or policy.scope not in budget.COMMERCIAL_SCOPES or policy.expires <= store.now()
+            or (policy.scope == "closed_e2e" and commercial_case is None)
             or approval["model_config_sha256"] != policy.config_hash
         ):
             raise Conflict("automatic_release_hold")
-        budget._public_gate(store, db, policy)
+        budget.require_worker_authority(store, db, policy, case=commercial_case, recipient=identity)
         access.require_active(db, identity)
         if access.mode() != "open_beta" and not db.execute(
             "SELECT 1 FROM admissions a JOIN grants g ON g.id=a.grant_id "

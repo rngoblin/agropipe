@@ -56,6 +56,11 @@ class FinancialHold(Conflict):
     pass
 
 
+COMMERCIAL_SCOPES = ("public_beta", "closed_e2e")
+LIVE_SCOPES = ("canary", *COMMERCIAL_SCOPES)
+CLOSED_E2E_LIMIT_MICRO = 250_000_000
+
+
 @dataclass(frozen=True)
 class BudgetPolicy:
     config_hash: str
@@ -134,7 +139,7 @@ class BudgetPolicy:
         if (self.provider, self.currency) not in (
             ("alibaba", "USD"),
             ("proxyapi", "RUB"),
-        ) or self.scope not in ("offline", "canary", "public_beta"):
+        ) or self.scope not in ("offline", *LIVE_SCOPES):
             raise FinancialHold("provider_currency_scope_mismatch")
         for name in (
             "provider",
@@ -162,7 +167,7 @@ class BudgetPolicy:
             ):
                 raise FinancialHold("invalid_authority_field")
         if not self.budget_id.strip() or (self.max_calls != 2
-                and not (self.scope == "public_beta" and self.max_calls == 4)):
+                and not (self.scope in COMMERCIAL_SCOPES and self.max_calls == 4)):
             raise FinancialHold("invalid_case_authority")
         if self.provider == "proxyapi" and (
             self.model != "qwen/qwen4-max"
@@ -214,6 +219,26 @@ class BudgetPolicy:
                 or self.external_headroom_micro > 3_000_000_000
             ):
                 raise FinancialHold("invalid_public_beta_authority")
+        if self.scope == "closed_e2e" and (
+            self.provider != "proxyapi"
+            or self.global_micro > CLOSED_E2E_LIMIT_MICRO
+            or self.case_micro > self.global_micro
+            or self.max_concurrent != 1
+            or self.opening_exposure_micro != 0
+            or self.activation_exposure_micro != 0
+            or self.external_headroom_micro != self.global_micro
+            or self.authorization_basis != "verified_exposure"
+            or not self.maximum_exposure_verified
+            or self.external_overspend_risk_accepted
+            or not all((self.approval_reference.strip(), self.permission_reference.strip(),
+                        self.exposure_review_reference.strip(), self.database_path))
+            or not re.fullmatch(r"[a-f0-9]{64}", self.template_sha256)
+            or type(self.evidence_expires) is not int
+            or self.expires > self.evidence_expires
+            or self.case_id
+            or self.observing_only
+        ):
+            raise FinancialHold("invalid_closed_e2e_authority")
         if self.scope == "canary":
             if self.authorization_basis == "verified_exposure":
                 if not self.maximum_exposure_verified:
@@ -267,6 +292,8 @@ def template_digest():
                 "contracts.py",
                 "pipeline.py",
                 "provider.py",
+                "closed_e2e.py",
+                "proxyapi_balance.py",
                 "reanalysis.py",
                 "privacy.py",
                 "intake.py",
@@ -288,6 +315,10 @@ def _install_authority(store, policy):
     if policy.expires <= store.now():
         raise FinancialHold("expired_authority")
     with store.db(write=True) as db:
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='closed_e2e_authority'"
+        ).fetchone():
+            raise FinancialHold("closed_e2e_authority_immutable")
         db.execute(
             "INSERT INTO budget_authority VALUES(1,?,?,?)",
             (policy.scope, canonical(asdict(policy)), store.now()),
@@ -320,6 +351,10 @@ def policy_for(db):
         row = db.execute(
             "SELECT policy FROM public_beta_authority ORDER BY id DESC LIMIT 1"
         ).fetchone()
+    if row is None and db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='closed_e2e_authority'"
+    ).fetchone():
+        row = db.execute("SELECT policy FROM closed_e2e_authority WHERE id=1").fetchone()
     if row is None:
         row = db.execute("SELECT policy FROM budget_authority WHERE id=1").fetchone()
     if row is None:
@@ -351,13 +386,13 @@ def reserve(store, lease, request, config, *, live=False):
         if (
             policy.provider != config.provider
             or policy.model != config.model
-            or (live and policy.scope not in ("canary", "public_beta"))
+            or (live and policy.scope not in LIVE_SCOPES)
             or (not live and policy.scope != "offline")
         ):
             raise FinancialHold("authority_mode_mismatch")
-        if policy.scope == "public_beta":
+        if policy.scope in COMMERCIAL_SCOPES:
             _require_active_case(db, job["case_id"])
-            _public_gate(store, db, policy)
+            require_worker_authority(store, db, policy, case=job["case_id"], config=config)
         if policy.scope == "canary":
             if (
                 job["stage"] == "OBSERVING"
@@ -390,7 +425,7 @@ def reserve(store, lease, request, config, *, live=False):
         case_rows = [r for r in rows if r["case_id"] == job["case_id"]]
         round_calls = 2 if job["stage"] == "OBSERVING" and not policy.observing_only else 1
         if (len(case_rows) + round_calls > policy.max_calls
-                or (job["cycle"] == 1 and (policy.scope != "public_beta" or policy.max_calls != 4))):
+                or (job["cycle"] == 1 and (policy.scope not in COMMERCIAL_SCOPES or policy.max_calls != 4))):
             raise FinancialHold("case_call_limit")
         if any(r["status"] in ("UNKNOWN", "DISCREPANCY") for r in rows):
             raise FinancialHold("unresolved_exposure")
@@ -418,7 +453,7 @@ def reserve(store, lease, request, config, *, live=False):
         )
         remaining = round_calls * reserve_micro
         if (
-            policy.scope == "public_beta"
+            policy.scope in COMMERCIAL_SCOPES
             and total + remaining
             > policy.activation_exposure_micro + policy.external_headroom_micro
         ):
@@ -611,11 +646,12 @@ def summary(store):
             max(r["reserved_micro"], r["actual_micro"] or 0) for r in rows
         )
         public = policy is not None and policy.scope == "public_beta"
+        worker = policy is not None and policy.scope in COMMERCIAL_SCOPES
         return {
             "public_authority_installed": public,
             "cumulative_limit_micro": policy.global_micro if policy else 0,
             "authority_expires": policy.expires if policy else None,
-            "external_evidence_expires": policy.evidence_expires if public else None,
+            "external_evidence_expires": policy.evidence_expires if worker else None,
             "additional_headroom_micro": max(
                 0,
                 min(
@@ -625,14 +661,14 @@ def summary(store):
                     - retained,
                 ),
             )
-            if public
+            if worker
             else 0,
             "currency": policy.currency if policy else next(iter(currencies), "USD"),
             "opening_exposure_micro": policy.opening_exposure_micro if policy else 0,
             "retained_exposure_micro": (policy.opening_exposure_micro if policy else 0)
             + sum(max(r["reserved_micro"], r["actual_micro"] or 0) for r in rows),
             "live_hold": not (
-                public
+                worker
                 and policy.expires > store.now()
                 and policy.evidence_expires > store.now()
                 and not db.execute("SELECT inference_hold FROM controls").fetchone()[0]
@@ -838,15 +874,15 @@ def dispatch(store, lease, request, config, *, live):
         if (
             policy.expires <= store.now()
             or policy.config_hash != config.digest
-            or (policy.scope in ("canary", "public_beta")) != live
+            or (policy.scope in LIVE_SCOPES) != live
         ):
             raise FinancialHold("dispatch_authority_mismatch")
         if db.execute("SELECT inference_hold FROM controls").fetchone()[0]:
             raise FinancialHold("inference_paused")
-        if policy.scope == "public_beta":
+        if policy.scope in COMMERCIAL_SCOPES:
             _require_active_case(db, job["case_id"])
-            _public_gate(store, db, policy)
-        if job["cycle"] == 1 and (policy.scope != "public_beta" or policy.max_calls != 4):
+            require_worker_authority(store, db, policy, case=job["case_id"], config=config)
+        if job["cycle"] == 1 and (policy.scope not in COMMERCIAL_SCOPES or policy.max_calls != 4):
             raise FinancialHold("reauthorize_reanalysis")
         call = db.execute(
             "SELECT * FROM provider_calls WHERE job_id=?", (job["id"],)
@@ -914,6 +950,16 @@ def _public_gate(store, db, policy):
         raise FinancialHold("public_budget_evidence_expired_or_mismatched")
 
 
+def require_worker_authority(store, db, policy, *, case=None, config=None, recipient=None):
+    if policy.scope not in COMMERCIAL_SCOPES:
+        raise FinancialHold("worker_authority_required")
+    _public_gate(store, db, policy)
+    if policy.scope == "closed_e2e":
+        from .closed_e2e import require_scope
+
+        require_scope(db, case=case, config=config, recipient=recipient)
+
+
 def authorize_public_beta(
     store, policy, *, expected_exposure_micro, expected_previous_template_sha256=None,
 ):
@@ -940,6 +986,8 @@ def authorize_public_beta(
         ).fetchone():
             raise FinancialHold("activation_requires_settled_attempts")
         previous = policy_for(db)
+        if previous.scope == "closed_e2e":
+            raise FinancialHold("closed_e2e_authority_immutable")
         if previous.scope == "public_beta" and any(
             getattr(previous, key) != getattr(policy, key)
             for key in (

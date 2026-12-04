@@ -1,0 +1,172 @@
+"""Install and enforce a single-recipient financial authority on a fresh test DB."""
+
+import argparse
+import hashlib
+import hmac
+import os
+import re
+from pathlib import Path
+
+from . import access, budget
+from .private_files import private_read
+from .provider import QwenConfig, strict_json
+from .store import Conflict, Store, canonical
+
+
+def _scope(db):
+    row = db.execute(
+        "SELECT bot,recipient,crm_origin,key_sha256 FROM closed_e2e_authority WHERE id=1"
+    ).fetchone()
+    if row is None:
+        raise budget.FinancialHold("closed_e2e_authority_required")
+    return row
+
+
+def require_scope(db, *, case=None, config=None, recipient=None):
+    bound = _scope(db)
+    if recipient is not None and recipient != bound["recipient"]:
+        raise budget.FinancialHold("closed_e2e_recipient_denied")
+    if config is not None and not hmac.compare_digest(
+        hashlib.sha256(config.api_key.encode()).hexdigest(), bound["key_sha256"]
+    ):
+        raise budget.FinancialHold("closed_e2e_key_mismatch")
+    if case is not None:
+        assigned = db.execute(
+            "SELECT a.identity,c.bot FROM commercial_cases c "
+            "JOIN admissions a USING(case_id) WHERE c.case_id=?", (case,)
+        ).fetchone()
+        if (not assigned or tuple(assigned) != (bound["recipient"], bound["bot"])
+                or db.execute("SELECT COUNT(*) FROM cases").fetchone()[0] != 1):
+            raise budget.FinancialHold("closed_e2e_case_denied")
+    return bound
+
+
+def require_route(store, route, origin, recipient):
+    with store.db() as db:
+        bound = require_scope(db, recipient=recipient)
+    if (route["admission_mode"] != "allowlist" or route["v7_users"] != [bound["recipient"]]
+            or route["bot"] != bound["bot"] or origin != bound["crm_origin"]
+            or route["legacy_new_events"] or route["legacy_users"]):
+        raise budget.FinancialHold("closed_e2e_route_denied")
+
+
+def limit_new_case(store, db, recipient):
+    policy = budget.policy_for(db)
+    budget.require_worker_authority(store, db, policy, recipient=recipient)
+    if policy.scope == "closed_e2e" and db.execute("SELECT 1 FROM cases LIMIT 1").fetchone():
+        raise budget.FinancialHold("closed_e2e_case_limit")
+
+
+def _require_balance(config, policy, *, used, reserve=0):
+    from .proxyapi_balance import inspect
+
+    reading = inspect(config.api_key)
+    if (reading.get("source") != "authenticated_balance"
+            or reading.get("limit_micro") != policy.global_micro
+            or reading.get("used_micro") != used
+            or reading.get("remaining_micro") != policy.global_micro - used
+            or policy.global_micro - used < reserve):
+        raise budget.FinancialHold("closed_e2e_provider_budget_unconfirmed")
+
+
+def verify_dispatch(store, config):
+    with store.db() as db:
+        policy = budget.policy_for(db)
+        if policy.scope != "closed_e2e":
+            raise budget.FinancialHold("closed_e2e_authority_required")
+        budget.require_worker_authority(store, db, policy, config=config)
+        settled = db.execute(
+            "SELECT coalesce(sum(s.actual_micro),0), "
+            "count(CASE WHEN s.status IS NULL OR s.status!='REPORTED' THEN 1 END) "
+            "FROM dispatch_receipts d LEFT JOIN call_settlements s ON d.job_id=s.job_id"
+        ).fetchone()
+    if settled[1]:
+        raise budget.FinancialHold("unresolved_exposure")
+    reserve = budget.cost(policy, config.max_input_tokens, config.output_reservation_tokens)
+    _require_balance(config, policy, used=settled[0], reserve=reserve)
+
+
+def _require_fresh_database(store, db):
+    if tuple(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()) != (1, 1):
+        raise budget.FinancialHold("activation_requires_both_holds")
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if tables.intersection(("public_beta_authority", "closed_e2e_authority", "commercial_runtime_scope")):
+        raise budget.FinancialHold("closed_e2e_fresh_database_required")
+    if any(db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in (
+        "budget_authority", "provider_calls", "cases", "max_events", "grants", "max_pilot_config"
+    ) if table in tables) or ("completed_handoff_config" in tables and db.execute(
+        "SELECT 1 FROM completed_handoff_config WHERE enabled=1"
+    ).fetchone()):
+        raise budget.FinancialHold("closed_e2e_fresh_database_required")
+    if store.path.parent.stat().st_mode & 0o077 or store.path.stat().st_mode & 0o077:
+        raise budget.FinancialHold("closed_e2e_private_database_required")
+
+
+def install(store, path, approval_sha256, config):
+    from .commercial import PRODUCTION_ORIGIN
+
+    try:
+        raw = private_read(Path(path), 16_000)
+        if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), approval_sha256):
+            raise budget.FinancialHold("approval_hash_mismatch")
+        doc = strict_json(raw)
+        if (set(doc) != {"schema", "policy", "bot", "recipient", "crm_origin", "key_sha256"}
+                or doc["schema"] != "agro.v7.closed-e2e-authority/v1"):
+            raise ValueError()
+        scope = (access.identity(doc["bot"]), access.identity(doc["recipient"]),
+                 doc["crm_origin"], doc["key_sha256"])
+        if (not re.fullmatch(r"https://[a-z0-9.-]+", scope[2])
+                or scope[2].rstrip(".") in (PRODUCTION_ORIGIN, "https://www.agroscan.pro")
+                or not re.fullmatch(r"[a-f0-9]{64}", scope[3])):
+            raise ValueError()
+        policy = budget.BudgetPolicy(**doc["policy"])
+    except (OSError, ValueError, TypeError, KeyError):
+        raise budget.FinancialHold("closed_e2e_private_authority_required") from None
+    config.require_live_profile()
+    policy.validate()
+    if (policy.scope != "closed_e2e" or policy.database_path != str(store.path)
+            or policy.config_hash != config.digest or policy.template_sha256 != budget.template_digest()
+            or not store.now() < policy.expires <= policy.evidence_expires <= store.now() + 3600
+            or not hmac.compare_digest(hashlib.sha256(config.api_key.encode()).hexdigest(), scope[3])):
+        raise budget.FinancialHold("closed_e2e_authority_mismatch")
+    with store.db() as db:
+        _require_fresh_database(store, db)
+    reserve = budget.cost(policy, config.max_input_tokens, config.output_reservation_tokens)
+    if (reserve > policy.request_micro
+            or reserve * policy.max_calls > min(policy.daily_micro, policy.case_micro)):
+        raise budget.FinancialHold("closed_e2e_reserve_exceeds_limit")
+    _require_balance(config, policy, used=0, reserve=reserve * policy.max_calls)
+    with store.db(write=True) as db:
+        _require_fresh_database(store, db)
+        if policy.expires <= store.now():
+            raise budget.FinancialHold("expired_authority")
+        db.execute(
+            "CREATE TABLE closed_e2e_authority(id INTEGER PRIMARY KEY CHECK(id=1), "
+            "policy TEXT NOT NULL, bot TEXT NOT NULL, recipient TEXT NOT NULL, "
+            "crm_origin TEXT NOT NULL, key_sha256 TEXT NOT NULL)"
+        )
+        db.execute("INSERT INTO closed_e2e_authority VALUES(1,?,?,?,?,?)", (canonical(doc["policy"]), *scope))
+        for verb in ("UPDATE", "DELETE"):
+            db.execute(
+                f"CREATE TRIGGER closed_e2e_authority_no_{verb.lower()} BEFORE {verb} "
+                "ON closed_e2e_authority BEGIN SELECT RAISE(ABORT,'immutable'); END"
+            )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", required=True)
+    parser.add_argument("--authority", required=True)
+    parser.add_argument("--approval-sha256", required=True)
+    args = parser.parse_args()
+    from .service import worker_config
+
+    try:
+        install(Store(args.db), args.authority, args.approval_sha256, worker_config())
+    except (Conflict, ValueError):
+        parser.exit(2, "Closed E2E authority could not be installed. HOLD remains in effect.\n")
+    print("Closed E2E authority installed; both HOLD remain enabled.")
+
+
+if __name__ == "__main__":
+    main()

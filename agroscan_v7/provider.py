@@ -301,11 +301,28 @@ class QwenProvider:
             _public_gate(store, db, policy)
         return cls.for_canary(config)
 
+    @classmethod
+    def for_closed_e2e(cls, config, store):
+        from .budget import policy_for, require_worker_authority, FinancialHold
+
+        with store.db() as db:
+            policy = policy_for(db)
+            if policy.scope != "closed_e2e" or policy.config_hash != config.digest:
+                raise FinancialHold("closed_e2e_authority_mismatch")
+            require_worker_authority(store, db, policy, config=config)
+        return cls.for_canary(config)
+
     def execute_reserved(self, store, lease, request):
-        from .budget import dispatch
+        from .budget import dispatch, policy_for
 
         if self.live:
             self.config.require_live_profile()
+            with store.db() as db:
+                closed = policy_for(db).scope == "closed_e2e"
+            if closed:
+                from .closed_e2e import verify_dispatch
+
+                verify_dispatch(store, self.config)
         dispatch(store, lease, request, self.config, live=self.live)
         if self.live:
             if type(self._transport) is httpx.MockTransport:

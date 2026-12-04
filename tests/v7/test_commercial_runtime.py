@@ -5,6 +5,7 @@ import json
 import os
 import time
 import unittest
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -12,7 +13,7 @@ from unittest.mock import patch
 import httpx
 from fastapi.testclient import TestClient
 
-from agroscan_v7 import commercial, lifecycle, quality, release, service
+from agroscan_v7 import budget, closed_e2e, commercial, lifecycle, quality, release, service
 from agroscan_v7.fixtures import envelope, synthetic_case
 from agroscan_v7.ingress_bridge import MAXForwarder
 from agroscan_v7.max_http import API, MAXHTTPTransport
@@ -189,6 +190,116 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.route.update(admission_mode="crm", v7_users=[])
         self.route_path.write_text(canonical(self.route))
         self.forwarder = MAXForwarder.from_file(self.route_path, self.webhook)
+
+    def prepare_closed(self, *, change=None):
+        fresh = Store.create(self.root / "closed.sqlite", now=lambda: self.now[0])
+        actor = lifecycle.Actor("test", "admin")
+        for hold in ("inference", "delivery"):
+            lifecycle.set_hold(fresh, actor, hold, True)
+        limit = 250_000_000
+        policy = budget.BudgetPolicy(
+            self.cfg.digest, expires=3000, global_micro=limit, daily_micro=limit,
+            request_micro=40_000_000, case_micro=160_000_000, max_calls=4,
+            input_rate=300_000_000, output_rate=900_000_000, provider="proxyapi",
+            model=self.cfg.model, currency="RUB", scope="closed_e2e", database_path=str(fresh.path),
+            template_sha256=budget.template_digest(), external_headroom_micro=limit,
+            evidence_expires=3100, maximum_exposure_verified=True,
+            approval_reference="synthetic approval", permission_reference="synthetic one-time limit",
+            exposure_review_reference="synthetic isolated key",
+        )
+        document = {
+            "schema": "agro.v7.closed-e2e-authority/v1", "policy": asdict(policy),
+            "bot": self.bot, "recipient": "10001", "crm_origin": self.origin,
+            "key_sha256": hashlib.sha256(self.cfg.api_key.encode()).hexdigest(),
+        }
+        path = self.private("closed-authority.json", canonical(document))
+
+        def balance(_key):
+            with fresh.db() as db:
+                used = db.execute("SELECT coalesce(sum(actual_micro),0) FROM call_settlements").fetchone()[0]
+            return {"source": "authenticated_balance", "limit_micro": limit, "used_micro": used,
+                    "remaining_micro": limit - used}
+
+        reported = self.enterContext(patch("agroscan_v7.proxyapi_balance.inspect", side_effect=change or balance))
+        closed_e2e.install(fresh, path, hashlib.sha256(path.read_bytes()).hexdigest(), self.cfg)
+        self.assertEqual(lifecycle.controls(fresh), {"inference_hold": 1, "delivery_hold": 1})
+        self.assertFalse(service.public_authority_ready(fresh))
+        self.assertTrue(service.public_authority_ready(fresh, closed_e2e=True))
+        self.store = fresh
+        self.args.db, self.args.closed_e2e = str(fresh.path), True
+        service.Store.return_value = fresh
+        self.document["database_path"] = str(fresh.path)
+        self.profile.write_text(canonical(self.document))
+        self.route.update(v7_users=["10001"], admission_mode="allowlist")
+        self.route_path.write_text(canonical(self.route))
+        self.forwarder = MAXForwarder.from_file(self.route_path, self.webhook)
+        return reported
+
+    def test_closed_e2e_single_recipient_one_case_and_four_calls(self):
+        reported = self.prepare_closed()
+        self.outputs[0]["missing_evidence"] = ["Нужен дополнительный снимок."]
+        self.outputs[1]["hypotheses"][0]["confidence"] = "medium"
+        prepare_approval(self)
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", False)
+        self.deliveries_allowed()
+        self.web()
+        self.forward(self.message("closed-initial"))
+        row = self.until(lambda: self.query("SELECT id,state FROM cases"),
+                         lambda row: row and row["state"] == "QUALITY_CLARIFY")
+        case = row["id"]
+        self.until(lambda: self.query("SELECT state FROM clarification_outbox"),
+                   lambda row: row and row[0] == "API_ACK")
+        with self.assertRaisesRegex(Conflict, "legacy_ingress_paused"):
+            self.forward(self.message("closed-foreign", subject=20002))
+        with self.store.db(write=True) as db:
+            with self.assertRaisesRegex(budget.FinancialHold, "closed_e2e_case_limit"):
+                closed_e2e.limit_new_case(self.store, db, "10001")
+        self.outputs = guided.control_outputs()
+        second = self.message("closed-supplement", text=f"/supplement {case}\nПогода: ясно")
+        self.forward(second)
+        self.forward(second)
+        self.until(lambda: self.crm.records.get(case), lambda row: row and row["status"] == "DELIVERED")
+        self.assertEqual((len(self.models), len(self.uploads), self.crm.charges, reported.call_count),
+                         (4, 1, 1, 5))
+        self.assertEqual({recipient for recipient, _ in self.messages}, {10001})
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM analysis_retries")[0], 1)
+        self.assertEqual(budget.summary(self.store)["cumulative_limit_micro"], 250_000_000)
+
+    def test_closed_e2e_rejects_an_unlimited_key(self):
+        with self.assertRaisesRegex(budget.FinancialHold, "provider_budget_unconfirmed"):
+            self.prepare_closed(change=lambda _: {"source": "authenticated_balance",
+                                                   "remaining_micro": 900_000_000})
+
+    def test_closed_e2e_blocks_dispatch_when_provider_limit_changes(self):
+        reported = self.prepare_closed()
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", False)
+        reported.side_effect = lambda _: {"source": "authenticated_balance", "limit_micro": 500_000_000,
+                                          "used_micro": 0, "remaining_micro": 500_000_000}
+        self.web()
+        self.forward(self.message("closed-budget-changed"))
+        self.until(lambda: self.query("SELECT state FROM cases"),
+                   lambda row: row and row[0] == "UNKNOWN_PROVIDER_OUTCOME")
+        self.assertEqual((self.query("SELECT COUNT(*) FROM dispatch_receipts")[0], self.models), (0, []))
+
+    def test_closed_e2e_profile_blocks_production_origin_wrong_key_and_budget(self):
+        self.prepare_closed()
+        with self.assertRaisesRegex(budget.FinancialHold, "closed_e2e_route_denied"):
+            closed_e2e.require_route(self.store, self.route, "https://agroscan.pro", "10001")
+        with self.assertRaisesRegex(budget.FinancialHold, "closed_e2e_route_denied"):
+            service_profile = {**self.route, "v7_users": ["10001", "20002"]}
+            closed_e2e.require_route(self.store, service_profile, self.origin, "10001")
+        with self.assertRaisesRegex(budget.FinancialHold, "closed_e2e_key_mismatch"):
+            from agroscan_v7.provider import QwenProvider
+
+            QwenProvider.for_closed_e2e(replace(self.cfg, api_key="different-key"), self.store)
+        with self.store.db() as db:
+            policy = budget.policy_for(db)
+        with self.assertRaisesRegex(budget.FinancialHold, "invalid_closed_e2e_authority"):
+            replace(policy, global_micro=300_000_000).validate()
+        with self.assertRaisesRegex(budget.FinancialHold, "closed_e2e_fresh_database_required"):
+            path = self.root / "closed-authority.json"
+            closed_e2e.install(self.store, path, hashlib.sha256(path.read_bytes()).hexdigest(), self.cfg)
 
     def test_crm_roster_admits_new_members_and_discards_denials_without_materials(self):
         self.use_crm_roster()

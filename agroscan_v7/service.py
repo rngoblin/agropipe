@@ -165,16 +165,17 @@ def create_app(
     return api
 
 
-def public_authority_ready(store):
+def public_authority_ready(store, *, closed_e2e=False):
     """An expired authority disables executors, not health/inspection startup."""
-    from .budget import FinancialHold, policy_for, _public_gate
+    from .budget import FinancialHold, policy_for, require_worker_authority
 
     try:
         with store.db() as db:
             policy = policy_for(db)
-            if policy.scope != "public_beta" or policy.expires <= store.now():
+            scope = "closed_e2e" if closed_e2e else "public_beta"
+            if policy.scope != scope or policy.expires <= store.now():
                 return False
-            _public_gate(store, db, policy)
+            require_worker_authority(store, db, policy)
         return True
     except FinancialHold:
         return False
@@ -189,9 +190,23 @@ def main():
     parser.add_argument("--release", required=True)
     parser.add_argument("--voice-config")
     parser.add_argument("--commercial-config")
+    parser.add_argument("--closed-e2e", action="store_true")
     args = parser.parse_args()
     api = build_app(args)
     uvicorn.run(api, host="127.0.0.1", port=args.port, access_log=False)
+
+
+def worker_config():
+    from .provider import QwenConfig
+    from dataclasses import replace
+
+    return replace(
+        QwenConfig.from_env(live=True),
+        connect_timeout_seconds=10,
+        read_timeout_seconds=180,
+        write_timeout_seconds=30,
+        pool_timeout_seconds=10,
+    )
 
 
 def build_app(args):
@@ -213,8 +228,13 @@ def build_app(args):
     bot = os.environ["AGROSCAN_V7_MAX_BOT_ID"]
     direct = os.environ.get("AGROSCAN_V7_DIRECT_MAX") == "1"
     commercial = os.environ.get("AGROSCAN_V7_COMMERCIAL_RUNTIME") == "1"
+    closed_e2e = getattr(args, "closed_e2e", False)
     if commercial != bool(args.commercial_config):
         raise Conflict("explicit_commercial_profile_required")
+    if closed_e2e and not commercial:
+        raise Conflict("closed_e2e_commercial_profile_required")
+    if closed_e2e and not public_authority_ready(store, closed_e2e=True):
+        raise Conflict("closed_e2e_runtime_not_authorized")
     if not commercial and direct and CommercialProfile.is_bound(store):
         raise Conflict("commercial_runtime_profile_required")
     initialize(store, user, bot)
@@ -231,7 +251,7 @@ def build_app(args):
     )
     public_worker = os.environ.get(
         "AGROSCAN_V7_PUBLIC_WORKER"
-    ) == "1" and public_authority_ready(store)
+    ) == "1" and public_authority_ready(store, closed_e2e=closed_e2e)
     profile = None
     completed_bridge = Bridge(
         store,
@@ -248,22 +268,17 @@ def build_app(args):
                 or not 20 <= len(max_token) <= 512 or any(ord(char) < 33 or ord(char) > 126 for char in max_token)):
             raise Conflict("commercial_runtime_not_authorized")
         profile = CommercialProfile.load(args.commercial_config, store, release=args.release,
-                                         bot=bot, secret=secret)
+                                         bot=bot, secret=secret,
+                                         closed_recipient=user if closed_e2e else None)
 
     pipeline = provider = None
     if public_worker:
-        from .provider import QwenConfig, QwenProvider
+        from .provider import QwenProvider
         from .pipeline import Pipeline
-        from dataclasses import replace
 
-        config = replace(
-            QwenConfig.from_env(live=True),
-            connect_timeout_seconds=10,
-            read_timeout_seconds=180,
-            write_timeout_seconds=30,
-            pool_timeout_seconds=10,
-        )
-        provider = QwenProvider.for_public_beta(config, store)
+        config = worker_config()
+        provider = (QwenProvider.for_closed_e2e(config, store) if closed_e2e
+                    else QwenProvider.for_public_beta(config, store))
         if profile is None:
             pipeline = Pipeline(store, provider)
         else:

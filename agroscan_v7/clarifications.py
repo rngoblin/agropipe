@@ -81,13 +81,13 @@ def run_commercial_once(store, transport, profile, case):
 def _run_once(store, send, commercial_case, ack_state, *, recipient=None):
     with store.db(write=True) as db:
         if recipient is not None:
-            from .budget import policy_for, _public_gate
+            from .budget import COMMERCIAL_SCOPES, policy_for, require_worker_authority
 
             policy = policy_for(db)
-            if (policy.scope != "public_beta" or policy.expires <= store.now()
+            if (policy.scope not in COMMERCIAL_SCOPES or policy.expires <= store.now()
                     or db.execute("SELECT delivery_hold FROM controls").fetchone()[0]):
                 return False
-            _public_gate(store, db, policy)
+            require_worker_authority(store, db, policy, case=commercial_case, recipient=recipient)
         row = db.execute(
             "SELECT q.* FROM clarification_outbox q JOIN cases c ON c.id=q.case_id "
             "JOIN admissions a ON a.case_id=c.id AND a.identity=q.recipient "

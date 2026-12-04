@@ -87,20 +87,24 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None,
             if not permit:
                 return False
             config = db.execute("SELECT * FROM max_pilot_config").fetchone()
-            from .budget import policy_for, _public_gate
+            from .budget import COMMERCIAL_SCOPES, policy_for, require_worker_authority
 
-            public = bool(
+            governed = bool(
                 db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='public_beta_authority'"
+                    "SELECT 1 FROM sqlite_master WHERE type='table' "
+                    "AND name IN ('public_beta_authority','closed_e2e_authority')"
                 ).fetchone()
             )
-            policy = policy_for(db) if public else None
-            if public:
-                _public_gate(store, db, policy)
+            policy = policy_for(db) if governed else None
+            if governed:
+                require_worker_authority(store, db, policy, case=commercial_case,
+                                         recipient=permit["recipient"])
                 if (db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
-                        or (live_commercial and (policy.scope != "public_beta" or policy.expires <= store.now()))):
+                        or (policy.scope == "closed_e2e" and not live_commercial)
+                        or (live_commercial and (policy.scope not in COMMERCIAL_SCOPES
+                                                 or policy.expires <= store.now()))):
                     return False
-            if (not public and permit["recipient"] != config["user_id"]) or permit[
+            if (not governed and permit["recipient"] != config["user_id"]) or permit[
                 "bot_id"
             ] != config["bot_id"]:
                 raise Conflict("permit_scope")
@@ -128,9 +132,9 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None,
         ).fetchone()
         if row is None:
             return False
-        if commercial_case is not None and not public:
+        if commercial_case is not None and not governed:
             raise Conflict("public_delivery_hold")
-        if permit and public:
+        if permit and governed:
             from .quality import require_report
             from .release import require_current_decision
 
@@ -198,8 +202,9 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None,
                     access.require_active(db, row["recipient"])
                     if live_commercial:
                         current = policy_for(db)
-                        _public_gate(store, db, current)
-                        if (current.scope != "public_beta" or current.expires <= store.now()
+                        require_worker_authority(store, db, current, case=commercial_case,
+                                                 recipient=row["recipient"])
+                        if (current.scope not in COMMERCIAL_SCOPES or current.expires <= store.now()
                                 or db.execute("SELECT delivery_hold FROM controls").fetchone()[0]):
                             raise Conflict("public_delivery_hold")
                         require_report(db, row["report_id"])

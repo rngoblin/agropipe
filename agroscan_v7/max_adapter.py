@@ -136,13 +136,15 @@ class MAXAdapter:
         self.voice = voice
         self.public_beta = public_beta
         if public_beta:
-            from .budget import policy_for, _public_gate
+            from .budget import policy_for, require_worker_authority
 
             with store.db() as db:
                 policy = policy_for(db)
-                if policy.scope != "public_beta":
+                expected = ("closed_e2e" if commercial_profile and commercial_profile.closed_recipient
+                            else "public_beta")
+                if policy.scope != expected:
                     raise Conflict("public_authority_required")
-                _public_gate(store, db, policy)
+                require_worker_authority(store, db, policy)
 
         if type(transport) is not MockMAX:
             if type(transport) is not MAXHTTPTransport or (
@@ -167,6 +169,8 @@ class MAXAdapter:
 
     def require_commercial_event(self, event, user, mid):
         if self.commercial_profile is not None:
+            if self.commercial_profile.closed_recipient:
+                self.commercial_profile.require_runtime(self.store)
             key = hashlib.sha256(canonical([self.scope, mid]).encode()).hexdigest()
             digest = hashlib.sha256(canonical(event).encode()).hexdigest()
             self.commercial_profile.require_event(user, key, digest)
@@ -342,6 +346,11 @@ class MAXAdapter:
             }
         with self.store.db(write=True) as db:
             access.require_active(db, client)
+            if (self.commercial_profile and self.commercial_profile.closed_recipient
+                    and target is None and not intake.replay(db, key, digest)):
+                from .closed_e2e import limit_new_case
+
+                limit_new_case(self.store, db, client)
             if guided:
                 result = intake.record(
                     self.store, db, client, key, digest, payload, target, commercial=entitlement is not None,

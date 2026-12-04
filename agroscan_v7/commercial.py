@@ -280,17 +280,17 @@ def _wire_status(case, charged):
     return STATES.get(state, "HOLD")
 
 
-def _inference_authorized(store, db, config_hash):
+def _inference_authorized(store, db, config_hash, *, case=None):
     from . import budget
 
     if db.execute("SELECT inference_hold FROM controls").fetchone()[0]:
         return False
     try:
         policy = budget.policy_for(db)
-        if (policy.scope != "public_beta" or policy.expires <= store.now()
+        if (policy.scope not in budget.COMMERCIAL_SCOPES or policy.expires <= store.now()
                 or policy.config_hash != config_hash):
             return False
-        budget._public_gate(store, db, policy)
+        budget.require_worker_authority(store, db, policy, case=case)
     except budget.FinancialHold:
         return False
     return True
@@ -312,7 +312,7 @@ def _update(store, case, crm, config_hash):
         if not row["pending"]:
             status = _wire_status(current, row["charged"])
             if (status == "RUNNING" and not row["charged"]
-                    and not _inference_authorized(store, db, config_hash)):
+                    and not _inference_authorized(store, db, config_hash, case=case)):
                 status = "QUEUED"
             document = {"status": status, "revision": current["revision"],
                         "charge": bool(row["charged"] or status == "RUNNING")}
@@ -334,7 +334,7 @@ def _update(store, case, crm, config_hash):
             pending, sequence = row["pending"], row["sequence"]
             document = json.loads(pending)
             if (document["charge"] and not row["charged"]
-                    and not _inference_authorized(store, db, config_hash)):
+                    and not _inference_authorized(store, db, config_hash, case=case)):
                 return False
         payload = {
             "company": row["company"], "employee": row["employee"], "bot": row["bot"],
