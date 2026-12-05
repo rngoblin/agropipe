@@ -298,6 +298,34 @@ def test_payload_size_limit_is_controlled_413(tmp_path, monkeypatch):
     assert store.status()["metrics"]["accepted"] == 0
 
 
+def test_selective_v7_profile_preserves_ordinary_max_webhook_responses(tmp_path, monkeypatch):
+    from agroscan_v7.ingress_bridge import IngressBridge, MAXForwarder
+    from agroscan_v7.store import Store
+
+    legacy = _store(tmp_path)
+    ledger = Store.create(tmp_path / "route.sqlite")
+    secret = "offline-selective-router-test-secret"
+    bridge = IngressBridge(
+        ledger, secret=secret, pilot_user=None, bot_id="99999", enabled=True,
+        v7_users=["910000009"],
+    )
+    monkeypatch.setattr(bot.app.state, "v7_max_forwarder",
+                        MAXForwarder(bridge, "offline-pilot-target-secret"), raising=False)
+    client = _client(legacy)
+    monkeypatch.setattr(bot.app.state, "webhook_secret", secret)
+    ordinary = _message("ordinary-large", text="x" * 100_001)
+    try:
+        for event in (ordinary, _callback(), _bot_started()):
+            first = _post(client, event, secret=secret)
+            duplicate = _post(client, event, secret=secret)
+            assert (first.status_code, first.json()) == (200, {"ok": True, "status": "accepted"})
+            assert (duplicate.status_code, duplicate.json()) == (200, {"ok": True, "status": "duplicate"})
+    finally:
+        client.close()
+    with ledger.db() as db:
+        assert db.execute("SELECT COUNT(*) FROM bridge_routes").fetchone()[0] == 0
+
+
 def test_message_callback_and_bot_started_have_stable_identity(tmp_path):
     store = _store(tmp_path)
     for body in (_callback(), _bot_started()):

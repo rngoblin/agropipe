@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import socket
+import ssl
 import subprocess
 from statistics import median
 import sys
@@ -14,6 +16,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+import certifi
 import httpx
 
 from agroscan_v7 import budget, operations
@@ -211,8 +214,13 @@ print(c)
         def responder(request):
             calls.append(request.url)
             self.assertEqual(str(request.url), MAXForwarder.URL)
-            return httpx.Response(503) if len(calls) == 1 else httpx.Response(200, json={
-                "route": "v7", "status": "duplicate", "event_id": "a" * 64,
+            if len(calls) == 1:
+                return httpx.Response(503)
+            mid = json.loads(request.content)["message"]["body"]["mid"]
+            acknowledged = "previous-event" if len(calls) == 2 else mid
+            key = hashlib.sha256(canonical(["90001", acknowledged]).encode()).hexdigest()
+            return httpx.Response(200, json={
+                "route": "v7", "status": "duplicate", "event_id": key,
             })
 
         target = httpx.MockTransport(responder)
@@ -228,11 +236,13 @@ print(c)
         raw = canonical(event).encode()
         with self.assertRaisesRegex(Conflict, "v7_ingress_retry_required"):
             asyncio.run(forwarder(True).forward(raw, HEADERS))
+        with self.assertRaisesRegex(Conflict, "v7_ingress_retry_required"):
+            asyncio.run(forwarder(False).forward(raw, HEADERS))
         self.assertEqual(asyncio.run(forwarder(False).forward(raw, HEADERS)), "persisted")
         event["message"]["body"]["mid"] = "after-rollback"
         with self.assertRaisesRegex(Conflict, "v7_ingress_paused"):
             asyncio.run(forwarder(False).forward(canonical(event).encode(), HEADERS))
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
 
     def test_crm_production_configuration_has_tls_no_redirect_and_private_token(self):
         key = self.root / "token"
@@ -264,6 +274,48 @@ print(c)
             "https://agroscan.pro/api/agroscan-v1.php?resource=entitlement"
         ])
 
+    def test_isolated_crm_has_explicit_tls_and_private_unix_socket(self):
+        token = self.root / "crm-token"
+        token.write_text("Z" * 48)
+        token.chmod(0o600)
+        ca = self.root / "crm-ca.pem"
+        end = "-----END CERTIFICATE-----"
+        ca.write_text(Path(certifi.where()).read_text().split(end, 1)[0] + end + "\n")
+        ca.chmod(0o600)
+        profile = self.root / "crm.json"
+        profile.touch(mode=0o600)
+        endpoint_socket = self.root / "private.sock"
+        origin = "https://isolated-crm.test"
+        config = {"schema": "agro.v7.crm/v1", "endpoint": origin + "/api/agroscan-v1.php",
+                  "token_file": str(token), "tls_ca_file": str(ca), "unix_socket": str(endpoint_socket)}
+
+        def responder(request):
+            self.assertEqual(request.url.host, "isolated-crm.test")
+            self.assertEqual(request.headers["Authorization"], "Bearer " + "Z" * 48)
+            return httpx.Response(200, json={"schema": "agro.v7.crm/v1", "state": "ACTIVE",
+                                              "company": "1", "employee": "2", "plan": "FIRST_FREE",
+                                              "remaining": 1, "expires_at": None})
+
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(endpoint_socket))
+            profile.write_text(json.dumps(config))
+            adapter = CRM.from_profile(profile, allowed_origin=origin)
+            with patch("agroscan_v7.commercial.httpx.HTTPTransport", return_value=httpx.MockTransport(responder)) as transport:
+                self.assertEqual(adapter.resolve("1", "2", 1000).remaining, 1)
+            args = transport.call_args.kwargs
+            self.assertEqual((args["uds"], args["retries"], args["trust_env"]), (str(endpoint_socket), 0, False))
+            self.assertTrue(args["verify"].check_hostname)
+            self.assertEqual(args["verify"].verify_mode, ssl.CERT_REQUIRED)
+            self.assertEqual(len(args["verify"].get_ca_certs()), 1)
+
+            for bad in ({**config, "endpoint": "https://agroscan.pro/api/agroscan-v1.php"},
+                        {**config, "unix_socket": str(token)},
+                        {**config, "tls_ca_file": str(token)}):
+                profile.write_text(json.dumps(bad))
+                allowed = "https://agroscan.pro" if bad["endpoint"] != config["endpoint"] else origin
+                with self.assertRaisesRegex(Conflict, "crm_profile_invalid"):
+                    CRM.from_profile(profile, allowed_origin=allowed)
+
     def voice_event(self, voice, audio, *, mime="audio/ogg", video=False):
         store = Store.create(self.root / "voice.sqlite")
         remote = MockMAX(self.root / "max.sqlite", {"https://fixtures.invalid/voice": (audio, mime)})
@@ -277,6 +329,29 @@ print(c)
             })
         adapter = MAXAdapter(store, remote, webhook_secret=WEBHOOK_SECRET, voice=voice)
         return store, adapter.receive(canonical(event).encode(), HEADERS)
+
+    def test_max_image_cdn_is_exact_https_and_photo_only(self):
+        observed = []
+
+        def replies(request):
+            observed.append(request)
+            if request.url.path == "/redirect":
+                return httpx.Response(302, headers={"Location": "https://elsewhere.invalid/a"})
+            return httpx.Response(200, headers={"Content-Type": "image/jpeg"}, content=b"jpeg")
+
+        with httpx.Client(transport=httpx.MockTransport(replies), trust_env=False) as client:
+            max_api = MAXHTTPTransport("fixture", client=client, recipient="10001", media_hosts={"m.invalid"})
+            self.assertEqual(max_api.attachment("https://i.oneme.ru/i?r=example"), (b"jpeg", "image/jpeg"))
+            for url in ("https://other.oneme.ru/i", "https://i.oneme.ru.evil.invalid/i",
+                        "http://i.oneme.ru/i", "https://i.oneme.ru:8443/i", "https://name@i.oneme.ru/i"):
+                with self.subTest(url=url), self.assertRaisesRegex(Conflict, "max_media_origin_denied"):
+                    max_api.attachment(url)
+            with self.assertRaisesRegex(Conflict, "max_media_origin_denied"):
+                max_api.audio("https://i.oneme.ru/i")
+            with self.assertRaisesRegex(Conflict, "max_attachment_unavailable"):
+                max_api.attachment("https://i.oneme.ru/redirect")
+        self.assertEqual([request.method for request in observed], ["GET", "GET"])
+        self.assertTrue(all("Authorization" not in request.headers for request in observed))
 
     def test_voice_http_spoofing_and_transcript_privacy(self):
         transport = httpx.MockTransport(lambda req: httpx.Response(

@@ -1,24 +1,27 @@
 """Durable, recipient-bound MAX notices with no automatic repeat."""
 
-import re
-
 import httpx
 
-from . import access
+from . import access, texts
 from .intake import pending_request
-from .max_http import API
-from .store import Conflict
+from .max_http import API, valid_message_id
+from .store import Conflict, Store
 from .commercial import case_filter
 
-HOLD_MESSAGE = (
-    "По предоставленным материалам достоверное заключение сформировать не удалось. "
-    "Если повреждение сохраняется, обратитесь к местной службе диагностики для очного обследования."
-)
-CONTRADICTION_MESSAGE = (
-    "Признаки допускают несколько объяснений, и их нельзя уверенно различить по этим материалам. "
-    "Для подтверждения обратитесь в местную службу диагностики."
-)
 HOLD_STATES = ("QUALITY_HOLD", "BLOCKED", "FAILED", "UNKNOWN_PROVIDER_OUTCOME")
+NOTICE_STATES = HOLD_STATES + ("DELIVERY_ACCEPTED",)
+
+
+def _hold(db, case, state):
+    row = None
+    if state == "QUALITY_HOLD":
+        row = db.execute(
+            "SELECT json_extract(o.result,'$.quality_gate.reason') FROM jobs j "
+            "JOIN attempts a ON a.job_id=j.id JOIN outcomes o ON o.attempt_id=a.id "
+            "WHERE j.case_id=? AND j.stage='VALIDATING' AND o.status='SUCCEEDED' "
+            "ORDER BY j.cycle DESC,a.number DESC LIMIT 1", (case,),
+        ).fetchone()
+    return texts.hold_message(state, row[0] if row else None)
 
 
 def migrate(db):
@@ -38,17 +41,26 @@ def prepare(db, case):
         "LEFT JOIN intake_revisions r ON r.case_id=c.id WHERE c.id=? GROUP BY c.id",
         (case,),
     ).fetchone()
-    if row and (request or row["state"] in HOLD_STATES):
-        message = request["message"] if request else HOLD_MESSAGE
-        if row["state"] == "QUALITY_HOLD":
-            gate = db.execute(
-                "SELECT json_extract(o.result,'$.quality_gate.reason') FROM jobs j "
-                "JOIN attempts a ON a.job_id=j.id JOIN outcomes o ON o.attempt_id=a.id "
-                "WHERE j.case_id=? AND j.stage='VALIDATING' AND o.status='SUCCEEDED' "
-                "ORDER BY j.cycle DESC,a.number DESC LIMIT 1", (case,),
+    if row and (request or row["state"] in NOTICE_STATES):
+        state = row["state"]
+        message = request["message"] if request else _hold(db, case, state)
+        if state == "DELIVERY_ACCEPTED":
+            from . import client_report, quality
+
+            delivered = db.execute(
+                "SELECT r.id FROM reports r JOIN outbox o ON o.report_id=r.id "
+                "WHERE r.case_id=? AND o.state='API_ACCEPTED' AND o.receipt IS NOT NULL AND "
+                "EXISTS(SELECT 1 FROM max_dialogue_replies WHERE case_id=r.case_id AND kind='intake_feedback')",
+                (case,),
             ).fetchone()
-            if gate and gate[0] in ("crop_conflict", "contradictory_evidence", "unresolved_alternatives"):
-                message = CONTRADICTION_MESSAGE
+            if not delivered:
+                return
+            try:
+                result = quality.require_report(db, delivered["id"])
+                normalized = Store._checkpoint(db, case, "NORMALIZING", None)
+                message = client_report.message(normalized, result)
+            except (KeyError, TypeError, ValueError):
+                message = texts.TEXT["ready_pdf"]
         db.execute(
             "INSERT OR IGNORE INTO clarification_outbox VALUES(?,?,?,?,?,'READY',NULL)",
             (case, row["revision"], row["state"], row["identity"], message),
@@ -106,16 +118,24 @@ def _run_once(store, send, commercial_case, ack_state, *, recipient=None):
             raise Conflict("max_recipient_mismatch")
         access.require_active(db, row["recipient"])
         key = (row["case_id"], row["revision"], row["phase"])
+        current = pending_request(db, row["case_id"])
+        if current:
+            message = current["message"]
+        elif row["phase"] in HOLD_STATES:
+            message = _hold(db, row["case_id"], row["phase"])
+        else:
+            message = row["message"]
         # A lost response or engine crash is terminal until external reconciliation.
         db.execute(
-            "UPDATE clarification_outbox SET state='UNKNOWN' WHERE case_id=? AND revision=? AND phase=?", key
+            "UPDATE clarification_outbox SET state='UNKNOWN',message=? "
+            "WHERE case_id=? AND revision=? AND phase=?", (message, *key)
         )
     try:
-        message = send(row["recipient"], row["message"])["message"]
+        message = send(row["recipient"], message)["message"]
         mid = message["body"]["mid"]
         if (
             str(message["recipient"]["user_id"]) != row["recipient"]
-            or not isinstance(mid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", mid)
+            or not valid_message_id(mid)
         ):
             return True
     except (Conflict, httpx.HTTPError, KeyError, TypeError, ValueError):

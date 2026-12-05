@@ -12,8 +12,11 @@ from unittest.mock import patch
 
 import httpx
 from fastapi.testclient import TestClient
+from io import BytesIO
+from PIL import Image, ImageOps
+from pypdf import PdfReader
 
-from agroscan_v7 import budget, closed_e2e, commercial, lifecycle, quality, release, service
+from agroscan_v7 import budget, closed_e2e, commercial, lifecycle, quality, release, service, texts
 from agroscan_v7.fixtures import envelope, synthetic_case
 from agroscan_v7.ingress_bridge import MAXForwarder
 from agroscan_v7.max_http import API, MAXHTTPTransport
@@ -47,6 +50,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.models, self.messages, self.uploads = [], [], []
         self.outputs = guided.control_outputs()
         self.cached_input_tokens = 0
+        self.attachment_failure = False
         self.fail_qwen = self.lose_notice = self.revoke_at_upload = False
         self.photos = {
             f"/photo-{i}": (base64.b64decode(photo["base64"]), photo["media_type"])
@@ -119,11 +123,14 @@ class CommercialRuntimeTests(unittest.TestCase):
                             ident=f"synthetic-{len(self.models)}")
             data["usage"]["prompt_tokens_details"] = {"cached_tokens": self.cached_input_tokens}
             return httpx.Response(200, json={**data, "model": model})
-        if request.url.host == "st.max.ru":
+        if request.url.host in ("st.max.ru", "i.oneme.ru"):
             self.assertNotIn("Authorization", request.headers)
             if request.method == "GET":
+                if self.attachment_failure:
+                    return httpx.Response(404)
                 photo, mime = self.photos[request.url.path]
                 return httpx.Response(200, content=photo, headers={"Content-Type": mime})
+            self.assertEqual(request.url.host, "st.max.ru")
             self.uploads.append(request.content)
             if self.revoke_at_upload:
                 self.crm.blocked.add("10001")
@@ -140,7 +147,7 @@ class CommercialRuntimeTests(unittest.TestCase):
             raise httpx.ReadTimeout("synthetic MAX response loss")
         return httpx.Response(200, json={"message": {
             "recipient": {"user_id": recipient},
-            "body": {"mid": "synthetic-message-ack", "attachments": data.get("attachments", [])},
+            "body": {"mid": f"mid.{len(self.messages):032x}", "attachments": data.get("attachments", [])},
         }})
 
     def message(self, mid, subject=10001, text=guided.CASE_TEXT, *, photos=True):
@@ -171,19 +178,21 @@ class CommercialRuntimeTests(unittest.TestCase):
     def forward(self, body, **kwargs):
         return asyncio.run(self.forwarder.forward(body, self.headers, **kwargs))
 
-    def until(self, read, condition):
-        # Rendering a PDF can consume most of a short deadline on a shared runner.
-        deadline = time.monotonic() + 20
+    def until(self, read, condition, *, timeout=20):
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             value = read()
             if condition(value):
                 return value
             time.sleep(0.05)
-        self.fail("commercial fixture did not reach expected state")
+        case = self.query("SELECT state FROM cases")
+        event = self.query("SELECT state FROM max_events ORDER BY rowid DESC LIMIT 1")
+        self.fail(f"commercial fixture timed out: case={case[0] if case else None}, "
+                  f"event={event[0] if event else None}, model_calls={len(self.models)}")
 
-    def query(self, sql):
+    def query(self, sql, args=()):
         with self.store.db() as db:
-            return db.execute(sql).fetchone()
+            return db.execute(sql, args).fetchone()
 
     def deliveries_allowed(self):
         lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "delivery", False)
@@ -255,25 +264,92 @@ class CommercialRuntimeTests(unittest.TestCase):
         case = row["id"]
         self.until(lambda: self.query("SELECT state FROM clarification_outbox"),
                    lambda row: row and row[0] == "API_ACK")
+        self.assertIn(texts.TEXT["q_alternatives"], self.messages[-1][1]["text"])
+        self.assertNotIn(case, self.messages[-1][1]["text"])
         with self.assertRaisesRegex(Conflict, "legacy_ingress_paused"):
             self.forward(self.message("closed-foreign", subject=20002))
         with self.store.db(write=True) as db:
             with self.assertRaisesRegex(budget.FinancialHold, "closed_e2e_case_limit"):
                 closed_e2e.limit_new_case(self.store, db, "10001")
         self.outputs = guided.control_outputs()
-        second = self.message("closed-supplement", text=f"/supplement {case}\nПогода: ясно")
+        note = self.message("closed-supplement-note", text="После дождя пятна стали заметнее.", photos=False)
+        self.forward(note)
+        self.until(lambda: len(self.messages), lambda count: count == 3)
+        self.assertIn(texts.TEXT["partial_followup"], self.messages[-1][1]["text"])
+        self.assertEqual(len(self.models), 2)
+
+        def extra_photo(number, transform):
+            with Image.open(BytesIO(self.photos["/photo-1"][0])) as image:
+                data = BytesIO()
+                transform(image).save(data, format="PNG")
+            self.photos[f"/photo-{number}"] = data.getvalue(), "image/png"
+            event = json.loads(self.message(f"closed-supplement-{number}", text=None))
+            event["message"]["body"]["attachments"] = [
+                {"type": "image", "payload": {"url": f"https://st.max.ru/photo-{number}"}}
+            ]
+            return canonical(event).encode()
+
+        self.forward(extra_photo(3, ImageOps.mirror))
+        self.until(lambda: len(self.messages), lambda count: count == 4)
+        self.assertIn(texts.TEXT["q_remaining_photo"], self.messages[-1][1]["text"])
+        self.assertEqual(len(self.models), 2)
+        second = extra_photo(4, ImageOps.flip)
         self.forward(second)
         self.forward(second)
-        self.until(lambda: self.crm.records.get(case), lambda row: row and row["status"] == "DELIVERED")
+        # The second analysis normalizes four photos and renders a PDF on shared CI runners.
+        self.until(lambda: self.crm.records.get(case), lambda row: row and row["status"] == "DELIVERED", timeout=45)
         self.assertEqual((len(self.models), len(self.uploads), self.crm.charges, reported.call_count),
                          (4, 1, 1, 7))
         self.assertEqual({recipient for recipient, _ in self.messages}, {10001})
+        self.assertEqual(sum("attachments" in body for _, body in self.messages), 1)
         self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
         self.assertEqual(self.query("SELECT COUNT(*) FROM analysis_retries")[0], 1)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM intake_revisions")[0], 2)
         self.assertEqual(budget.summary(self.store)["cumulative_limit_micro"], 250_000_000)
         billing = self.store.checkpoint(case, "VALIDATING")["provider_billing"]
         estimate = self.query("SELECT sum(actual_micro) FROM call_settlements")[0]
         self.assertEqual(billing["billed_micro"], estimate - 4 * 512 * 285)
+
+    def test_attachment_error_notices_respect_hold_and_send_at_most_once(self):
+        self.prepare_closed()
+        self.attachment_failure = True
+        self.web()
+        first = self.message("photo-expired").replace(b"st.max.ru", b"i.oneme.ru")
+        second = self.message("photo-expired-again").replace(b"st.max.ru", b"i.oneme.ru")
+        state = lambda: self.query("SELECT state FROM max_dialogue_replies ORDER BY rowid DESC LIMIT 1")
+        expected = lambda label: lambda row: row and row[0] == label
+        self.forward(first)
+        self.until(state, expected("READY"))
+        self.assertEqual(self.messages, [])
+        self.deliveries_allowed()
+        self.until(state, expected("API_ACK"))
+        self.assertEqual(self.forward(first), "persisted")
+        self.assertEqual(len(self.messages), 1)
+        recipient, message = self.messages[0]
+        self.assertEqual(recipient, 10001)
+        self.assertIn("Прикрепите их заново", message["text"])
+
+        self.lose_notice = True
+        self.forward(second)
+        self.until(state, lambda row: expected("UNKNOWN")(row) and len(self.messages) == 2)
+        self.assertEqual(self.forward(second), "persisted")
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 0)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM dispatch_receipts")[0], 0)
+        self.assertEqual(self.crm.charges, 0)
+        self.assertEqual(self.models, [])
+        self.assertEqual(len(self.messages), 2)
+
+    def test_attachment_notice_is_blocked_after_crm_revocation(self):
+        self.prepare_closed()
+        self.attachment_failure = True
+        self.web()
+        self.forward(self.message("photo-before-revocation"))
+        state = lambda: self.query("SELECT state FROM max_dialogue_replies")
+        self.until(state, lambda row: row and row[0] == "READY")
+        self.crm.blocked.add("10001")
+        self.deliveries_allowed()
+        self.until(state, lambda row: row and row[0] == "BLOCKED")
+        self.assertEqual(self.messages, [])
 
     def test_closed_e2e_waits_for_matching_debit_and_rejects_larger_charge(self):
         policy = SimpleNamespace(global_micro=250_000_000)
@@ -349,12 +425,13 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.crm.members["88888"] = ("org-b", "employee-88")
         self.assertEqual(self.forward(rejected), "denied")
         self.crm.remaining["org-b"] = 0
-        self.assertEqual(self.forward(self.message("roster-no-quota", subject=88888)), "denied")
+        self.assertEqual(self.forward(self.message("roster-no-quota", subject=88888)), "persisted")
+        self.until(lambda: self.query("SELECT message FROM max_dialogue_replies WHERE message=?", (texts.TEXT["quota"],)), bool)
         self.crm.blocked.add("77777")
         self.assertEqual(self.forward(self.message("roster-revoked", subject=77777)), "denied")
         activation = self.message("old-activation", subject=88888, text=" /ACTIVATE synthetic-secret")
         self.assertEqual(self.forward(activation), "denied")
-        self.assertEqual(self.query("SELECT COUNT(*) FROM max_events WHERE state='DENIED' AND raw IS NULL")[0], 4)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM max_events WHERE state='DENIED' AND raw IS NULL")[0], 3)
         self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
         self.assertEqual((self.crm.charges, self.models, self.messages), (0, [], []))
 
@@ -400,8 +477,8 @@ class CommercialRuntimeTests(unittest.TestCase):
         receiver_type = service.Receiver
         receivers = []
 
-        def capture_receiver(store, adapter):
-            instance = receiver_type(store, adapter)
+        def capture_receiver(store, adapter, **options):
+            instance = receiver_type(store, adapter, **options)
             receivers.append(instance)
             return instance
 
@@ -432,7 +509,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.now[0] += 3
         case = self.until(lambda: self.query("SELECT id,state FROM cases"),
                           lambda x: x and x["state"] == "AWAITING_APPROVAL")["id"]
-        self.assertEqual((self.crm.charges, len(self.models), len(self.messages)), (1, 2, 0))
+        self.assertEqual((self.crm.charges, len(self.models), len(self.messages)), (1, 2, 1))
         self.assertNotIn(b"user@example.invalid", b"".join(self.models))
         self.assertNotIn(b"employee-1", b"".join(self.models))
         prepare_approval(self)
@@ -441,30 +518,128 @@ class CommercialRuntimeTests(unittest.TestCase):
         pdf = base64.b64decode(final["report"]["pdf_base64"])
         self.assertIn(pdf, self.uploads[0])
         self.assertEqual(final["report"]["sha256"], hashlib.sha256(pdf).hexdigest())
-        self.assertEqual((len(self.uploads), len(self.messages), self.crm.charges), (1, 1, 1))
+        self.until(lambda: self.query("SELECT state FROM clarification_outbox WHERE phase='DELIVERY_ACCEPTED'"),
+                   lambda row: row and row[0] == "API_ACK")
+        pdf_copy = PdfReader(BytesIO(pdf)).pages[0].extract_text().casefold()
+        max_copy = self.messages[-1][1]["text"]
+        for key in ("inputs", "signs", "hypothesis", "alternatives", "confidence", "actions"):
+            heading = texts.TEXT["report_" + key]
+            self.assertIn(heading.casefold(), pdf_copy)
+            self.assertIn(heading, max_copy)
+        self.assertNotIn(case, pdf_copy + max_copy)
+        self.assertEqual((len(self.uploads), sum("attachments" in m for _, m in self.messages), self.crm.charges),
+                         (1, 1, 1))
         self.assertEqual(self.query("SELECT actor FROM decisions")[0], release.ACTOR)
         self.assertTrue(client.get("/health").json()["commercial_executor"])
 
     def test_clarify_respects_hold_and_accepts_only_original_employee(self):
         self.web()
         self.forward(self.message("intake-clarify", text="/case", photos=False))
-        row = self.until(lambda: self.query("SELECT case_id,state FROM clarification_outbox"),
+        row = self.until(lambda: self.query("SELECT case_id,state FROM max_dialogue_replies"),
                          lambda row: row and row["state"] == "READY")
         case = row["case_id"]
         self.assertEqual((self.crm.charges, self.models, self.messages), (0, [], []))
         self.deliveries_allowed()
-        self.until(lambda: self.query("SELECT state FROM clarification_outbox"),
+        self.until(lambda: self.query("SELECT state FROM max_dialogue_replies"),
                    lambda row: row and row[0] == "API_ACK")
-        self.assertIn(f"/supplement {case}", self.messages[0][1]["text"])
+        self.assertNotIn(case, self.messages[0][1]["text"])
+        self.assertIn(texts.TEXT["q_crop"], self.messages[0][1]["text"])
         supplement = f"/supplement {case}\n{guided.CASE_TEXT}"
-        with self.assertRaisesRegex(Conflict, "v7_ingress_retry_required"):
-            self.forward(self.message("foreign-supplement", subject=20002, text=supplement))
+        self.assertEqual(self.forward(self.message("foreign-supplement", subject=20002, text=supplement)), "persisted")
+        self.until(lambda: len(self.messages), lambda count: count == 2)
+        self.assertEqual(self.messages[-1], (20002, {"text": texts.TEXT["case_unavailable"]}))
         self.assertEqual(self.forward(self.message("owned-supplement", text=supplement)), "persisted")
         self.until(lambda: self.query("SELECT id,state FROM cases"),
                    lambda row: row and row["state"] == "AWAITING_APPROVAL")
         self.assertEqual(self.query("SELECT count(*) FROM cases")[0], 1)
         self.assertEqual(self.query("SELECT max(revision) FROM intake_revisions")[0], 2)
-        self.assertEqual((self.crm.charges, len(self.models), len(self.messages)), (1, 2, 1))
+        self.assertEqual((self.crm.charges, len(self.models), len(self.messages)), (1, 2, 3))
+
+    def test_dialogue_accepts_photos_and_text_in_sequence_without_repeating_known_fields(self):
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", True)
+        self.deliveries_allowed()
+        self.web()
+
+        def turn(mid, message=None, *, photos=()):
+            event = json.loads(self.message(mid, text=message, photos=True))
+            event["message"]["body"]["attachments"] = [
+                event["message"]["body"]["attachments"][idx] for idx in photos
+            ]
+            raw = canonical(event).encode()
+            self.forward(raw)
+            self.until(lambda: self.query("SELECT COUNT(*) FROM max_dialogue_replies WHERE state='API_ACK'")[0],
+                       lambda count: count == len(turn.responses) + 1)
+            turn.responses.append(self.messages[-1][1]["text"])
+            return raw
+
+        turn.responses = []
+        turn("ordinary-photo", photos=(0,))
+        self.assertIn(texts.TEXT["q_crop"], turn.responses[-1])
+        turn("ordinary-text", "Кукуруза. Бурые пятна по краю поля.")
+        self.assertIn(texts.TEXT["q_growth_stage"], turn.responses[-1])
+        self.assertNotIn(texts.TEXT["q_symptoms"], turn.responses[-1])
+        turn("ordinary-stage", "3–4 листа")
+        self.assertIn(texts.TEXT["q_photos"], turn.responses[-1])
+        duplicate = turn("same-photo-new-message", photos=(0,))
+        self.assertEqual(turn.responses[-1], texts.TEXT["unchanged"])
+        self.forward(duplicate)
+        turn("ordinary-second-photo", photos=(1,))
+        self.assertEqual(turn.responses[-1], texts.TEXT["paused_processing"])
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM intake_revisions")[0], 4)
+        result = json.loads(self.query("SELECT payload FROM intake_revisions ORDER BY revision DESC LIMIT 1")[0])
+        self.assertEqual((result["crop"], result["text"], len(result["photos"])),
+                         ("corn", "Бурые пятна по краю поля.", 2))
+        self.assertEqual(result["context"], {"field_distribution": "по краю", "growth_stage": "3–4 листа"})
+        video = json.loads(self.message("unsupported-video", text=None, photos=False))
+        video["message"]["body"]["attachments"] = [{"type": "video", "payload": {}}]
+        self.forward(canonical(video).encode())
+        self.until(lambda: len(self.messages), lambda count: count == 6)
+        self.assertEqual(self.messages[-1][1]["text"], texts.TEXT["unsupported"])
+        self.assertEqual((self.crm.charges, self.models), (0, []))
+
+    def test_dialogue_case_choice_is_scoped_and_materials_wait_for_the_choice(self):
+        self.use_crm_roster()
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", True)
+        self.deliveries_allowed()
+        self.web()
+
+        def send(mid, message, count, subject=10001, photos=False):
+            self.forward(self.message(mid, subject=subject, text=message, photos=photos))
+            self.until(lambda: len(self.messages), lambda size: size == count)
+            return self.messages[-1][1]["text"]
+
+        send("first-draft", "На кукурузе пятна.", 1)
+        self.now[0] += 60
+        send("new-draft", "Новое обращение", 2)
+        send("second-draft", "На подсолнечнике отверстия.", 3)
+        send("unrelated-draft", "На озимой пшенице пятна.", 4, subject=20002)
+        listing = send("ambiguous-addition", "Симптомы усилились после дождя.", 5)
+        self.assertIn("1. Подсолнечник", listing)
+        self.assertIn("2. Кукуруза", listing)
+        self.assertNotIn("Озимая пшеница", listing)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM intake_revisions")[0], 3)
+        send("choose-draft", "2", 6)
+        with self.store.db() as db:
+            rows = [tuple(row) for row in db.execute(
+                "SELECT json_extract(payload,'$.crop'),json_extract(payload,'$.text') "
+                "FROM intake_revisions WHERE revision=2"
+            )]
+        self.assertEqual(rows, [("corn", "На кукурузе пятна.\n\nСимптомы усилились после дождя.")])
+        self.assertEqual(self.crm.charges, 0)
+
+    def test_native_start_is_idempotent_and_does_not_create_a_case(self):
+        self.use_crm_roster()
+        self.deliveries_allowed()
+        self.web()
+        raw = canonical({"update_type": "bot_started", "timestamp": 1800000000000, "chat_id": 10001,
+                         "user": {"user_id": 10001, "is_bot": False}}).encode()
+        self.assertEqual(self.forward(raw), "persisted")
+        self.assertEqual(self.forward(raw), "persisted")
+        self.until(lambda: len(self.messages), lambda count: count == 1)
+        self.assertEqual(self.messages[0], (10001, {"text": texts.TEXT["welcome"]}))
+        self.assertEqual((self.query("SELECT COUNT(*) FROM cases")[0], len(self.models), self.crm.charges),
+                         (0, 0, 0))
 
     def test_hold_replay_rollback_and_no_provider_fallback(self):
         self.fail_qwen = self.lose_notice = True
@@ -475,7 +650,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.until(lambda: self.query("SELECT state FROM clarification_outbox"),
                    lambda row: row and row[0] == "UNKNOWN")
         self.assertEqual(self.query("SELECT state FROM cases")[0], "UNKNOWN_PROVIDER_OUTCOME")
-        self.until(lambda: len(self.messages), lambda count: count == 1)
+        self.until(lambda: len(self.messages), lambda count: count == 2)
         self.assertEqual((len(self.models), self.crm.charges, self.uploads), (1, 1, []))
         self.assertEqual(self.forward(sample), "persisted")
         self.route["accept_new_v7"] = False
@@ -486,7 +661,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(Conflict, "legacy_ingress_paused"):
             self.forward(self.message("legacy-case"), legacy_owned=True)
         self.assertEqual(self.forward(sample), "persisted")
-        self.assertEqual((len(self.models), len(self.messages)), (1, 1))
+        self.assertEqual((len(self.models), len(self.messages)), (1, 2))
 
     def test_revocation_after_upload_stops_pdf_and_crm_report(self):
         self.revoke_at_upload = True
@@ -496,7 +671,8 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.forward(self.message("revoke-at-upload"))
         row = self.until(lambda: self.query("SELECT id,state FROM cases"),
                          lambda row: row and row["state"] == "UNKNOWN_DELIVERY_OUTCOME")
-        self.assertEqual((len(self.uploads), self.messages, self.crm.charges), (1, [], 1))
+        self.assertEqual((len(self.uploads), self.crm.charges), (1, 1))
+        self.assertEqual([body for _, body in self.messages], [{"text": texts.TEXT["queue"]}])
         self.assertNotIn("report", self.crm.records[row["id"]])
         self.assertEqual(self.query("SELECT state FROM outbox")[0], "UNKNOWN")
 

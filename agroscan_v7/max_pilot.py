@@ -3,7 +3,10 @@
 import hashlib
 import hmac
 import secrets
-from . import access, commercial, intake
+import httpx
+from . import access, commercial, conversation, intake, max_start, texts
+from .max_adapter import ATTACHMENT_NOTICE
+from .max_http import MAXHTTPTransport, valid_message_id
 from .store import Conflict, SCHEMA_VERSION, canonical
 from .provider import strict_json
 
@@ -43,6 +46,7 @@ def initialize(store, user_id, bot_id):
         db.execute(
             "CREATE TRIGGER IF NOT EXISTS max_route_immutable BEFORE UPDATE OF event_key,digest,route,raw ON max_events BEGIN SELECT RAISE(ABORT,'immutable'); END"
         )
+        conversation.migrate(db)
         create_permit_table(db)
         db.execute(
             "CREATE TABLE IF NOT EXISTS max_delivery_use(permit_id TEXT PRIMARY KEY,attempt_id TEXT UNIQUE)"
@@ -61,8 +65,9 @@ def initialize(store, user_id, bot_id):
 
 
 class Receiver:
-    def __init__(self, store, adapter):
+    def __init__(self, store, adapter, *, notice_transport=None):
         self.store, self.adapter = store, adapter
+        self.notice_transport = notice_transport
 
     def _replay(self, db, key, digest):
         old = db.execute("SELECT * FROM max_events WHERE event_key=?", (key,)).fetchone()
@@ -77,12 +82,15 @@ class Receiver:
             reply["clarification"] = request
         return reply
 
-    def _deny(self, key, digest):
+    def _deny(self, key, digest, user=None):
         with self.store.db(write=True) as db:
             if old := self._replay(db, key, digest):
                 return old
             db.execute("INSERT INTO max_events VALUES(?,?,'v7',NULL,'DENIED',NULL,NULL,NULL)",
                        (key, digest))
+            if user is not None and self.adapter.dialogue:
+                conversation.enqueue(db, key, user, None, {"case_id": None, "status": "access",
+                                                            "message": texts.TEXT["access"]})
         return {"route": "v7", "event_id": key, "status": "denied"}
 
     def accept(self, raw, headers):
@@ -98,7 +106,8 @@ class Receiver:
         event = strict_json(raw)
         if not isinstance(event, dict):
             raise Conflict("invalid_message")
-        if access.mode() == "open_beta" and event.get("update_type") == "bot_started":
+        started = event.get("update_type") == "bot_started"
+        if not self.adapter.dialogue and access.mode() == "open_beta" and started:
             with self.store.db() as db:
                 config = db.execute("SELECT * FROM max_pilot_config").fetchone()
             if (
@@ -107,41 +116,43 @@ class Receiver:
             ):
                 return self.adapter.receive(raw, headers)
             return {"route": "v66", "status": "forward"}
-        try:
-            m = event["message"]
-            user = access.identity(str(m["sender"]["user_id"]))
-            mid = m["body"]["mid"]
-            if (
-                event["update_type"] != "message_created"
-                or m["sender"].get("is_bot") is not False
-                or m["recipient"].get("chat_type") != "dialog"
-                or not isinstance(mid, str)
-                or not 1 <= len(mid) <= 160
-            ):
-                raise ValueError()
-        except (KeyError, TypeError, ValueError):
-            raise Conflict("invalid_message") from None
         with self.store.db() as db:
             config = db.execute("SELECT * FROM max_pilot_config").fetchone()
-        if str(m["recipient"].get("user_id")) != config["bot_id"]:
-            raise Conflict("wrong_bot")
+        try:
+            if started and self.adapter.dialogue:
+                user, mid = max_start.identify(event)
+                command = "/start"
+            else:
+                m = event["message"]
+                user = access.identity(str(m["sender"]["user_id"]))
+                mid = m["body"]["mid"]
+                if (event["update_type"] != "message_created" or m["sender"].get("is_bot") is not False
+                        or m["recipient"].get("chat_type") != "dialog"
+                        or not isinstance(mid, str) or not 1 <= len(mid) <= 160):
+                    raise ValueError()
+                if str(m["recipient"].get("user_id")) != config["bot_id"]:
+                    raise Conflict("wrong_bot")
+                command = str(m["body"].get("text", ""))
+        except Conflict:
+            raise
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise Conflict("invalid_message") from None
         self.adapter.require_commercial_event(event, user, mid)
         profile = self.adapter.commercial_profile
         crm_admission = profile is not None and profile.crm_admission
         key = hashlib.sha256(canonical([config["bot_id"], mid]).encode()).hexdigest()
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
-        if crm_admission:
+        if crm_admission or self.adapter.dialogue:
             with self.store.db() as db:
                 if old := self._replay(db, key, digest):
                     return old
         # Activation is committed by access.activate; its plaintext never enters queue.
-        command = str(m["body"].get("text", ""))
-        if crm_admission and (
+        if (crm_admission or self.adapter.dialogue) and (
             command.lstrip().casefold().startswith("/activate")
-            or command.casefold().split(maxsplit=1)[:1] == ["/start"]
+            or not self.adapter.dialogue and command.casefold().split(maxsplit=1)[:1] == ["/start"]
         ):
-            return self._deny(key, digest)
-        if (self.adapter.public_beta or user == config["user_id"]) and (
+            return self._deny(key, digest, user)
+        if not self.adapter.dialogue and (self.adapter.public_beta or user == config["user_id"]) and (
             command.startswith("/activate")
             or (
                 access.mode() == "open_beta"
@@ -154,21 +165,22 @@ class Receiver:
                 with self.store.db() as db:
                     access.require_active(db, user)
                 resolved = self.adapter.crm.resolve(config["bot_id"], user, self.store.now())
-                try:
-                    _, target, _ = intake.parse(command)
-                except ValueError:
-                    raise Conflict("invalid_message") from None
-                with self.store.db() as db:
-                    if target:
-                        commercial.require_binding(db, target, resolved, config["bot_id"], user)
-                if crm_admission and not target and resolved.remaining == 0:
-                    raise Conflict("crm_quota_exhausted")
+                if not self.adapter.dialogue:
+                    try:
+                        _, target, _ = intake.parse(command)
+                    except ValueError:
+                        raise Conflict("invalid_message") from None
+                    with self.store.db() as db:
+                        if target:
+                            commercial.require_binding(db, target, resolved, config["bot_id"], user)
+                    if crm_admission and not target and resolved.remaining == 0:
+                        raise Conflict("crm_quota_exhausted")
             except Conflict as exc:
-                if crm_admission and str(exc) in (
+                if (crm_admission or self.adapter.dialogue) and str(exc) in (
                     "client_blocked", "crm_access_denied", "crm_quota_exhausted",
                     "intake_case_unavailable", "invalid_message",
                 ):
-                    return self._deny(key, digest)
+                    return self._deny(key, digest, user)
                 raise
         with self.store.db(write=True) as db:
             access.require_active(db, user)
@@ -177,7 +189,7 @@ class Receiver:
             route = (
                 "v7" if self.adapter.public_beta or user == config["user_id"] else "v66"
             )
-            if route == "v7":
+            if route == "v7" and not self.adapter.dialogue:
                 try:
                     _, target, _ = intake.parse(command)
                 except ValueError:
@@ -196,9 +208,130 @@ class Receiver:
                     "READY" if route == "v7" else "FORWARD",
                 ),
             )
-            if crm_admission:
+            if crm_admission or self.adapter.dialogue:
                 profile.remember_membership(db, key, resolved)
         return {"route": route, "event_id": key, "status": "persisted"}
+
+    def _attachment_notice_once(self):
+        profile = self.adapter.commercial_profile
+        if self.notice_transport is None or profile is None:
+            return False
+        from .budget import FinancialHold, policy_for, require_worker_authority
+
+        with self.store.db() as db:
+            if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
+                return False
+            row = db.execute(
+                "SELECT event_key,raw FROM max_events WHERE route='v7' "
+                "AND state='ATTACHMENT_REJECTED' ORDER BY rowid LIMIT 1"
+            ).fetchone()
+        if not row:
+            return False
+        event = strict_json(row["raw"].encode())
+        message = event["message"]
+        recipient = access.identity(str(message["sender"]["user_id"]))
+        _, target, _ = intake.parse(message["body"].get("text") or "")
+        try:
+            self.adapter.require_commercial_event(event, recipient, message["body"]["mid"])
+            with self.store.db() as db:
+                access.require_active(db, recipient)
+                require_worker_authority(self.store, db, policy_for(db), recipient=recipient)
+            crm = self.adapter.crm.resolve(profile.bot, recipient, self.store.now())
+            with self.store.db(write=True) as db:
+                if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
+                    return False
+                access.require_active(db, recipient)
+                require_worker_authority(self.store, db, policy_for(db), recipient=recipient)
+                if profile.crm_admission:
+                    profile.require_membership(db, row["event_key"], crm)
+                if target:
+                    commercial.require_binding(db, target, crm, profile.bot, recipient)
+                elif not crm.remaining:
+                    raise Conflict("crm_quota_exhausted")
+                transport = self.notice_transport(recipient)
+                if type(transport) is not MAXHTTPTransport or transport.recipient != recipient:
+                    raise Conflict("max_recipient_mismatch")
+                claimed = db.execute(
+                    "UPDATE max_events SET state='ATTACHMENT_NOTICE_UNKNOWN' "
+                    "WHERE event_key=? AND state='ATTACHMENT_REJECTED'", (row["event_key"],),
+                ).rowcount
+        except FinancialHold:
+            return False
+        except Conflict:
+            # A revoked recipient or unavailable entitlement must not get a message.
+            with self.store.db(write=True) as db:
+                db.execute("UPDATE max_events SET state='ATTACHMENT_NOTICE_BLOCKED' "
+                           "WHERE event_key=? AND state='ATTACHMENT_REJECTED'", (row["event_key"],))
+            return True
+        if not claimed:
+            return False
+        try:
+            ack = transport.send_notice(recipient, ATTACHMENT_NOTICE)["message"]
+            if str(ack["recipient"]["user_id"]) != recipient or not valid_message_id(ack["body"]["mid"]):
+                return True
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            return True  # Never repeat a send with an ambiguous outcome.
+        with self.store.db(write=True) as db:
+            db.execute("UPDATE max_events SET state='ATTACHMENT_NOTICE_ACK' "
+                       "WHERE event_key=? AND state='ATTACHMENT_NOTICE_UNKNOWN'", (row["event_key"],))
+        return True
+
+    def _dialogue_reply_once(self):
+        profile = self.adapter.commercial_profile
+        if self.notice_transport is None or profile is None or not self.adapter.dialogue:
+            return False
+        from .budget import FinancialHold, policy_for, require_worker_authority
+
+        with self.store.db() as db:
+            if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
+                return False
+            row = db.execute(
+                "SELECT q.*,e.digest FROM max_dialogue_replies q JOIN max_events e USING(event_key) "
+                "WHERE q.state='READY' AND e.route='v7' ORDER BY q.rowid LIMIT 1"
+            ).fetchone()
+        if not row:
+            return False
+        key, recipient = row["event_key"], row["recipient"]
+        try:
+            profile.require_runtime(self.store)
+            profile.require_event(recipient, key, row["digest"])
+            crm = self.adapter.crm.resolve(profile.bot, recipient, self.store.now()) if row["company"] else None
+            with self.store.db(write=True) as db:
+                if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
+                    return False
+                require_worker_authority(self.store, db, policy_for(db), recipient=recipient)
+                if crm is not None:
+                    access.require_active(db, recipient)
+                    profile.require_membership(db, key, crm)
+                    if row["case_id"]:
+                        commercial.require_binding(db, row["case_id"], crm, profile.bot, recipient)
+                elif row["kind"] != "access":
+                    raise Conflict("notice_recipient_unconfirmed")
+                transport = self.notice_transport(recipient)
+                if type(transport) is not MAXHTTPTransport or transport.recipient != recipient:
+                    raise Conflict("max_recipient_mismatch")
+                claim = db.execute(
+                    "UPDATE max_dialogue_replies SET state='UNKNOWN' WHERE event_key=? AND state='READY'", (key,),
+                ).rowcount
+        except FinancialHold:
+            return False
+        except Conflict:
+            with self.store.db(write=True) as db:
+                db.execute("UPDATE max_dialogue_replies SET state='BLOCKED' WHERE event_key=? AND state='READY'", (key,))
+            return True
+        if not claim:
+            return False
+        try:
+            ack = transport.send_notice(recipient, row["message"])["message"]
+            mid = ack["body"]["mid"]
+            if str(ack["recipient"]["user_id"]) != recipient or not valid_message_id(mid):
+                return True
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            return True
+        with self.store.db(write=True) as db:
+            db.execute("UPDATE max_dialogue_replies SET state='API_ACK',mid=? "
+                       "WHERE event_key=? AND state='UNKNOWN'", (mid, key))
+        return True
 
     def work_once(self):
         # Download may repeat after restart, but adapter admission is durably deduplicated.
@@ -209,19 +342,22 @@ class Receiver:
                 "(state='RUNNING' AND deadline<=?)) ORDER BY rowid LIMIT 1",
                 (self.store.now(), self.store.now()),
             ).fetchone()
-            if not row:
-                return False
-            lease = secrets.token_hex(24)
-            lease_seconds = 240 if self.adapter.voice is not None else 120
-            db.execute(
-                "UPDATE max_events SET state='RUNNING',lease=?,deadline=? WHERE event_key=?",
-                (lease, self.store.now() + lease_seconds, row["event_key"]),
-            )
+            if row:
+                lease = secrets.token_hex(24)
+                lease_seconds = 240 if self.adapter.voice is not None else 120
+                db.execute(
+                    "UPDATE max_events SET state='RUNNING',lease=?,deadline=? WHERE event_key=?",
+                    (lease, self.store.now() + lease_seconds, row["event_key"]),
+                )
+        if not row:
+            return self._dialogue_reply_once() or self._attachment_notice_once()
         try:
             result = self.adapter.receive(
                 row["raw"].encode(), {"X-Max-Bot-Api-Secret": self.adapter.secret}
             )
-            state = "DONE" if result.get("case_id") else "REJECTED"
+            state = "DONE" if result.get("case_id") or result.get("status") == "dialogue" else "REJECTED"
+            if not self.adapter.dialogue and self.notice_transport is not None and result.get("status") == "attachment_unavailable":
+                state = "ATTACHMENT_REJECTED"
         except Conflict as exc:
             result = {}
             retriable = str(exc) in ("crm_unavailable", "commercial_route_unavailable")

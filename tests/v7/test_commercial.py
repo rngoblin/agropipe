@@ -9,7 +9,7 @@ from unittest.mock import patch
 import httpx
 from fastapi.testclient import TestClient
 
-from agroscan_v7 import clarifications, commercial, delivery, lifecycle, operations, public_worker, quality, release
+from agroscan_v7 import commercial, delivery, lifecycle, operations, public_worker, quality, release, texts
 from agroscan_v7.fixtures import envelope, synthetic_case
 from agroscan_v7.max_adapter import MAXAdapter, MockMAX
 from agroscan_v7.max_pilot import Receiver, app, initialize
@@ -249,7 +249,8 @@ class CommercialTests(unittest.TestCase):
         self.notice_lost = True
         self.advance(case)
         self.assertEqual(self.crm.records[case]["status"], "CLARIFY")
-        self.assertIn(f"/supplement {case}", self.messages[0][1])
+        self.assertNotIn(case, self.messages[0][1])
+        self.assertIn(texts.TEXT["q_crop"], self.messages[0][1])
         self.assertEqual(self.crm.charges, 0)
         for subject in (10002, 20002):
             self.post(f"alien-{subject}", subject=subject, text=f"/supplement {case}", status=403)
@@ -271,7 +272,7 @@ class CommercialTests(unittest.TestCase):
         self.advance(case)
         self.assertEqual(self.store.inspect(case)["state"], "QUALITY_HOLD")
         self.assertEqual(self.crm.records[case]["status"], "HOLD")
-        self.assertEqual(self.messages, [(10001, clarifications.HOLD_MESSAGE)])
+        self.assertEqual(self.messages, [(10001, texts.TEXT["hold_treatment"])])
         self.assertEqual(self.remote.count(), 0)
         self.assertEqual(self.crm.charges, 1)
         with self.store.db() as db:
@@ -284,7 +285,8 @@ class CommercialTests(unittest.TestCase):
         self.advance(case)
         self.assertEqual(self.store.inspect(case)["state"], "QUALITY_CLARIFY")
         self.assertEqual(self.crm.records[case]["status"], "CLARIFY")
-        self.assertIn(f"/supplement {case}", self.messages[0][1])
+        self.assertNotIn(case, self.messages[0][1])
+        self.assertIn(texts.TEXT["q_alternatives"], self.messages[0][1])
         self.assertEqual(self.accept("quality-more", text=f"/supplement {case}\nПогода: ясно"), case)
         self.advance(case)
         self.assertEqual(self.crm.records[case]["revision"], 2)

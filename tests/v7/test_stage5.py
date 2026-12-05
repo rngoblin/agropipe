@@ -116,7 +116,8 @@ class IntakeStage5Tests(unittest.TestCase):
         self.assertTrue(clarifications.run_mock_once(self.store, mock))
         self.assertFalse(clarifications.run_mock_once(self.store, mock))
         self.assertEqual(self.receive("needs-data", "/case", []), first)
-        self.assertIn(first["reply_command"], calls[0])
+        self.assertNotIn(first["reply_command"], calls[0])
+        self.assertIn("Ответьте в этом чате", calls[0])
         self.assertEqual(len(calls), 1)
         with self.store.db() as db:
             self.assertEqual(db.execute("SELECT state FROM clarification_outbox").fetchone()[0], "UNKNOWN")

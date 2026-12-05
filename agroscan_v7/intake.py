@@ -8,7 +8,7 @@ from io import BytesIO
 
 from PIL import Image, ImageFilter, ImageStat
 
-from . import access
+from . import access, texts
 from .images import InvalidImage, normalize_images
 from .store import Conflict, canonical
 
@@ -23,13 +23,6 @@ CROPS = {
     "sunflower": "sunflower", "подсолнечник": "sunflower",
     "corn": "corn", "кукуруза": "corn",
     "winter_wheat": "winter_wheat", "озимая пшеница": "winter_wheat",
-}
-REQUESTS = {
-    "crop": "Подтвердите культуру и пришлите чёткое фото целого растения.",
-    "symptoms": "Кратко опишите видимые симптомы.",
-    "growth_stage": "Укажите фазу развития растения.",
-    "field_distribution": "Опишите, как симптомы распределены по полю.",
-    "photos": "Пришлите чёткие фото целого растения и крупный план симптома без засветки.",
 }
 MAX_REVISIONS = 8
 
@@ -110,7 +103,7 @@ def merge_photos(previous, incoming):
         try:
             normalized = normalize_images([named])[0]
             if usable_photo(normalized):
-                selected[normalized["sha256"]] = named
+                selected.setdefault(normalized["sha256"], named)
         except InvalidImage:
             continue
     return [
@@ -126,7 +119,7 @@ def ascertain(payload):
     if not payload["text"].strip():
         issues.append("symptoms")
     for key in ("growth_stage", "field_distribution"):
-        if payload["context"].get(key, "").strip().casefold() in ("", "unknown", "неизвестно"):
+        if payload["context"].get(key, "").strip().casefold() in ("", "unknown", "неизвестно", "не знаю", "не указано"):
             issues.append(key)
     if len(payload["photos"]) < 2:
         issues.append("photos")
@@ -136,13 +129,14 @@ def ascertain(payload):
 def response(case, state, issues):
     result = {"case_id": case, "status": state}
     if state == "clarify":
-        result["request"] = " ".join(REQUESTS[issue] for issue in issues)
+        result["fields"] = list(issues)
+        result["request"] = texts.question(issues, quality=True)
         result["reply_command"] = "/supplement " + case
-        result["message"] = result["request"] + " Используйте " + result["reply_command"]
+        result["message"] = texts.text("clarify", questions=result["request"]) + " " + texts.TEXT["reply_here"]
     elif state == "review_pending":
-        result["message"] = "Материалы сохранены в текущем кейсе. Повторный анализ не запущен."
+        result["message"] = texts.TEXT["followup"]
     else:
-        result["message"] = "Материалы сохранены для обработки."
+        result["message"] = texts.TEXT["queue"]
     return result
 
 
@@ -174,7 +168,7 @@ def pending_request(db, case):
         ).fetchone()
         gate = json.loads(result["result"]).get("quality_gate", {}) if result else {}
         return response(
-            case, "clarify", gate.get("requested_fields") or ["photos", "growth_stage", "field_distribution"]
+            case, "clarify", gate.get("requested_fields", ["photos"])
         )
     return None
 
@@ -193,7 +187,47 @@ def owned_case(db, case, client, *, commercial=False):
     return row["state"]
 
 
-def record(store, db, client, key, digest, payload, target, *, commercial=False):
+def merge_payload(prior, payload):
+    notes = prior["text"].split("\n\n") if prior["text"] else []
+    if payload["text"] and payload["text"] not in notes:
+        notes.append(payload["text"])
+    text = "\n\n".join(notes)
+    if len(text) > 8000:
+        raise Conflict("intake_text_limit")
+    return {
+        "crop": payload["crop"] if payload["crop"] != "UNKNOWN" else prior["crop"],
+        "text": text,
+        "context": {**prior["context"], **payload["context"]},
+        "photos": merge_photos(prior["photos"], payload["photos"]),
+    }
+
+
+def quality_missing(db, case, addition):
+    """Keep collecting answers before using the single paid repeat."""
+    request = pending_request(db, case)
+    if not request:
+        return []
+    row = db.execute(
+        "SELECT payload FROM intake_revisions WHERE case_id=? AND state='accepted' "
+        "ORDER BY revision DESC LIMIT 1", (case,),
+    ).fetchone()
+    if not row:
+        return request["fields"] or ["photos"]
+    baseline = json.loads(row["payload"])
+    combined = merge_payload(baseline, addition)
+    fields = request["fields"] or ["photos"]
+    missing = []
+    if "crop" in fields and addition["crop"] == "UNKNOWN":
+        missing.append("crop")
+    if "photos" in fields:
+        prior = {item["base64"] for item in baseline["photos"]}
+        added = {item["base64"] for item in combined["photos"]} - prior
+        if len(added) < 2:
+            missing.append("photos" if not added else "remaining_photo")
+    return list(dict.fromkeys([*missing, *ascertain(combined)]))
+
+
+def record(store, db, client, key, digest, payload, target, *, commercial=False, conversational=False):
     from .commercial import is_bound
 
     access.require_active(db, client)
@@ -217,20 +251,13 @@ def record(store, db, client, key, digest, payload, target, *, commercial=False)
             revision = previous["revision"] + 1
         else:
             prior = json.loads(db.execute("SELECT payload FROM cases WHERE id=?", (target,)).fetchone()[0])
+        payload = merge_payload(prior, payload)
+        if conversational and prior == payload:
+            issues = ascertain(prior)
+            state = "clarify" if case_state == "INTAKE_CLARIFY" else "review_pending"
+            return {**response(target, state, issues), "unchanged": True}
         if revision > MAX_REVISIONS:
             raise Conflict("intake_revision_limit")
-        notes = prior["text"].split("\n\n") if prior["text"] else []
-        if payload["text"] and payload["text"] not in notes:
-            notes.append(payload["text"])
-        text = "\n\n".join(notes)
-        if len(text) > 8000:
-            raise Conflict("intake_text_limit")
-        payload = {
-            "crop": payload["crop"] if payload["crop"] != "UNKNOWN" else prior["crop"],
-            "text": text,
-            "context": {**prior["context"], **payload["context"]},
-            "photos": merge_photos(prior["photos"], payload["photos"]),
-        }
     else:
         payload = {**payload, "photos": merge_photos((), payload["photos"])}
     issues = ascertain(payload)
@@ -266,7 +293,7 @@ def record(store, db, client, key, digest, payload, target, *, commercial=False)
             ("INTAKE_CLARIFY" if issues else "RECEIVED", store.now(), case),
         )
     store._audit(db, case, "INTAKE_" + state.upper(), str(revision))
-    if state == "clarify":
+    if state == "clarify" and not conversational:
         from .clarifications import prepare
 
         prepare(db, case)

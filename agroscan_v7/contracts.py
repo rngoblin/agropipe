@@ -1,6 +1,7 @@
 """Small v1 evidence contracts; JSON shape is not agronomic approval."""
 
 from .store import canonical
+from .texts import ACTION_TEXT
 
 
 class InvalidEvidence(ValueError):
@@ -98,15 +99,6 @@ def reasoning(value, *, accepted_observations):
     import json
 
     return json.loads(canonical(value))
-
-
-ACTION_TEXT = {
-    "compare_affected_healthy": "Сравнить поражённые и внешне здоровые растения на участке.",
-    "inspect_leaf_underside": "Осмотреть нижнюю сторону листьев и зафиксировать видимые признаки.",
-    "capture_whole_plant": "Сделать чёткие фотографии целого растения и деталей симптомов.",
-    "ask_management_history": "Уточнить сроки и состав последних обработок и подкормок.",
-    "consult_agronomist": "Перед выбором обработки подтвердить причину с агрономом.",
-}
 
 
 def reasoning_v2(value, *, accepted_observations):

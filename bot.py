@@ -1453,6 +1453,7 @@ async def webhook(request: Request):
                 legacy_completed=bool(legacy and legacy["state"] == "processed"
                                       and legacy["payload_hash"] == event.payload_hash),
                 legacy_subject=event.serialization_key, legacy_event_type=event.event_type,
+                legacy_message_id=event.source_event_id,
             )
             if forwarded is not None:
                 return {"ok": True, "status": "v7_" + forwarded}

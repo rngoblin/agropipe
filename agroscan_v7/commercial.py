@@ -5,7 +5,9 @@ import hashlib
 import json
 import os
 import re
+import ssl
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
@@ -104,7 +106,7 @@ class CRM:
         return cls._from_token(token_file, PRODUCTION_BASE)
 
     @classmethod
-    def _from_token(cls, token_file, endpoint):
+    def _from_token(cls, token_file, endpoint, *, transport_options=None):
         from .private_files import private_read
 
         try:
@@ -115,6 +117,7 @@ class CRM:
             raise Conflict("crm_credentials_invalid") from None
         obj = object.__new__(cls)
         obj._transport, obj._token, obj._endpoint = None, token, endpoint
+        obj._transport_options = transport_options or {}
         return obj
 
     @classmethod
@@ -126,14 +129,30 @@ class CRM:
             config = strict_json(private_read(path, 4096))
             origin = urlsplit(allowed_origin)
             host = origin.hostname or ""
+            required = {"schema", "endpoint", "token_file"}
+            isolated = {"tls_ca_file", "unix_socket"}
             if (len(host) > 253 or not all(
                     re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
                     for label in host.split(".")
                 ) or "." not in host or not host.rsplit(".", 1)[-1][0].isalpha()
                     or allowed_origin != "https://" + host
-                    or set(config) != {"schema", "endpoint", "token_file"}
+                    or set(config) not in (required, required | isolated)
                     or config["schema"] != VERSION or config["endpoint"] != allowed_origin + CRM_PATH):
                 raise ValueError()
+            if isolated <= config.keys():
+                if host in ("agroscan.pro", "www.agroscan.pro"):
+                    raise ValueError()
+                endpoint_socket = Path(config["unix_socket"])
+                if (not endpoint_socket.is_absolute() or endpoint_socket.is_symlink()
+                        or any(p.is_symlink() for p in endpoint_socket.parents)
+                        or endpoint_socket.parent.stat().st_mode & 0o077
+                        or not endpoint_socket.is_socket()):
+                    raise ValueError()
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                context.load_verify_locations(cadata=private_read(config["tls_ca_file"], 65536).decode("ascii"))
+                return cls._from_token(config["token_file"], config["endpoint"], transport_options={
+                    "verify": context, "uds": str(endpoint_socket),
+                })
             return cls._from_token(config["token_file"], config["endpoint"])
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             raise Conflict("crm_profile_invalid") from None
@@ -151,7 +170,8 @@ class CRM:
             headers["Authorization"] = "Bearer " + self._token
         try:
             with httpx.Client(
-                transport=httpx.HTTPTransport(retries=0, trust_env=False) if self.live else self._transport,
+                transport=(httpx.HTTPTransport(retries=0, trust_env=False, **self._transport_options)
+                           if self.live else self._transport),
                 trust_env=False, follow_redirects=False, timeout=5,
             ) as client, client.stream(
                 method, (self._endpoint if self.live else BASE) + path,
@@ -397,7 +417,10 @@ class Flow:
             row = binding_for(db, case)
             if not row:
                 raise Conflict("intake_case_unavailable")
-            if self.profile and (row["bot"] != self.profile.bot or row["identity"] not in self.profile.users):
+            if self.profile and (
+                row["bot"] != self.profile.bot
+                or (not self.profile.crm_admission and row["identity"] not in self.profile.users)
+            ):
                 raise Conflict("crm_access_denied")
             access.require_active(db, row["identity"])
         entitlement = self.crm.resolve(row["bot"], row["identity"], self.store.now())
@@ -411,6 +434,8 @@ class Flow:
 
         self.store.recover()
         delivery.recover(self.store)
+        dialogue = ("EXISTS(SELECT 1 FROM max_dialogue_replies WHERE case_id=c.id AND kind='intake_feedback')"
+                    if self.profile else "0")
         with self.store.db() as db:
             rows = db.execute(
                 "SELECT c.id,c.state,cc.pending,cc.synced,cc.charged,"
@@ -418,6 +443,7 @@ class Flow:
                 "EXISTS(SELECT 1 FROM reports WHERE case_id=c.id) AS has_report,"
                 "(SELECT state FROM clarification_outbox WHERE case_id=c.id AND phase=c.state "
                 " AND revision=coalesce((SELECT max(revision) FROM intake_revisions WHERE case_id=c.id),0)) AS notice,"
+                f"{dialogue} AS dialogue,"
                 "EXISTS(SELECT 1 FROM jobs WHERE case_id=c.id AND state='READY' AND available<=?) AS work "
                 "FROM commercial_cases cc JOIN cases c ON c.id=cc.case_id "
                 "WHERE c.id>? AND cc.retry_at<=? ORDER BY c.id LIMIT 32",
@@ -437,7 +463,10 @@ class Flow:
                 previous.get("status") != status or previous.get("revision") != row["revision"]
             )
             needs_notice = (row["notice"] == "READY" and not delivery_hold
-                            or row["notice"] is None and state in clarifications.HOLD_STATES)
+                    or row["notice"] is None and (
+                        state in clarifications.HOLD_STATES
+                        or state == "DELIVERY_ACCEPTED" and row["dialogue"]
+                    ))
             if (row["pending"] or should_sync or needs_notice
                     or inference_enabled and (row["work"] or state == "QUALITY_INPUT_RECEIVED")
                     or state == "AWAITING_APPROVAL" and os.environ.get(release.FLAG) == "1"
@@ -464,7 +493,7 @@ class Flow:
         reconcile(self.store, actor, row["id"], self.max, commercial_case=case)
 
     def tick(self, case):
-        from . import budget, clarifications, delivery, reanalysis, release, report
+        from . import budget, clarifications, conversation, delivery, reanalysis, release, report
         from .lifecycle import Actor
         from .max_pilot import authorize_delivery
         from .pipeline import Pipeline
@@ -477,6 +506,12 @@ class Flow:
         delivery.recover(self.store)
         try:
             recipient = self._active(case)
+            if self.profile is not None and conversation.has_waiting(self.store, case, row):
+                active = self.crm.resolve(row["bot"], recipient, self.store.now())
+                with self.store.db(write=True) as db:
+                    require_binding(db, case, active, row["bot"], recipient)
+                    if conversation.apply_waiting(self.store, db, case, row, active):
+                        return True
             if _update(self.store, case, self.crm, self.provider.config.digest):
                 return True
             with self.store.db(write=True) as db:
@@ -485,7 +520,7 @@ class Flow:
                     (case,),
                 )
                 state = db.execute("SELECT state FROM cases WHERE id=?", (case,)).fetchone()[0]
-                if state in ("QUALITY_HOLD", "BLOCKED", "FAILED", "UNKNOWN_PROVIDER_OUTCOME"):
+                if state in clarifications.HOLD_STATES or state == "DELIVERY_ACCEPTED" and self.profile:
                     clarifications.prepare(db, case)
             if self.profile is not None:
                 sent = clarifications.run_commercial_once(

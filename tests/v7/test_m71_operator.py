@@ -56,7 +56,7 @@ class OperatorTests(unittest.TestCase):
 
     def test_real_signals_while_mock_transport_waits_for_headers(self):
         script = r"""
-import sys,os,signal,json
+import sys,os,json,time
 sys.path.insert(0,'tests/v7')
 import test_m6 as m
 import httpx
@@ -65,7 +65,10 @@ from agroscan_v7.canary_operator import termination_signals
 x=m.M6Tests(); x.setUp(); x.authorize(); x.pipe.run_once()
 def wait_headers(request):
     print('WAIT_HEADERS',flush=True)
-    signal.pause()
+    # A finite wait avoids losing the wake-up between printing and entering pause().
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        time.sleep(0.05)
     raise AssertionError('signal should interrupt')
 x.provider._transport=httpx.MockTransport(wait_headers)
 with termination_signals():

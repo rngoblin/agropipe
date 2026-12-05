@@ -1,10 +1,10 @@
 """Durable outbox with no automatic repeat after ambiguous MAX send."""
 
 import hashlib
-import re
 import secrets
 from .store import Conflict, canonical
 from .max_adapter import MockMAX
+from .max_http import valid_message_id
 from .lifecycle import audit
 from . import access
 
@@ -24,8 +24,7 @@ READY_REPORT = (
 def _proof(row, receipt):
     if (
         not isinstance(receipt, dict)
-        or not isinstance(receipt.get("mid"), str)
-        or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", receipt["mid"])
+        or not valid_message_id(receipt.get("mid"))
         or receipt.get("recipient") != row["recipient"]
         or receipt.get("digest") != row["digest"]
     ):

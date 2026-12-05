@@ -65,18 +65,17 @@ class CommercialProfile:
         with store.db(write=True) as db:
             db.execute("CREATE TABLE IF NOT EXISTS commercial_runtime_scope("
                        "id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL)")
-            if self.crm_admission:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS commercial_event_membership("
+                "event_key TEXT PRIMARY KEY REFERENCES max_events(event_key),"
+                "company TEXT NOT NULL, employee TEXT NOT NULL)"
+            )
+            for verb in ("UPDATE", "DELETE"):
                 db.execute(
-                    "CREATE TABLE IF NOT EXISTS commercial_event_membership("
-                    "event_key TEXT PRIMARY KEY REFERENCES max_events(event_key),"
-                    "company TEXT NOT NULL, employee TEXT NOT NULL)"
+                    f"CREATE TRIGGER IF NOT EXISTS commercial_event_membership_no_{verb.lower()} "
+                    f"BEFORE {verb} ON commercial_event_membership "
+                    "BEGIN SELECT RAISE(ABORT,'immutable membership'); END"
                 )
-                for verb in ("UPDATE", "DELETE"):
-                    db.execute(
-                        f"CREATE TRIGGER IF NOT EXISTS commercial_event_membership_no_{verb.lower()} "
-                        f"BEFORE {verb} ON commercial_event_membership "
-                        "BEGIN SELECT RAISE(ABORT,'immutable membership'); END"
-                    )
             old = db.execute("SELECT scope FROM commercial_runtime_scope WHERE id=1").fetchone()
             if old:
                 if old["scope"] != self.scope:

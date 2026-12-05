@@ -1,13 +1,15 @@
 import asyncio
 import base64
+import hashlib
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import httpx
 from fastapi.testclient import TestClient
 from agroscan_v7.store import Store, Conflict, canonical
-from agroscan_v7.ingress_bridge import IngressBridge
+from agroscan_v7.ingress_bridge import IngressBridge, MAXForwarder
 from agroscan_v7.service import create_app
 from agroscan_v7.max_pilot import Receiver, initialize
 from agroscan_v7.max_adapter import MAXAdapter, MockMAX
@@ -16,6 +18,7 @@ from agroscan_v7.provider import QwenConfig, QwenProvider
 from agroscan_v7.pipeline import Pipeline
 from agroscan_v7.budget import authorize_offline, OfflinePolicy
 from agroscan_v7 import report, lifecycle, delivery
+from webhook_ingress import normalize_event
 
 SECRET = "offline-bridge-secret-32-characters"
 HEADERS = {"X-Max-Bot-Api-Secret": SECRET}
@@ -34,6 +37,53 @@ class BridgeTests(unittest.TestCase):
 
     def bridge(self, **kw):
         return IngressBridge(self.s, secret=SECRET, pilot_user="10001", **kw)
+
+    def test_selective_forwarder_preserves_the_legacy_ingress_contract(self):
+        body = json.loads(canonical(EVENT))
+        bot_id = str(body["message"]["recipient"]["user_id"])
+        subject = str(body["message"]["sender"]["user_id"])
+        bridge = IngressBridge(
+            self.s, secret=SECRET, pilot_user=None, bot_id=bot_id,
+            v7_users=[subject], enabled=True,
+        )
+        forwarder = MAXForwarder(bridge, "offline-internal-secret-32-characters")
+
+        def forward(message, headers=HEADERS, target=forwarder):
+            event = normalize_event(message)
+            return asyncio.run(target.forward(
+                canonical(message).encode(), headers, legacy_subject=event.serialization_key,
+                legacy_event_type=event.event_type, legacy_message_id=event.source_event_id,
+            ))
+
+        ordinary = json.loads(canonical(body))
+        ordinary["message"]["sender"]["user_id"] = 20001
+        ordinary["message"]["recipient"] = {"chat_type": "group", "chat_id": 30001}
+        ordinary["message"]["body"]["mid"] = "ordinary-large"
+        ordinary["legacy_metadata"] = "x" * 100_001
+        self.assertIsNone(forward(ordinary))
+        callback = {
+            "update_type": "message_callback", "timestamp": body["timestamp"],
+            "callback": {"user": {"user_id": 20001}, "callback_id": "ordinary-callback"},
+        }
+        self.assertIsNone(forward(callback))
+        with self.s.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM bridge_routes").fetchone()[0], 0)
+        with self.assertRaisesRegex(Conflict, "webhook_unauthenticated"):
+            forward(ordinary, headers={})
+
+        self.assertEqual(bridge.route(canonical(body).encode(), HEADERS), "v7")
+        event_key = hashlib.sha256(canonical([bot_id, body["message"]["body"]["mid"]]).encode()).hexdigest()
+        paused = MAXForwarder(
+            IngressBridge(self.s, secret=SECRET, pilot_user=None, bot_id=bot_id),
+            "offline-internal-secret-32-characters",
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, json={
+                "route": "v7", "status": "duplicate", "event_id": event_key,
+            })),
+        )
+        self.assertEqual(forward(body, target=paused), "persisted")
+        body["message"]["sender"]["user_id"] = 20001
+        with self.assertRaisesRegex(Conflict, "event_content_conflict"):
+            forward(body, target=paused)
 
     def test_pinning_legacy_and_no_fallback_after_unknown(self):
         raw = canonical(EVENT).encode()

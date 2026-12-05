@@ -6,14 +6,22 @@ A future scoped pilot must explicitly wire this into admission/delivery gates.
 
 import hashlib
 import math
+import re
 import time
 from urllib.parse import urlsplit
 import httpx
 from .store import Conflict
 
 API = "https://platform-api2.max.ru"
+# MAX documents this exact media origin. It is allowed only for photo downloads.
+IMAGE_CDN = "i.oneme.ru"
 AUDIO_MIME = frozenset(("audio/ogg", "audio/opus", "application/ogg", "audio/mpeg",
                         "audio/mp4", "audio/x-m4a", "audio/wav", "audio/x-wav"))
+
+
+def valid_message_id(value):
+    return (isinstance(value, str) and len(value) <= 160
+            and re.fullmatch(r"(?:mid\.)?[A-Za-z0-9_-]+", value) is not None)
 
 
 class MAXHTTPTransport:
@@ -62,12 +70,12 @@ class MAXHTTPTransport:
         self._receipts = {}
         self._attempted = set()
 
-    def _media_url(self, url):
+    def _media_url(self, url, *, photo=False):
         try:
             p = urlsplit(url)
             if (
                 p.scheme != "https"
-                or p.hostname not in self.media_hosts
+                or (p.hostname not in self.media_hosts and not (photo and p.hostname == IMAGE_CDN))
                 or p.port not in (None, 443)
                 or p.username
                 or p.password
@@ -126,7 +134,7 @@ class MAXHTTPTransport:
             raise Conflict("max_response_invalid") from None
 
     def attachment(self, url):
-        return self._download(url, {"image/jpeg", "image/png", "image/webp"}, 2_000_000)
+        return self._download(url, {"image/jpeg", "image/png", "image/webp"}, 2_000_000, photo=True)
 
     def send_notice(self, recipient, text):
         if recipient != self.recipient:
@@ -138,8 +146,8 @@ class MAXHTTPTransport:
 
         return self._download(url, AUDIO_MIME, MAX_BYTES)
 
-    def _download(self, url, formats, limit):
-        url = self._media_url(url)
+    def _download(self, url, formats, limit, *, photo=False):
+        url = self._media_url(url, photo=photo)
         try:
             with self.client.stream(
                 "GET", url, timeout=10, follow_redirects=False, headers={"Accept-Encoding": "identity"},

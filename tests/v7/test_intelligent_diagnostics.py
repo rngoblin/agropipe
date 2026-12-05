@@ -11,7 +11,7 @@ from unittest.mock import patch
 import httpx
 from PIL import Image
 
-from agroscan_v7 import access, budget, intake, lifecycle, maintenance, quality, report
+from agroscan_v7 import access, budget, client_report, intake, lifecycle, maintenance, quality, report, texts
 from agroscan_v7.fixtures import envelope, synthetic_case, transport
 from agroscan_v7.max_adapter import MAXAdapter, MockMAX
 from agroscan_v7.max_pilot import Receiver, initialize
@@ -84,6 +84,36 @@ def control_outputs():
 
 
 class QualityScenarios(unittest.TestCase):
+    def test_past_treatments_are_input_facts_and_cannot_become_model_recommendations(self):
+        obs, reason = control_outputs()
+        book = catalog_fixture()
+        normalized = control_input()
+        history = "В понедельник применяли гербицид на соседней полосе."
+        _, _, intake_reply = intake.parse("Обработки: " + history)
+        normalized["context"].update(intake_reply["context"])
+        self.assertEqual(normalized["context"]["management_history"], history)
+        reason["actions"] = [{"code": "ask_management_history", "observation_refs": []}]
+
+        with patch.object(quality, "load_catalog", return_value=book):
+            gate = quality.evaluate(normalized, obs, reason)
+            self.assertEqual(gate["status"], "PASS")
+            copy = client_report.message(
+                normalized, {**gate["projection"], "quality_gate": gate},
+            )
+        self.assertIn(texts.ACTION_TEXT["ask_management_history"], copy)
+        self.assertNotIn(history, copy)
+        self.assertNotIn("гербицид", copy.casefold())
+
+        reason["missing_information"] = ["Когда в последний раз работали на соседней полосе?"]
+        gate = quality.evaluate(normalized, obs, reason, catalog=book)
+        self.assertEqual((gate["status"], gate["reason"]), ("CLARIFY", "insufficient_evidence"))
+        for unsafe in ("Примените 4 л/га.", "Какие гербициды применяли?"):
+            with self.subTest(model_text=unsafe):
+                reason["missing_information"] = [unsafe]
+                gate = quality.evaluate(normalized, obs, reason, catalog=book)
+                self.assertEqual((gate["status"], gate["reason"]), ("HOLD", "unverified_treatment_text"))
+                self.assertNotIn("projection", gate)
+
     def test_sign_comparison_is_photo_bound_and_independent_of_model_order(self):
         obs, reason = control_outputs()
         book = catalog_fixture()
@@ -112,6 +142,24 @@ class QualityScenarios(unittest.TestCase):
         result = quality.evaluate(control_input(), obs, reason, catalog=catalog_fixture())
         self.assertEqual(result["status"], "CLARIFY")
         self.assertIn("crop", result["requested_fields"])
+
+    def test_unknown_crop_and_low_resolution_request_both_in_one_reply(self):
+        capture = BytesIO()
+        Image.new("RGB", (96, 69), "green").save(capture, format="PNG")
+        payload = synthetic_case("corn")
+        payload["photos"] = [{
+            "id": "photo-1", "media_type": "image/png",
+            "base64": base64.b64encode(capture.getvalue()).decode(),
+        }]
+        obs, reason = control_outputs()
+        obs["crop"] = "UNKNOWN"
+        obs["observations"] = obs["observations"][:1]
+        result = quality.evaluate(normalize(payload), obs, reason)
+        self.assertEqual((result["status"], result["reason"]), ("CLARIFY", "insufficient_evidence"))
+        self.assertEqual(result["requested_fields"], ["crop", "photos"])
+        reply = intake.response("test-case", "clarify", result["requested_fields"])
+        self.assertIn(texts.TEXT["q_crop"], reply["request"])
+        self.assertIn(texts.TEXT["q_photos"], reply["request"])
 
     def test_visual_crop_conflict_precedes_other_missing_inputs(self):
         normalized = control_input()

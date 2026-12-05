@@ -123,12 +123,12 @@ def evaluate(normalized, obs, reason, *, catalog=None):
         **normalized, "text": normalized["client_text"],
         "photos": suitable,
     })
-    if crop != observed_crop and "UNKNOWN" not in (crop, observed_crop):
-        if any(suitable.intersection(item["source_refs"]) for item in obs["observations"]):
-            return outcome("HOLD", "crop_conflict")
-        return outcome("CLARIFY", "insufficient_evidence", requested_fields=["crop"])
-    if "UNKNOWN" in (crop, observed_crop):
-        return outcome("CLARIFY", "insufficient_evidence", requested_fields=["crop"])
+    if (crop != observed_crop and "UNKNOWN" not in (crop, observed_crop)
+            and any(suitable.intersection(item["source_refs"]) for item in obs["observations"])):
+        return outcome("HOLD", "crop_conflict")
+    if crop != observed_crop or crop == "UNKNOWN":
+        fields = ["crop"] if suitable else ["crop", "photos"]
+        return outcome("CLARIFY", "insufficient_evidence", requested_fields=fields)
     if issues or obs["missing_evidence"] or reason["missing_information"]:
         return outcome("CLARIFY", "insufficient_evidence", requested_fields=issues)
     if not rules:

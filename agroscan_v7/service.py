@@ -64,6 +64,8 @@ def create_app(
                     try:
                         if enabled:
                             receiver.work_once()
+                            if commercial_flow is not None:
+                                receiver._dialogue_reply_once()
                         if commercial_flow is not None:
                             commercial_flow.run_once()
                         handoff_active = False
@@ -284,15 +286,6 @@ def build_app(args):
         else:
             profile.bind(store)
 
-    receiver = Receiver(
-        store,
-        MAXAdapter(
-            store, transport, webhook_secret=secret, bot_scope=bot,
-            pilot_user=None if public_worker else user, public_beta=public_worker,
-            crm=profile.crm if profile else None, commercial_profile=profile, voice=voice,
-        ),
-    )
-
     def for_recipient(recipient):
         return MAXHTTPTransport(
             max_token,
@@ -300,6 +293,16 @@ def build_app(args):
             media_hosts={"st.max.ru", "api.max.ru"},
             recipient=recipient,
         )
+
+    receiver = Receiver(
+        store,
+        MAXAdapter(
+            store, transport, webhook_secret=secret, bot_scope=bot,
+            pilot_user=None if public_worker else user, public_beta=public_worker,
+            crm=profile.crm if profile else None, commercial_profile=profile, voice=voice, dialogue=True,
+        ),
+        notice_transport=for_recipient if profile else None,
+    )
 
     flow = Flow(store, profile.crm, provider, for_recipient, profile=profile) if profile else None
     return create_app(

@@ -5,9 +5,13 @@ import hmac
 import re
 import httpx
 
-from . import access
+from . import access, max_start
 from .store import Conflict, canonical
 from .provider import strict_json
+
+
+def _route_key(bot, message_id):
+    return hashlib.sha256(canonical([bot, message_id]).encode()).hexdigest()
 
 
 class IngressBridge:
@@ -43,7 +47,20 @@ class IngressBridge:
                     f"CREATE TRIGGER IF NOT EXISTS bridge_routes_no_{verb.lower()} BEFORE {verb} ON bridge_routes BEGIN SELECT RAISE(ABORT,'immutable route'); END"
                 )
 
-    def route(self, raw, headers, *, legacy_owned=False):
+    def _needs_selective_routing(self, event_type, subject, message_id):
+        if subject in self.v7_users and subject not in self.legacy_users:
+            return True
+        if event_type != "message_created" or not message_id:
+            return False
+        # A previous V7 owner must survive allowlist changes and altered retries.
+        with self.store.db() as db:
+            return db.execute(
+                "SELECT 1 FROM bridge_routes WHERE event_id=? AND route='v7'",
+                (_route_key(self.bot_id, message_id),),
+            ).fetchone() is not None
+
+    def route(self, raw, headers, *, legacy_owned=False, legacy_event_type=None,
+              legacy_subject=None, legacy_message_id=None):
         supplied = next(
             (v for k, v in headers.items() if k.lower() == "x-max-bot-api-secret"), ""
         )
@@ -51,13 +68,24 @@ class IngressBridge:
             supplied.encode(), self.secret.encode()
         ):
             raise Conflict("webhook_unauthenticated")
+        if (self.legacy_new_events and not self.exclusive_v7 and not self.crm_admission
+                and self.bot_id is not None and legacy_event_type is not None
+                and legacy_event_type != "bot_started"
+                and not self._needs_selective_routing(legacy_event_type, legacy_subject, legacy_message_id)):
+            # The authenticated webhook has already normalized the legacy event.
+            # Preserve its format and size contract for clients outside the pilot.
+            return "v66"
         if not isinstance(raw, bytes) or len(raw) > 100_000:
             raise Conflict("invalid_message")
         event = strict_json(raw)
         if not isinstance(event, dict):
             raise Conflict("invalid_message")
-        # Callback/legacy assembly semantics remain owned by v6 until a reviewed cutover.
-        if event.get("update_type") != "message_created":
+        actor = event.get("user")
+        started = (
+            event.get("update_type") == "bot_started" and self.bot_id
+            and isinstance(actor, dict) and actor.get("is_bot") is False
+        )
+        if event.get("update_type") != "message_created" and not started:
             if self.crm_admission and not legacy_owned:
                 # No V7 handler. A retry or a legacy fallback cannot handle it in this scope.
                 return "ignored"
@@ -65,15 +93,18 @@ class IngressBridge:
                 return "v66"
             raise Conflict("legacy_ingress_paused")
         try:
-            message = event["message"]
-            if self.crm_admission and not legacy_owned and (
-                message["sender"].get("is_bot") is not False
-                or message["recipient"].get("chat_type") != "dialog"
-            ):
+            if started:
+                user, mid = max_start.identify(event)
+                bot, private = self.bot_id, True
+            else:
+                message = event["message"]
+                user = str(message["sender"]["user_id"])
+                mid = message["body"]["mid"]
+                bot = str(message["recipient"]["user_id"])
+                private = (message["sender"].get("is_bot") is False
+                           and message["recipient"].get("chat_type") == "dialog")
+            if self.crm_admission and not legacy_owned and not private:
                 return "ignored"
-            user = str(message["sender"]["user_id"])
-            mid = message["body"]["mid"]
-            bot = str(message["recipient"]["user_id"])
             if not isinstance(mid, str) or not 1 <= len(mid) <= 160:
                 raise ValueError()
             if self.crm_admission:
@@ -82,7 +113,7 @@ class IngressBridge:
             raise Conflict("invalid_message") from None
         if self.bot_id is not None and bot != self.bot_id:
             raise Conflict("wrong_bot")
-        key = hashlib.sha256(canonical([bot, mid]).encode()).hexdigest()
+        key = _route_key(bot, mid)
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
         with self.store.db(write=True) as db:
             old = db.execute(
@@ -94,8 +125,7 @@ class IngressBridge:
                 return old["route"]
             eligible = (
                 (self.crm_admission or user in self.v7_users) and user not in self.legacy_users
-                and message["sender"].get("is_bot") is False
-                and message["recipient"].get("chat_type") == "dialog"
+                and private
             )
             if legacy_owned:
                 route = "v66"
@@ -185,8 +215,11 @@ class MAXForwarder:
         ), token)
 
     async def forward(self, raw, headers, *, legacy_owned=False, legacy_completed=False,
-                      legacy_subject=None, legacy_event_type=None):
-        route = self.bridge.route(raw, headers, legacy_owned=legacy_owned)
+                      legacy_subject=None, legacy_event_type=None, legacy_message_id=None):
+        route = self.bridge.route(
+            raw, headers, legacy_owned=legacy_owned, legacy_event_type=legacy_event_type,
+            legacy_subject=legacy_subject, legacy_message_id=legacy_message_id,
+        )
         if route == "ignored":
             return route
         if route != "v7":
@@ -203,6 +236,13 @@ class MAXForwarder:
         if legacy_owned:
             raise Conflict("max_ingress_ownership_conflict")
         try:
+            event = strict_json(raw)
+            if event["update_type"] == "bot_started":
+                _, mid = max_start.identify(event)
+                expected_key = _route_key(self.bridge.bot_id, mid)
+            else:
+                message = event["message"]
+                expected_key = _route_key(str(message["recipient"]["user_id"]), message["body"]["mid"])
             async with httpx.AsyncClient(
                 transport=self.transport, trust_env=False, follow_redirects=False, timeout=5,
             ) as client:
@@ -211,15 +251,11 @@ class MAXForwarder:
                 })
             data = reply.json() if reply.status_code == 200 and len(reply.content) <= 8192 else {}
             statuses = ("persisted", "duplicate")
-            if self.bridge.crm_admission:
+            if self.bridge.crm_admission or self.bridge.exclusive_v7 or legacy_subject in self.bridge.cutover_users:
                 statuses += ("denied",)
-                mid = strict_json(raw)["message"]["body"]["mid"]
-                expected_key = hashlib.sha256(canonical([self.bridge.bot_id, mid]).encode()).hexdigest()
-                if data.get("event_id") != expected_key:
-                    raise ValueError()
             if (data.get("route") != "v7" or data.get("status") not in statuses
-                    or not re.fullmatch(r"[a-f0-9]{64}", data.get("event_id", ""))):
+                    or data.get("event_id") != expected_key):
                 raise ValueError()
-        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
             raise Conflict("v7_ingress_retry_required") from None
         return "denied" if data["status"] == "denied" else "persisted"

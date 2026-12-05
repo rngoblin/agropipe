@@ -56,7 +56,7 @@ class OpenBetaTests(unittest.TestCase):
         event["message"]["body"]["text"] = "/start"
         result = self.receive(event)
         self.assertEqual(result["status"], "open_beta")
-        self.assertIn("не нужны приглашение", result["message"])
+        self.assertIn("Ваш доступ активен", result["message"])
         accepted = self.receive()
         self.assertEqual(accepted["status"], "accepted")
         with self.s.db() as db:

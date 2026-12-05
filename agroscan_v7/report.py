@@ -65,6 +65,7 @@ def render(case, revision, normalized, result, *, report_date=None):
     if manifest != result["photos"]:
         raise ReportError("photo_binding_mismatch")
     e = lambda value: escape(str(value), quote=True)
+    from . import texts
 
     def rows(items):
         return "<ul>" + "".join("<li>" + e(i) + "</li>" for i in items) + "</ul>"
@@ -72,59 +73,65 @@ def render(case, revision, normalized, result, *, report_date=None):
     photos = "".join(
         '<div class="photo"><img src="'
         + i["data_uri"]
-        + '"><span>Фото '
-        + str(n + 1)
+        + '"><span>'
+        + e(texts.text("report_photo_caption", number=n + 1))
         + "</span></div>"
         for n, i in enumerate(normalized["images"])
     )
     gate = result.get("quality_gate", {})
-    try:
-        model = ReportComposer().compose(
-            obs, reason, allow_legacy_edition=gate.get("status") != "PASS"
-        )
-    except CompositionError as exc:
-        raise ReportError(str(exc)) from exc
-    source_labels = {
-        i["id"]: "фото " + str(n + 1) for n, i in enumerate(normalized["images"])
-    }
-    source_labels["client_text"] = "со слов клиента"
-    observation_rows = [
-        o["text"] + " (" + ", ".join(source_labels[r] for r in o["source_refs"]) + ")"
-        for o in model.observations
-    ]
-    hypotheses = []
-    confidence = {"low": "низкая", "medium": "средняя", "high": "высокая"}
-    counter_evidence = []
-    for h in model.hypotheses:
-        hypotheses.append(
-            h["label"] + ". Уверенность: " + confidence[h["confidence"]] + "."
-        )
-        # Only reviewed concrete statements; otherwise retain contrary refs in full analysis.
-        if h.get("counter_evidence") and h["counter_evidence"] not in counter_evidence:
-            counter_evidence.append(h["counter_evidence"])
-    contrary_html = "".join(
-        '<p class="counter">' + e(t) + "</p>" for t in counter_evidence
-    )
     date = report_date or datetime.now(timezone.utc).strftime("%d.%m.%Y")
-    citation = ""
     if gate.get("status") == "PASS":
-        source = gate["source"]
-        citation = (
-            f'<p class="crop">Источник: {e(source["title"])} · '
-            f'{e(source["revision"])} · {e(source["locator"])}</p>'
+        from . import client_report
+
+        try:
+            sections = client_report.sections(normalized, result)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ReportError("report_projection_invalid") from exc
+        body = (
+            f'<div class="brand">АГРОСКАН <span>{e(date)}</span></div>'
+            f'<h1>{e(texts.TEXT["report_title"])}</h1>'
+            f'<div class="photos">{photos}</div>'
+            + "".join(f"<h2>{e(texts.TEXT[title])}</h2>{rows(items)}" for title, items in sections)
         )
-    body = f"""<div class="brand">AGROSCAN <span>{e(date)} · {e(case[:12])}</span></div>
-    <h1>Агрономическое заключение</h1>
-    <p class="crop">Культура со слов клиента: {e(CROPS[normalized["crop"]])}</p>
-    <p class="summary">{e(model.summary)}</p>
-    <div class="photos">{photos}</div>
-    <h2>01 / Ключевые наблюдения</h2>{rows(observation_rows or ["Недостаточно различимых признаков."])}
-    <h2>02 / Возможные причины</h2>{rows(hypotheses or ["Обоснованная диагностическая гипотеза отсутствует."])}{contrary_html}
-    <h2>03 / Практические действия</h2><ol>{"".join("<li>" + e(a) + "</li>" for a in model.actions)}</ol>
-    <div class="caveat"><strong>Ограничения оценки.</strong> {e(model.uncertainty)}</div>
-    {citation}
-    <footer>Report {model.version} · Редакция {revision} · Кейс {e(case)}<br>
-    Предварительное заключение · Для внутренней приёмки</footer>"""
+    else:
+        try:
+            model = ReportComposer().compose(
+                obs, reason, allow_legacy_edition=True
+            )
+        except CompositionError as exc:
+            raise ReportError(str(exc)) from exc
+        source_labels = {
+            i["id"]: "фото " + str(n + 1) for n, i in enumerate(normalized["images"])
+        }
+        source_labels["client_text"] = "со слов клиента"
+        observation_rows = [
+            o["text"] + " (" + ", ".join(source_labels[r] for r in o["source_refs"]) + ")"
+            for o in model.observations
+        ]
+        hypotheses = []
+        confidence = {"low": "низкая", "medium": "средняя", "high": "высокая"}
+        counter_evidence = []
+        for h in model.hypotheses:
+            hypotheses.append(
+                h["label"] + ". Уверенность: " + confidence[h["confidence"]] + "."
+            )
+            # Only reviewed concrete statements; otherwise retain contrary refs in full analysis.
+            if h.get("counter_evidence") and h["counter_evidence"] not in counter_evidence:
+                counter_evidence.append(h["counter_evidence"])
+        contrary_html = "".join(
+            '<p class="counter">' + e(t) + "</p>" for t in counter_evidence
+        )
+        body = f"""<div class="brand">AGROSCAN <span>{e(date)} · {e(case[:12])}</span></div>
+        <h1>Агрономическое заключение</h1>
+        <p class="crop">Культура со слов клиента: {e(CROPS[normalized["crop"]])}</p>
+        <p class="summary">{e(model.summary)}</p>
+        <div class="photos">{photos}</div>
+        <h2>01 / Ключевые наблюдения</h2>{rows(observation_rows or ["Недостаточно различимых признаков."])}
+        <h2>02 / Возможные причины</h2>{rows(hypotheses or ["Обоснованная диагностическая гипотеза отсутствует."])}{contrary_html}
+        <h2>03 / Практические действия</h2><ol>{"".join("<li>" + e(a) + "</li>" for a in model.actions)}</ol>
+        <div class="caveat"><strong>Ограничения оценки.</strong> {e(model.uncertainty)}</div>
+        <footer>Report {model.version} · Редакция {revision} · Кейс {e(case)}<br>
+        Предварительное заключение · Для внутренней приёмки</footer>"""
     css = f"""@font-face{{font-family:Plex;src:url('{(FONTS / "IBMPlexSans-Regular.woff").as_uri()}')}}
     @font-face{{font-family:Plex;src:url('{(FONTS / "IBMPlexSans-SemiBold.woff").as_uri()}');font-weight:600}}
     @page{{size:A4;margin:13mm 15mm}}*{{box-sizing:border-box}}

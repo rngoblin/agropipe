@@ -8,17 +8,15 @@ import secrets
 import os
 import sqlite3
 from pathlib import Path
-from . import access, commercial, intake
+from . import access, commercial, conversation, intake, max_start, texts
 from .images import normalize_images
 from .store import Conflict, canonical
 from .provider import strict_json
 
 
-ERRORS = {
-    "access_denied": "Доступ не активирован, истёк или исчерпан. Обратитесь к оператору.",
-    "invalid_message": "Нужны культура и от одной до четырёх корректных фотографий.",
-    "accepted": "Обращение принято. Заключение будет отправлено после проверки.",
-}
+ERRORS = {"access_denied": texts.TEXT["access"], "invalid_message": texts.TEXT["invalid"],
+          "accepted": texts.TEXT["queue"]}
+ATTACHMENT_NOTICE = texts.TEXT["photo_error"]
 
 
 def acceptance_message(store):
@@ -26,7 +24,7 @@ def acceptance_message(store):
         from .budget import summary
 
         if summary(store)["live_hold"]:
-            return "Обращение принято и сохранено. Платная обработка временно приостановлена; материалы сохранены, запуск ожидает разрешения."
+            return texts.TEXT["paused_processing"]
     return ERRORS["accepted"]
 
 
@@ -119,6 +117,7 @@ class MAXAdapter:
         crm=None,
         commercial_profile=None,
         voice=None,
+        dialogue=False,
     ):
         from .commercial_profile import CommercialProfile
         from .max_http import MAXHTTPTransport
@@ -134,6 +133,7 @@ class MAXAdapter:
         self.crm = crm
         self.commercial_profile = commercial_profile
         self.voice = voice
+        self.dialogue = dialogue and commercial_profile is not None
         self.public_beta = public_beta
         if public_beta:
             from .budget import policy_for, require_worker_authority
@@ -175,6 +175,101 @@ class MAXAdapter:
             digest = hashlib.sha256(canonical(event).encode()).hexdigest()
             self.commercial_profile.require_event(user, key, digest)
 
+    def _materials(self, body, payload, *, guided, beta):
+        try:
+            # Explicit lightweight intake syntax; no crop inferred from arbitrary text.
+            if not guided and payload["crop"] == "UNKNOWN" and not beta:
+                raise ValueError()
+            if len(payload["text"]) > 8000:
+                raise ValueError()
+            attachments = body.get("attachments", [])
+            if not isinstance(attachments, list) or not (0 if guided else 1) <= len(attachments) <= (
+                5 if self.voice is not None else 4
+            ):
+                raise ValueError()
+            if any(not isinstance(item, dict) for item in attachments):
+                raise ValueError()
+            audio = [item for item in attachments if item.get("type") == "audio"]
+            if audio:
+                if self.voice is None or len(audio) != 1:
+                    raise Conflict("voice_unusable")
+                transcript = self.voice(*self.transport.audio(audio[0]["payload"]["url"]))
+                payload["text"] = "\n\n".join(filter(None, (payload["text"], transcript)))
+                if len(payload["text"]) > 8000:
+                    raise Conflict("voice_unusable")
+            if sum(item.get("type") == "image" for item in attachments) > 4:
+                raise ValueError()
+            photos = []
+            for index, item in enumerate(attachments):
+                if item["type"] != "image":
+                    if guided:
+                        continue
+                    raise ValueError()
+                try:
+                    content, media = self.transport.attachment(item["payload"]["url"])
+                except (Conflict, KeyError, TypeError):
+                    return {"status": "attachment_unavailable", "message": ATTACHMENT_NOTICE}
+                if len(content) > 2_000_000:
+                    raise ValueError()
+                photos.append(
+                    {
+                        "id": f"photo-{index + 1}",
+                        "media_type": media,
+                        "base64": base64.b64encode(content).decode(),
+                    }
+                )
+            if not guided:
+                normalize_images(photos)
+            payload["photos"] = photos
+        except (KeyError, TypeError, ValueError) as error:
+            if isinstance(error, Conflict) and str(error) == "voice_unusable":
+                return {"status": "invalid_message", "message": texts.TEXT["voice_error"]}
+            return {
+                "status": "invalid_message",
+                "message": texts.TEXT["invalid"],
+            }
+        return None
+
+    def _receive_dialogue(self, event, client, mid, body, text):
+        key = hashlib.sha256(canonical([self.scope, mid]).encode()).hexdigest()
+        digest = hashlib.sha256(canonical(event).encode()).hexdigest()
+        command = conversation.control(text)
+        attachments = body.get("attachments") or []
+        mixed = isinstance(attachments, list) and any(
+            isinstance(item, dict) and item.get("type") not in ("image", "audio")
+            for item in attachments
+        )
+        if attachments and not text.startswith("/") and command != "start_new":
+            command = None
+        with self.store.db() as db:
+            access.require_active(db, client)
+        entitlement = self.crm.resolve(self.scope, client, self.store.now())
+        with self.store.db() as db:
+            self.commercial_profile.require_membership(db, key, entitlement)
+            if saved := conversation.saved_reply(db, key):
+                return saved
+        payload = target = None
+        error = None
+        if command in (None, "start_new"):
+            try:
+                _, target, payload = intake.parse(text if command is None else "")
+            except ValueError:
+                error = {"status": "invalid_message", "message": texts.TEXT["invalid"]}
+            if payload is not None:
+                error = self._materials(body, payload, guided=True, beta=True)
+        with self.store.db(write=True) as db:
+            access.require_active(db, client)
+            self.commercial_profile.require_membership(db, key, entitlement)
+            if saved := conversation.saved_reply(db, key):
+                return saved
+            if error:
+                result = {**error, "case_id": None}
+                conversation.enqueue(db, key, client, entitlement, result)
+                return result
+            return conversation.handle(self.store, db, bot=self.scope, client=client, entitlement=entitlement,
+                                       key=key, digest=digest, raw=text, payload=payload, target=target,
+                                       command=command, mixed_media=mixed)
+
     def receive(self, raw, headers):
         secret = next(
             (v for k, v in headers.items() if k.lower() == "x-max-bot-api-secret"), ""
@@ -188,6 +283,13 @@ class MAXAdapter:
         event = strict_json(raw)
         if not isinstance(event, dict):
             raise Conflict("invalid_message")
+        if self.dialogue and event.get("update_type") == "bot_started":
+            try:
+                client, mid = max_start.identify(event)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                raise Conflict("invalid_message") from None
+            self.require_commercial_event(event, client, mid)
+            return self._receive_dialogue(event, client, mid, {}, "/start")
         if self.crm is None and access.mode() == "open_beta" and event.get("update_type") == "bot_started":
             try:
                 client = access.identity(str(event["user"]["user_id"]))
@@ -214,7 +316,7 @@ class MAXAdapter:
             body = message["body"]
             mid = body["mid"]
             text = body.get("text", "")
-            if text is None and self.voice is not None:
+            if text is None and (self.voice is not None or self.dialogue):
                 text = ""
             if (
                 not isinstance(mid, str)
@@ -227,6 +329,8 @@ class MAXAdapter:
         if self.pilot_user is not None and client != self.pilot_user:
             raise Conflict("pilot_user_denied")
         self.require_commercial_event(event, client, mid)
+        if self.dialogue:
+            return self._receive_dialogue(event, client, mid, body, text)
         beta = access.mode() == "open_beta"
         if self.crm is not None and text.split(maxsplit=1)[:1] in (["/start"], ["/activate"]):
             raise Conflict("commercial_identity_required")
@@ -244,7 +348,7 @@ class MAXAdapter:
                 )
             except Conflict:
                 return {"status": "access_denied", "message": ERRORS["access_denied"]}
-            return {"status": "activated", "message": "Доступ активирован."}
+            return {"status": "activated", "message": texts.TEXT["registered"]}
         key = hashlib.sha256(canonical([self.scope, mid]).encode()).hexdigest()
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
         try:
@@ -288,62 +392,9 @@ class MAXAdapter:
                     access.grant_for(self.store, db, client)
             except Conflict:
                 return {"status": "access_denied", "message": ERRORS["access_denied"]}
-        try:
-            # Explicit lightweight intake syntax; no crop inferred from arbitrary text.
-            if not guided and payload["crop"] == "UNKNOWN" and not beta:
-                raise ValueError()
-            if len(payload["text"]) > 8000:
-                raise ValueError()
-            attachments = body.get("attachments", [])
-            if not isinstance(attachments, list) or not (0 if guided else 1) <= len(attachments) <= (
-                5 if self.voice is not None else 4
-            ):
-                raise ValueError()
-            if any(not isinstance(item, dict) for item in attachments):
-                raise ValueError()
-            audio = [item for item in attachments if item.get("type") == "audio"]
-            if audio:
-                if self.voice is None or len(audio) != 1:
-                    raise Conflict("voice_unusable")
-                transcript = self.voice(*self.transport.audio(audio[0]["payload"]["url"]))
-                payload["text"] = "\n\n".join(filter(None, (payload["text"], transcript)))
-                if len(payload["text"]) > 8000:
-                    raise Conflict("voice_unusable")
-            if sum(item.get("type") == "image" for item in attachments) > 4:
-                raise ValueError()
-            photos = []
-            for index, item in enumerate(attachments):
-                if item["type"] != "image":
-                    if guided:
-                        continue
-                    raise ValueError()
-                try:
-                    content, media = self.transport.attachment(item["payload"]["url"])
-                except Conflict as exc:
-                    if guided and str(exc) in ("max_attachment_type", "max_attachment_too_large"):
-                        continue
-                    raise
-                if len(content) > 2_000_000:
-                    raise ValueError()
-                photos.append(
-                    {
-                        "id": f"photo-{index + 1}",
-                        "media_type": media,
-                        "base64": base64.b64encode(content).decode(),
-                    }
-                )
-            if not guided:
-                normalize_images(photos)
-            payload["photos"] = photos
-        except (KeyError, TypeError, ValueError) as error:
-            if isinstance(error, Conflict) and str(error) == "voice_unusable":
-                return {"status": "invalid_message", "message": "Не удалось принять голосовое сообщение. Пришлите описание текстом."}
-            return {
-                "status": "invalid_message",
-                "message": "Пришлите от одной до четырёх корректных фотографий и кратко опишите проблему."
-                if beta
-                else ERRORS["invalid_message"],
-            }
+        error = self._materials(body, payload, guided=guided, beta=beta)
+        if error:
+            return error
         with self.store.db(write=True) as db:
             access.require_active(db, client)
             if (self.commercial_profile and self.commercial_profile.closed_recipient

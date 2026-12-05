@@ -6,15 +6,10 @@ import re
 import secrets
 from .store import Conflict
 from .lifecycle import audit
+from .texts import TEXT
 
 
-WELCOME = (
-    "AGROSCAN — открытая бета.\n\n"
-    "Укажите культуру, фазу и распределение симптомов по полю. "
-    "Приложите от двух до четырёх фотографий: целое растение и крупный план симптома.\n\n"
-    "Система проанализирует материалы и подготовит предварительное агрономическое заключение.\n\n"
-    "Для участия не нужны приглашение или код доступа."
-)
+WELCOME = TEXT["welcome"]
 
 
 def mode():
