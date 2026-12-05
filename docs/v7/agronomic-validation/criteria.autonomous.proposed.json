@@ -7,6 +7,10 @@
   "system_sha256": null,
   "model_config_sha256": null,
   "case_input_bundle_sha256": null,
+  "calibration": {
+    "development_sha256": null,
+    "probabilities": {"low": null, "medium": null, "high": null}
+  },
   "minimum_cases_per_crop_and_kind": 30,
   "minimum_expected_decisions_per_kind": 15,
   "minimum_diagnostic_top1_accuracy": 0.85,

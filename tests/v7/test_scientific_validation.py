@@ -64,6 +64,15 @@ class ScientificValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "weakened_scientific_threshold"):
             verify()
 
+    def test_numeric_calibration_is_bound_to_development_and_excludes_controls(self):
+        cases = {"a": {"id": "a", "split": "development"}, "b": {"id": "b", "split": "control"}}
+        probabilities = {"low": .15, "medium": .5, "high": .85}
+        spec = {"development_sha256": quality.digest([cases["a"]]), "probabilities": probabilities}
+        self.assertEqual(science._calibration({"calibration": spec}, cases), probabilities)
+        spec["development_sha256"] = quality.digest(list(cases.values()))
+        with self.assertRaisesRegex(ValueError, "calibration_not_bound_to_development"):
+            science._calibration({"calibration": spec}, cases)
+
     def test_wrong_region_and_diagnosis_are_counted_independently_of_confidence(self):
         case = {"expected_gate": "PASS", "diagnoses": ["known"], "region": "RU-KDA"}
         pred = {"gate": "PASS", "issued_rule": "known", "hypotheses": ["known"], "confidence": "high",

@@ -141,6 +141,20 @@ def _preregister(criteria, predictions, *, frozen_sha256, bindings):
                  "weakened_scientific_threshold")
 
 
+def _calibration(criteria, cases):
+    """Keep control labels away from probability estimation."""
+    spec = criteria["calibration"]
+    development = [cases[key] for key in sorted(cases) if cases[key]["split"] == "development"]
+    probabilities = spec["probabilities"]
+    _require(spec["development_sha256"] == quality.digest(development)
+             and probabilities.keys() == set(scoring.CONFIDENCE),
+             "calibration_not_bound_to_development")
+    values = [probabilities[key] for key in scoring.CONFIDENCE]
+    _require(all(type(value) in (int, float) and 0 <= value <= 1 for value in values)
+             and values == sorted(values), "invalid_frozen_calibration")
+    return probabilities
+
+
 def _source_checks(catalog, science, cards):
     _require(science["schema"] == "agro.v7.scientific-source-audit/v1"
              and science["card_sha256"] == {crop: sha for crop, (_, sha) in cards.items()},
@@ -267,6 +281,7 @@ def qualify(manifest, predictions, criteria, catalog, science, *, root, frozen_s
                 "model_config_sha256": predictions["model_config_sha256"],
                 "case_input_bundle_sha256": predictions["case_input_bundle_sha256"]}
     _preregister(criteria, predictions, frozen_sha256=frozen_sha256, bindings=bindings)
+    probabilities = _calibration(criteria, cases)
     rule_regions = _source_checks(catalog, science, {crop: knowledge_cards.catalog(crop)
                                                    for crop in knowledge_cards.FILES})
     rows, used_receipts = [], set()
@@ -274,6 +289,7 @@ def qualify(manifest, predictions, criteria, catalog, science, *, root, frozen_s
         case = eligible.pop(row["id"], None)
         _require(case is not None, "invalid_trial_case")
         _trace(root, row, predictions, used_receipts)
+        _require(row["probability"] == probabilities[row["confidence"]], "trial_probability_not_frozen")
         rows.append((case, _trial_row(case, row, rule_regions)))
     _require(not eligible, "missing_trial_cases")
     all_metrics = scoring._metrics(rows)
