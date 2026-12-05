@@ -18,7 +18,9 @@ FIELDS = {
     "погода": "weather",
     "обработки": "management_history",
     "распределение": "field_distribution",
+    "регион": "region",
 }
+REGION = re.compile(r"[A-Z]{2}-[A-Z0-9]{1,3}")
 CROPS = {
     "sunflower": "sunflower", "подсолнечник": "sunflower",
     "corn": "corn", "кукуруза": "corn",
@@ -33,6 +35,7 @@ DIAGNOSTIC_WORDS = re.compile(
     r"\b(?:пятн\w*|крап\w*|полос\w*|нал[её]т\w*|пустул\w*|ржав\w*|дыр\w*|"
     r"желт\w*|пожелт\w*|сух\w*|лист\w*|корн\w*|стебл\w*|гни\w*|увяда\w*|"
     r"насеком\w*|вредител\w*|кра[йя]\w*|бур\w*|бел\w*|т[её]мн\w*|"
+    r"жилк\w*|бугорк\w*|выпукл\w*|порош\w*|споронош\w*|вздути\w*|"
     r"дожд\w*|очаг\w*|полив\w*|обработ\w*|признак\w*|симптом\w*)\b", re.I,
 )
 
@@ -138,11 +141,12 @@ def ascertain(payload, *, visual_first=False):
     return issues
 
 
-def response(case, state, issues, *, crop="UNKNOWN", view=None):
+def response(case, state, issues, *, crop="UNKNOWN", view=None, differential=None):
     result = {"case_id": case, "status": state}
     if state == "clarify":
         result["fields"] = list(issues)
-        result["request"] = texts.question(issues, quality=True, crop=crop, view=view)
+        result["request"] = texts.question(issues, quality=True, crop=crop, view=view,
+                                           differential=differential)
         result["reply_command"] = "/supplement " + case
         result["message"] = texts.text("clarify", questions=result["request"]) + " " + texts.TEXT["reply_here"]
     elif state == "review_pending":
@@ -180,10 +184,18 @@ def pending_request(db, case):
         ).fetchone()
         validated = json.loads(result["result"]) if result else {}
         gate = validated.get("quality_gate", {})
+        from .knowledge_cards import resolve
+
+        chosen = resolve(validated.get("differential_question")) if row["state"] != "QUALITY_HOLD" else None
+        differential = (
+            {key: chosen.get(key) for key in ("field", "text", "without_photo")} if chosen else None
+        )
         return response(
             case, "clarify", gate.get("requested_fields", ["photos"]),
             crop=gate.get("clarification_crop", "UNKNOWN"), view=gate.get("requested_view"),
-        ) | {"crop": gate.get("clarification_crop", "UNKNOWN"), "view": gate.get("requested_view")}
+            differential=differential,
+        ) | {"crop": gate.get("clarification_crop", "UNKNOWN"), "view": gate.get("requested_view"),
+             **({"differential": differential} if differential else {})}
     return None
 
 
@@ -278,11 +290,20 @@ def pause(store, db, case, reason):
     store._audit(db, case, "DIAGNOSTIC_PAUSED", reason)
 
 
-def quality_missing(db, case, addition):
+def alternate_target(request):
+    specific = (request.get("differential") or {}).get("without_photo")
+    if specific:
+        return "question:" + hashlib.sha256(specific.encode()).hexdigest()
+    return request.get("view") or "closeup"
+
+
+def quality_missing(db, case, addition=None):
     """Collect only still-missing evidence relative to the most recent analysis."""
     request = pending_request(db, case)
     if not request:
         return []
+    if addition is None:
+        addition = {"crop": "UNKNOWN", "photos": [], "text": "", "context": {}}
     baseline = analysis_input(db, case)
     combined = merge_payload(latest_input(db, case), addition)
     from .store import Store
@@ -307,8 +328,8 @@ def quality_missing(db, case, addition):
     if "photos" in fields and len(added) < 2:
         if "photos" not in unavailable:
             missing.append("photos" if not added else "remaining_photo")
-        elif ("visual_description" not in unavailable
-              and combined.get("alternate") != (request.get("view") or "closeup")
+        elif (not unavailable.intersection({"visual_description", alternate_target(request)})
+              and combined.get("alternate") != alternate_target(request)
               and not addition.get("continue_without")):
             missing.append("visual_description")
     return list(dict.fromkeys([*missing, *ascertain(combined, visual_first=original.get("visual_first", False))]))

@@ -160,9 +160,10 @@ class PipelineTests(unittest.TestCase):
                 self.assertNotIn("research_candidates", book)
                 continue
             candidates = book["research_candidates"]
-            self.assertEqual(candidates["status"], "expert_review_required")
-            self.assertEqual({rule["id"] for rule in candidates["rules"]},
-                             {"corn-nclb", "corn-gls", "corn-rootworm", "corn-storm"})
+            self.assertEqual(candidates["status"], "scientific_validation_required")
+            ids = {rule["id"] for rule in candidates["rules"]}
+            self.assertEqual(len(ids), 10)
+            self.assertTrue({"corn-nclb", "corn-gls", "corn-rootworm", "corn-storm"} <= ids)
             self.assertNotIn("https://", json.dumps(candidates))
             self.assertNotIn("image_url", request.body_json)
 

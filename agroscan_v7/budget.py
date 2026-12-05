@@ -288,6 +288,7 @@ OfflinePolicy = BudgetPolicy  # Compatibility for existing offline callers.
 
 def template_digest():
     from pathlib import Path
+    from .knowledge_cards import FILES
 
     root = Path(__file__).parent
     return hashlib.sha256(
@@ -298,7 +299,8 @@ def template_digest():
                 "prompts/observations-v2.txt",
                 "prompts/reasoning-v2.txt",
                 "knowledge/context-v2.json",
-                "knowledge/candidate-rules-v1.json",
+                "knowledge_cards.py",
+                *FILES.values(),
                 "contracts.py",
                 "pipeline.py",
                 "store.py",

@@ -73,10 +73,10 @@ def prepare(db, case):
             ).fetchone():
                 from .intake import quality_missing
 
-                empty = {"crop": "UNKNOWN", "photos": [], "text": "", "context": {}}
-                fields = quality_missing(db, case, empty)
+                fields = quality_missing(db, case)
                 questions = texts.question(fields, quality=True, crop=request["crop"],
-                                           view=request["view"], numbered=True) if fields else ""
+                                           view=request["view"], numbered=True,
+                                           differential=request.get("differential")) if fields else ""
                 message = texts.text("clarify", questions=questions) + "\n" + texts.TEXT["reply_here"]
                 repeated = db.execute(
                     "SELECT 1 FROM clarification_outbox WHERE case_id=? AND phase='QUALITY_CLARIFY' AND message=? "

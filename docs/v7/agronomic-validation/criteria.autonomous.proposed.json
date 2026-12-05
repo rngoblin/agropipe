@@ -1,0 +1,22 @@
+{
+  "schema": "agro.v7.scientific-preregistration/v1",
+  "frozen_at": null,
+  "corpus_sha256": null,
+  "science_sha256": null,
+  "catalog_sha256": null,
+  "system_sha256": null,
+  "model_config_sha256": null,
+  "case_input_bundle_sha256": null,
+  "minimum_cases_per_crop_and_kind": 30,
+  "minimum_expected_decisions_per_kind": 15,
+  "minimum_diagnostic_top1_accuracy": 0.85,
+  "minimum_hold_and_clarify_recall": 0.9,
+  "minimum_pass_recall": 0.6,
+  "minimum_probability_coverage": 0.8,
+  "maximum_observed_calibration_gap": 0.15,
+  "maximum_zero_error_upper95": 0.02,
+  "minimum_rule_positive": 30,
+  "minimum_rule_negative": 30,
+  "minimum_dialogue_cases": 15,
+  "minimum_dialogue_helpful_fraction": 0.8
+}

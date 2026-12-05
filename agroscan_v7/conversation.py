@@ -264,10 +264,10 @@ def handle(store, db, *, bot, client, entitlement, key, digest, raw, payload, ta
     return result
 
 
-def _followup_materials(session, case, payload, prompt):
+def _followup_materials(session, case, payload, prompt, *, missing=()):
     asked = session["asked"] or ""
     current = asked.split(":", 1)[1] if case and asked.startswith(case + ":") else None
-    current = current or next(iter(prompt["fields"]), None)
+    current = current or next(iter(missing or prompt["fields"]), None)
     unavailable = set()
     exhausted = continue_without = False
     useful = []
@@ -278,7 +278,9 @@ def _followup_materials(session, case, payload, prompt):
             unavailable.add("photos")
             continue_without |= bool(re.search(r"\bпродолж\w*", line, re.I))
         elif UNKNOWN_ANSWER.fullmatch(line):
-            if current:
+            if current == "visual_description" and prompt.get("differential"):
+                unavailable.add(intake.alternate_target(prompt))
+            elif current:
                 unavailable.add("photos" if current == "remaining_photo" else current)
         elif line.strip():
             useful.append(line)
@@ -287,8 +289,9 @@ def _followup_materials(session, case, payload, prompt):
         payload["unavailable"] = sorted(unavailable)
     if continue_without:
         payload["continue_without"] = True
-    if current == "visual_description" and any(SYMPTOM.search(line) for line in useful):
-        payload["alternate"] = prompt.get("view") or "closeup"
+    vocabulary = intake.DIAGNOSTIC_WORDS if prompt.get("differential") else SYMPTOM
+    if current == "visual_description" and any(vocabulary.search(line) for line in useful):
+        payload["alternate"] = intake.alternate_target(prompt)
     return exhausted
 
 
@@ -302,9 +305,13 @@ def _followup_reply(session, case, prompt, missing):
         labels = [texts.MATERIAL_LABELS.get(name, texts.MATERIAL_LABELS["symptoms"]) for name in missing]
         return texts.text("still_missing", materials=", ".join(dict.fromkeys(labels)))
     session["asked"] = key
-    question = texts.alternative_question(view) if field == "visual_description" else texts.question(
-        missing, quality=True, crop=crop, view=view, numbered=True,
-    )
+    differential = prompt.get("differential")
+    if field == "visual_description" and not differential:
+        question = texts.alternative_question(view)
+    else:
+        issues = [field] if field == "visual_description" else missing
+        question = texts.question(issues, quality=True, crop=crop, view=view, numbered=True,
+                                  differential=differential)
     return texts.TEXT["partial_followup"] + "\n" + question
 
 
@@ -390,7 +397,8 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
                     return _result(texts.WHEAT_TYPE_NEGATIVE, case=target)
     if pending_prompt or (explicit != ["/case"] and (not target or active[target]["state"] in EDITABLE)):
         prompt = pending_prompt or {"fields": ["photos"]}
-        exhausted = _followup_materials(session, target, payload, prompt)
+        missing_now = intake.quality_missing(db, target) if prompt.get("differential") else ()
+        exhausted = _followup_materials(session, target, payload, prompt, missing=missing_now)
     if explicit not in (["/case"], ["/supplement"]) and not isinstance(command, int):
         payload = freeform(payload, raw, expected)
     if target and payload["crop"] not in ("UNKNOWN", active[target]["crop"]) and active[target]["crop"] not in (None, "UNKNOWN") and explicit != ["/supplement"]:
@@ -505,7 +513,8 @@ def apply_waiting(store, db, case, binding, entitlement):
 
     payload = pending["payload"]
     prompt = intake.pending_request(db, case)
-    exhausted = _followup_materials(session, case, payload, prompt)
+    missing_now = intake.quality_missing(db, case) if prompt and prompt.get("differential") else ()
+    exhausted = _followup_materials(session, case, payload, prompt, missing=missing_now)
     missing = intake.quality_missing(db, case, payload)
     combined = intake.merge_payload(intake.latest_input(db, case), payload)
     progress = intake.new_evidence(intake.analysis_input(db, case), combined)

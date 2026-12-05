@@ -163,7 +163,7 @@ def text(key, **values):
     return TEXT[key].format(**values)
 
 
-def question(issues, *, quality=False, crop="UNKNOWN", view=None, numbered=False):
+def question(issues, *, quality=False, crop="UNKNOWN", view=None, numbered=False, differential=None):
     keys = list(dict.fromkeys(issues))
     if not keys:
         return TEXT["q_alternatives"] if quality else TEXT["help"]
@@ -173,6 +173,10 @@ def question(issues, *, quality=False, crop="UNKNOWN", view=None, numbered=False
         "photos": (REPRODUCTIVE_QUESTIONS.get(crop) if view == "reproductive" else VIEW_QUESTIONS.get(view)),
         "visual_description": ALTERNATIVE_QUESTIONS.get(view, ALTERNATIVE_QUESTIONS["closeup"]),
     }
+    if differential:
+        preferred[differential["field"]] = differential["text"]
+        if differential.get("without_photo"):
+            preferred["visual_description"] = differential["without_photo"]
     sentences = [preferred.get(key) or TEXT["q_" + key] for key in keys]
     if numbered and not (len(sentences) == 1 and sentences[0] == WHEAT_TYPE_QUESTION):
         return "\n".join(f"{index}. {sentence}" for index, sentence in enumerate(sentences, 1))

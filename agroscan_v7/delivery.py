@@ -138,7 +138,8 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None,
             from .release import require_current_decision
 
             require_report(db, row["report_id"])
-            require_current_decision(store, db, row["report_id"])
+            require_current_decision(store, db, row["report_id"],
+                                     required=type(transport) is MAXHTTPTransport)
             if commercial_case is not None:
                 from .release import ACTOR
 
@@ -199,7 +200,7 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None,
                     raise Conflict("stale_delivery_lease")
                 if event["category"] == "send_started":
                     access.require_active(db, row["recipient"])
-                    if live_commercial:
+                    if governed:
                         current = policy_for(db)
                         require_worker_authority(store, db, current, case=commercial_case,
                                                  recipient=row["recipient"])
@@ -207,7 +208,7 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None,
                                 or db.execute("SELECT delivery_hold FROM controls").fetchone()[0]):
                             raise Conflict("public_delivery_hold")
                         require_report(db, row["report_id"])
-                        require_current_decision(store, db, row["report_id"])
+                        require_current_decision(store, db, row["report_id"], required=True)
                 store._audit(
                     db,
                     row["case_id"],

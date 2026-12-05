@@ -180,20 +180,13 @@ class CommercialTests(unittest.TestCase):
 
     def approval(self):
         private = self.store.path.parent
-        evidence = {
-            "criteria_sha256": "2" * 64, "catalog_sha256": quality.digest(self.book),
-            "system_sha256": release.system_digest(),
-        }
+        evidence, result = guided.release_fixture(self.book, self.cfg.digest)
         control = private / "control-report.json"
-        control.write_text(canonical({
-            **evidence, "split": "control", "corpus_sha256": "1" * 64,
-            "control": {"outcome": "PASS", "blockers": []},
-        }))
+        control.write_text(canonical(result))
         control.chmod(0o600)
         approval = private / "approval.json"
         approval.write_text(canonical({
-            **evidence, "schema": "agro.v7.auto-release-approval/v1",
-            "control_outcome": "PASS", "owner_reference": "synthetic-test",
+            **evidence, "schema": release.QUALIFICATION, "control_outcome": "PASS",
             "control_report_sha256": hashlib.sha256(control.read_bytes()).hexdigest(),
             "model_config_sha256": self.cfg.digest, "database_path": str(self.store.path),
             "expires": 3000,

@@ -23,8 +23,27 @@ from agroscan_v7.store import Conflict, Store, canonical
 ROOT = Path(__file__).parent / "fixtures"
 CASE_TEXT = (
     "/case\nКультура: подсолнечник\nФаза: 4 листа\nПогода: дождь\n"
-    "Обработки: неизвестно\nРаспределение: край поля\nСимптомы: пятна на листьях"
+    "Обработки: неизвестно\nРаспределение: край поля\nРегион: RU-KDA\nСимптомы: пятна на листьях"
 )
+
+
+def release_fixture(catalog, config_sha256):
+    from agroscan_v7 import release, scientific_validation
+    from agroscan_v7.provider import LIVE_MODEL, LIVE_PROVIDER
+
+    evidence = {
+        "criteria_sha256": "2" * 64, "catalog_sha256": quality.digest(catalog),
+        "system_sha256": release.system_digest(), "model_config_sha256": config_sha256,
+    }
+    return evidence, {
+        **evidence, "schema": scientific_validation.REPORT, "split": "control",
+        "model": LIVE_MODEL, "provider": LIVE_PROVIDER,
+        "corpus_sha256": "1" * 64, "science_sha256": "3" * 64,
+        "case_input_bundle_sha256": "4" * 64, "predictions_sha256": "5" * 64,
+        "dialogue": {"pass": True},
+        "rules": {code: {"RU-KDA": {"pass": True}} for code in catalog["rules"]},
+        "control": {"outcome": "PASS", "blockers": []},
+    }
 
 
 def catalog_fixture():

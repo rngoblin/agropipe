@@ -224,18 +224,14 @@ class AutomaticReleaseTests(unittest.TestCase):
             self.assertEqual(store.inspect(case)["state"], "AWAITING_APPROVAL")
             self.assertFalse(release.run_once(store))
             private = store.path.parent
-            control_bytes = canonical({
-                "split": "control", "corpus_sha256": "1" * 64, "criteria_sha256": "2" * 64,
-                "catalog_sha256": quality.digest(fixture), "system_sha256": release.system_digest(),
-                "control": {"outcome": "PASS", "blockers": []},
-            }).encode()
+            evidence, result = guided.release_fixture(fixture, source.cfg.digest)
+            control_bytes = canonical(result).encode()
             control = private / "control-report.json"
             control.write_bytes(control_bytes)
             control.chmod(0o600)
             receipt = private / "approval.json"
             raw = canonical({
-                "schema": "agro.v7.auto-release-approval/v1",
-                "control_outcome": "PASS", "owner_reference": "synthetic-test",
+                **evidence, "schema": release.QUALIFICATION, "control_outcome": "PASS",
                 "control_report_sha256": hashlib.sha256(control_bytes).hexdigest(),
                 "criteria_sha256": "2" * 64, "model_config_sha256": source.cfg.digest,
                 "database_path": str(store.path), "system_sha256": release.system_digest(),
@@ -243,6 +239,17 @@ class AutomaticReleaseTests(unittest.TestCase):
             }).encode()
             receipt.write_bytes(raw)
             receipt.chmod(0o600)
+            legacy = json.loads(raw)
+            legacy.update(schema="agro.v7.auto-release-approval/v1", owner_reference="test-only")
+            old_path = private / "old-approval.json"
+            old_raw = canonical(legacy).encode()
+            old_path.write_bytes(old_raw)
+            old_path.chmod(0o600)
+            with patch.dict(os.environ, {
+                release.FLAG: "1", "AGROSCAN_V7_AUTO_RELEASE_APPROVAL": str(old_path),
+                "AGROSCAN_V7_AUTO_RELEASE_APPROVAL_SHA256": hashlib.sha256(old_raw).hexdigest(),
+            }), self.assertRaisesRegex(Conflict, "automatic_release_approval_required"):
+                release.run_once(store)
             with patch.dict(os.environ, {release.FLAG: "1"}), self.assertRaisesRegex(
                 Conflict, "automatic_release_approval_required"
             ):

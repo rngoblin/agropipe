@@ -368,6 +368,64 @@ class CommercialRuntimeTests(unittest.TestCase):
             self.prepare_closed(iterative=True, doc_change=lambda doc: doc.update(schema=closed_e2e.STANDARD_AUTHORITY))
         self.assertIsNone(self.query("SELECT name FROM sqlite_master WHERE name='closed_e2e_authority'"))
 
+    def test_candidate_questions_on_max_do_not_issue_a_diagnosis_or_charge_again(self):
+        from agroscan_v7 import knowledge_cards
+        from test_phenology import visual_observation
+
+        self.prepare_closed(iterative=True)
+        obs, reason = visual_observation()
+        obs["visual"]["missing_views"] = ["closeup"]
+        common = {**reason["hypotheses"][0], "confidence": "medium"}
+        reason["hypotheses"] = [
+            {**common, "id": "h1", "label": "sunflower-rust"},
+            {**common, "id": "h2", "label": "sunflower-septoria"},
+            {**common, "id": "h3", "label": "sunflower-alternaria"},
+        ]
+        self.outputs = [obs, reason]
+        self.args.voice_config = "offline-voice-fixture"
+        self.photos["/voice"] = (b"OggS-audio-fixture", "audio/ogg")
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", False)
+        with patch("agroscan_v7.voice.LocalVoice.from_file",
+                   return_value=lambda *_: "На листе отдельные выпуклые бугорки, тёмных точек внутри пятен нет."):
+            self.deliveries_allowed()
+            self.web()
+        self.forward(self.message("differential-start", text="Подсолнечник, пятна очагами."))
+        row = self.until(lambda: self.query("SELECT id,state FROM cases"),
+                         lambda row: row and row["state"] == "QUALITY_CLARIFY")
+        case = row["id"]
+        first = self.store.checkpoint(case, "VALIDATING", cycle=0)
+        question = knowledge_cards.resolve(first["differential_question"])
+        self.assertEqual(first["assessment"]["hypotheses"], [])
+        self.until(lambda: [body.get("text", "") for _, body in self.messages],
+                   lambda replies: any(question["text"] in reply for reply in replies))
+        self.forward(self.message("differential-no-photo", text="Дополнительных фотографий нет.", photos=False))
+        self.until(lambda: [body.get("text", "") for _, body in self.messages],
+                   lambda replies: any(question["without_photo"] in reply for reply in replies))
+        narrower = {**reason, "hypotheses": [h for h in reason["hypotheses"]
+                                          if h["label"] != first["differential_question"]["card"]]}
+        self.outputs = [obs, narrower]
+        followup = self.message("differential-description",
+                                text="На нижней стороне листа отдельные выпуклые бугорки.", photos=False)
+        self.forward(followup)
+        self.forward(followup)
+        self.until(lambda: self.store.checkpoint(case, "VALIDATING", cycle=1), bool)
+        later = self.store.checkpoint(case, "VALIDATING", cycle=1)
+        self.assertEqual(later["quality_gate"]["status"], "CLARIFY")
+        next_question = knowledge_cards.resolve(later["differential_question"])
+        self.assertNotEqual(first["differential_question"]["pair"], later["differential_question"]["pair"])
+        self.until(lambda: [body.get("text", "") for _, body in self.messages],
+                   lambda replies: any(next_question["without_photo"] in reply for reply in replies))
+        self.outputs = [obs, {**narrower, "hypotheses": narrower["hypotheses"][:1]}]
+        voice = json.loads(self.message("differential-voice", text=None, photos=False))
+        voice["message"]["body"]["attachments"] = [{"type": "audio", "payload": {"url": "https://st.max.ru/voice"}}]
+        raw = canonical(voice).encode()
+        self.forward(raw)
+        self.forward(raw)
+        final = self.until(lambda: self.store.checkpoint(case, "VALIDATING", cycle=2), bool)
+        self.assertNotIn("differential_question", final)
+        self.assertEqual(final["assessment"]["hypotheses"], [])
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 6, 0))
+
     def test_attachment_error_notices_respect_hold_and_send_at_most_once(self):
         self.prepare_closed()
         self.attachment_failure = True
@@ -720,7 +778,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertNotIn(texts.TEXT["q_growth_stage"], self.messages[-1][1]["text"])
         self.assertIn(b"bbch_reference", self.models[1])
         self.assertEqual(self.crm.records[case]["photo_assessment"]["stage"]["code"], "14")
-        answer = self.message("photo-first-field", text="Пятна встречаются очагами.", photos=False)
+        answer = self.message("photo-first-field", text="Пятна встречаются очагами.\nРегион: RU-KDA", photos=False)
         self.forward(answer)
         self.forward(answer)
         record = self.until(lambda: self.crm.records.get(case),

@@ -1,0 +1,1585 @@
+{
+  "schema": "agro.v7.knowledge-cards/v1",
+  "revision": "2026-12-05.2",
+  "crop": "corn",
+  "status": "scientific_validation_required",
+  "sources": {
+    "bba-bbch-2001": {
+      "publisher": "Biologische Bundesanstalt für Land- und Forstwirtschaft",
+      "title": "Growth stages of mono- and dicotyledonous plants: BBCH Monograph",
+      "version": "Uwe Meier (ed.), 2nd ed., 2001",
+      "url": "https://plantevaernonline.dlbr.dk/cp/Documents/bbcheng.pdf#page=24"
+    },
+    "cimmyt-maize-2004": {
+      "publisher": "CIMMYT Maize Program",
+      "title": "Maize Diseases: A Guide for Field Identification",
+      "version": "4th ed., 2004, ISBN 970-648-109-5",
+      "url": "https://repository.cimmyt.org/server/api/core/bitstreams/687d30d8-6eba-4f08-9b38-d9bbe5b2e734/content"
+    },
+    "cpn-corn-ear-rots-2024": {
+      "publisher": "Crop Protection Network",
+      "title": "An Overview of Ear Rots",
+      "version": "CPN-2001, 2024 update, DOI 10.31274/cpn-20190620-001",
+      "url": "https://cropprotectionnetwork.org/publications/an-overview-of-ear-rots"
+    },
+    "eppo-corn-smut": {
+      "publisher": "EPPO Global Database",
+      "title": "Sporisorium reilianum (SPHTRE): Overview",
+      "version": "Web edition, accessed 2026-12-05",
+      "url": "https://gd.eppo.int/taxon/SPHTRE"
+    },
+    "eppo-diabvi-2023": {
+      "publisher": "EPPO Global Database",
+      "title": "EPPO Datasheet: Diabrotica virgifera virgifera",
+      "version": "DIABVI, Detection and Identification updated 2023-04-18",
+      "url": "https://gd.eppo.int/taxon/DIABVI/datasheet"
+    },
+    "lindsey-2021": {
+      "publisher": "Agronomy Journal",
+      "title": "Lindsey et al. Impact of imposed root lodging on corn growth and yield",
+      "version": "2021, 113(6), 5054–5062, DOI 10.1002/agj2.20848",
+      "url": "https://acsess.onlinelibrary.wiley.com/doi/full/10.1002/agj2.20848"
+    },
+    "picot-2012": {
+      "publisher": "Plant Pathology",
+      "title": "Picot et al. Interactions between Fusarium verticillioides and Fusarium graminearum in maize ears and consequences for fungal development and mycotoxin accumulation",
+      "version": "2012, 61(1), 140–151, DOI 10.1111/j.1365-3059.2011.02503.x",
+      "url": "https://bsppjournals.onlinelibrary.wiley.com/doi/10.1111/j.1365-3059.2011.02503.x"
+    },
+    "rsc-nn-smut-2026": {
+      "publisher": "Нижегородский филиал ФГБУ «Россельхозцентр»",
+      "title": "Пузырчатая головня кукурузы",
+      "version": "Сигнализационное сообщение №30, 13.07.2026",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/privolzhskiy/nizhegorodskaya-oblast/signalizatsionnoe-soobshchenie-30-ot-13-07-2026-g-puzyrchataya-golovnya-kukuruzy/"
+    },
+    "rsc-voronezh-smut-2024": {
+      "publisher": "Воронежский филиал ФГБУ «Россельхозцентр»",
+      "title": "Пыльная головня кукурузы",
+      "version": "Сигнализационное сообщение №56 от 21.08.2024",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/tsentralnyy-okrug/voronezhskaya-oblast/signalizatsionnoe-soobshchenie-56-ot-21-08-2024-g-pylnaya-golovnya-kukuruzy/"
+    },
+    "umn-corn-rust": {
+      "publisher": "University of Minnesota Extension",
+      "title": "Common rust on corn",
+      "version": "Reviewed 2018",
+      "url": "https://extension.umn.edu/agriculture/crop-production/corn/common-rust-on-corn"
+    },
+    "umn-gls": {
+      "publisher": "University of Minnesota Extension",
+      "title": "Gray leaf spot on corn",
+      "version": "Reviewed 2018",
+      "url": "https://extension.umn.edu/agriculture/crop-production/corn/gray-leaf-spot-on-corn"
+    },
+    "umn-hail": {
+      "publisher": "University of Minnesota Extension",
+      "title": "Wind and hail damage on corn",
+      "version": "Web edition, accessed 2026-12-05",
+      "url": "https://extension.umn.edu/agriculture/crop-production/corn/wind-and-hail-damage"
+    },
+    "umn-nclb": {
+      "publisher": "University of Minnesota Extension",
+      "title": "Northern corn leaf blight",
+      "version": "Reviewed 2018",
+      "url": "https://extension.umn.edu/agriculture/crop-production/corn/northern-corn-leaf-blight"
+    }
+  },
+  "cards": [
+    {
+      "id": "corn-nclb",
+      "label": "Северный гельминтоспориоз кукурузы (NCLB)",
+      "kind": "disease",
+      "group": "corn-leaf-marks",
+      "organs": [
+        {
+          "text": "Листовая пластинка. Первые поражения часто заметны на нижних листьях.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Turcicum leaf blight, p. 17 / PDF p. 22"
+            },
+            {
+              "source": "umn-nclb",
+              "locator": "Symptoms"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Малые овальные пятна увеличиваются и образуют продолговатые некрозы, суженные к концам. Светло-бурые зрелые пятна могут сливаться.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Turcicum leaf blight, p. 17 / PDF p. 22"
+            },
+            {
+              "source": "umn-nclb",
+              "locator": "Symptoms"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Пятна часто заметны при появлении рылец (ориентир BBCH 63) и позднее. Раннее развитие возможно.",
+          "refs": [
+            {
+              "source": "umn-nclb",
+              "locator": "Conditions and timing that favor disease"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stage 6, PDF p. 25"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Длительное увлажнение листьев в умеренно тёплую погоду благоприятствует развитию.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Turcicum leaf blight, p. 17 / PDF p. 22"
+            },
+            {
+              "source": "umn-nclb",
+              "locator": "Conditions and timing that favor disease"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "corn-gls",
+          "distinguish": {
+            "text": "Веретеновидные пятна поддерживают NCLB. Ровные боковые границы по соседним жилкам поддерживают серую пятнистость.",
+            "refs": [
+              {
+                "source": "umn-nclb",
+                "locator": "Symptoms"
+              },
+              {
+                "source": "umn-gls",
+                "locator": "Symptoms"
+              }
+            ]
+          }
+        },
+        {
+          "id": "corn-common-rust",
+          "distinguish": {
+            "text": "Ищите плоский некроз или отдельные приподнятые порошащие пустулы. Пустулы поддерживают ржавчину.",
+            "refs": [
+              {
+                "source": "umn-nclb",
+                "locator": "Symptoms"
+              },
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Common rust, p. 9 / PDF p. 14"
+              }
+            ]
+          }
+        },
+        {
+          "id": "corn-southern-rust",
+          "distinguish": {
+            "text": "Суженный продолговатый некроз отличается от отдельных выпуклых, обычно мелких оранжевых пустул. При слившихся поражениях ищите отдельные структуры.",
+            "refs": [
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Turcicum leaf blight, p. 17 / PDF p. 22"
+              },
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Polysora rust, p. 10 / PDF p. 15"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Общий вид подсохшего листа без различимых концов пятен и жилок оставляет причины открытыми.",
+          "refs": [
+            {
+              "source": "umn-nclb",
+              "locator": "Symptoms"
+            },
+            {
+              "source": "umn-gls",
+              "locator": "Symptoms"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-gls",
+          "field": "photos",
+          "text": "Пришлите крупный план отдельного пятна целиком, чтобы были видны его концы и ближайшие жилки.",
+          "refs": [
+            {
+              "source": "umn-nclb",
+              "locator": "Symptoms"
+            },
+            {
+              "source": "umn-gls",
+              "locator": "Symptoms"
+            }
+          ],
+          "without_photo": "Как выглядит край отдельного пятна: концы сужаются или боковые границы идут прямо вдоль жилок?"
+        },
+        {
+          "against": "corn-common-rust",
+          "field": "symptoms",
+          "text": "Изменения выглядят как плоские сухие пятна или как мелкие выступающие бугорки?",
+          "refs": [
+            {
+              "source": "umn-nclb",
+              "locator": "Symptoms"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            }
+          ]
+        },
+        {
+          "against": "corn-southern-rust",
+          "field": "photos",
+          "text": "Покажите пятно целиком и край повреждения крупным планом, чтобы различить отдельные выпуклые точки.",
+          "without_photo": "Опишите край пятна. Видны отдельные оранжевые бугорки или ткань побурела сплошной полосой с суженными концами?",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Turcicum leaf blight, p. 17 / PDF p. 22"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            }
+          ]
+        },
+        {
+          "against": "corn-common-rust",
+          "field": "photos",
+          "text": "Покажите целое пятно и его край крупным планом с видимой поверхностью листа.",
+          "without_photo": "Что видно на листе: приподнятые бурые бугорки или длинные плоские пятна с суженными концами?",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Turcicum leaf blight, p. 17 / PDF p. 22"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "corn-gls",
+      "label": "Серая пятнистость листьев кукурузы",
+      "kind": "disease",
+      "group": "corn-leaf-marks",
+      "organs": [
+        {
+          "text": "Листовая пластинка, промежутки между жилками.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Gray leaf spot, p. 34 / PDF p. 39"
+            },
+            {
+              "source": "umn-gls",
+              "locator": "Symptoms"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Зрелые серые или бурые пятна часто прямоугольные и вытянуты между жилками. У молодых пятен может быть ореол.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Gray leaf spot, p. 34 / PDF p. 39"
+            },
+            {
+              "source": "umn-gls",
+              "locator": "Symptoms"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "У восприимчивых гибридов болезнь часто развивается от появления рылец (ориентир BBCH 63) до созревания. Это лишь контекст появления признаков.",
+          "refs": [
+            {
+              "source": "umn-gls",
+              "locator": "Conditions and timing that favor disease"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stage 6, PDF p. 25"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stages 7–8, PDF p. 25"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Развитию способствуют продолжительное увлажнение и умеренно тёплая или тёплая погода.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Gray leaf spot, p. 34 / PDF p. 39"
+            },
+            {
+              "source": "umn-gls",
+              "locator": "Conditions and timing that favor disease"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "corn-nclb",
+          "distinguish": {
+            "text": "Боковые края зрелых пятен по жилкам поддерживают серую пятнистость. Для NCLB характернее длинное пятно с суженными концами.",
+            "refs": [
+              {
+                "source": "umn-gls",
+                "locator": "Symptoms"
+              },
+              {
+                "source": "umn-nclb",
+                "locator": "Symptoms"
+              }
+            ]
+          }
+        },
+        {
+          "id": "corn-southern-rust",
+          "distinguish": {
+            "text": "Плоские прямоугольные некрозы поддерживают пятнистость. Мелкие округлые оранжевые пустулы поддерживают ржавчину.",
+            "refs": [
+              {
+                "source": "umn-gls",
+                "locator": "Symptoms"
+              },
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Polysora rust, p. 10 / PDF p. 15"
+              }
+            ]
+          }
+        },
+        {
+          "id": "corn-common-rust",
+          "distinguish": {
+            "text": "Зрелые некрозы, ограниченные жилками, отличаются от приподнятых бурых пустул, которые бывают на обеих сторонах листа.",
+            "refs": [
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Gray leaf spot, p. 34 / PDF p. 39"
+              },
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Common rust, p. 9 / PDF p. 14"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "У слившихся зрелых пятен первоначальный контур может быть утрачен. У разных гибридов форма и цвет варьируют.",
+          "refs": [
+            {
+              "source": "umn-gls",
+              "locator": "Symptoms"
+            },
+            {
+              "source": "umn-nclb",
+              "locator": "Symptoms"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-nclb",
+          "field": "photos",
+          "text": "Снимите несколько небольших отдельных пятен так, чтобы различались жилки между ними.",
+          "refs": [
+            {
+              "source": "umn-gls",
+              "locator": "Symptoms"
+            },
+            {
+              "source": "umn-nclb",
+              "locator": "Symptoms"
+            }
+          ],
+          "without_photo": "Видно ли у отдельных пятен две ровные параллельные стороны вдоль жилок?"
+        },
+        {
+          "against": "corn-southern-rust",
+          "field": "symptoms",
+          "text": "На листе мелкие выпуклые оранжевые точки или плоские пятна между жилками?",
+          "refs": [
+            {
+              "source": "umn-gls",
+              "locator": "Symptoms"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            }
+          ]
+        },
+        {
+          "against": "corn-common-rust",
+          "field": "photos",
+          "text": "Пришлите крупный план края пятна с жилками и обратной стороны листа.",
+          "without_photo": "Пятно заканчивается у жилок или видны отдельные выпуклые бурые точки с обеих сторон листа?",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Gray leaf spot, p. 34 / PDF p. 39"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            }
+          ]
+        },
+        {
+          "against": "corn-southern-rust",
+          "field": "photos",
+          "text": "Покажите верхнюю сторону листа при боковом свете и край пятна, где различимы жилки.",
+          "without_photo": "Участки плоские и ограничены жилками или приподняты в виде мелких округлых точек?",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Gray leaf spot, p. 34 / PDF p. 39"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "corn-common-rust",
+      "label": "Обыкновенная ржавчина кукурузы",
+      "kind": "disease",
+      "group": "corn-leaf-marks",
+      "organs": [
+        {
+          "text": "Пустулы могут быть видны с обеих сторон листовой пластинки.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Мелкие приподнятые пустулы часто удлинённые и бурые. При старении они темнеют.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Проявление может стать заметнее около выхода метёлки (макрофаза BBCH 5). Саму стадию определяют по метёлке.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stage 5, PDF p. 24"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Росу, длительное увлажнение листьев и относительно прохладную погоду следует учитывать как фон.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            },
+            {
+              "source": "umn-corn-rust",
+              "locator": "Conditions and timing that favor disease"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "corn-southern-rust",
+          "distinguish": {
+            "text": "У обыкновенной ржавчины пустулы чаще более вытянутые и бурые. Мелкие округлые светло-оранжевые пустулы характернее для южной ржавчины.",
+            "refs": [
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Common rust, p. 9 / PDF p. 14"
+              },
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Polysora rust, p. 10 / PDF p. 15"
+              }
+            ]
+          }
+        },
+        {
+          "id": "corn-nclb",
+          "distinguish": {
+            "text": "При ржавчине ищите отдельные пустулы. Плоские продолговатые некрозы поддерживают NCLB.",
+            "refs": [
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Common rust, p. 9 / PDF p. 14"
+              },
+              {
+                "source": "umn-nclb",
+                "locator": "Symptoms"
+              }
+            ]
+          }
+        },
+        {
+          "id": "corn-gls",
+          "distinguish": {
+            "text": "Зрелые некрозы, ограниченные жилками, отличаются от приподнятых бурых пустул, которые бывают на обеих сторонах листа.",
+            "refs": [
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Gray leaf spot, p. 34 / PDF p. 39"
+              },
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Common rust, p. 9 / PDF p. 14"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Обе ржавчины могут давать потемневшие пустулы. Размытый снимок или один цвет недостаточны для видового вывода.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-southern-rust",
+          "field": "photos",
+          "text": "Снимите обе стороны одного листа в рассеянном свете, чтобы различались цвет и форма отдельных бугорков.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            }
+          ],
+          "without_photo": "Какие бугорки преобладают: удлинённые бурые или мелкие округлые оранжевые?"
+        },
+        {
+          "against": "corn-nclb",
+          "field": "symptoms",
+          "text": "По сравнению со здоровой тканью поражения выступают или лежат в одной плоскости с листом?",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            },
+            {
+              "source": "umn-nclb",
+              "locator": "Symptoms"
+            }
+          ]
+        },
+        {
+          "against": "corn-gls",
+          "field": "photos",
+          "text": "Пришлите крупный план края пятна с жилками и обратной стороны листа.",
+          "without_photo": "Пятно заканчивается у жилок или видны отдельные выпуклые бурые точки с обеих сторон листа?",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Gray leaf spot, p. 34 / PDF p. 39"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            }
+          ]
+        },
+        {
+          "against": "corn-nclb",
+          "field": "photos",
+          "text": "Покажите целое пятно и его край крупным планом с видимой поверхностью листа.",
+          "without_photo": "Что видно на листе: приподнятые бурые бугорки или длинные плоские пятна с суженными концами?",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Turcicum leaf blight, p. 17 / PDF p. 22"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "inspect_leaf_underside",
+        "consult_agronomist"
+      ]
+    },
+    {
+      "id": "corn-southern-rust",
+      "label": "Южная ржавчина кукурузы (Puccinia polysora)",
+      "kind": "disease",
+      "group": "corn-leaf-marks",
+      "organs": [
+        {
+          "text": "Листья. Осматривают обе стороны пластинки.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Отдельные пустулы обычно мельче, светлее и более округлые, чем при обыкновенной ржавчине. По мере старения могут буреть.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "В справочнике описана связь с жаркими влажными условиями. Местное наличие патогена по погоде не устанавливают.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "corn-common-rust",
+          "distinguish": {
+            "text": "Светло-оранжевая окраска и округлая форма молодых пустул поддерживают южную ржавчину. Удлинённые бурые пустулы поддерживают обыкновенную ржавчину.",
+            "refs": [
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Polysora rust, p. 10 / PDF p. 15"
+              },
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Common rust, p. 9 / PDF p. 14"
+              }
+            ]
+          }
+        },
+        {
+          "id": "corn-gls",
+          "distinguish": {
+            "text": "Рельефные пустулы поддерживают ржавчину. Серо-бурые плоские полоски вдоль жилок поддерживают серую пятнистость.",
+            "refs": [
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Polysora rust, p. 10 / PDF p. 15"
+              },
+              {
+                "source": "umn-gls",
+                "locator": "Symptoms"
+              }
+            ]
+          }
+        },
+        {
+          "id": "corn-nclb",
+          "distinguish": {
+            "text": "Суженный продолговатый некроз отличается от отдельных выпуклых, обычно мелких оранжевых пустул. При слившихся поражениях ищите отдельные структуры.",
+            "refs": [
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Turcicum leaf blight, p. 17 / PDF p. 22"
+              },
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Polysora rust, p. 10 / PDF p. 15"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Характер пустул сам по себе не даёт точного BBCH. Для видовой идентификации при перекрывающихся признаках требуется очная или лабораторная проверка.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stage 5, PDF p. 24"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stage 6, PDF p. 25"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-common-rust",
+          "field": "photos",
+          "text": "Снимите участок с молодыми, ещё не потемневшими бугорками и нижнюю сторону того же листа.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common rust, p. 9 / PDF p. 14"
+            }
+          ],
+          "without_photo": "Если есть свежие бугорки, каковы их цвет и форма при дневном свете?"
+        },
+        {
+          "against": "corn-gls",
+          "field": "symptoms",
+          "text": "У поражения есть отдельные выпуклые точки или оно выглядит как плоский участок между жилками?",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            },
+            {
+              "source": "umn-gls",
+              "locator": "Symptoms"
+            }
+          ]
+        },
+        {
+          "against": "corn-nclb",
+          "field": "photos",
+          "text": "Покажите пятно целиком и край повреждения крупным планом, чтобы различить отдельные выпуклые точки.",
+          "without_photo": "Опишите край пятна. Видны отдельные оранжевые бугорки или ткань побурела сплошной полосой с суженными концами?",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Turcicum leaf blight, p. 17 / PDF p. 22"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            }
+          ]
+        },
+        {
+          "against": "corn-gls",
+          "field": "photos",
+          "text": "Покажите верхнюю сторону листа при боковом свете и край пятна, где различимы жилки.",
+          "without_photo": "Участки плоские и ограничены жилками или приподняты в виде мелких округлых точек?",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Gray leaf spot, p. 34 / PDF p. 39"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Polysora rust, p. 10 / PDF p. 15"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "inspect_leaf_underside",
+        "consult_agronomist"
+      ]
+    },
+    {
+      "id": "corn-rootworm",
+      "label": "Повреждение корней личинками Diabrotica",
+      "kind": "pest",
+      "group": "corn-lodging",
+      "organs": [
+        {
+          "text": "Корни и основание стебля, где заметны последствия утраты опоры.",
+          "refs": [
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification: Symptoms"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Личинки могут объедать корни, оставлять ходы и ослаблять опору. Стебель может изгибаться у почвы, а растение полегать.",
+          "refs": [
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification: Symptoms"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "При оценке риска полезна история повторной кукурузы на участке. Сама история посевов недостаточна для идентификации.",
+          "refs": [
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Biology"
+            },
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification: Morphology; Detection and inspection methods"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "corn-storm",
+          "distinguish": {
+            "text": "Ходы или объедание поддерживают питание личинок. Одновременный наклон после сильного ветра по переувлажнённой почве поддерживает механическое полегание. Причины могут сочетаться.",
+            "refs": [
+              {
+                "source": "eppo-diabvi-2023",
+                "locator": "Detection and Identification: Symptoms"
+              },
+              {
+                "source": "umn-hail",
+                "locator": "Assessing crop survivability: Root lodging; Stalk breakage"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Ходы и полегание неспецифичны. Подвид и факт присутствия вредителя требуют идентификации. По наклону стебля BBCH не устанавливается.",
+          "refs": [
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification: Symptoms"
+            },
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification: Morphology; Detection and inspection methods"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stage 5, PDF p. 24"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-storm",
+          "field": "photos",
+          "text": "Если у вас есть снимок уже осмотренных корней, пришлите его крупным планом вместе с основанием стебля.",
+          "refs": [
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification: Symptoms"
+            },
+            {
+              "source": "umn-hail",
+              "locator": "Assessing crop survivability: Root lodging; Stalk breakage"
+            }
+          ],
+          "without_photo": "Что было видно при осмотре: объеденные участки и ходы или корни наклонились вместе с комом почвы?"
+        },
+        {
+          "against": "corn-storm",
+          "field": "management_history",
+          "text": "Какая культура росла на этом участке в прошлом сезоне?",
+          "refs": [
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Biology"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "consult_agronomist"
+      ]
+    },
+    {
+      "id": "corn-storm",
+      "label": "Повреждение кукурузы ветром или градом",
+      "kind": "abiotic",
+      "group": "corn-lodging",
+      "organs": [
+        {
+          "text": "Основание стебля, верхние междоузлия, листовой аппарат и поверхностные корни.",
+          "refs": [
+            {
+              "source": "umn-hail",
+              "locator": "Assessing crop survivability: Root lodging; Stalk breakage"
+            },
+            {
+              "source": "umn-hail",
+              "locator": "Assessing crop survivability: Stem bruising; How to estimate yield losses"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Град может ушибить стебель и повредить листья. Порывы ветра могут наклонить растение от корня или вызвать перелом стебля.",
+          "refs": [
+            {
+              "source": "umn-hail",
+              "locator": "Assessing crop survivability: Root lodging; Stalk breakage"
+            },
+            {
+              "source": "umn-hail",
+              "locator": "Assessing crop survivability: Stem bruising; How to estimate yield losses"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Ветровой перелом стебля часто отмечают при быстром росте до выхода метёлки. Ориентир начала выхода метёлки — BBCH 51. По самому перелому стадию не устанавливают.",
+          "refs": [
+            {
+              "source": "umn-hail",
+              "locator": "Stalk breakage"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stage 5, PDF p. 24"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "В пользу ветрового полегания говорит связь с сильным ветром при насыщении почвы водой. Наблюдение направления и времени помогает проверить связь.",
+          "refs": [
+            {
+              "source": "umn-hail",
+              "locator": "Assessing crop survivability: Root lodging; Stalk breakage"
+            },
+            {
+              "source": "lindsey-2021",
+              "locator": "Materials and Methods, §2; Figure 1"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "corn-rootworm",
+          "distinguish": {
+            "text": "Одномоментное полегание после непогоды поддерживает механическую причину. Для повреждения личинками ищут объеденные участки или ходы на корнях.",
+            "refs": [
+              {
+                "source": "umn-hail",
+                "locator": "Assessing crop survivability: Root lodging; Stalk breakage"
+              },
+              {
+                "source": "eppo-diabvi-2023",
+                "locator": "Detection and Identification: Symptoms"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Одна фотография лежащего стебля без основания и погодной хронологии не позволяет отделить полегание от повреждения корней или установить BBCH.",
+          "refs": [
+            {
+              "source": "umn-hail",
+              "locator": "Assessing crop survivability: Root lodging; Stalk breakage"
+            },
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification: Symptoms"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stage 5, PDF p. 24"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-rootworm",
+          "field": "weather",
+          "text": "Были ли сильный ветер, град или ливень прямо перед тем, как растения наклонились?",
+          "refs": [
+            {
+              "source": "umn-hail",
+              "locator": "Assessing crop survivability: Root lodging; Stalk breakage"
+            },
+            {
+              "source": "umn-hail",
+              "locator": "Assessing crop survivability: Stem bruising; How to estimate yield losses"
+            }
+          ]
+        },
+        {
+          "against": "corn-rootworm",
+          "field": "photos",
+          "text": "Снимите сбоку основание стебля и несколько соседних растений, чтобы было видно, где они наклонились.",
+          "refs": [
+            {
+              "source": "umn-hail",
+              "locator": "Assessing crop survivability: Root lodging; Stalk breakage"
+            },
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification: Symptoms"
+            }
+          ],
+          "without_photo": "Растения наклонились вместе с основанием или стебли сломались над почвой?"
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "corn-common-smut",
+      "label": "Пузырчатая головня кукурузы",
+      "kind": "disease",
+      "group": "corn-smuts",
+      "organs": [
+        {
+          "text": "Початок, метёлка, стебель и листья. В полевом сообщении также описаны вздутия на воздушных корнях.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common smut, p. 76 / PDF p. 81"
+            },
+            {
+              "source": "rsc-nn-smut-2026",
+              "locator": "Сообщение №30: результаты обследования и описание симптомов, абзацы 1–3"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Локальные светлые вздутия могут замещать отдельные зерновки. Старые вздутия распадаются и обнажают тёмную споровую массу.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common smut, p. 76 / PDF p. 81"
+            },
+            {
+              "source": "rsc-nn-smut-2026",
+              "locator": "Сообщение №30: результаты обследования и описание симптомов, абзацы 1–3"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "Поражение может быть заметным на молодых активно растущих тканях. История поля и дождей остаётся вспомогательной.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common smut, p. 76 / PDF p. 81"
+            },
+            {
+              "source": "rsc-nn-smut-2026",
+              "locator": "Сообщение №30: результаты обследования и описание симптомов, абзацы 1–3"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "corn-head-smut",
+          "distinguish": {
+            "text": "Отдельные закрытые вздутия поддерживают пузырчатую головню. При пыльной головне весь початок может быть замещён споровой массой с видимыми волокнами.",
+            "refs": [
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Common smut, p. 76 / PDF p. 81"
+              },
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Head smut, p. 49 / PDF p. 54"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Тёмная масса без вида целого органа и его границ не позволяет надёжно различить эти формы головни. Вздутие не даёт точного BBCH.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common smut, p. 76 / PDF p. 81"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Head smut, p. 49 / PDF p. 54"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stages 7–8, PDF p. 25"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-head-smut",
+          "field": "photos",
+          "text": "Пришлите крупный план целого поражённого органа так, чтобы было видно расположение вздутий.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common smut, p. 76 / PDF p. 81"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Head smut, p. 49 / PDF p. 54"
+            }
+          ],
+          "without_photo": "Вздутия отдельные и между ними видны обычные зёрна или изменён почти весь початок?"
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "consult_agronomist"
+      ]
+    },
+    {
+      "id": "corn-head-smut",
+      "label": "Пыльная головня кукурузы (Sporisorium reilianum)",
+      "kind": "disease",
+      "group": "corn-smuts",
+      "organs": [
+        {
+          "text": "Соцветия: метёлки и початки. Наименование возбудителя приведено по EPPO.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Head smut, p. 49 / PDF p. 54"
+            },
+            {
+              "source": "eppo-corn-smut",
+              "locator": "Basic information; Other scientific names"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Метёлка может деформироваться. Початок иногда замещается тёмной спороносящей массой, среди которой остаются тонкие волокна тканей.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Head smut, p. 49 / PDF p. 54"
+            },
+            {
+              "source": "rsc-voronezh-smut-2024",
+              "locator": "Описание симптомов, абзацы 2–5"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Видимые симптомы могут проявиться при выходе метёлки или появлении рылец (макрофазы BBCH 5–6). Стадию сверяют по развитию растения.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Head smut, p. 49 / PDF p. 54"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stage 5, PDF p. 24"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stage 6, PDF p. 25"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Растение может инфицироваться на стадии всходов, тогда симптомы становятся видимыми позже, при формировании соцветий.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Head smut, p. 49 / PDF p. 54"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "corn-common-smut",
+          "distinguish": {
+            "text": "Деформация соцветия и утрата нормальной структуры початка больше поддерживают пыльную форму. Отдельные вздутия со светлой оболочкой больше поддерживают пузырчатую форму.",
+            "refs": [
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Head smut, p. 49 / PDF p. 54"
+              },
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Common smut, p. 76 / PDF p. 81"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Крупный план тёмного участка без вида метёлки или всего початка не показывает, замещено ли соцветие.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Head smut, p. 49 / PDF p. 54"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common smut, p. 76 / PDF p. 81"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-common-smut",
+          "field": "photos",
+          "text": "Снимите метёлку или початок целиком. Если тёмная масса уже видна, покажите её вместе с соседней тканью.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Head smut, p. 49 / PDF p. 54"
+            },
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Common smut, p. 76 / PDF p. 81"
+            }
+          ],
+          "without_photo": "Початок сохранил обычную форму? Среди тёмной массы видны тонкие волокна или только отдельные округлые вздутия?"
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "consult_agronomist"
+      ]
+    },
+    {
+      "id": "corn-fusarium-ear-rot",
+      "label": "Фузариозная гниль початка, тип Fusarium verticillioides",
+      "kind": "disease",
+      "group": "corn-ear-molds",
+      "organs": [
+        {
+          "text": "Початок и зерновки. Осматривают расположение поражённых зёрен по всему початку.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Fusarium and gibberella ear rots, p. 67 / PDF p. 72, photos 60–62"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Налёт может располагаться на отдельных зёрнах или группах зёрен. Иногда заметны расходящиеся белые полоски на оболочке.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Fusarium and gibberella ear rots, p. 67 / PDF p. 72, photos 60–62"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Период появления рылец (ориентир BBCH 63) полезен для оценки условий заражения. Осматриваемый початок оценивают по признакам его развития.",
+          "refs": [
+            {
+              "source": "cpn-corn-ear-rots-2024",
+              "locator": "Fusarium Ear Rot; Table 1"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stage 6, PDF p. 25"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "При оценке учитывают видимые повреждения зёрен насекомыми и наличие локальных очагов. Совместное поражение несколькими видами Fusarium возможно.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Fusarium and gibberella ear rots, p. 67 / PDF p. 72, photos 60–62"
+            },
+            {
+              "source": "picot-2012",
+              "locator": "Abstract; Introduction"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "corn-gibberella-ear-rot",
+          "distinguish": {
+            "text": "Разрозненные поражённые зёрна поддерживают фузариозный тип. Рост налёта сплошной зоной от вершины початка поддерживает гиббереллёзный тип.",
+            "refs": [
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Fusarium and gibberella ear rots, p. 67 / PDF p. 72, photos 60–62"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Окраска и форма очага дают предварительное различение. Вид гриба и содержание микотоксинов требуют лабораторной проверки. Точную стадию не определяют по налёту.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Fusarium and gibberella ear rots, p. 67 / PDF p. 72, photos 60–62"
+            },
+            {
+              "source": "picot-2012",
+              "locator": "Abstract; Introduction"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stages 7–8, PDF p. 25"
+            },
+            {
+              "source": "cpn-corn-ear-rots-2024",
+              "locator": "Scouting for Ear Rots"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-gibberella-ear-rot",
+          "field": "photos",
+          "text": "Пришлите фото уже открытого початка от вершины до основания, чтобы было видно распределение налёта.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Fusarium and gibberella ear rots, p. 67 / PDF p. 72, photos 60–62"
+            }
+          ],
+          "without_photo": "Налёт заметен на отдельных разбросанных зёрнах или тянется непрерывной зоной от вершины початка?"
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "consult_agronomist"
+      ]
+    },
+    {
+      "id": "corn-gibberella-ear-rot",
+      "label": "Гиббереллёзная гниль початка, тип Fusarium graminearum",
+      "kind": "disease",
+      "group": "corn-ear-molds",
+      "organs": [
+        {
+          "text": "Початок и его зерновки, в том числе у вершины.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Fusarium and gibberella ear rots, p. 67 / PDF p. 72, photos 60–62"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Белый налёт может распространяться от верхушки к основанию и становиться розово-красным. Цвет бывает неоднородным.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Fusarium and gibberella ear rots, p. 67 / PDF p. 72, photos 60–62"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Прохладную дождливую погоду при появлении рылец (ориентир BBCH 63) учитывают в истории. Саму стадию повреждённого початка определяют отдельно.",
+          "refs": [
+            {
+              "source": "cpn-corn-ear-rots-2024",
+              "locator": "Gibberella Ear Rot; Figure 7"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stage 6, PDF p. 25"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "CIMMYT отмечает связь с прохладной влажной погодой. Такая погода сама по себе не подтверждает причину.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Fusarium and gibberella ear rots, p. 67 / PDF p. 72, photos 60–62"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "corn-fusarium-ear-rot",
+          "distinguish": {
+            "text": "Связная зона от вершины поддерживает гиббереллёзный тип. Выборочные поражённые зёрна по початку поддерживают тип Fusarium verticillioides.",
+            "refs": [
+              {
+                "source": "cimmyt-maize-2004",
+                "locator": "Fusarium and gibberella ear rots, p. 67 / PDF p. 72, photos 60–62"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Сходный налёт возможен при смешанном поражении. Для вывода о безопасности зерна требуется анализ микотоксинов. Точную стадию не определяют по налёту.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Fusarium and gibberella ear rots, p. 67 / PDF p. 72, photos 60–62"
+            },
+            {
+              "source": "picot-2012",
+              "locator": "Abstract; Introduction"
+            },
+            {
+              "source": "bba-bbch-2001",
+              "locator": "Maize (Zea mays L.): Principal growth stages 7–8, PDF p. 25"
+            },
+            {
+              "source": "cpn-corn-ear-rots-2024",
+              "locator": "Scouting for Ear Rots"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-fusarium-ear-rot",
+          "field": "photos",
+          "text": "Покажите весь уже открытый початок и границу между участком с налётом и остальными зёрнами.",
+          "refs": [
+            {
+              "source": "cimmyt-maize-2004",
+              "locator": "Fusarium and gibberella ear rots, p. 67 / PDF p. 72, photos 60–62"
+            }
+          ],
+          "without_photo": "Если вы уже осмотрели початок, налёт начинается с вершины или образует отдельные очаги на разных участках?"
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "consult_agronomist"
+      ]
+    }
+  ]
+}

@@ -3,9 +3,10 @@
 from dataclasses import replace
 import hashlib
 from pathlib import Path
-from . import budget, phenology, quality, __version__
+from . import budget, knowledge_cards, phenology, quality, __version__
 from .contracts import observations, reasoning_v2, ACTION_TEXT, InvalidEvidence
 from .images import normalize_images, InvalidImage
+from .intake import REGION, usable_photo
 from .provider import build_request, strict_json, ProviderContractError
 from .store import canonical, Conflict, SCHEMA_VERSION
 from .privacy import minimize_observations, minimize_text
@@ -33,6 +34,7 @@ def normalize(payload):
         "weather",
         "management_history",
         "field_distribution",
+        "region",
     }:
         raise InvalidEvidence("context_fields")
     if any(not isinstance(v, str) or len(v) > 1000 for v in context.values()):
@@ -42,8 +44,9 @@ def normalize(payload):
         "crop": payload["crop"],
         "client_text": payload["text"],
         "context": {
-            k: context.get(k, "UNKNOWN")
-            for k in ("growth_stage", "weather", "management_history", "field_distribution")
+            **{k: context.get(k, "UNKNOWN")
+               for k in ("growth_stage", "weather", "management_history", "field_distribution")},
+            **({"region": context["region"]} if REGION.fullmatch(context.get("region", "")) else {}),
         },
         "images": normalize_images(payload["photos"]),
     }
@@ -51,7 +54,7 @@ def normalize(payload):
 
 def knowledge(crop, *, observed_crop=None, visual=False):
     raw = (ROOT / "knowledge/context-v2.json").read_bytes()
-    candidate_raw = (ROOT / "knowledge/candidate-rules-v1.json").read_bytes()
+    card_documents = knowledge_cards.documents()
     book = strict_json(raw)
     catalog = quality.load_catalog()
     rules = (
@@ -65,7 +68,7 @@ def knowledge(crop, *, observed_crop=None, visual=False):
         "version_sha256": digest({
             "context": hashlib.sha256(raw).hexdigest(),
             "reviewed_catalog": quality.digest(catalog),
-            "candidate_catalog": hashlib.sha256(candidate_raw).hexdigest(),
+            "candidate_cards": {key: hashlib.sha256(raw).hexdigest() for key, raw in card_documents.items()},
             **({"phenology": hashlib.sha256(phenology.REFERENCE.read_bytes()).hexdigest()} if visual else {}),
         }),
         "diagnostic_rules": {
@@ -78,20 +81,8 @@ def knowledge(crop, *, observed_crop=None, visual=False):
         },
     }
     if observed_crop == crop and crop != "UNKNOWN":
-        candidates = strict_json(candidate_raw)
-        if (
-            candidates["schema"] != "agro.v7.candidate-catalog/v1"
-            or candidates["status"] != "expert_review_required"
-        ):
-            raise InvalidEvidence("candidate_catalog_status")
-        selected["research_candidates"] = {
-            "status": candidates["status"],
-            "revision": candidates["revision"],
-            "rules": [
-                {key: rule[key] for key in ("id", "label", "signs", "alternatives", "insufficient_if")}
-                for rule in candidates["rules"] if rule["crop"] == crop
-            ],
-        }
+        candidates, _ = knowledge_cards.catalog(crop, raw=card_documents[crop])
+        selected["research_candidates"] = knowledge_cards.research_projection(candidates)
     return selected
 
 
@@ -241,6 +232,7 @@ class Pipeline:
                         raise InvalidEvidence("knowledge_changed")
                 gate = quality.evaluate(normalized, accepted, assessment)
                 visual = phenology.select(normalized, accepted)
+                question = self._differential(case, cycle, normalized, accepted, assessment, gate)
                 projection = gate.pop("projection", None)
                 if projection:
                     accepted = projection["observations"]
@@ -290,6 +282,7 @@ class Pipeline:
                         },
                         "approval": "required",
                         "quality_gate": gate,
+                        **({"differential_question": question} if question else {}),
                         **({"photo_assessment": visual} if visual else {}),
                         **billing,
                     },
@@ -412,3 +405,17 @@ class Pipeline:
             else:
                 self.store.block(lease, "invalid_stage_input")
         return True
+
+    def _differential(self, case, cycle, normalized, accepted, assessment, gate):
+        if not normalized.get("visual_first") or gate["status"] != "CLARIFY":
+            return None
+        with self.store.db() as db:
+            earlier = (
+                self.store._checkpoint(db, case, "VALIDATING", index) or {} for index in range(cycle)
+            )
+            questions = (row["differential_question"] for row in earlier if "differential_question" in row)
+            previous = {part for item in questions for part in (item["pair"], *item.get("prompts", ()))}
+        return knowledge_cards.select(
+            phenology.effective_crop(normalized, accepted), accepted, assessment, gate,
+            {item["id"] for item in normalized["images"] if usable_photo(item)}, previous,
+        )
