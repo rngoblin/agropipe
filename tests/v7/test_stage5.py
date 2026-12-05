@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import httpx
 
-from agroscan_v7 import access, agronomic_eval, budget, clarifications, lifecycle, quality, reanalysis, release, report
+from agroscan_v7 import access, agronomic_eval, budget, clarifications, lifecycle, quality, reanalysis, release, report, texts
 from agroscan_v7.fixtures import envelope, synthetic_case
 from agroscan_v7.pipeline import Pipeline
 from agroscan_v7.provider import QwenConfig, QwenProvider, _exchange
@@ -117,7 +117,7 @@ class IntakeStage5Tests(unittest.TestCase):
         self.assertFalse(clarifications.run_mock_once(self.store, mock))
         self.assertEqual(self.receive("needs-data", "/case", []), first)
         self.assertNotIn(first["reply_command"], calls[0])
-        self.assertIn("Ответьте в этом чате", calls[0])
+        self.assertIn(texts.TEXT["reply_here"], calls[0])
         self.assertEqual(len(calls), 1)
         with self.store.db() as db:
             self.assertEqual(db.execute("SELECT state FROM clarification_outbox").fetchone()[0], "UNKNOWN")
