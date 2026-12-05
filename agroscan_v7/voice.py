@@ -1,5 +1,6 @@
 """Use the existing faster-whisper runner with verified local files and bounded audio."""
 
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -19,6 +20,25 @@ FILES = frozenset(("model.bin", "config.json", "tokenizer.json", "vocabulary.txt
 MAX_BYTES = 5_000_000
 LIMITS = AudioLimits(max_source_bytes=MAX_BYTES, max_duration_seconds=90)
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@dataclass(frozen=True)
+class VoiceTranscript:
+    text: str
+    reliable: str
+    uncertain: str
+
+
+def from_segments(segments):
+    pieces = {"text": [], "reliable": [], "uncertain": []}
+    for segment in segments:
+        value = minimize_text(re.sub(r"\s+", " ", segment.text)).strip()
+        if not value:
+            continue
+        pieces["text"].append(value)
+        key = "reliable" if segment.avg_logprob >= -0.85 and segment.no_speech_prob <= 0.6 else "uncertain"
+        pieces[key].append(value)
+    return VoiceTranscript(**{key: " ".join(parts) for key, parts in pieces.items()})
 
 
 class LocalVoice:
@@ -56,6 +76,12 @@ class LocalVoice:
             raise Conflict("voice_configuration_invalid") from None
 
     def __call__(self, audio, mime):
+        result = self.analyze(audio, mime)
+        if not result.reliable:
+            raise Conflict("voice_unusable")
+        return result.reliable
+
+    def analyze(self, audio, mime):
         try:
             suffix, formats = next(
                 (ext, mimes) for ext, mimes, matches in (
@@ -80,15 +106,22 @@ class LocalVoice:
                         "PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_OFFLINE": "1", "OMP_NUM_THREADS": "2",
                     },
                 )
-                text = json.loads(output)
-            if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+                result = json.loads(output)
+            if (not isinstance(result, dict) or set(result) != {"text", "reliable", "uncertain"}
+                    or not result["text"] or any(not isinstance(value, str) or len(value) > 4000
+                                                 for value in result.values())):
                 raise ValueError()
-            return minimize_text(re.sub(r"\s+", " ", text)).strip()
+            return VoiceTranscript(**{key: minimize_text(value) for key, value in result.items()})
         except (AudioSafetyError, OSError, StopIteration, ValueError, TypeError, AttributeError):
             raise Conflict("voice_unusable") from None
 
 
 if __name__ == "__main__":
-    from transcribe import transcribe
+    from transcribe import speech_segments
 
-    print(json.dumps(transcribe(Path(sys.argv[1]), model_path=Path(sys.argv[2]), cpu_threads=2)))
+    segments = speech_segments(
+        Path(sys.argv[1]), model_path=Path(sys.argv[2]), cpu_threads=2,
+        initial_prompt="Осмотр растений: кукуруза, подсолнечник, озимая пшеница, кущение, метёлка, "
+                       "пятна между жилками, нижняя сторона листа, очаги, осадки, обработки.",
+    )
+    print(json.dumps(from_segments(segments).__dict__, ensure_ascii=False))

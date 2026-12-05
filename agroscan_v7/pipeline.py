@@ -19,12 +19,9 @@ def digest(value):
 
 
 def normalize(payload):
-    if not isinstance(payload, dict) or set(payload) != {
-        "crop",
-        "text",
-        "photos",
-        "context",
-    }:
+    required = {"crop", "text", "photos", "context"}
+    if (not isinstance(payload, dict) or not required <= payload.keys()
+            or payload.keys() - required - {"unavailable", "voice_notes", "alternate"}):
         raise InvalidEvidence("intake_fields")
     if payload["crop"] not in ("sunflower", "corn", "winter_wheat", "UNKNOWN"):
         raise InvalidEvidence("unsupported_crop")
@@ -98,7 +95,7 @@ def knowledge(crop, *, observed_crop=None, visual=False):
     return selected
 
 
-def inference_request(config, normalized, *, accepted=None):
+def inference_request(config, normalized, *, accepted=None, history=()):
     visual_first = normalized.get("visual_first", False)
     prompt_path = ROOT / "prompts" / (
         ("observations-v2.txt" if visual_first else "observations-v1.txt")
@@ -126,6 +123,11 @@ def inference_request(config, normalized, *, accepted=None):
         else:
             selected["bbch_reference"] = book["crops"].get(crop)
             data["photo_assessment"] = phenology.select(normalized, accepted)
+    if history:
+        data["earlier_visual_context"] = {
+            "use": "Earlier photo observations for context only. Current source references must point to current photos.",
+            "rounds": history,
+        }
     if accepted is None:
         data["client_text"] = minimize_text(normalized["client_text"])
     else:
@@ -138,11 +140,28 @@ def inference_request(config, normalized, *, accepted=None):
     return request, data, prompt_path, prompt
 
 
+def visual_history(db, store, case, cycle):
+    history = []
+    for previous in range(cycle):
+        checkpoint = store._checkpoint(db, case, "VALIDATING", previous)
+        visual = checkpoint.get("photo_assessment") if checkpoint else None
+        if not visual:
+            continue
+        history.append({
+            "round": previous + 1,
+            "crop": visual["crop"],
+            "stage": (visual["stage"] or {}).get("code"),
+            "patterns": [{"organ": item["organ"], "pattern": item["pattern"], "location": item["location"]}
+                         for item in visual["findings"]],
+        })
+    return history
+
+
 class Pipeline:
     def __init__(self, store, provider, *, case_id=None):
         with store.db() as db:
             if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
-                raise Conflict("explicit_v6_migration_required")
+                raise Conflict("explicit_v7_migration_required")
         self.case_id = case_id
         self.store = store
         self.provider = provider
@@ -222,9 +241,6 @@ class Pipeline:
                         raise InvalidEvidence("knowledge_changed")
                 gate = quality.evaluate(normalized, accepted, assessment)
                 visual = phenology.select(normalized, accepted)
-                if cycle == 1 and gate["status"] == "CLARIFY":
-                    gate.update(status="HOLD", reason="clarification_round_limit")
-                    gate.pop("requested_fields", None)
                 projection = gate.pop("projection", None)
                 if projection:
                     accepted = projection["observations"]
@@ -295,8 +311,11 @@ class Pipeline:
                                  or previous["data"]["crop"] != effective):
                     self.store.defer_reasoning_for_crop(lease)
                     return True
+                with self.store.db() as db:
+                    history = visual_history(db, self.store, case, cycle)
                 request, data, prompt_path, prompt = inference_request(
                     self.provider.config, normalized, accepted=previous["data"] if previous else None,
+                    history=history,
                 )
                 knowledge_sha256 = data["knowledge"]["version_sha256"]
                 if previous and previous["provenance"]["knowledge_sha256"] != knowledge_sha256:

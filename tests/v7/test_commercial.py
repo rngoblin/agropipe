@@ -55,7 +55,7 @@ class MockCRM:
         assert request.url.params["resource"] == "case"
         case = request.url.params["key"]
         assert set(data) <= {"schema", "max_user", "bot", "company", "employee", "sequence",
-                             "revision", "status", "charge", "report", "photo_assessment"}
+                             "revision", "status", "charge", "report", "photo_assessment", "voice_notes"}
         if (data["company"], data["employee"]) != binding:
             return httpx.Response(403, json={"schema": commercial.VERSION, "error": "access_denied"})
         self.requests.append((case, data))
@@ -272,7 +272,11 @@ class CommercialTests(unittest.TestCase):
         self.advance(case)
         self.assertEqual(self.store.inspect(case)["state"], "QUALITY_HOLD")
         self.assertEqual(self.crm.records[case]["status"], "HOLD")
-        self.assertEqual(self.messages, [(10001, texts.TEXT["hold_treatment"])])
+        (recipient, notice), = self.messages
+        self.assertEqual(recipient, 10001)
+        self.assertIn(texts.TEXT["preliminary_title"], notice)
+        self.assertIn(texts.TEXT["hold_treatment"], notice)
+        self.assertNotIn("4 л/га", notice)
         self.assertEqual(self.remote.count(), 0)
         self.assertEqual(self.crm.charges, 1)
         with self.store.db() as db:
@@ -290,7 +294,8 @@ class CommercialTests(unittest.TestCase):
         self.assertEqual(self.accept("quality-more", text=f"/supplement {case}\nПогода: ясно"), case)
         self.advance(case)
         self.assertEqual(self.crm.records[case]["revision"], 2)
-        self.assertEqual(self.store.inspect(case)["state"], "QUALITY_INPUT_RECEIVED")
+        self.assertEqual(self.store.inspect(case)["state"], "QUALITY_PAUSED")
+        self.assertEqual(self.crm.records[case]["status"], "HOLD")
         self.assertEqual((self.crm.charges, len(self.model_calls), self.remote.count()), (1, 2, 0))
 
     def test_expiry_revocation_and_limit_race_fail_closed(self):

@@ -1,0 +1,128 @@
+diff --git a/app/v7_commercial.php b/app/v7_commercial.php
+index 6386f7d..b2aeffe 100644
+--- a/app/v7_commercial.php
++++ b/app/v7_commercial.php
+@@ -2,6 +2,7 @@
+ declare(strict_types=1);
+
+ require_once __DIR__ . '/v7_photo_assessment.php';
++require_once __DIR__ . '/v7_voice_notes.php';
+
+ const V7_CONTRACT = 'agro.v7.crm/v1';
+ const V7_CASE_STATUS = [
+@@ -121,6 +122,7 @@ function v7SyncCase(string $key, string $idempotency, string $digest, array $bod
+         throw new DomainException('sync_conflict', 409);
+     }
+     $pdf = $state === 'DELIVERED' ? v7DeliveredPdf($body) : null;
++    $voiceNotes = array_key_exists('voice_notes', $body) ? v7ValidateVoiceNotes($body['voice_notes']) : [];
+     $visual = array_key_exists('photo_assessment', $body)
+         ? v7PhotoAssessment($state, $body['photo_assessment']) : null;
+     if ($sync) {
+@@ -142,6 +144,7 @@ function v7SyncCase(string $key, string $idempotency, string $digest, array $bod
+     if ($pdf !== null) {
+         db('INSERT INTO v7_delivered_reports(case_id,report_key,sha256,pdf) VALUES(?,?,?,?)', [$id,...$pdf]);
+     }
++    v7StoreVoiceNotes($id, $voiceNotes);
+     if ($visual !== null) {
+         $prior = db('SELECT photo_assessment FROM v7_case_photo_assessments WHERE case_id=? AND revision=?',
+                     [$id,$revision])->fetchColumn();
+diff --git a/app/v7_voice_notes.php b/app/v7_voice_notes.php
+new file mode 100644
+index 0000000..ee9d15f
+--- /dev/null
++++ b/app/v7_voice_notes.php
+@@ -0,0 +1,53 @@
++<?php
++declare(strict_types=1);
++
++function v7ValidateVoiceNotes(mixed $value): array {
++    $fields = ['crop','growth_stage','field_distribution','weather','management_history','description'];
++    $output = [];
++    if (!is_array($value) || !array_is_list($value) || count($value) > 32) {
++        throw new DomainException('invalid_voice_notes', 400);
++    }
++    foreach ($value as $note) {
++        if (!is_array($note) || count($note) !== 4
++            || array_diff(['id','text','fields','unclear'], array_keys($note))
++            || !is_string($note['id']) || !preg_match('/\A[a-f0-9]{64}\z/', $note['id'])
++            || isset($output[$note['id']])
++            || !is_string($note['text']) || trim($note['text']) === '' || strlen($note['text']) > 16000
++            || !is_array($note['fields']) || array_diff(array_keys($note['fields']), $fields)
++            || ($note['unclear'] !== null && !in_array($note['unclear'], [...$fields,'symptoms','fragment'], true))) {
++            throw new DomainException('invalid_voice_notes', 400);
++        }
++        foreach ($note['fields'] as $field => $content) {
++            if (!is_string($content) || trim($content) === '' || strlen($content) > 4000
++                || ($field === 'crop' && !in_array($content, ['corn','sunflower','winter_wheat'], true))) {
++                throw new DomainException('invalid_voice_notes', 400);
++            }
++        }
++        $output[$note['id']] = $note;
++    }
++    return $output;
++}
++
++function v7StoreVoiceNotes(int $case, array $notes): void {
++    foreach ($notes as $id => $note) {
++        $prior = db('SELECT note FROM v7_case_voice_notes WHERE case_id=? AND event_key=?',
++                    [$case,$id])->fetchColumn();
++        if ($prior === false) {
++            $document = json_encode($note, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
++            db('INSERT INTO v7_case_voice_notes(case_id,event_key,note) VALUES(?,?,?)', [$case,$id,$document]);
++        } elseif (json_decode((string)$prior, true, flags: JSON_THROW_ON_ERROR) != $note) {
++            throw new DomainException('sync_conflict', 409);
++        }
++    }
++}
++
++function v7VoiceNotesForCase(int $case): array {
++    if (!db("SELECT 1 FROM information_schema.tables
++             WHERE table_schema=DATABASE() AND table_name='v7_case_voice_notes'")->fetchColumn()) {
++        return [];
++    }
++    return array_map(
++        static fn($note) => json_decode((string)$note, true, flags: JSON_THROW_ON_ERROR),
++        db('SELECT note FROM v7_case_voice_notes WHERE case_id=? ORDER BY id', [$case])->fetchAll(PDO::FETCH_COLUMN)
++    );
++}
+diff --git a/app/views.php b/app/views.php
+index 84a676a..26bc39a 100644
+--- a/app/views.php
++++ b/app/views.php
+@@ -74,6 +74,21 @@ case 'case':
+  $id=(int)($_GET['id']??0);$r=row('cases',$id);entityAccess('case',$r);$client=row('clients',(int)$r['client_id']);echo '<section class="panel"><h2>'.e($r['title']).' <small>#'.$id.'</small></h2><p><a href="?page=client&id='.(int)$client['id'].'">'.e($client['name']).'</a> · '.e($r['crop']).' · '.($r['is_free']?'Первый бесплатный кейс':($r['payment_id']?'Оплаченный кейс':'Лимит ещё не списан')).'</p><p>'.nl2br(e($r['description'])).'</p>';
+  startForm('case_update',['id'=>$id]);statusField(['NEW','IN_PROGRESS','WAITING','READY','CLOSED'],$r['status']);assignField($r['assigned_to']);endForm();echo '</section><section class="panel"><h2>Фотографии</h2><div class="photos">';
+  foreach(db('SELECT * FROM files WHERE case_id=? ORDER BY id',[$id]) as $f)echo '<a href="?page=file&id='.(int)$f['id'].'" target="_blank" rel="noopener"><img loading="lazy" src="?page=file&id='.(int)$f['id'].'" alt="'.e($f['original_name']).'"><small>'.e($f['original_name']).'</small></a>';echo '</div><form method="post" enctype="multipart/form-data">'.csrfField().'<input type="hidden" name="action" value="upload"><input type="hidden" name="case_id" value="'.$id.'"><label>Фото: JPEG, PNG, WebP · до 8 МБ<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required></label><button>Загрузить фото</button></form></section>';
++ if ($voiceNotes = v7VoiceNotesForCase($id)) {
++  $fields = ['crop'=>'Культура','growth_stage'=>'Фаза развития','field_distribution'=>'Распределение повреждений',
++             'weather'=>'Погода','management_history'=>'Обработки','description'=>'Наблюдения из сообщения'];
++  echo '<section class="panel"><h2>Голосовые сообщения</h2>';
++  foreach ($voiceNotes as $note) {
++   echo '<article class="comment"><p>'.nl2br(e($note['text'])).'</p>';
++   if ($note['unclear'] !== null) echo '<p class="muted">Часть записи требует уточнения.</p>';
++   foreach ($note['fields'] as $name => $value) {
++    $labels = ['corn'=>'Кукуруза','sunflower'=>'Подсолнечник','winter_wheat'=>'Озимая пшеница'];
++    echo '<p>'.e($fields[$name]).' · '.e($name === 'crop' ? $labels[$value] : $value).'</p>';
++   }
++   echo '</article>';
++  }
++  echo '</section>';
++ }
+  if (($photo = v7LatestPhotoAssessment($id)) !== null) {
+   $crops = ['corn'=>'Кукуруза','sunflower'=>'Подсолнечник','winter_wheat'=>'Озимая пшеница','UNKNOWN'=>'Не определена'];
+   echo '<section class="panel"><h2>Оценка по снимкам</h2><p>Культура: '.e($crops[$photo['crop']]).'</p>';
+diff --git a/database/migrations/007_agroscan_v7_voice_notes.sql b/database/migrations/007_agroscan_v7_voice_notes.sql
+new file mode 100644
+index 0000000..452bdbb
+--- /dev/null
++++ b/database/migrations/007_agroscan_v7_voice_notes.sql
+@@ -0,0 +1,9 @@
++CREATE TABLE IF NOT EXISTS v7_case_voice_notes (
++    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
++    case_id BIGINT UNSIGNED NOT NULL,
++    event_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
++    note JSON NOT NULL,
++    received_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    UNIQUE KEY v7_voice_event (case_id,event_key),
++    FOREIGN KEY (case_id) REFERENCES cases(id)
++) ENGINE=InnoDB;

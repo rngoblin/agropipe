@@ -12,7 +12,7 @@ import time
 import uuid
 
 APP_ID = 0x41475237
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 STAGES = ("NORMALIZING", "OBSERVING", "REASONING", "VALIDATING", "RENDERING")
 EXTERNAL = frozenset(("OBSERVING", "REASONING"))
 
@@ -113,6 +113,7 @@ class Store:
                 3,
                 4,
                 5,
+                6,
                 SCHEMA_VERSION,
             ):
                 raise Conflict("unsupported_database")
@@ -440,23 +441,25 @@ class Store:
                     db.execute("DROP TABLE previous_permits")
                     create_permit_table(db)
                 db.execute("PRAGMA user_version=5")
-            if version < 6 and not any(r["name"] == "cycle" for r in db.execute("PRAGMA table_info(jobs)")):
-                # Preserve job IDs, leases, outcomes and every foreign key to jobs.
-                db.execute("""CREATE TABLE jobs_v6(
+            if version < 7:
+                # The v6 constraint allowed only cycles 0 and 1. Carry forward
+                # job IDs, leases, attempts and dispatches without reopening any.
+                columns = ("id,case_id,stage,state,available,lease,deadline,attempts,"
+                           "max_attempts,tracked_dispatch")
+                had_cycle = any(r["name"] == "cycle" for r in db.execute("PRAGMA table_info(jobs)"))
+                db.execute("""CREATE TABLE jobs_v7(
                     id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id),
                     stage TEXT NOT NULL, state TEXT NOT NULL, available REAL NOT NULL,
                     lease TEXT, deadline REAL, attempts INTEGER NOT NULL DEFAULT 0,
                     max_attempts INTEGER NOT NULL CHECK(max_attempts BETWEEN 1 AND 10),
                     tracked_dispatch INTEGER NOT NULL DEFAULT 0,
-                    cycle INTEGER NOT NULL DEFAULT 0 CHECK(cycle IN (0,1)),
+                    cycle INTEGER NOT NULL DEFAULT 0 CHECK(cycle>=0),
                     UNIQUE(case_id,stage,cycle))""")
-                db.execute(
-                    "INSERT INTO jobs_v6(id,case_id,stage,state,available,lease,deadline,attempts,"
-                    "max_attempts,tracked_dispatch) SELECT id,case_id,stage,state,available,lease,"
-                    "deadline,attempts,max_attempts,tracked_dispatch FROM jobs"
-                )
+                if had_cycle:
+                    columns += ",cycle"
+                db.execute(f"INSERT INTO jobs_v7({columns}) SELECT {columns} FROM jobs")
                 db.execute("DROP TABLE jobs")
-                db.execute("ALTER TABLE jobs_v6 RENAME TO jobs")
+                db.execute("ALTER TABLE jobs_v7 RENAME TO jobs")
                 db.execute("CREATE INDEX claimable_jobs ON jobs(state,available)")
             migrate_intake(db)
             migrate_clarifications(db)
@@ -470,9 +473,9 @@ class Store:
         with self.db() as db:
             row = db.execute(
                 "SELECT r.payload FROM analysis_retries a JOIN intake_revisions r "
-                "ON r.case_id=a.case_id AND r.revision=a.revision WHERE a.case_id=?",
-                (case,),
-            ).fetchone() if cycle == 1 else db.execute(
+                "ON r.case_id=a.case_id AND r.revision=a.revision WHERE a.case_id=? AND a.cycle=?",
+                (case,cycle),
+            ).fetchone() if cycle > 0 else db.execute(
                 "SELECT coalesce((SELECT payload FROM intake_revisions "
                 "WHERE case_id=c.id AND state='accepted' ORDER BY revision DESC LIMIT 1),c.payload) "
                 "FROM cases c WHERE c.id=?", (case,)

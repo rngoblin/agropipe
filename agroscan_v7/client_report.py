@@ -29,6 +29,35 @@ def _visual_rows(visual, crop):
     return tuple(inputs), tuple(signs)
 
 
+def preliminary(normalized, result, *, financial=False):
+    """Client-safe fallback. Only bounded visual evidence, with no causal claims."""
+    lines = [texts.TEXT["preliminary_title"]]
+    inputs, signs = (), ()
+    known_crop = False
+    if normalized and result:
+        visual = result.get("photo_assessment")
+        if visual and visual == phenology.select(normalized, result["observations"]):
+            crop = visual["crop"]
+            if crop != "UNKNOWN":
+                known_crop = True
+                lines.append(texts.text("report_crop", crop=texts.CROPS[crop]))
+                inputs, signs = _visual_rows(visual, crop)
+        if not signs:
+            labels = set(quality.load_catalog()["signs"].values())
+            signs = tuple(dict.fromkeys(item["text"] for item in result["observations"]["observations"]
+                                       if item["text"] in labels))[:3]
+    if not known_crop:
+        lines.append(texts.TEXT["unknown"] + ".")
+    lines.extend(inputs or (texts.TEXT["preliminary_stage_unknown"],))
+    lines.extend(signs)
+    lines.append(texts.TEXT["preliminary_limit"])
+    if financial:
+        lines.append(texts.TEXT["preliminary_budget"])
+    lines.append(ACTION_TEXT["compare_affected_healthy"] if signs else texts.TEXT["hold"])
+    lines.append(texts.TEXT["preliminary_next"])
+    return "\n".join(lines)
+
+
 def sections(normalized, result):
     gate = result["quality_gate"]
     catalog = quality.load_catalog()

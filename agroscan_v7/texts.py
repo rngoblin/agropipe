@@ -20,6 +20,14 @@ TEXT = {
     "buffered": "Дополнение сохранилось. Если для текущего обращения понадобится ещё одна проверка, учту его.",
     "followup": "Есть всё для повторной проверки. Посмотрю новые материалы вместе с прежними.",
     "partial_followup": "Спасибо, дополнение сохранилось. Я дождусь остальных материалов и проверю их вместе.",
+    "still_missing": "Сохранил всё, что вы прислали. Для продолжения осталось уточнить: {materials}. Если это невозможно, скажите об этом.",
+    "preliminary_title": "Предварительная оценка",
+    "preliminary_stage_unknown": "Фазу развития по материалам подтвердить не удалось.",
+    "preliminary_limit": "По доступным материалам причину повреждения установить не удалось.",
+    "preliminary_budget": "Для следующей проверки сейчас нет доступного ресурса. Материалы сохранены.",
+    "preliminary_next": "Если появятся новые сведения, отправьте их сюда. Обращение сохранено, повторно списывать квоту за него не будем.",
+    "voice_unclear_fragment": "Я сохранил понятную часть сообщения. Уточните только этот фрагмент голосом: {fragment}.",
+    "voice_unclear": "Часть сообщения не удалось разобрать. Можно голосом уточнить тот признак, о котором я спрашиваю?",
     "start_new": "Пришлите фото для нового обращения. Если хотите, добавьте описание отдельным сообщением.",
     "no_case": "Открытых обращений сейчас нет. Чтобы начать, пришлите фото растения.",
     "case_unavailable": "Это обращение уже закрыто для дополнений. Напишите «Мои обращения», чтобы выбрать другое.",
@@ -42,7 +50,7 @@ TEXT = {
     "q_photos": "Пришлите два чётких кадра: целое растение и повреждение вблизи.",
     "q_remaining_photo": "Нужен ещё один чёткий снимок того же растения с другого ракурса.",
     "q_alternatives": "Снимите повреждение вблизи и соседнее растение для сравнения. Лучше сделать оба кадра при рассеянном свете.",
-    "reply_here": "Ответьте прямо здесь. Фото и текст можно отправлять отдельно.",
+    "reply_here": "Ответьте прямо здесь. Фото, текст и голос можно отправлять отдельно.",
     "hold": "По этим материалам причину повреждения установить не удалось. Если признаки сохраняются, покажите растения агроному на месте.",
     "hold_alternatives": "У повреждения есть несколько возможных причин. По этим фото их не удалось различить. Для уточнения нужен осмотр растений на месте.",
     "hold_treatment": "По снимкам не удалось подтвердить причину повреждения. Перед тем как решать вопрос об обработке, попросите агронома осмотреть растения.",
@@ -52,6 +60,7 @@ TEXT = {
     "no_alternatives": "По этим материалам другие причины обосновать не удалось.",
     "unknown": "Культура пока не определена",
     "awaiting_materials": "ждём материалы",
+    "paused_dialogue": "оценка приостановлена, можно дополнить",
     "in_progress": "проверяем",
     "waiting_result": "готовим заключение",
     "complete": "заключение в чате",
@@ -106,6 +115,32 @@ REPRODUCTIVE_QUESTIONS = {
     "sunflower": "Снимите корзинку сверху и сбоку, чтобы было видно, какие цветки раскрылись.",
     "winter_wheat": "Снимите колос вблизи и целый стебель так, чтобы было видно, насколько колос вышел.",
 }
+MATERIAL_LABELS = {
+    "crop": "культура", "growth_stage": "фаза развития", "field_distribution": "расположение повреждений в поле",
+    "symptoms": "видимые признаки", "photos": "новые фотографии", "remaining_photo": "ещё один ракурс",
+    "visual_description": "описание повреждения",
+}
+ALTERNATIVE_QUESTIONS = {
+    "whole_plant": "Опишите, где начались изменения: у основания растения, на верхушке или сразу по всему растению. Это поможет уточнить характер повреждения.",
+    "leaf_underside": "Сравните обе стороны повреждённого листа. Где видны пятна, налёт или выпуклые точки? Так можно различить похожие повреждения.",
+    "stem_base": "Осмотрите основание стебля. Оно твёрдое или размягчённое? Есть ли потемнение у почвы? Это уточнит, где начинается повреждение.",
+    "field_view": "Сравните несколько соседних растений. У них повреждены те же части или признаки заметны только на отдельных растениях?",
+    "reproductive": "Опишите, появились ли метёлка, колос или корзинка и насколько они раскрылись. Это поможет уточнить фазу развития.",
+    "closeup": "Опишите края пятен: чёткие или размытые, есть ли налёт или выпуклые точки. Это поможет различить похожие повреждения.",
+}
+
+
+def alternative_question(view):
+    return "1. " + ALTERNATIVE_QUESTIONS.get(view, ALTERNATIVE_QUESTIONS["closeup"])
+
+
+def voice_question(key):
+    prompts = {"growth_stage": "о фазе развития", "weather": "о погоде",
+               "crop": "о культуре", "field_distribution": "о распределении повреждений",
+               "management_history": "о проведённых обработках", "symptoms": "о видимых повреждениях"}
+    return text("voice_unclear_fragment", fragment=prompts[key]) if key in prompts else TEXT["voice_unclear"]
+
+
 HOLD_REASONS = {
     "crop_conflict": "Описание и снимки указывают на разные культуры. Для отдельного растения откройте новое обращение и пришлите его фото.",
     "contradictory_evidence": "Разные признаки на снимках указывают на разные причины. Для вывода нужен осмотр одного и того же растения на месте.",
@@ -128,7 +163,7 @@ def text(key, **values):
     return TEXT[key].format(**values)
 
 
-def question(issues, *, quality=False, crop="UNKNOWN", view=None):
+def question(issues, *, quality=False, crop="UNKNOWN", view=None, numbered=False):
     keys = list(dict.fromkeys(issues))
     if not keys:
         return TEXT["q_alternatives"] if quality else TEXT["help"]
@@ -136,8 +171,12 @@ def question(issues, *, quality=False, crop="UNKNOWN", view=None):
         "crop": WHEAT_TYPE_QUESTION if crop == "winter_wheat" else None,
         "growth_stage": CROP_QUESTIONS.get(crop),
         "photos": (REPRODUCTIVE_QUESTIONS.get(crop) if view == "reproductive" else VIEW_QUESTIONS.get(view)),
+        "visual_description": ALTERNATIVE_QUESTIONS.get(view, ALTERNATIVE_QUESTIONS["closeup"]),
     }
-    return " ".join(preferred.get(key) or TEXT["q_" + key] for key in keys)
+    sentences = [preferred.get(key) or TEXT["q_" + key] for key in keys]
+    if numbered and not (len(sentences) == 1 and sentences[0] == WHEAT_TYPE_QUESTION):
+        return "\n".join(f"{index}. {sentence}" for index, sentence in enumerate(sentences, 1))
+    return " ".join(sentences)
 
 
 def hold_message(state, reason):

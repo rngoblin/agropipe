@@ -13,11 +13,19 @@ from .store import Conflict, Store, canonical
 
 
 def migrate(db):
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(analysis_retries)")}
+    legacy = bool(columns and "cycle" not in columns)
+    if legacy:
+        db.execute("ALTER TABLE analysis_retries RENAME TO analysis_retries_v6")
     db.execute(
         "CREATE TABLE IF NOT EXISTS analysis_retries("
-        "case_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, created REAL NOT NULL,"
+        "case_id TEXT NOT NULL, cycle INTEGER NOT NULL CHECK(cycle>0), revision INTEGER NOT NULL,"
+        "created REAL NOT NULL, PRIMARY KEY(case_id,cycle), UNIQUE(case_id,revision),"
         "FOREIGN KEY(case_id,revision) REFERENCES intake_revisions(case_id,revision))"
     )
+    if legacy:
+        db.execute("INSERT INTO analysis_retries SELECT case_id,1,revision,created FROM analysis_retries_v6")
+        db.execute("DROP TABLE analysis_retries_v6")
     db.execute(
         "CREATE TABLE IF NOT EXISTS intake_reanalyses("
         "case_id TEXT NOT NULL, revision INTEGER NOT NULL, payload_sha256 TEXT NOT NULL,"
@@ -36,35 +44,42 @@ def migrate(db):
         )
 
 
-def schedule(store, case, config_hash):
-    """Schedule one new round on the same case and its original financial ledger."""
-    from . import budget
+def schedule(store, case, config):
+    """Advance the existing case once per new evidence revision."""
+    from . import budget, clarifications, intake
     from .commercial import _inference_authorized, binding_for
 
     with store.db(write=True) as db:
         binding = binding_for(db, case)
         if (not binding or not binding["charged"] or binding["error"]
-                or not _inference_authorized(store, db, config_hash, case=case)
-                or budget.policy_for(db).max_calls != 4):
+                or not _inference_authorized(store, db, config.digest, case=case)):
             return False
         access.require_active(db, binding["identity"])
-        if db.execute("SELECT state FROM cases WHERE id=?", (case,)).fetchone()[0] != "QUALITY_INPUT_RECEIVED":
+        case_state = db.execute("SELECT state FROM cases WHERE id=?", (case,)).fetchone()[0]
+        if case_state != "QUALITY_INPUT_RECEIVED":
             return False
         latest = db.execute(
             "SELECT revision,payload,state,issues FROM intake_revisions WHERE case_id=? "
             "ORDER BY revision DESC LIMIT 1", (case,),
         ).fetchone()
-        original = db.execute(
-            "SELECT payload FROM intake_revisions WHERE case_id=? AND state='accepted' "
-            "ORDER BY revision DESC LIMIT 1", (case,),
-        ).fetchone()
+        baseline = intake.analysis_input(db, case)
         if (not latest or latest["state"] != "review_pending" or json.loads(latest["issues"])
-                or not original or original["payload"] == latest["payload"]):
+                or not intake.new_evidence(baseline, json.loads(latest["payload"]))):
             return False
-        if not db.execute("INSERT OR IGNORE INTO analysis_retries VALUES(?,?,?)",
-                          (case, latest["revision"], store.now())).rowcount:
+        try:
+            budget.round_capacity(db, budget.policy_for(db), config, case, 2, store.now())
+        except budget.FinancialHold as exc:
+            if str(exc) not in ("case_call_limit", "budget_exhausted", "external_budget_exhausted"):
+                return False
+            intake.pause(store, db, case, "financial_limit")
+            clarifications.prepare(db, case)
+            return True
+        cycle = db.execute("SELECT coalesce(max(cycle),0)+1 FROM jobs WHERE case_id=?",
+                           (case,)).fetchone()[0]
+        if not db.execute("INSERT OR IGNORE INTO analysis_retries VALUES(?,?,?,?)",
+                          (case, cycle, latest["revision"], store.now())).rowcount:
             return False
-        store._job(db, case, "NORMALIZING", cycle=1)
+        store._job(db, case, "NORMALIZING", cycle=cycle)
         db.execute("UPDATE cases SET state='RECEIVED',updated=? WHERE id=?", (store.now(), case))
         store._audit(db, case, "REANALYSIS_SCHEDULED", str(latest["revision"]))
         return True

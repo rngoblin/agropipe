@@ -22,9 +22,11 @@ PRODUCTION_ORIGIN = "https://agroscan.pro"
 PRODUCTION_BASE = PRODUCTION_ORIGIN + CRM_PATH
 STATES = {
     "INTAKE_CLARIFY": "CLARIFY",
+    "INTAKE_PAUSED": "HOLD",
     "QUALITY_CLARIFY": "CLARIFY",
     "QUALITY_INPUT_RECEIVED": "CLARIFY",
     "QUALITY_HOLD": "HOLD",
+    "QUALITY_PAUSED": "HOLD",
     "AWAITING_APPROVAL": "AWAITING_AUTHORITY",
     "UNKNOWN_PROVIDER_OUTCOME": "HOLD",
     "UNKNOWN_DELIVERY_OUTCOME": "DELIVERY_UNKNOWN",
@@ -330,13 +332,24 @@ def _update(store, case, crm, config_hash):
             "WHERE c.id=? GROUP BY c.id", (case,),
         ).fetchone()
         if not row["pending"]:
+            from .intake import latest_input
+
             status = _wire_status(current, row["charged"])
             if (status == "RUNNING" and not row["charged"]
                     and not _inference_authorized(store, db, config_hash, case=case)):
                 status = "QUEUED"
             document = {"status": status, "revision": current["revision"],
                         "charge": bool(row["charged"] or status == "RUNNING")}
-            if current["state"] in ("QUALITY_CLARIFY", "QUALITY_HOLD", "AWAITING_APPROVAL", "DELIVERY_ACCEPTED"):
+            materials = latest_input(db, case)
+            if materials and materials.get("voice_notes"):
+                document["voice_notes"] = materials["voice_notes"]
+            analyzed = db.execute(
+                "SELECT coalesce((SELECT revision FROM analysis_retries WHERE case_id=? ORDER BY cycle DESC LIMIT 1),"
+                "(SELECT max(revision) FROM intake_revisions WHERE case_id=? AND state='accepted'))",
+                (case, case),
+            ).fetchone()[0]
+            if (current["revision"] == analyzed and current["state"] in (
+                    "QUALITY_CLARIFY", "QUALITY_HOLD", "QUALITY_PAUSED", "AWAITING_APPROVAL", "DELIVERY_ACCEPTED")):
                 assessment = Store._checkpoint(db, case, "VALIDATING", None) or {}
                 if assessment.get("photo_assessment"):
                     document["photo_assessment"] = assessment["photo_assessment"]
@@ -434,7 +447,7 @@ class Flow:
 
     def run_once(self):
         """Round-robin, with no wire checks for settled or parked cases."""
-        from . import clarifications, delivery, release
+        from . import clarifications, delivery, intake, release
 
         self.store.recover()
         delivery.recover(self.store)
@@ -442,7 +455,7 @@ class Flow:
                     if self.profile else "0")
         with self.store.db() as db:
             rows = db.execute(
-                "SELECT c.id,c.state,cc.pending,cc.synced,cc.charged,"
+                "SELECT c.id,c.state,c.updated,cc.pending,cc.synced,cc.charged,"
                 "coalesce((SELECT max(revision) FROM intake_revisions WHERE case_id=c.id),0) AS revision,"
                 "EXISTS(SELECT 1 FROM reports WHERE case_id=c.id) AS has_report,"
                 "(SELECT state FROM clarification_outbox WHERE case_id=c.id AND phase=c.state "
@@ -471,7 +484,9 @@ class Flow:
                         state in clarifications.HOLD_STATES
                         or state == "DELIVERY_ACCEPTED" and row["dialogue"]
                     ))
-            if (row["pending"] or should_sync or needs_notice
+            inactive = (row["dialogue"] and state in ("INTAKE_CLARIFY", "QUALITY_CLARIFY")
+                        and row["updated"] <= self.store.now() - intake.DIALOGUE_IDLE_SECONDS)
+            if (row["pending"] or should_sync or needs_notice or inactive
                     or inference_enabled and (row["work"] or state == "QUALITY_INPUT_RECEIVED")
                     or state == "AWAITING_APPROVAL" and os.environ.get(release.FLAG) == "1"
                     or state == "DELIVERING" and not delivery_hold):
@@ -497,7 +512,7 @@ class Flow:
         reconcile(self.store, actor, row["id"], self.max, commercial_case=case)
 
     def tick(self, case):
-        from . import budget, clarifications, conversation, delivery, reanalysis, release, report
+        from . import budget, clarifications, conversation, delivery, intake, reanalysis, release, report
         from .lifecycle import Actor
         from .max_pilot import authorize_delivery
         from .pipeline import Pipeline
@@ -524,6 +539,16 @@ class Flow:
                     (case,),
                 )
                 state = db.execute("SELECT state FROM cases WHERE id=?", (case,)).fetchone()[0]
+                if self.profile is not None and state in ("INTAKE_CLARIFY", "QUALITY_CLARIFY"):
+                    inactive = db.execute(
+                        "SELECT 1 FROM cases c WHERE c.id=? AND c.updated<=? AND EXISTS("
+                        "SELECT 1 FROM max_dialogue_replies WHERE case_id=c.id AND kind='intake_feedback')",
+                        (case, self.store.now() - intake.DIALOGUE_IDLE_SECONDS),
+                    ).fetchone()
+                    if inactive:
+                        intake.pause(self.store, db, case, "inactivity")
+                        clarifications.prepare(db, case)
+                        return True
                 if state in clarifications.HOLD_STATES or state == "DELIVERY_ACCEPTED" and self.profile:
                     clarifications.prepare(db, case)
             if self.profile is not None:
@@ -535,7 +560,7 @@ class Flow:
             if sent:
                 return True
             if state == "QUALITY_INPUT_RECEIVED" and reanalysis.schedule(
-                self.store, case, self.provider.config.digest,
+                self.store, case, self.provider.config,
             ):
                 return True
             if Pipeline(self.store, self.provider, case_id=case).run_once(

@@ -303,7 +303,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual(sum("attachments" in body for _, body in self.messages), 1)
         self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
         self.assertEqual(self.query("SELECT COUNT(*) FROM analysis_retries")[0], 1)
-        self.assertEqual(self.query("SELECT COUNT(*) FROM intake_revisions")[0], 2)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM intake_revisions")[0], 4)
         self.assertEqual(budget.summary(self.store)["cumulative_limit_micro"], 250_000_000)
         billing = self.store.checkpoint(case, "VALIDATING")["provider_billing"]
         estimate = self.query("SELECT sum(actual_micro) FROM call_settlements")[0]
@@ -671,6 +671,75 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual(record["photo_assessment"]["extent"]["visible"], 6)
         self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 4, 1))
         self.assertEqual(budget.summary(self.store)["cumulative_limit_micro"], 200_000_000)
+
+    def test_no_photos_alternative_exhaustion_and_voice_resume_keep_one_charge(self):
+        from test_phenology import visual_observation
+
+        class VoiceFixture:
+            def __call__(self, _audio, _media):
+                return ("Четыре листа. Пятна по всему полю, края бурые. Вчера прошёл дождь. "
+                        "Неделю назад была обработка.")
+
+        self.prepare_closed(limit=200_000_000)
+        obs, reason = visual_observation()
+        obs["visual"]["missing_views"] = ["leaf_underside"]
+        self.outputs = [obs, reason]
+        self.photos["/voice"] = (b"OggS-audio-fixture", "audio/ogg")
+        self.args.voice_config = "offline-voice-fixture"
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", False)
+        with patch("agroscan_v7.voice.LocalVoice.from_file", return_value=VoiceFixture()):
+            self.deliveries_allowed()
+            self.web()
+        self.forward(self.message("iterative-start", text=None))
+        case = self.until(lambda: self.query("SELECT id,state FROM cases"),
+                          lambda row: row and row["state"] == "QUALITY_CLARIFY")["id"]
+        self.until(lambda: self.query("SELECT state FROM clarification_outbox WHERE phase='QUALITY_CLARIFY'"),
+                   lambda row: row and row[0] == "API_ACK")
+        self.forward(self.message("field-note", text="Заметны по всему полю.", photos=False))
+        self.forward(self.message("no-photos", text="Дополнительных фотографий нет.", photos=False))
+        self.until(lambda: [body.get("text", "") for _, body in self.messages],
+                   lambda replies: any("Сравните обе стороны" in reply for reply in replies))
+        self.assertEqual(len(self.models), 2)
+        self.forward(self.message("unable-to-check", text="Не могу проверить.", photos=False))
+        self.until(lambda: self.query("SELECT state FROM cases")[0], lambda state: state == "QUALITY_PAUSED")
+        self.assertEqual(len(self.models), 2)
+        self.until(lambda: self.crm.records.get(case), lambda record: record and record["status"] == "HOLD")
+        self.assertEqual(self.crm.charges, 1)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM reports")[0], 0)
+        self.outputs = visual_observation()
+        voice = json.loads(self.message("voice-return", text=None, photos=False))
+        voice["message"]["body"]["attachments"] = [{"type": "audio", "payload": {"url": "https://st.max.ru/voice"}}]
+        raw = canonical(voice).encode()
+        self.forward(raw)
+        self.forward(raw)
+        record = self.until(lambda: self.crm.records.get(case),
+                            lambda record: record and record["status"] == "AWAITING_AUTHORITY", timeout=45)
+        self.assertEqual((self.crm.charges, len(self.models), len(record["voice_notes"])), (1, 4, 1))
+        note = record["voice_notes"][0]
+        self.assertIn("прошёл дождь", note["fields"]["weather"])
+        self.assertIn("обработка", note["fields"]["management_history"])
+        self.assertIn("4 листа", note["fields"]["growth_stage"])
+        self.assertIn("по всему полю", note["fields"]["field_distribution"])
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
+        self.assertIn(b"earlier_visual_context", self.models[2])
+        self.assertEqual(self.store.checkpoint(case, "VALIDATING", cycle=0)["quality_gate"]["status"], "CLARIFY")
+
+    def test_idle_intake_pauses_without_spending_and_stays_resumable(self):
+        from agroscan_v7.intake import DIALOGUE_IDLE_SECONDS
+
+        self.deliveries_allowed()
+        self.web()
+        self.forward(self.message("idle-text", text="Подсолнечник. Пятна на листьях.", photos=False))
+        case = self.until(lambda: self.query("SELECT id,state FROM cases"),
+                          lambda row: row and row["state"] == "INTAKE_CLARIFY")["id"]
+        with self.store.db(write=True) as db:
+            db.execute("UPDATE cases SET updated=? WHERE id=?", (self.now[0] - DIALOGUE_IDLE_SECONDS, case))
+        self.until(lambda: self.crm.records.get(case), lambda record: record and record["status"] == "HOLD")
+        self.assertEqual((self.crm.charges, len(self.models)), (0, 0))
+        self.forward(self.message("idle-return-with-photos", text=None))
+        self.until(lambda: len(self.models), lambda length: length == 2)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
+        self.assertEqual(self.crm.charges, 1)
 
     def test_hold_replay_rollback_and_no_provider_fallback(self):
         self.fail_qwen = self.lose_notice = True

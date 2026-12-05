@@ -25,6 +25,16 @@ CROPS = {
     "winter_wheat": "winter_wheat", "озимая пшеница": "winter_wheat",
 }
 MAX_REVISIONS = 8
+MAX_DIALOGUE_REVISIONS = 32
+DIALOGUE_IDLE_SECONDS = 7 * 86400
+UNKNOWN_VALUES = frozenset(("", "unknown", "неизвестно", "не знаю", "не указано"))
+RESUMABLE_STATES = ("QUALITY_CLARIFY", "QUALITY_INPUT_RECEIVED", "QUALITY_PAUSED", "QUALITY_HOLD")
+DIAGNOSTIC_WORDS = re.compile(
+    r"\b(?:пятн\w*|крап\w*|полос\w*|нал[её]т\w*|пустул\w*|ржав\w*|дыр\w*|"
+    r"желт\w*|пожелт\w*|сух\w*|лист\w*|корн\w*|стебл\w*|гни\w*|увяда\w*|"
+    r"насеком\w*|вредител\w*|кра[йя]\w*|бур\w*|бел\w*|т[её]мн\w*|"
+    r"дожд\w*|очаг\w*|полив\w*|обработ\w*|признак\w*|симптом\w*)\b", re.I,
+)
 
 
 def migrate(db):
@@ -155,13 +165,13 @@ def pending_request(db, case):
     row = db.execute("SELECT state FROM cases WHERE id=?", (case,)).fetchone()
     if not row:
         return None
-    if row["state"] == "INTAKE_CLARIFY":
+    if row["state"] in ("INTAKE_CLARIFY", "INTAKE_PAUSED"):
         rev = db.execute(
             "SELECT issues FROM intake_revisions WHERE case_id=? ORDER BY revision DESC LIMIT 1",
             (case,),
         ).fetchone()
         return response(case, "clarify", json.loads(rev["issues"]))
-    if row["state"] == "QUALITY_CLARIFY":
+    if row["state"] in ("QUALITY_CLARIFY", "QUALITY_PAUSED", "QUALITY_HOLD"):
         result = db.execute(
             "SELECT o.result FROM jobs j JOIN attempts a ON a.job_id=j.id "
             "JOIN outcomes o ON o.attempt_id=a.id WHERE j.case_id=? AND j.stage='VALIDATING' "
@@ -173,7 +183,7 @@ def pending_request(db, case):
         return response(
             case, "clarify", gate.get("requested_fields", ["photos"]),
             crop=gate.get("clarification_crop", "UNKNOWN"), view=gate.get("requested_view"),
-        )
+        ) | {"crop": gate.get("clarification_crop", "UNKNOWN"), "view": gate.get("requested_view")}
     return None
 
 
@@ -184,9 +194,10 @@ def owned_case(db, case, client, *, commercial=False):
         "SELECT c.state FROM cases c JOIN admissions a ON a.case_id=c.id "
         "WHERE c.id=? AND a.identity=?", (case, client)
     ).fetchone()
-    if not row or is_bound(db, case) != commercial or row["state"] not in (
+    states = ("INTAKE_CLARIFY", "INTAKE_PAUSED", *RESUMABLE_STATES) if commercial else (
         "INTAKE_CLARIFY", "QUALITY_CLARIFY", "QUALITY_INPUT_RECEIVED",
-    ):
+    )
+    if not row or is_bound(db, case) != commercial or row["state"] not in states:
         raise Conflict("intake_case_unavailable")
     return row["state"]
 
@@ -198,54 +209,114 @@ def merge_payload(prior, payload):
     text = "\n\n".join(notes)
     if len(text) > 8000:
         raise Conflict("intake_text_limit")
-    return {
+    merged = {
         "crop": payload["crop"] if payload["crop"] != "UNKNOWN" else prior["crop"],
         "text": text,
         "context": {**prior["context"], **payload["context"]},
         "photos": merge_photos(prior["photos"], payload["photos"]),
     }
+    unavailable = set(prior.get("unavailable", ())) | set(payload.get("unavailable", ()))
+    if payload["crop"] != "UNKNOWN":
+        unavailable.discard("crop")
+    unavailable.difference_update(payload["context"])
+    if {item["base64"] for item in merged["photos"]} - {item["base64"] for item in prior["photos"]}:
+        unavailable.discard("photos")
+    if unavailable:
+        merged["unavailable"] = sorted(unavailable)
+    notes_by_event = {note["id"]: note for note in (*prior.get("voice_notes", ()), *payload.get("voice_notes", ()))}
+    if notes_by_event:
+        if len(notes_by_event) > MAX_DIALOGUE_REVISIONS:
+            raise Conflict("intake_revision_limit")
+        merged["voice_notes"] = list(notes_by_event.values())
+    if alternate := payload.get("alternate", prior.get("alternate")):
+        merged["alternate"] = alternate
+    return merged
+
+
+def latest_input(db, case):
+    row = db.execute(
+        "SELECT coalesce((SELECT payload FROM intake_revisions WHERE case_id=c.id "
+        "ORDER BY revision DESC LIMIT 1),c.payload) FROM cases c WHERE c.id=?", (case,),
+    ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def analysis_input(db, case):
+    row = db.execute(
+        "SELECT coalesce((SELECT r.payload FROM analysis_retries a JOIN intake_revisions r "
+        "ON r.case_id=a.case_id AND r.revision=a.revision WHERE a.case_id=c.id "
+        "ORDER BY a.cycle DESC LIMIT 1),(SELECT payload FROM intake_revisions WHERE case_id=c.id "
+        "AND state='accepted' ORDER BY revision DESC LIMIT 1),c.payload) FROM cases c WHERE c.id=?", (case,),
+    ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def new_evidence(baseline, combined):
+    """Dialogue metadata, repeated notes and repeated images never fund another round."""
+    if not baseline:
+        return False
+    def phrases(text):
+        return {" ".join(piece.casefold().split()).strip(" .!?;,") for piece in text.splitlines()
+                if piece.strip()}
+    added = phrases(combined["text"]) - phrases(baseline["text"])
+    if any(DIAGNOSTIC_WORDS.search(piece) for piece in added):
+        return True
+    if combined["crop"] != baseline["crop"] and combined["crop"] != "UNKNOWN":
+        return True
+    if any(value.strip().casefold() not in UNKNOWN_VALUES
+           and value.strip().casefold() != baseline["context"].get(key, "").strip().casefold()
+           for key, value in combined["context"].items()):
+        return True
+    return bool({item["base64"] for item in combined["photos"]} - {item["base64"] for item in baseline["photos"]})
+
+
+def pause(store, db, case, reason):
+    db.execute(
+        "UPDATE cases SET state=CASE WHEN state IN ('INTAKE_CLARIFY','INTAKE_PAUSED') "
+        "THEN 'INTAKE_PAUSED' ELSE 'QUALITY_PAUSED' END,updated=? WHERE id=?", (store.now(), case),
+    )
+    store._audit(db, case, "DIAGNOSTIC_PAUSED", reason)
 
 
 def quality_missing(db, case, addition):
-    """Keep collecting answers before using the single paid repeat."""
+    """Collect only still-missing evidence relative to the most recent analysis."""
     request = pending_request(db, case)
     if not request:
         return []
-    row = db.execute(
-        "SELECT payload FROM intake_revisions WHERE case_id=? AND state='accepted' "
-        "ORDER BY revision DESC LIMIT 1", (case,),
-    ).fetchone()
-    if not row:
-        return request["fields"] or ["photos"]
+    baseline = analysis_input(db, case)
+    combined = merge_payload(latest_input(db, case), addition)
     from .store import Store
 
-    baseline = json.loads(row["payload"])
-    combined = merge_payload(baseline, addition)
-    original = Store._checkpoint(db, case, "NORMALIZING", 0) or {}
+    original = Store._checkpoint(db, case, "NORMALIZING", None) or {}
     fields = request["fields"] or ["photos"]
     prior = {item["base64"] for item in baseline["photos"]}
     added = {item["base64"] for item in combined["photos"]} - prior
+    unavailable = set(combined.get("unavailable", ()))
     missing = []
-    if "crop" in fields and addition["crop"] == "UNKNOWN":
+    if "crop" in fields and combined["crop"] == "UNKNOWN" and "crop" not in unavailable:
         missing.append("crop")
     if original.get("visual_first"):
-        if "symptoms" in fields and not addition["text"].strip():
+        if "symptoms" in fields and not combined["text"].strip() and "symptoms" not in unavailable:
             missing.append("symptoms")
         for field in ("growth_stage", "field_distribution"):
             if field == "growth_stage" and len(added) >= 2:
-                # The next visual assessment may resolve the phase.
                 continue
-            if field in fields and addition["context"].get(field, "").strip().casefold() in (
-                "", "unknown", "неизвестно", "не знаю", "не указано",
-            ):
+            if (field in fields and field not in unavailable
+                    and combined["context"].get(field, "").strip().casefold() in UNKNOWN_VALUES):
                 missing.append(field)
-    if "photos" in fields:
-        if len(added) < 2:
+    if "photos" in fields and len(added) < 2:
+        if "photos" not in unavailable:
             missing.append("photos" if not added else "remaining_photo")
+        elif ("visual_description" not in unavailable
+              and combined.get("alternate") != (request.get("view") or "closeup")
+              and not addition.get("continue_without")):
+            missing.append("visual_description")
     return list(dict.fromkeys([*missing, *ascertain(combined, visual_first=original.get("visual_first", False))]))
 
 
-def record(store, db, client, key, digest, payload, target, *, commercial=False, conversational=False):
+
+def record(store, db, client, key, digest, payload, target, *, commercial=False, conversational=False,
+           collecting=False):
     from .commercial import is_bound
 
     access.require_active(db, client)
@@ -274,12 +345,14 @@ def record(store, db, client, key, digest, payload, target, *, commercial=False,
             issues = ascertain(prior, visual_first=True)
             state = "clarify" if case_state == "INTAKE_CLARIFY" else "review_pending"
             return {**response(target, state, issues), "unchanged": True}
-        if revision > MAX_REVISIONS:
+        limit = MAX_DIALOGUE_REVISIONS if conversational else MAX_REVISIONS
+        if revision > limit:
             raise Conflict("intake_revision_limit")
     else:
         payload = {**payload, "photos": merge_photos((), payload["photos"])}
+        payload.pop("continue_without", None)
     issues = ascertain(payload, visual_first=conversational)
-    state = "review_pending" if case_state in ("QUALITY_CLARIFY", "QUALITY_INPUT_RECEIVED") else (
+    state = ("collecting" if collecting else "review_pending") if case_state in RESUMABLE_STATES else (
         "clarify" if issues else "accepted"
     )
     raw = canonical(payload)
@@ -296,7 +369,9 @@ def record(store, db, client, key, digest, payload, target, *, commercial=False,
         "INSERT INTO intake_revisions VALUES(?,?,?,?,?,?,?)",
         (case, revision, key, digest, raw, state, canonical(issues)),
     )
-    if state == "review_pending":
+    if state == "collecting":
+        db.execute("UPDATE cases SET updated=? WHERE id=?", (store.now(), case))
+    elif state == "review_pending":
         db.execute(
             "UPDATE cases SET state='QUALITY_INPUT_RECEIVED',updated=? WHERE id=?",
             (store.now(), case),

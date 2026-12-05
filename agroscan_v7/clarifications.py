@@ -24,6 +24,26 @@ def _hold(db, case, state):
     return texts.hold_message(state, row[0] if row else None)
 
 
+def preview(db, case):
+    from .client_report import preliminary
+
+    row = db.execute(
+        "SELECT max(j.cycle) FROM jobs j JOIN attempts a ON a.job_id=j.id "
+        "JOIN outcomes o ON o.attempt_id=a.id WHERE j.case_id=? AND j.stage='VALIDATING' "
+        "AND o.status='SUCCEEDED'", (case,),
+    ).fetchone()
+    cycle = row[0]
+    reason = db.execute(
+        "SELECT reference FROM audit WHERE case_id=? AND event='DIAGNOSTIC_PAUSED' "
+        "ORDER BY seq DESC LIMIT 1", (case,),
+    ).fetchone()
+    return preliminary(
+        Store._checkpoint(db, case, "NORMALIZING", cycle) if cycle is not None else None,
+        Store._checkpoint(db, case, "VALIDATING", cycle) if cycle is not None else None,
+        financial=bool(reason and reason[0] == "financial_limit"),
+    )
+
+
 def migrate(db):
     db.execute(
         "CREATE TABLE IF NOT EXISTS clarification_outbox("
@@ -41,9 +61,37 @@ def prepare(db, case):
         "LEFT JOIN intake_revisions r ON r.case_id=c.id WHERE c.id=? GROUP BY c.id",
         (case,),
     ).fetchone()
-    if row and (request or row["state"] in NOTICE_STATES):
+    if row and (request or row["state"] in NOTICE_STATES or row["state"] in ("INTAKE_PAUSED", "QUALITY_PAUSED")):
         state = row["state"]
-        message = request["message"] if request else _hold(db, case, state)
+        if state in ("INTAKE_PAUSED", "QUALITY_PAUSED"):
+            message = preview(db, case)
+        elif state == "QUALITY_CLARIFY":
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='max_dialogue_replies' AND type='table'"
+            ).fetchone() and db.execute(
+                "SELECT 1 FROM max_dialogue_replies WHERE case_id=? AND kind='intake_feedback'", (case,),
+            ).fetchone():
+                from .intake import quality_missing
+
+                empty = {"crop": "UNKNOWN", "photos": [], "text": "", "context": {}}
+                fields = quality_missing(db, case, empty)
+                questions = texts.question(fields, quality=True, crop=request["crop"],
+                                           view=request["view"], numbered=True) if fields else ""
+                message = texts.text("clarify", questions=questions) + "\n" + texts.TEXT["reply_here"]
+                repeated = db.execute(
+                    "SELECT 1 FROM clarification_outbox WHERE case_id=? AND phase='QUALITY_CLARIFY' AND message=? "
+                    "AND state IN ('API_ACK','MOCK_ACK','UNKNOWN')", (case, message),
+                ).fetchone()
+                if not questions or repeated:
+                    state = "QUALITY_PAUSED"
+                    db.execute("UPDATE cases SET state=? WHERE id=?", (state, case))
+                    message = preview(db, case)
+            else:
+                message = request["message"]
+        elif state == "QUALITY_HOLD":
+            message = preview(db, case) + "\n" + _hold(db, case, state)
+        else:
+            message = request["message"] if request else _hold(db, case, state)
         if state == "DELIVERY_ACCEPTED":
             from . import client_report, quality
 
@@ -119,10 +167,16 @@ def _run_once(store, send, commercial_case, ack_state, *, recipient=None):
         access.require_active(db, row["recipient"])
         key = (row["case_id"], row["revision"], row["phase"])
         current = pending_request(db, row["case_id"])
-        if current:
-            message = current["message"]
+        if row["phase"] in ("INTAKE_PAUSED", "QUALITY_PAUSED"):
+            message = preview(db, row["case_id"])
+        elif row["phase"] == "QUALITY_CLARIFY":
+            message = row["message"]
+        elif row["phase"] == "QUALITY_HOLD":
+            message = preview(db, row["case_id"]) + "\n" + _hold(db, row["case_id"], row["phase"])
         elif row["phase"] in HOLD_STATES:
             message = _hold(db, row["case_id"], row["phase"])
+        elif current:
+            message = current["message"]
         else:
             message = row["message"]
         # A lost response or engine crash is terminal until external reconciliation.

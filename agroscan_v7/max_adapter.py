@@ -193,7 +193,23 @@ class MAXAdapter:
             if audio:
                 if self.voice is None or len(audio) != 1:
                     raise Conflict("voice_unusable")
-                transcript = self.voice(*self.transport.audio(audio[0]["payload"]["url"]))
+                source = self.transport.audio(audio[0]["payload"]["url"])
+                if self.dialogue:
+                    from .privacy import minimize_text
+                    from .voice import LocalVoice, VoiceTranscript
+
+                    if isinstance(self.voice, LocalVoice):
+                        speech = self.voice.analyze(*source)
+                    else:
+                        value = minimize_text(self.voice(*source))
+                        speech = VoiceTranscript(value, value, "")
+                    transcript, spoken, note = conversation.voice_materials(speech)
+                    payload["context"] = {**spoken["context"], **payload["context"]}
+                    if payload["crop"] == "UNKNOWN":
+                        payload["crop"] = spoken["crop"]
+                    payload["voice_notes"] = [note]
+                else:
+                    transcript = self.voice(*source)
                 payload["text"] = "\n\n".join(filter(None, (payload["text"], transcript)))
                 if len(payload["text"]) > 8000:
                     raise Conflict("voice_unusable")
@@ -257,6 +273,8 @@ class MAXAdapter:
                 error = {"status": "invalid_message", "message": texts.TEXT["invalid"]}
             if payload is not None:
                 error = self._materials(body, payload, guided=True, beta=True)
+                for note in payload.get("voice_notes", ()):
+                    note["id"] = key
         with self.store.db(write=True) as db:
             access.require_active(db, client)
             self.commercial_profile.require_membership(db, key, entitlement)

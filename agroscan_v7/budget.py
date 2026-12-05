@@ -166,8 +166,9 @@ class BudgetPolicy:
                 or len(getattr(self, name)) > 2000
             ):
                 raise FinancialHold("invalid_authority_field")
-        if not self.budget_id.strip() or (self.max_calls != 2
-                and not (self.scope in COMMERCIAL_SCOPES and self.max_calls == 4)):
+        allowed_calls = (range(2, 33, 2) if self.scope == "public_beta" else
+                         (2, 4) if self.scope == "closed_e2e" else (2,))
+        if not self.budget_id.strip() or self.max_calls not in allowed_calls:
             raise FinancialHold("invalid_case_authority")
         if self.provider == "proxyapi" and (
             self.model != "qwen/qwen4-max"
@@ -370,6 +371,65 @@ def policy_for(db):
     return policy
 
 
+def round_capacity(db, policy, config, case_id, round_calls, now, *, job_id=None):
+    """Check settled and reserved exposure before committing the next round."""
+    rows = db.execute(
+        "SELECT c.*,j.case_id,s.status,s.actual_micro FROM provider_calls c JOIN jobs j ON j.id=c.job_id "
+        "LEFT JOIN call_settlements s ON s.job_id=c.job_id"
+    ).fetchall()
+    if any(
+        r["currency"] != policy.currency or r["provider"] != policy.provider
+        for r in rows
+    ):
+        raise FinancialHold("mixed_currency")
+    case_rows = [r for r in rows if r["case_id"] == case_id]
+    if len(case_rows) + round_calls > policy.max_calls:
+        raise FinancialHold("case_call_limit")
+    if any(r["status"] in ("UNKNOWN", "DISCREPANCY") for r in rows):
+        raise FinancialHold("unresolved_exposure")
+    if sum(r["status"] is None for r in rows) >= policy.max_concurrent:
+        raise FinancialHold("concurrency_limit")
+    if job_id is not None and any(r["job_id"] == job_id for r in rows):
+        raise FinancialHold("duplicate_dispatch")
+    reserve_micro = cost(
+        policy, config.max_input_tokens, config.output_reservation_tokens
+    )
+    used = lambda r: (
+        (r["actual_micro"] if r["status"] == "REPORTED" else r["reserved_micro"])
+        if policy.provider == "alibaba"
+        else max(r["actual_micro"] or 0, r["reserved_micro"])
+    )
+    total = policy.opening_exposure_micro + sum(used(r) for r in rows)
+    daily = policy.opening_exposure_micro + sum(
+        used(r)
+        for r in rows
+        if int(r["created"] // 86400) == int(now // 86400)
+    )
+    remaining = round_calls * reserve_micro
+    if (
+        policy.scope in COMMERCIAL_SCOPES
+        and total + remaining
+        > policy.activation_exposure_micro + policy.external_headroom_micro
+    ):
+        raise FinancialHold("external_budget_exhausted")
+    case_used = sum(used(r) for r in case_rows)
+    if (
+        case_used + remaining > policy.case_micro
+        or (
+            policy.provider == "proxyapi"
+            and (
+                total + remaining > policy.global_micro
+                or daily + remaining > policy.daily_micro
+            )
+        )
+        or reserve_micro > policy.request_micro
+        or total + reserve_micro > policy.global_micro
+        or daily + reserve_micro > policy.daily_micro
+    ):
+        raise FinancialHold("budget_exhausted")
+    return reserve_micro
+
+
 def reserve(store, lease, request, config, *, live=False):
     """Atomic authorization + liability reservation + dispatch intent, before I/O."""
     from .provider import validate_request
@@ -417,66 +477,14 @@ def reserve(store, lease, request, config, *, live=False):
             raise FinancialHold("authority_scope_mismatch")
         if job["deadline"] - store.now() <= config.request_window_seconds + 5:
             raise FinancialHold("lease_shorter_than_request")
-        rows = db.execute(
-            "SELECT c.*,j.case_id,s.status,s.actual_micro FROM provider_calls c JOIN jobs j ON j.id=c.job_id "
-            "LEFT JOIN call_settlements s ON s.job_id=c.job_id"
-        ).fetchall()
-        if any(
-            r["currency"] != policy.currency or r["provider"] != policy.provider
-            for r in rows
-        ):
-            raise FinancialHold("mixed_currency")
-        case_rows = [r for r in rows if r["case_id"] == job["case_id"]]
         round_calls = 2 if job["stage"] == "OBSERVING" and not policy.observing_only else 1
-        if (len(case_rows) + round_calls > policy.max_calls
-                or (job["cycle"] == 1 and (policy.scope not in COMMERCIAL_SCOPES or policy.max_calls != 4))):
-            raise FinancialHold("case_call_limit")
-        if any(r["status"] in ("UNKNOWN", "DISCREPANCY") for r in rows):
-            raise FinancialHold("unresolved_exposure")
-        if sum(r["status"] is None for r in rows) >= policy.max_concurrent:
-            raise FinancialHold("concurrency_limit")
-        if any(r["job_id"] == job["id"] for r in rows):
-            raise FinancialHold("duplicate_dispatch")
-        reserve_micro = cost(
-            policy, config.max_input_tokens, config.output_reservation_tokens
+        if job["cycle"] > 0 and policy.scope not in COMMERCIAL_SCOPES:
+            raise FinancialHold("reauthorize_reanalysis")
+        reserve_micro = round_capacity(
+            db, policy, config, job["case_id"], round_calls, store.now(), job_id=job["id"],
         )
         # Diagnostic estimate only; financial admission always uses the upper bound.
-        estimate = cost(
-            policy, request.estimated_input_tokens, config.max_output_tokens
-        )
-        used = lambda r: (
-            (r["actual_micro"] if r["status"] == "REPORTED" else r["reserved_micro"])
-            if policy.provider == "alibaba"
-            else max(r["actual_micro"] or 0, r["reserved_micro"])
-        )
-        total = policy.opening_exposure_micro + sum(used(r) for r in rows)
-        daily = policy.opening_exposure_micro + sum(
-            used(r)
-            for r in rows
-            if int(r["created"] // 86400) == int(store.now() // 86400)
-        )
-        remaining = round_calls * reserve_micro
-        if (
-            policy.scope in COMMERCIAL_SCOPES
-            and total + remaining
-            > policy.activation_exposure_micro + policy.external_headroom_micro
-        ):
-            raise FinancialHold("external_budget_exhausted")
-        case_used = sum(used(r) for r in case_rows)
-        if (
-            case_used + remaining > policy.case_micro
-            or (
-                policy.provider == "proxyapi"
-                and (
-                    total + remaining > policy.global_micro
-                    or daily + remaining > policy.daily_micro
-                )
-            )
-            or reserve_micro > policy.request_micro
-            or total + reserve_micro > policy.global_micro
-            or daily + reserve_micro > policy.daily_micro
-        ):
-            raise FinancialHold("budget_exhausted")
+        estimate = cost(policy, request.estimated_input_tokens, config.max_output_tokens)
         attempt = db.execute(
             "SELECT id FROM attempts WHERE lease=?", (lease,)
         ).fetchone()[0]
@@ -888,7 +896,7 @@ def dispatch(store, lease, request, config, *, live):
         if policy.scope in COMMERCIAL_SCOPES:
             _require_active_case(db, job["case_id"])
             require_worker_authority(store, db, policy, case=job["case_id"], config=config)
-        if job["cycle"] == 1 and (policy.scope not in COMMERCIAL_SCOPES or policy.max_calls != 4):
+        if job["cycle"] > 0 and policy.scope not in COMMERCIAL_SCOPES:
             raise FinancialHold("reauthorize_reanalysis")
         call = db.execute(
             "SELECT * FROM provider_calls WHERE job_id=?", (job["id"],)

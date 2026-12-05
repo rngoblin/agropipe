@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from . import budget, intake, texts
 from .store import Conflict, canonical
 
-EDITABLE = ("INTAKE_CLARIFY", "QUALITY_CLARIFY", "QUALITY_INPUT_RECEIVED")
+EDITABLE = ("INTAKE_CLARIFY", "INTAKE_PAUSED", *intake.RESUMABLE_STATES)
 PROCESSING = ("RECEIVED", "NORMALIZING", "OBSERVING", "REASONING", "VALIDATING", "RENDERING",
               "RETRY_WAIT", "AWAITING_APPROVAL", "DELIVERING")
 ACTIVE = EDITABLE + PROCESSING
@@ -31,7 +31,21 @@ PHASE = re.compile(r"\b(?:всход\w*|перв\w*\s+лист\w*|кущени\w
                    r"\d{1,2}(?:\s*[-‐‑–—]\s*\d{1,2})?\s+лист\w*)\b", re.I)
 SPREAD = re.compile(r"\b(?:очаг\w*|единичн\w*|по\s+всему\s+(?:полю|участку|посеву)|(?:по|на)\s+кра(?:ю|ям)|"
                     r"в\s+низин\w*|равномерно|нескольк\w*\s+растени\w*)\b", re.I)
-UNKNOWN = {"", "неизвестно", "не знаю", "unknown", "не указано"}
+UNKNOWN = intake.UNKNOWN_VALUES
+NO_PHOTOS = re.compile(r"\b(?:(?:нет|без)\s+(?:новых\s+|дополнительных\s+)?(?:фото\w*|снимк\w*)|"
+                       r"(?:фото\w*|снимк\w*)\s+(?:(?:больше|дополнительных)\s+)?нет|"
+                       r"не\s+(?:могу|получится)\s+(?:сделать\s+фото|сфотографировать|снять))\b", re.I)
+NO_MORE = re.compile(r"^(?:(?:других|новых|больше)\s+(?:данных|сведений|материалов)\s+нет|"
+                     r"больше\s+ничего\s+(?:нет|не\s+знаю)|это\s+все|всё|это\s+всё)[ .!?]*$", re.I)
+UNKNOWN_ANSWER = re.compile(r"^(?:нет|не знаю|не могу проверить|не могу уточнить|"
+                            r"не получится (?:проверить|уточнить)|не уверен[а]?|неизвестно)[ .!?]*$", re.I)
+WEATHER = re.compile(r"\b(?:дожд\w*|осадк\w*|град\w*|замороз\w*|мороз\w*|засух\w*|"
+                     r"жар\w*|переувлажн\w*|полив\w*)\b", re.I)
+TREATMENT = re.compile(r"\b(?:обработали|обрабатывали|обработка\w*|опрыска\w*|"
+                       r"внесли|гербицид\w*|фунгицид\w*|удобрени\w*|подкорм\w*)\b", re.I)
+SYMPTOM = re.compile(r"\b(?:пятн\w*|полос\w*|нал[её]т\w*|пустул\w*|ржав\w*|"
+                     r"дыр\w*|кра\w*|желте\w*|пожелте\w*|бур\w*|сух\w*|листь\w*|"
+                     r"лист\w*|стебл\w*|насеком\w*|корн\w*|увяда\w*|вредител\w*)\b", re.I)
 
 
 def migrate(db):
@@ -80,6 +94,10 @@ def freeform(payload, raw, expected=()):
             continue
         if any(re.fullmatch(r"(?:это\s+)?" + p, piece, re.I) for p in CROP_FORMS.values()):
             continue
+        if len(piece) <= 160 and WEATHER.search(piece):
+            payload["context"].setdefault("weather", piece)
+        if len(piece) <= 160 and TREATMENT.search(piece):
+            payload["context"].setdefault("management_history", piece)
         phase = PHASE.search(piece)
         spread = SPREAD.search(piece)
         explicit_phase = "growth_stage" in expected or not phase or not re.match(
@@ -99,6 +117,33 @@ def freeform(payload, raw, expected=()):
             description.append(piece)
     payload["text"] = "\n".join(description)
     return payload
+
+
+SPOKEN_LEAF_COUNTS = dict(zip(
+    ("один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять", "десять",
+     "одиннадцать", "двенадцать", "тринадцать", "четырнадцать", "пятнадцать", "шестнадцать"),
+    range(1, 17),
+))
+
+
+def voice_materials(transcript):
+    digits = re.compile(r"\b(" + "|".join(SPOKEN_LEAF_COUNTS) + r")(?=\s+лист\w*\b)", re.I)
+    reliable = digits.sub(lambda match: str(SPOKEN_LEAF_COUNTS[match[1].casefold()]), transcript.reliable)
+    _, _, payload = intake.parse(reliable)
+    parsed = freeform(payload, reliable, ("growth_stage",))
+    extracted = {**parsed["context"]}
+    if parsed["crop"] != "UNKNOWN":
+        extracted["crop"] = parsed["crop"]
+    if parsed["text"]:
+        extracted["description"] = parsed["text"][:1000]
+    unclear = None
+    if transcript.uncertain:
+        candidates = [("crop", pattern) for pattern in CROP_FORMS.values()]
+        candidates += [("growth_stage", PHASE), ("field_distribution", SPREAD),
+                       ("weather", WEATHER), ("management_history", TREATMENT), ("symptoms", SYMPTOM)]
+        unclear = next((name for name, pattern in candidates
+                        if re.search(pattern, transcript.uncertain)), "fragment")
+    return reliable, parsed, {"text": transcript.text, "fields": extracted, "unclear": unclear}
 
 
 def _session(db, bot, client, entitlement):
@@ -133,7 +178,9 @@ def _cases(db, session):
 def _label(row):
     date = datetime.fromtimestamp(row["created"], timezone.utc).strftime("%d.%m, %H:%M:%S UTC")
     state = row["state"]
-    if state in EDITABLE:
+    if state in ("INTAKE_PAUSED", "QUALITY_PAUSED", "QUALITY_HOLD"):
+        label = "paused_dialogue"
+    elif state in EDITABLE:
         label = "awaiting_materials"
     elif state in ("AWAITING_APPROVAL", "DELIVERING"):
         label = "waiting_result"
@@ -207,9 +254,58 @@ def handle(store, db, *, bot, client, entitlement, key, digest, raw, payload, ta
     result = _handle(store, db, session, entitlement, key, digest, raw, payload, target, command)
     if mixed_media and result["status"] == "intake_feedback":
         result["message"] += " " + texts.TEXT["mixed_media"]
+    if payload and result["status"] == "intake_feedback":
+        unclear = next((note["unclear"] for note in reversed(payload.get("voice_notes", ()))
+                        if note.get("unclear")), None)
+        if unclear:
+            result["message"] += "\n" + texts.voice_question(unclear)
     _save(db, session)
     enqueue(db, key, client, entitlement, result)
     return result
+
+
+def _followup_materials(session, case, payload, prompt):
+    asked = session["asked"] or ""
+    current = asked.split(":", 1)[1] if case and asked.startswith(case + ":") else None
+    current = current or next(iter(prompt["fields"]), None)
+    unavailable = set()
+    exhausted = continue_without = False
+    useful = []
+    for line in payload["text"].splitlines():
+        if NO_MORE.fullmatch(line):
+            exhausted = True
+        elif NO_PHOTOS.search(line):
+            unavailable.add("photos")
+            continue_without |= bool(re.search(r"\bпродолж\w*", line, re.I))
+        elif UNKNOWN_ANSWER.fullmatch(line):
+            if current:
+                unavailable.add("photos" if current == "remaining_photo" else current)
+        elif line.strip():
+            useful.append(line)
+    payload["text"] = "\n".join(useful)
+    if unavailable:
+        payload["unavailable"] = sorted(unavailable)
+    if continue_without:
+        payload["continue_without"] = True
+    if current == "visual_description" and any(SYMPTOM.search(line) for line in useful):
+        payload["alternate"] = prompt.get("view") or "closeup"
+    return exhausted
+
+
+def _followup_reply(session, case, prompt, missing):
+    # Say what is still missing, but do not send the same question verbatim.
+    field = missing[0]
+    key = f"{case}:{field}"
+    view = prompt.get("view")
+    crop = prompt.get("crop", "UNKNOWN")
+    if session["asked"] == key:
+        labels = [texts.MATERIAL_LABELS.get(name, texts.MATERIAL_LABELS["symptoms"]) for name in missing]
+        return texts.text("still_missing", materials=", ".join(dict.fromkeys(labels)))
+    session["asked"] = key
+    question = texts.alternative_question(view) if field == "visual_description" else texts.question(
+        missing, quality=True, crop=crop, view=view, numbered=True,
+    )
+    return texts.TEXT["partial_followup"] + "\n" + question
 
 
 def _handle(store, db, session, entitlement, key, digest, raw, payload, target, command):
@@ -267,7 +363,8 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
         elif len(active) == 1 and not json.loads(session["choices"]):
             target = next(iter(active))
     if payload is None or not (explicit == ["/case"] or payload["text"] or payload["photos"]
-                               or payload["context"] or payload["crop"] != "UNKNOWN"):
+                               or payload["context"] or payload.get("voice_notes")
+                               or payload["crop"] != "UNKNOWN"):
         return _result(texts.TEXT["unsupported"])
     if target:
         try:
@@ -279,7 +376,9 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
     expected = session["asked"].split(":", 1)[1:] if (
         target and (session["asked"] or "").startswith(target + ":")
     ) else []
-    if target and active[target]["state"] == "QUALITY_CLARIFY":
+    pending_prompt = None
+    exhausted = False
+    if target and active[target]["state"] in ("QUALITY_CLARIFY", "QUALITY_PAUSED", "QUALITY_HOLD"):
         pending_prompt = intake.pending_request(db, target)
         if pending_prompt:
             expected = pending_prompt["fields"]
@@ -289,6 +388,9 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
                     payload.update(crop="winter_wheat", text="")
                 elif answer in ("нет", "яровая", "нет, яровая"):
                     return _result(texts.WHEAT_TYPE_NEGATIVE, case=target)
+    if pending_prompt or (explicit != ["/case"] and (not target or active[target]["state"] in EDITABLE)):
+        prompt = pending_prompt or {"fields": ["photos"]}
+        exhausted = _followup_materials(session, target, payload, prompt)
     if explicit not in (["/case"], ["/supplement"]) and not isinstance(command, int):
         payload = freeform(payload, raw, expected)
     if target and payload["crop"] not in ("UNKNOWN", active[target]["crop"]) and active[target]["crop"] not in (None, "UNKNOWN") and explicit != ["/supplement"]:
@@ -309,22 +411,35 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
     if busy or choosing:
         session["pending"] = canonical({"case": target, "payload": payload, "key": key, "digest": digest})
         return _result(texts.TEXT["buffered"], case=target) if busy else _result(_menu(session, list(active.values())))
-    if target and active[target]["state"] == "QUALITY_CLARIFY":
+    if target and active[target]["state"] in ("QUALITY_CLARIFY", "QUALITY_PAUSED", "QUALITY_HOLD"):
+        from .clarifications import preview
+
         try:
+            prompt = pending_prompt or intake.pending_request(db, target)
             missing = intake.quality_missing(db, target, payload)
-        except Conflict:
+            recent = intake.latest_input(db, target)
+            combined = intake.merge_payload(recent, payload)
+            progress = intake.new_evidence(intake.analysis_input(db, target), combined)
+            only_refusal = (bool(payload.get("unavailable")) and not payload.get("continue_without")
+                            and not intake.new_evidence(recent, combined))
+            paused = exhausted or (not missing and only_refusal)
+            if missing or paused or not progress:
+                recorded = intake.record(store, db, client, key, digest, payload, target,
+                                         commercial=True, conversational=True, collecting=True)
+                session.update(pending=None, selected=target)
+                if paused:
+                    intake.pause(store, db, target, "materials_exhausted")
+                    return _result(preview(db, target), case=target, kind="intake_feedback")
+                if recorded.get("unchanged"):
+                    return _result(texts.TEXT["unchanged"], case=target, kind="intake_feedback")
+                if missing:
+                    return _result(_followup_reply(session, target, prompt, missing),
+                                   case=target, kind="intake_feedback")
+                return _result(texts.TEXT["unchanged"], case=target, kind="intake_feedback")
+        except Conflict as exc:
+            if str(exc) not in ("intake_revision_limit", "intake_text_limit", "event_too_large"):
+                raise
             return _result(texts.TEXT["case_limit"], case=target)
-        if missing:
-            session["pending"] = canonical({"case": target, "payload": payload, "key": key,
-                                            "digest": digest, "awaiting": True})
-            field = f"{target}:{missing[0]}"
-            reply = texts.TEXT["partial_followup"]
-            if session["asked"] != field:
-                # Announce a newly missing part, such as the second photo.
-                if missing[0] not in (pending_prompt or {}).get("fields", ()) and missing[0] != "photos":
-                    reply += " " + texts.question(missing[:1])
-                session["asked"] = field
-            return _result(reply, case=target, kind="intake_feedback")
     if not target:
         if not entitlement.remaining:
             return _result(texts.TEXT["quota"])
@@ -350,6 +465,12 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
         session["pending"] = None
     session.update(selected=case if isinstance(command, int) or session["selected"] == case else None,
                    start_new=0, choices="[]")
+    if result["status"] == "clarify" and (exhausted or "photos" in payload.get("unavailable", ())):
+        from .clarifications import preview
+
+        intake.pause(store, db, case, "materials_exhausted")
+        session["selected"] = case
+        return _result(preview(db, case), case=case, kind="intake_feedback")
     return _result(_feedback(db, session, result), case=case, kind="intake_feedback")
 
 
@@ -362,7 +483,7 @@ def has_waiting(store, case, binding):
         return db.execute(
             "SELECT 1 FROM max_dialogues d JOIN cases c ON c.id=? "
             "WHERE d.bot=? AND d.recipient=? AND json_extract(d.pending,'$.case')=c.id "
-            "AND c.state='QUALITY_CLARIFY' AND json_extract(d.pending,'$.awaiting') IS NULL",
+            "AND c.state IN ('QUALITY_CLARIFY','QUALITY_PAUSED','QUALITY_HOLD') AND json_extract(d.pending,'$.awaiting') IS NULL",
             (case, binding["bot"], binding["identity"]),
         ).fetchone() is not None
 
@@ -370,7 +491,7 @@ def has_waiting(store, case, binding):
 def apply_waiting(store, db, case, binding, entitlement):
     """Apply data already tied to this case only if diagnostics now requests input."""
     row = db.execute(
-        "SELECT d.* FROM max_dialogues d JOIN cases c ON c.id=? AND c.state='QUALITY_CLARIFY' "
+        "SELECT d.* FROM max_dialogues d JOIN cases c ON c.id=? AND c.state IN ('QUALITY_CLARIFY','QUALITY_PAUSED','QUALITY_HOLD') "
         "WHERE d.bot=? AND d.recipient=? AND d.company=? AND d.employee=?",
         (case, binding["bot"], binding["identity"], entitlement.company, entitlement.employee),
     ).fetchone()
@@ -380,17 +501,21 @@ def apply_waiting(store, db, case, binding, entitlement):
     pending = json.loads(session["pending"])
     if pending["case"] != case:
         return False
-    try:
-        missing = intake.quality_missing(db, case, pending["payload"])
-    except Conflict:
-        missing = ["photos"]
-    if missing:
-        pending["awaiting"] = True
-        session["pending"] = canonical(pending)
-        _save(db, session)
-        return False
-    result = intake.record(store, db, binding["identity"], pending["key"], pending["digest"],
-                           pending["payload"], case, commercial=True, conversational=True)
+    from .clarifications import prepare
+
+    payload = pending["payload"]
+    prompt = intake.pending_request(db, case)
+    exhausted = _followup_materials(session, case, payload, prompt)
+    missing = intake.quality_missing(db, case, payload)
+    combined = intake.merge_payload(intake.latest_input(db, case), payload)
+    progress = intake.new_evidence(intake.analysis_input(db, case), combined)
+    collecting = exhausted or bool(missing or not progress)
+    result = intake.record(store, db, binding["identity"], pending["key"], pending["digest"], payload,
+                           case, commercial=True, conversational=True, collecting=collecting)
     session.update(pending=None, asked=None)
     _save(db, session)
-    return not result.get("unchanged", False)
+    if exhausted:
+        intake.pause(store, db, case, "materials_exhausted")
+    if collecting:
+        prepare(db, case)
+    return not result.get("unchanged", False) or exhausted

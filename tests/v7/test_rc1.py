@@ -104,8 +104,8 @@ class RC1Tests(unittest.TestCase):
             print(f"RC1_LOAD cases=8 max_ingress_concurrency=4 model_calls=16 "
                   f"elapsed_seconds={latencies[-1]:.3f} median_seconds={median(latencies):.3f}")
 
-    def test_repeated_clarify_stops_and_never_issues_report(self):
-        fixture = self.commercial_fixture(max_calls=4, case_micro=140_000_000)
+    def test_iterative_rounds_use_new_evidence_and_one_quota(self):
+        fixture = self.commercial_fixture(max_calls=8, case_micro=310_000_000)
         fixture.outputs[0]["missing_evidence"] = ["Нужен дополнительный снимок."]
         fixture.outputs[1]["hypotheses"][0]["confidence"] = "medium"
         case = fixture.accept("initial")
@@ -113,11 +113,22 @@ class RC1Tests(unittest.TestCase):
         fixture.accept("unchanged", text=f"/supplement {case}", photos=False)
         fixture.advance(case)
         self.assertEqual(len(fixture.model_calls), 2)
-        fixture.accept("changed", text=f"/supplement {case}\nПогода: ясно", photos=False)
+        for mid, text in (("weather", "Погода: ясно"), ("history", "Обработки: десять дней назад"),
+                          ("distribution", "Распределение: в низинах")):
+            fixture.accept(mid, text=f"/supplement {case}\n{text}", photos=False)
+            fixture.advance(case)
+            self.assertEqual(fixture.store.checkpoint(case, "VALIDATING")["quality_gate"]["status"], "CLARIFY")
+        self.assertEqual((fixture.crm.charges, fixture.remote.count(), len(fixture.model_calls)), (1, 0, 8))
+        for index in range(4):
+            self.assertEqual(fixture.store.checkpoint(case, "VALIDATING", cycle=index)["quality_gate"]["status"],
+                             "CLARIFY")
+        context = fixture.store.checkpoint(case, "NORMALIZING")["context"]
+        self.assertEqual((context["weather"], context["management_history"], context["field_distribution"]),
+                         ("ясно", "десять дней назад", "в низинах"))
+        fixture.accept("budget-met", text=f"/supplement {case}\nПогода: прошёл дождь", photos=False)
         fixture.advance(case)
-        self.assertEqual(fixture.store.checkpoint(case, "VALIDATING")["quality_gate"]["reason"],
-                         "clarification_round_limit")
-        self.assertEqual((fixture.crm.charges, fixture.remote.count(), len(fixture.model_calls)), (1, 0, 4))
+        self.assertEqual(fixture.store.inspect(case)["state"], "QUALITY_PAUSED")
+        self.assertEqual((fixture.crm.charges, fixture.remote.count(), len(fixture.model_calls)), (1, 0, 8))
 
     def test_repeat_budget_remains_cumulative_and_exhaustion_disallows_dispatch(self):
         fixture = self.commercial_fixture(max_calls=4)
@@ -127,7 +138,7 @@ class RC1Tests(unittest.TestCase):
         fixture.advance(case)
         fixture.accept("changed", text=f"/supplement {case}\nПогода: ясно")
         fixture.advance(case)
-        self.assertEqual(fixture.store.inspect(case)["state"], "BLOCKED")
+        self.assertEqual(fixture.store.inspect(case)["state"], "QUALITY_PAUSED")
         self.assertEqual((fixture.crm.charges, fixture.remote.count(), len(fixture.model_calls)), (1, 0, 2))
         with fixture.store.db() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM dispatch_receipts").fetchone()[0], 2)
@@ -150,7 +161,7 @@ class RC1Tests(unittest.TestCase):
             self.assertEqual(tuple(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()), (1, 1))
             self.assertEqual(db.execute("SELECT count(*) FROM public_beta_authority").fetchone()[0], 2)
 
-    def test_v5_backup_then_migrate_v6_keeps_jobs_and_rolls_back_held(self):
+    def test_v5_backup_then_migrate_v7_keeps_jobs_and_rolls_back_held(self):
         checkout = self.root / "previous"
         checkout.mkdir()
         archive = self.root / "previous.tar"
@@ -195,13 +206,58 @@ print(c)
         copy.migrate()
         self.assertEqual(len(copy.inspect(case)["jobs"]), 5)
         with copy.db() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
             self.assertEqual(db.execute("SELECT count(*) FROM dispatch_receipts").fetchone()[0], 2)
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
         with Store(held).db() as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
             self.assertEqual(tuple(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()),
                              (1, 1))
+
+    def test_v6_migration_keeps_the_original_repeat_revision(self):
+        checkout = self.root / "v6"
+        checkout.mkdir()
+        packed = self.root / "v6.tar"
+        with packed.open("wb") as stream:
+            subprocess.run(
+                ["git", "archive", "739a51412a37bbf6acc01c7cb00feffb8b41ad6c", "agroscan_v7"],
+                cwd=ROOT, stdout=stream, check=True,
+            )
+        with tarfile.open(packed) as archive:
+            archive.extractall(checkout, filter="data")
+        original = self.root / "v6.sqlite"
+        result = subprocess.run(
+            [sys.executable, "-c", """
+from pathlib import Path
+import sys
+from agroscan_v7.fixtures import synthetic_case
+from agroscan_v7.store import Store, canonical
+
+s = Store.create(Path(sys.argv[1]), now=lambda: 10)
+payload = synthetic_case()
+case = s.accept(source='fixture', message_id='v6', payload=payload)
+payload["context"]["weather"] = "ясно"
+with s.db(write=True) as db:
+    db.execute("INSERT INTO intake_revisions VALUES(?,?,?,?,?,?,?)",
+               (case, 2, "repeat", "fixture", canonical(payload), "review_pending", "[]"))
+    db.execute("INSERT INTO analysis_retries VALUES(?,?,?)", (case, 2, 10))
+    job = s._job(db, case, "NORMALIZING", cycle=1)
+print(case, job)
+""", str(original)], cwd=checkout, env={**os.environ, "PYTHONPATH": str(checkout)},
+            text=True, capture_output=True, check=True,
+        )
+        case, job = result.stdout.split()
+        replica = Store(original).backup(self.root / "v7.sqlite")
+        replica.migrate()
+        replica.migrate()
+        self.assertEqual(replica.payload(case, cycle=1)["context"]["weather"], "ясно")
+        with replica.db() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
+            self.assertEqual(db.execute("SELECT id FROM jobs WHERE cycle=1").fetchone()[0], job)
+            self.assertEqual(tuple(db.execute("SELECT cycle,revision FROM analysis_retries").fetchone()), (1, 2))
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        with Store(original).db() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
 
     def test_exclusive_routing_preserves_old_owners_and_retry_never_falls_through(self):
         store = Store.create(self.root / "routing.sqlite")
@@ -377,6 +433,22 @@ print(c)
                 row = db.execute("SELECT payload FROM intake_revisions").fetchone()
                 self.assertIn("Пятна", row[0])
                 self.assertNotIn(base64.b64encode(b"OggSsynthetic").decode(), row[0])
+
+    def test_transcript_retains_uncertain_text_without_turning_it_into_facts(self):
+        from types import SimpleNamespace
+        from agroscan_v7.conversation import voice_materials
+        from agroscan_v7.voice import from_segments
+
+        speech = from_segments((
+            SimpleNamespace(text="Четыре листа. Вчера был дождь.", avg_logprob=-0.3, no_speech_prob=0.1),
+            SimpleNamespace(text="Обработка гербицидом", avg_logprob=-1.3, no_speech_prob=0.2),
+        ))
+        spoken, payload, note = voice_materials(speech)
+        self.assertIn("4 листа", spoken)
+        self.assertIn("дождь", payload["context"]["weather"])
+        self.assertNotIn("management_history", payload["context"])
+        self.assertIn("гербицидом", note["text"])
+        self.assertEqual(note["unclear"], "management_history")
 
     def test_actual_russian_voice_pipeline_when_local_fixture_is_installed(self):
         if not (fixture := os.environ.get("AGROSCAN_RC1_VOICE_FIXTURE")):

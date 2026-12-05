@@ -55,7 +55,11 @@ def run():
         assert update(case, 2, "RUNNING").json() == first
         update(case, 2, "HOLD", status=409)
         update(case, 4, "AWAITING_AUTHORITY", status=409)
-        update(case, 3, "AWAITING_AUTHORITY")
+        note = {"id": "f" * 64, "text": "Семь листьев. <b>Тестовая запись</b>",
+                "fields": {"crop": "corn", "growth_stage": "7 листьев"}, "unclear": "weather"}
+        update(case, 3, "AWAITING_AUTHORITY", voice_notes=[note])
+        update(case, 3, "AWAITING_AUTHORITY", voice_notes=[note])
+        update(case, 4, "AWAITING_AUTHORITY", status=409, voice_notes=[{**note, "text": "Подмена"}])
         for user in ("10002", "20002"):
             other_max = {**MAIN, "max_user": user}
             other = expect(web.post(entitlement, headers=AUTH, json=other_max), 200).json()
@@ -94,6 +98,8 @@ def run():
         login("owner@example.invalid")
         page = expect(web.get(path + f"?page=case&id={remote_id}"), 200).text
         assert f"?page=v7_pdf&id={remote_id}" in page
+        assert page.count("Тестовая запись") == 1
+        assert "Голосовые сообщения" in page and "&lt;b&gt;Тестовая запись&lt;/b&gt;" in page
         assert expect(web.get(pdf_url), 200).content == pdf
 
         # The existing CRM form and the integration use the same paid counter.

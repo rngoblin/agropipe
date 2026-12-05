@@ -30,7 +30,7 @@ def initialize(store, user_id, bot_id):
     bot_id = access.identity(str(bot_id))
     with store.db(write=True) as db:
         if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
-            raise Conflict("explicit_v6_migration_required")
+            raise Conflict("explicit_v7_migration_required")
         db.execute(
             "CREATE TABLE IF NOT EXISTS max_pilot_config(id INTEGER PRIMARY KEY CHECK(id=1), user_id TEXT, bot_id TEXT)"
         )
