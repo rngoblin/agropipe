@@ -286,6 +286,7 @@ def template_digest():
             (root / name).read_bytes()
             for name in (
                 "prompts/observations-v1.txt",
+                "prompts/observations-v2.txt",
                 "prompts/reasoning-v2.txt",
                 "knowledge/context-v2.json",
                 "knowledge/candidate-rules-v1.json",
@@ -300,6 +301,8 @@ def template_digest():
                 "intake.py",
                 "quality.py",
                 "knowledge/diagnostic-rules-v1.json",
+                "knowledge/bbch-v1.json",
+                "phenology.py",
             )
         )
     ).hexdigest()
@@ -764,9 +767,13 @@ def validate_checkpoint(store, db, job, call, response, result):
             raise Conflict("missing_checkpoint")
         return json.loads(row[0])
 
+    prompt_version = "reasoning-v2.txt"
     if job["stage"] == "OBSERVING":
+        normalized = prior("NORMALIZING")
+        prompt_version = "observations-v2.txt" if normalized.get("visual_first") else "observations-v1.txt"
         observations(
-            result["data"], photo_ids=[i["id"] for i in prior("NORMALIZING")["images"]]
+            result["data"], photo_ids=[i["id"] for i in normalized["images"]],
+            has_client_text=bool(normalized["client_text"].strip()),
         )
     else:
         previous = prior("OBSERVING")["data"]
@@ -781,9 +788,7 @@ def validate_checkpoint(store, db, job, call, response, result):
         "model": call["model"],
         "application_version": __version__,
         "elapsed_seconds": response.elapsed,
-        "prompt_version": "observations-v1.txt"
-        if job["stage"] == "OBSERVING"
-        else "reasoning-v2.txt",
+        "prompt_version": prompt_version,
         "request_sha256": call["request_hash"],
         "attempt_id": call["attempt_id"],
         "provider_request_id": response.request_id,

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
-from agroscan_v7 import access, delivery, lifecycle, report
+from agroscan_v7 import access, delivery, lifecycle, report, texts
 from agroscan_v7.dashboard import create_app
 from agroscan_v7.fixtures import synthetic_case, transport
 from agroscan_v7.budget import OfflinePolicy, authorize_offline, summary
@@ -56,7 +56,7 @@ class OpenBetaTests(unittest.TestCase):
         event["message"]["body"]["text"] = "/start"
         result = self.receive(event)
         self.assertEqual(result["status"], "open_beta")
-        self.assertIn("Ваш доступ активен", result["message"])
+        self.assertEqual(texts.TEXT["welcome"], result["message"])
         accepted = self.receive()
         self.assertEqual(accepted["status"], "accepted")
         with self.s.db() as db:

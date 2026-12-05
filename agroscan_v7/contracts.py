@@ -34,8 +34,19 @@ def _strings(value, *, allow_empty=False):
 
 
 def observations(value, *, photo_ids, has_client_text=True):
-    _keys(value, ("schema", "crop", "uncertainty", "observations", "missing_evidence"))
-    if value["schema"] != "agro.v7.observations/v1":
+    schema = value.get("schema") if isinstance(value, dict) else None
+    fields = ("schema", "crop", "uncertainty", "observations", "missing_evidence")
+    if schema == "agro.v7.observations/v2":
+        from .phenology import validate
+
+        _keys(value, (*fields, "visual"))
+        try:
+            validate(value["visual"], photo_ids)
+        except ValueError as exc:
+            raise InvalidEvidence(str(exc)) from exc
+    elif schema == "agro.v7.observations/v1":
+        _keys(value, fields)
+    else:
         raise InvalidEvidence("schema_version")
     photos = _strings(photo_ids)
     if len(photos) > 4:

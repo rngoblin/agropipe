@@ -100,7 +100,12 @@ def evaluate(normalized, obs, reason, *, catalog=None):
         *(item["text"] for item in obs["observations"]),
         *(item["label"] for item in reason["hypotheses"]),
     ]
+    from . import phenology
+
+    visual = phenology.select(normalized, obs)
     crop = normalized["crop"]
+    if crop == "UNKNOWN" and visual is not None:
+        crop = visual["crop"]
     suitable = {image["id"] for image in normalized["images"] if usable_photo(image)}
     observed_crop = obs["crop"]
     rules = approved_rules(book, crop) if crop != "UNKNOWN" and crop == observed_crop else {}
@@ -119,18 +124,46 @@ def evaluate(normalized, obs, reason, *, catalog=None):
 
     if any(_TREATMENT.search(unicodedata.normalize("NFKC", value)) for value in free):
         return outcome("HOLD", "unverified_treatment_text")
-    issues = ascertain({
-        **normalized, "text": normalized["client_text"],
-        "photos": suitable,
-    })
+    context = dict(normalized["context"])
+    symptoms = normalized["client_text"]
+    if visual:
+        if visual["stage"] and visual["crop"] == crop and context["growth_stage"] == "UNKNOWN":
+            context["growth_stage"] = visual["stage"]["code"]
+        if not symptoms.strip() and any(f["pattern"] != "insect" and f["confidence"] == "high" for f in visual["findings"]):
+            symptoms = "photo_bound_findings"
+    issues = ascertain({"crop": crop, "context": context, "text": symptoms, "photos": suitable})
+
+    def clarify(reason, fields):
+        extra = {}
+        if normalized.get("visual_first"):
+            extra["clarification_crop"] = crop if crop != "UNKNOWN" else normalized["crop"]
+            if visual:
+                extra["requested_view"] = next(iter(visual["missing_views"]), None)
+                if (fields == ["crop"] and observed_crop == "winter_wheat"
+                        and normalized["crop"] == "UNKNOWN"
+                        and len({s["photo"] for s in visual["crop_signs"]}) >= 2
+                        and len({s["marker"] for s in visual["crop_signs"]}) >= 2
+                        and {s["crop"] for s in visual["crop_signs"]} == {"winter_wheat"}):
+                    extra["clarification_crop"] = "winter_wheat"
+            if not fields:
+                fields = ["photos"]
+        return outcome("CLARIFY", reason, requested_fields=fields, **extra)
+
     if (crop != observed_crop and "UNKNOWN" not in (crop, observed_crop)
             and any(suitable.intersection(item["source_refs"]) for item in obs["observations"])):
         return outcome("HOLD", "crop_conflict")
     if crop != observed_crop or crop == "UNKNOWN":
         fields = ["crop"] if suitable else ["crop", "photos"]
-        return outcome("CLARIFY", "insufficient_evidence", requested_fields=fields)
-    if issues or obs["missing_evidence"] or reason["missing_information"]:
-        return outcome("CLARIFY", "insufficient_evidence", requested_fields=issues)
+        return clarify("insufficient_evidence", fields)
+    if visual and visual["crop"] != crop:
+        return clarify("insufficient_crop_evidence", ["photos"])
+    if visual and phenology.conflicts_with_reported_stage(normalized, visual):
+        return outcome("CLARIFY", "photo_stage_conflict", requested_fields=["photos"],
+                       clarification_crop=crop, requested_view="whole_plant")
+    if issues or obs["missing_evidence"] or reason["missing_information"] or (visual and visual["missing_views"]):
+        if visual and (obs["missing_evidence"] or reason["missing_information"] or visual["missing_views"]):
+            issues = list(dict.fromkeys([*issues, "photos"]))
+        return clarify("insufficient_evidence", issues)
     if not rules:
         return outcome("HOLD", "no_reviewed_rules")
     if not reason["hypotheses"]:
@@ -143,7 +176,7 @@ def evaluate(normalized, obs, reason, *, catalog=None):
         if code is None or not photos or "client_text" in item["source_refs"]:
             return outcome("HOLD", "unverified_observation")
         if not photos <= suitable:
-            return outcome("CLARIFY", "unsupported_photo_reference", requested_fields=["photos"])
+            return clarify("unsupported_photo_reference", ["photos"])
         if item["id"] not in by_id:
             return outcome("HOLD", "unverified_observation")
     candidates = []
@@ -162,7 +195,7 @@ def evaluate(normalized, obs, reason, *, catalog=None):
             or not set(rule["required_signs"]) <= {code for code, _ in supports}
             or len(individually_cited) < 2
         ):
-            return outcome("CLARIFY", "insufficient_hypothesis_support", requested_fields=["photos"])
+            return clarify("insufficient_hypothesis_support", ["photos"])
         candidates.append((h, rule))
     if len(candidates) != 1:
         return outcome("HOLD", "unresolved_alternatives")

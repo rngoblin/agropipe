@@ -112,7 +112,9 @@ def merge_photos(previous, incoming):
     ]
 
 
-def ascertain(payload):
+def ascertain(payload, *, visual_first=False):
+    if visual_first:
+        return ["photos"] if len(payload["photos"]) < 2 else []
     if payload["crop"] == "UNKNOWN":
         return ["crop"]
     issues = []
@@ -126,11 +128,11 @@ def ascertain(payload):
     return issues
 
 
-def response(case, state, issues):
+def response(case, state, issues, *, crop="UNKNOWN", view=None):
     result = {"case_id": case, "status": state}
     if state == "clarify":
         result["fields"] = list(issues)
-        result["request"] = texts.question(issues, quality=True)
+        result["request"] = texts.question(issues, quality=True, crop=crop, view=view)
         result["reply_command"] = "/supplement " + case
         result["message"] = texts.text("clarify", questions=result["request"]) + " " + texts.TEXT["reply_here"]
     elif state == "review_pending":
@@ -166,9 +168,11 @@ def pending_request(db, case):
             "AND o.status='SUCCEEDED' ORDER BY j.cycle DESC,a.number DESC LIMIT 1",
             (case,),
         ).fetchone()
-        gate = json.loads(result["result"]).get("quality_gate", {}) if result else {}
+        validated = json.loads(result["result"]) if result else {}
+        gate = validated.get("quality_gate", {})
         return response(
-            case, "clarify", gate.get("requested_fields", ["photos"])
+            case, "clarify", gate.get("requested_fields", ["photos"]),
+            crop=gate.get("clarification_crop", "UNKNOWN"), view=gate.get("requested_view"),
         )
     return None
 
@@ -213,18 +217,32 @@ def quality_missing(db, case, addition):
     ).fetchone()
     if not row:
         return request["fields"] or ["photos"]
+    from .store import Store
+
     baseline = json.loads(row["payload"])
     combined = merge_payload(baseline, addition)
+    original = Store._checkpoint(db, case, "NORMALIZING", 0) or {}
     fields = request["fields"] or ["photos"]
+    prior = {item["base64"] for item in baseline["photos"]}
+    added = {item["base64"] for item in combined["photos"]} - prior
     missing = []
     if "crop" in fields and addition["crop"] == "UNKNOWN":
         missing.append("crop")
+    if original.get("visual_first"):
+        if "symptoms" in fields and not addition["text"].strip():
+            missing.append("symptoms")
+        for field in ("growth_stage", "field_distribution"):
+            if field == "growth_stage" and len(added) >= 2:
+                # The next visual assessment may resolve the phase.
+                continue
+            if field in fields and addition["context"].get(field, "").strip().casefold() in (
+                "", "unknown", "неизвестно", "не знаю", "не указано",
+            ):
+                missing.append(field)
     if "photos" in fields:
-        prior = {item["base64"] for item in baseline["photos"]}
-        added = {item["base64"] for item in combined["photos"]} - prior
         if len(added) < 2:
             missing.append("photos" if not added else "remaining_photo")
-    return list(dict.fromkeys([*missing, *ascertain(combined)]))
+    return list(dict.fromkeys([*missing, *ascertain(combined, visual_first=original.get("visual_first", False))]))
 
 
 def record(store, db, client, key, digest, payload, target, *, commercial=False, conversational=False):
@@ -253,14 +271,14 @@ def record(store, db, client, key, digest, payload, target, *, commercial=False,
             prior = json.loads(db.execute("SELECT payload FROM cases WHERE id=?", (target,)).fetchone()[0])
         payload = merge_payload(prior, payload)
         if conversational and prior == payload:
-            issues = ascertain(prior)
+            issues = ascertain(prior, visual_first=True)
             state = "clarify" if case_state == "INTAKE_CLARIFY" else "review_pending"
             return {**response(target, state, issues), "unchanged": True}
         if revision > MAX_REVISIONS:
             raise Conflict("intake_revision_limit")
     else:
         payload = {**payload, "photos": merge_photos((), payload["photos"])}
-    issues = ascertain(payload)
+    issues = ascertain(payload, visual_first=conversational)
     state = "review_pending" if case_state in ("QUALITY_CLARIFY", "QUALITY_INPUT_RECEIVED") else (
         "clarify" if issues else "accepted"
     )

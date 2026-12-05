@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import access
-from .store import Conflict, canonical
+from .store import Conflict, Store, canonical
 
 VERSION = "agro.v7.crm/v1"
 BASE = "https://crm.invalid/api/agroscan-v1.php"
@@ -336,6 +336,10 @@ def _update(store, case, crm, config_hash):
                 status = "QUEUED"
             document = {"status": status, "revision": current["revision"],
                         "charge": bool(row["charged"] or status == "RUNNING")}
+            if current["state"] in ("QUALITY_CLARIFY", "QUALITY_HOLD", "AWAITING_APPROVAL", "DELIVERY_ACCEPTED"):
+                assessment = Store._checkpoint(db, case, "VALIDATING", None) or {}
+                if assessment.get("photo_assessment"):
+                    document["photo_assessment"] = assessment["photo_assessment"]
             if status == "DELIVERED":
                 delivered = db.execute(
                     "SELECT r.id,r.digest FROM reports r JOIN outbox o ON r.id=o.report_id "

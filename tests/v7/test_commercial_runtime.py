@@ -202,12 +202,11 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.route_path.write_text(canonical(self.route))
         self.forwarder = MAXForwarder.from_file(self.route_path, self.webhook)
 
-    def prepare_closed(self, *, change=None):
+    def prepare_closed(self, *, change=None, limit=250_000_000):
         fresh = Store.create(self.root / "closed.sqlite", now=lambda: self.now[0])
         actor = lifecycle.Actor("test", "admin")
         for hold in ("inference", "delivery"):
             lifecycle.set_hold(fresh, actor, hold, True)
-        limit = 250_000_000
         policy = budget.BudgetPolicy(
             self.cfg.digest, expires=3000, global_micro=limit, daily_micro=limit,
             request_micro=40_000_000, case_micro=160_000_000, max_calls=4,
@@ -264,7 +263,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         case = row["id"]
         self.until(lambda: self.query("SELECT state FROM clarification_outbox"),
                    lambda row: row and row[0] == "API_ACK")
-        self.assertIn(texts.TEXT["q_alternatives"], self.messages[-1][1]["text"])
+        self.assertIn(texts.TEXT["q_photos"], self.messages[-1][1]["text"])
         self.assertNotIn(case, self.messages[-1][1]["text"])
         with self.assertRaisesRegex(Conflict, "legacy_ingress_paused"):
             self.forward(self.message("closed-foreign", subject=20002))
@@ -327,7 +326,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual(len(self.messages), 1)
         recipient, message = self.messages[0]
         self.assertEqual(recipient, 10001)
-        self.assertIn("Прикрепите их заново", message["text"])
+        self.assertEqual(texts.TEXT["photo_error"], message["text"])
 
         self.lose_notice = True
         self.forward(second)
@@ -543,7 +542,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.until(lambda: self.query("SELECT state FROM max_dialogue_replies"),
                    lambda row: row and row[0] == "API_ACK")
         self.assertNotIn(case, self.messages[0][1]["text"])
-        self.assertIn(texts.TEXT["q_crop"], self.messages[0][1]["text"])
+        self.assertIn(texts.TEXT["q_photos"], self.messages[0][1]["text"])
         supplement = f"/supplement {case}\n{guided.CASE_TEXT}"
         self.assertEqual(self.forward(self.message("foreign-supplement", subject=20002, text=supplement)), "persisted")
         self.until(lambda: len(self.messages), lambda count: count == 2)
@@ -574,12 +573,12 @@ class CommercialRuntimeTests(unittest.TestCase):
 
         turn.responses = []
         turn("ordinary-photo", photos=(0,))
-        self.assertIn(texts.TEXT["q_crop"], turn.responses[-1])
+        self.assertIn(texts.TEXT["q_photos"], turn.responses[-1])
         turn("ordinary-text", "Кукуруза. Бурые пятна по краю поля.")
-        self.assertIn(texts.TEXT["q_growth_stage"], turn.responses[-1])
+        self.assertNotIn(texts.TEXT["q_growth_stage"], turn.responses[-1])
         self.assertNotIn(texts.TEXT["q_symptoms"], turn.responses[-1])
         turn("ordinary-stage", "3–4 листа")
-        self.assertIn(texts.TEXT["q_photos"], turn.responses[-1])
+        self.assertNotIn(texts.TEXT["q_photos"], turn.responses[-1])
         duplicate = turn("same-photo-new-message", photos=(0,))
         self.assertEqual(turn.responses[-1], texts.TEXT["unchanged"])
         self.forward(duplicate)
@@ -640,6 +639,38 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual(self.messages[0], (10001, {"text": texts.TEXT["welcome"]}))
         self.assertEqual((self.query("SELECT COUNT(*) FROM cases")[0], len(self.models), self.crm.charges),
                          (0, 0, 0))
+
+    def test_photo_first_then_plain_text_reanalysis_and_crm_projection(self):
+        from test_phenology import visual_observation
+
+        self.prepare_closed(limit=200_000_000)
+        self.outputs = visual_observation()
+        prepare_approval(self)
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", False)
+        self.deliveries_allowed()
+        self.web()
+        initial = self.message("photo-first-visual", text=None)
+        self.forward(initial)
+        case = self.until(lambda: self.query("SELECT id,state FROM cases"),
+                          lambda row: row and row["state"] == "QUALITY_CLARIFY")["id"]
+        self.until(lambda: self.query("SELECT state FROM clarification_outbox WHERE phase='QUALITY_CLARIFY'"),
+                   lambda row: row and row[0] == "API_ACK")
+        self.assertEqual(len(self.models), 2)
+        self.assertIn(texts.TEXT["q_field_distribution"], self.messages[-1][1]["text"])
+        self.assertNotIn(texts.TEXT["q_crop"], self.messages[-1][1]["text"])
+        self.assertNotIn(texts.TEXT["q_growth_stage"], self.messages[-1][1]["text"])
+        self.assertIn(b"bbch_reference", self.models[1])
+        self.assertEqual(self.crm.records[case]["photo_assessment"]["stage"]["code"], "14")
+        answer = self.message("photo-first-field", text="Пятна встречаются очагами.", photos=False)
+        self.forward(answer)
+        self.forward(answer)
+        record = self.until(lambda: self.crm.records.get(case),
+                            lambda r: r and r["status"] == "DELIVERED", timeout=45)
+        pdf = PdfReader(BytesIO(base64.b64decode(record["report"]["pdf_base64"])))
+        self.assertIn("BBCH 14", pdf.pages[0].extract_text())
+        self.assertEqual(record["photo_assessment"]["extent"]["visible"], 6)
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 4, 1))
+        self.assertEqual(budget.summary(self.store)["cumulative_limit_micro"], 200_000_000)
 
     def test_hold_replay_rollback_and_no_provider_fallback(self):
         self.fail_qwen = self.lose_notice = True

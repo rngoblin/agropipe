@@ -55,7 +55,7 @@ class MockCRM:
         assert request.url.params["resource"] == "case"
         case = request.url.params["key"]
         assert set(data) <= {"schema", "max_user", "bot", "company", "employee", "sequence",
-                             "revision", "status", "charge", "report"}
+                             "revision", "status", "charge", "report", "photo_assessment"}
         if (data["company"], data["employee"]) != binding:
             return httpx.Response(403, json={"schema": commercial.VERSION, "error": "access_denied"})
         self.requests.append((case, data))

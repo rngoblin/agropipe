@@ -27,9 +27,9 @@ CROP_FORMS = {
     "winter_wheat": r"озим(?:ая|ой|ую)\s+пшениц(?:а|е|ы|у|ей)",
 }
 PHASE = re.compile(r"\b(?:всход\w*|перв\w*\s+лист\w*|кущени\w*|бутонизац\w*|цветени\w*|"
-                   r"цвет[её]т|колошени\w*|созревани\w*|"
+                   r"цвет[её]т|колошени\w*|колос\w*|корзинк\w*|мет[её]лк\w*|созревани\w*|"
                    r"\d{1,2}(?:\s*[-‐‑–—]\s*\d{1,2})?\s+лист\w*)\b", re.I)
-SPREAD = re.compile(r"\b(?:очаг\w*|единичн\w*|по\s+всему\s+(?:полю|участку|посеву)|по\s+кра(?:ю|ям)|"
+SPREAD = re.compile(r"\b(?:очаг\w*|единичн\w*|по\s+всему\s+(?:полю|участку|посеву)|(?:по|на)\s+кра(?:ю|ям)|"
                     r"в\s+низин\w*|равномерно|нескольк\w*\s+растени\w*)\b", re.I)
 UNKNOWN = {"", "неизвестно", "не знаю", "unknown", "не указано"}
 
@@ -69,7 +69,10 @@ def freeform(payload, raw, expected=()):
     raw = raw + "\n" + payload["text"]
     observed = [code for code, pattern in CROP_FORMS.items() if re.search(rf"\b{pattern}\b", raw, re.I)]
     uncertain = re.search(r"\b(?:не|или|возможно|похоже)\s+(?:на\s+)?(?:кукуруз|подсолнеч|озим)", raw, re.I)
-    if "культура:" not in raw.casefold() and len(observed) == 1 and not uncertain:
+    if "crop" in expected and re.fullmatch(r"озимая[.!]?", payload["text"].strip(), re.I):
+        payload["crop"] = "winter_wheat"
+        pieces = []
+    elif "культура:" not in raw.casefold() and len(observed) == 1 and not uncertain:
         payload["crop"] = observed[0]
     description = []
     for piece in map(str.strip, pieces):
@@ -79,9 +82,14 @@ def freeform(payload, raw, expected=()):
             continue
         phase = PHASE.search(piece)
         spread = SPREAD.search(piece)
-        if phase and len(piece) <= 120 and (re.fullmatch(r"(?:сейчас\s+|фаза\s+|стадия\s+|растение\s+){0,2}"
-                                                        + PHASE.pattern.removeprefix(r"\b").removesuffix(r"\b"), piece, re.I)
-                                              or expected == ["growth_stage"]):
+        explicit_phase = "growth_stage" in expected or not phase or not re.match(
+            r"(?i)(?:колос|корзинк|мет[её]лк)", phase.group()
+        )
+        if phase and len(piece) <= 120 and explicit_phase and (
+            re.fullmatch(r"(?:сейчас\s+|фаза\s+|стадия\s+|растение\s+){0,2}"
+                         + PHASE.pattern.removeprefix(r"\b").removesuffix(r"\b"), piece, re.I)
+            or "growth_stage" in expected
+        ):
             payload["context"].setdefault("growth_stage", piece)
         elif spread and len(piece) <= 160:
             payload["context"].setdefault("field_distribution", spread.group())
@@ -271,6 +279,16 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
     expected = session["asked"].split(":", 1)[1:] if (
         target and (session["asked"] or "").startswith(target + ":")
     ) else []
+    if target and active[target]["state"] == "QUALITY_CLARIFY":
+        pending_prompt = intake.pending_request(db, target)
+        if pending_prompt:
+            expected = pending_prompt["fields"]
+            if pending_prompt["request"] == texts.WHEAT_TYPE_QUESTION:
+                answer = raw.strip().casefold().rstrip(".!")
+                if answer in ("да", "да, озимая"):
+                    payload.update(crop="winter_wheat", text="")
+                elif answer in ("нет", "яровая", "нет, яровая"):
+                    return _result(texts.WHEAT_TYPE_NEGATIVE, case=target)
     if explicit not in (["/case"], ["/supplement"]) and not isinstance(command, int):
         payload = freeform(payload, raw, expected)
     if target and payload["crop"] not in ("UNKNOWN", active[target]["crop"]) and active[target]["crop"] not in (None, "UNKNOWN") and explicit != ["/supplement"]:
@@ -302,8 +320,8 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
             field = f"{target}:{missing[0]}"
             reply = texts.TEXT["partial_followup"]
             if session["asked"] != field:
-                # The initial request already asked for both photos.
-                if missing[0] != "photos":
+                # Announce a newly missing part, such as the second photo.
+                if missing[0] not in (pending_prompt or {}).get("fields", ()) and missing[0] != "photos":
                     reply += " " + texts.question(missing[:1])
                 session["asked"] = field
             return _result(reply, case=target, kind="intake_feedback")

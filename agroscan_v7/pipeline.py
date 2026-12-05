@@ -3,7 +3,7 @@
 from dataclasses import replace
 import hashlib
 from pathlib import Path
-from . import budget, quality, __version__
+from . import budget, phenology, quality, __version__
 from .contracts import observations, reasoning_v2, ACTION_TEXT, InvalidEvidence
 from .images import normalize_images, InvalidImage
 from .provider import build_request, strict_json, ProviderContractError
@@ -52,7 +52,7 @@ def normalize(payload):
     }
 
 
-def knowledge(crop, *, observed_crop=None):
+def knowledge(crop, *, observed_crop=None, visual=False):
     raw = (ROOT / "knowledge/context-v2.json").read_bytes()
     candidate_raw = (ROOT / "knowledge/candidate-rules-v1.json").read_bytes()
     book = strict_json(raw)
@@ -69,6 +69,7 @@ def knowledge(crop, *, observed_crop=None):
             "context": hashlib.sha256(raw).hexdigest(),
             "reviewed_catalog": quality.digest(catalog),
             "candidate_catalog": hashlib.sha256(candidate_raw).hexdigest(),
+            **({"phenology": hashlib.sha256(phenology.REFERENCE.read_bytes()).hexdigest()} if visual else {}),
         }),
         "diagnostic_rules": {
             code: {
@@ -98,22 +99,39 @@ def knowledge(crop, *, observed_crop=None):
 
 
 def inference_request(config, normalized, *, accepted=None):
+    visual_first = normalized.get("visual_first", False)
     prompt_path = ROOT / "prompts" / (
-        "observations-v1.txt" if accepted is None else "reasoning-v2.txt"
+        ("observations-v2.txt" if visual_first else "observations-v1.txt")
+        if accepted is None else "reasoning-v2.txt"
     )
     prompt = prompt_path.read_text()
+    if visual_first and accepted is None:
+        prompt = (ROOT / "prompts" / "observations-v1.txt").read_text() + "\n" + prompt
+    crop = normalized["crop"] if accepted is None else phenology.effective_crop(normalized, accepted)
     selected = knowledge(
-        normalized["crop"], observed_crop=accepted["crop"] if accepted is not None else None
+        crop, observed_crop=accepted["crop"] if accepted is not None else None, visual=visual_first,
     )
     data = {
-        "crop_context": normalized["crop"],
+        "crop_context": crop,
         "context": {key: minimize_text(value) for key, value in normalized["context"].items()},
         "knowledge": selected,
     }
+    if visual_first:
+        book = phenology.reference()
+        if accepted is None:
+            data["bbch_reference"] = book
+            data["visual_vocabulary"] = {"organs": phenology.ORGANS, "patterns": phenology.PATTERNS,
+                                         "locations": phenology.LOCATIONS, "pests": phenology.PESTS,
+                                         "views": phenology.VIEWS}
+        else:
+            selected["bbch_reference"] = book["crops"].get(crop)
+            data["photo_assessment"] = phenology.select(normalized, accepted)
     if accepted is None:
         data["client_text"] = minimize_text(normalized["client_text"])
     else:
-        data["accepted_observations"] = minimize_observations(accepted)
+        data["accepted_observations"] = minimize_observations(
+            {key: value for key, value in accepted.items() if key != "visual"}
+        )
     request = build_request(
         config, prompt=prompt, context=data, images=normalized["images"] if accepted is None else (),
     )
@@ -162,7 +180,16 @@ class Pipeline:
         reserved = False
         try:
             if stage == "NORMALIZING":
-                self.store.complete(lease, normalize(self.store.payload(case, cycle=cycle)))
+                normalized = normalize(self.store.payload(case, cycle=cycle))
+                with self.store.db() as db:
+                    dialogue = db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE name='max_dialogue_replies' AND type='table'"
+                    ).fetchone() and db.execute(
+                        "SELECT 1 FROM max_dialogue_replies WHERE case_id=? AND kind='intake_feedback'", (case,),
+                    ).fetchone()
+                if commercial and dialogue:
+                    normalized["visual_first"] = True
+                self.store.complete(lease, normalized)
             elif stage == "VALIDATING":
                 normalized = self.store.checkpoint(case, "NORMALIZING", cycle=cycle)
                 obs = self.store.checkpoint(case, "OBSERVING", cycle=cycle)
@@ -171,7 +198,9 @@ class Pipeline:
                     obs["data"], photo_ids=[i["id"] for i in normalized["images"]]
                 )
                 deferred = reason["schema"] == "agro.v7.deferred-reasoning/v1"
-                if obs["provenance"]["knowledge_sha256"] != knowledge(normalized["crop"])["version_sha256"]:
+                if obs["provenance"]["knowledge_sha256"] != knowledge(
+                    normalized["crop"], visual=normalized.get("visual_first", False),
+                )["version_sha256"]:
                     raise InvalidEvidence("knowledge_changed")
                 if deferred:
                     if reason["observation_attempt"] != obs["provenance"]["attempt_id"] or (
@@ -192,6 +221,7 @@ class Pipeline:
                     if obs["provenance"]["knowledge_sha256"] != reason["provenance"]["knowledge_sha256"]:
                         raise InvalidEvidence("knowledge_changed")
                 gate = quality.evaluate(normalized, accepted, assessment)
+                visual = phenology.select(normalized, accepted)
                 if cycle == 1 and gate["status"] == "CLARIFY":
                     gate.update(status="HOLD", reason="clarification_round_limit")
                     gate.pop("requested_fields", None)
@@ -244,6 +274,7 @@ class Pipeline:
                         },
                         "approval": "required",
                         "quality_gate": gate,
+                        **({"photo_assessment": visual} if visual else {}),
                         **billing,
                     },
                     quality_state=(
@@ -260,9 +291,8 @@ class Pipeline:
                 )
                 if stage == "REASONING" and previous is None:
                     raise InvalidEvidence("observation_checkpoint_required")
-                if previous and (
-                    normalized["crop"] == "UNKNOWN" or previous["data"]["crop"] != normalized["crop"]
-                ):
+                if previous and ((effective := phenology.effective_crop(normalized, previous["data"])) == "UNKNOWN"
+                                 or previous["data"]["crop"] != effective):
                     self.store.defer_reasoning_for_crop(lease)
                     return True
                 request, data, prompt_path, prompt = inference_request(
