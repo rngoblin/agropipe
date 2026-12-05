@@ -59,6 +59,9 @@ class FinancialHold(Conflict):
 COMMERCIAL_SCOPES = ("public_beta", "closed_e2e")
 LIVE_SCOPES = ("canary", *COMMERCIAL_SCOPES)
 CLOSED_E2E_LIMIT_MICRO = 250_000_000
+ITERATIVE_E2E_CALLS = 6
+ITERATIVE_E2E_BUDGET_ID = "closed-e2e-iterative-v2"
+
 
 
 @dataclass(frozen=True)
@@ -166,9 +169,14 @@ class BudgetPolicy:
                 or len(getattr(self, name)) > 2000
             ):
                 raise FinancialHold("invalid_authority_field")
+        iterative = self.budget_id == ITERATIVE_E2E_BUDGET_ID
         allowed_calls = (range(2, 33, 2) if self.scope == "public_beta" else
                          (2, 4) if self.scope == "closed_e2e" else (2,))
-        if not self.budget_id.strip() or self.max_calls not in allowed_calls:
+        if iterative:
+            if (self.scope != "closed_e2e" or self.max_calls != ITERATIVE_E2E_CALLS
+                    or self.global_micro != CLOSED_E2E_LIMIT_MICRO):
+                raise FinancialHold("invalid_iterative_e2e_authority")
+        elif not self.budget_id.strip() or self.max_calls not in allowed_calls:
             raise FinancialHold("invalid_case_authority")
         if self.provider == "proxyapi" and (
             self.model != "qwen/qwen4-max"

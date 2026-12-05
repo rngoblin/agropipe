@@ -19,6 +19,9 @@ from .store import Conflict, Store, canonical
 INPUT_RATE = 300_000_000
 CACHED_INPUT_RATE = 15_000_000
 OUTPUT_RATE = 900_000_000
+STANDARD_AUTHORITY = "agro.v7.closed-e2e-authority/v1"
+ITERATIVE_AUTHORITY = "agro.v7.closed-e2e-iterative-authority/v1"
+
 
 
 def _scope(db):
@@ -159,7 +162,7 @@ def install(store, path, approval_sha256, config):
             raise budget.FinancialHold("approval_hash_mismatch")
         doc = strict_json(raw)
         if (set(doc) != {"schema", "policy", "bot", "recipient", "crm_origin", "key_sha256"}
-                or doc["schema"] != "agro.v7.closed-e2e-authority/v1"):
+                or doc["schema"] not in (STANDARD_AUTHORITY, ITERATIVE_AUTHORITY)):
             raise ValueError()
         scope = (access.identity(doc["bot"]), access.identity(doc["recipient"]),
                  doc["crm_origin"], doc["key_sha256"])
@@ -172,6 +175,9 @@ def install(store, path, approval_sha256, config):
         raise budget.FinancialHold("closed_e2e_private_authority_required") from None
     config.require_live_profile()
     policy.validate()
+    iterative = policy.budget_id == budget.ITERATIVE_E2E_BUDGET_ID
+    if iterative != (doc["schema"] == ITERATIVE_AUTHORITY):
+        raise budget.FinancialHold("closed_e2e_authority_version_mismatch")
     if (policy.scope != "closed_e2e" or policy.database_path != str(store.path)
             or policy.config_hash != config.digest or policy.template_sha256 != budget.template_digest()
             or (policy.input_rate, policy.output_rate) != (INPUT_RATE, OUTPUT_RATE)

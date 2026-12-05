@@ -202,14 +202,16 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.route_path.write_text(canonical(self.route))
         self.forwarder = MAXForwarder.from_file(self.route_path, self.webhook)
 
-    def prepare_closed(self, *, change=None, limit=250_000_000):
+    def prepare_closed(self, *, change=None, limit=250_000_000, iterative=False, doc_change=None):
         fresh = Store.create(self.root / "closed.sqlite", now=lambda: self.now[0])
         actor = lifecycle.Actor("test", "admin")
         for hold in ("inference", "delivery"):
             lifecycle.set_hold(fresh, actor, hold, True)
         policy = budget.BudgetPolicy(
             self.cfg.digest, expires=3000, global_micro=limit, daily_micro=limit,
-            request_micro=40_000_000, case_micro=160_000_000, max_calls=4,
+            request_micro=40_000_000, case_micro=220_000_000 if iterative else 160_000_000,
+            max_calls=6 if iterative else 4,
+            budget_id=budget.ITERATIVE_E2E_BUDGET_ID if iterative else "legacy-offline",
             input_rate=300_000_000, output_rate=900_000_000, provider="proxyapi",
             model=self.cfg.model, currency="RUB", scope="closed_e2e", database_path=str(fresh.path),
             template_sha256=budget.template_digest(), external_headroom_micro=limit,
@@ -218,10 +220,13 @@ class CommercialRuntimeTests(unittest.TestCase):
             exposure_review_reference="synthetic isolated key",
         )
         document = {
-            "schema": "agro.v7.closed-e2e-authority/v1", "policy": asdict(policy),
+            "schema": closed_e2e.ITERATIVE_AUTHORITY if iterative else closed_e2e.STANDARD_AUTHORITY,
+            "policy": asdict(policy),
             "bot": self.bot, "recipient": "10001", "crm_origin": self.origin,
             "key_sha256": hashlib.sha256(self.cfg.api_key.encode()).hexdigest(),
         }
+        if doc_change:
+            doc_change(document)
         path = self.private("closed-authority.json", canonical(document))
 
         def balance(_key, *, timeout):
@@ -308,6 +313,60 @@ class CommercialRuntimeTests(unittest.TestCase):
         billing = self.store.checkpoint(case, "VALIDATING")["provider_billing"]
         estimate = self.query("SELECT sum(actual_micro) FROM call_settlements")[0]
         self.assertEqual(billing["billed_micro"], estimate - 4 * 512 * 285)
+
+    def test_iterative_closed_authority_three_cycles_one_case_and_six_calls(self):
+        self.prepare_closed(iterative=True)
+        self.outputs[0]["missing_evidence"] = ["Нужен снимок нижней стороны листа."]
+        self.outputs[1]["hypotheses"][0]["confidence"] = "medium"
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", False)
+        self.deliveries_allowed()
+        self.web()
+        self.forward(self.message("iterative-start"))
+        case = self.until(lambda: self.query("SELECT id,state FROM cases"),
+                          lambda row: row and row["state"] == "QUALITY_CLARIFY")["id"]
+        self.until(lambda: self.query("SELECT state FROM clarification_outbox WHERE phase='QUALITY_CLARIFY'"),
+                   lambda row: row and row[0] == "API_ACK")
+        self.forward(self.message("iterative-no-photos", text="Дополнительных фотографий нет.", photos=False))
+        self.until(lambda: [body.get("text", "") for _, body in self.messages],
+                   lambda replies: any("края пятен" in reply for reply in replies))
+        self.forward(self.message("iterative-observation",
+                                  text="Пятна с чётким краем, на нижней стороне листа есть налёт.",
+                                  photos=False))
+        self.until(lambda: self.query("SELECT state FROM cases")[0], lambda state: state == "QUALITY_PAUSED")
+        self.assertEqual(len(self.models), 4)
+        self.outputs = guided.control_outputs()
+        event = json.loads(self.message("iterative-more-photos", text=None))
+        event["message"]["body"]["attachments"] = []
+        for number, transform in ((3, ImageOps.flip), (4, ImageOps.mirror)):
+            with Image.open(BytesIO(self.photos["/photo-1"][0])) as image:
+                file = BytesIO()
+                transform(image).save(file, format="PNG")
+            self.photos[f"/photo-{number}"] = file.getvalue(), "image/png"
+            event["message"]["body"]["attachments"].append({
+                "type": "image", "payload": {"url": f"https://st.max.ru/photo-{number}"},
+            })
+        raw = canonical(event).encode()
+        self.forward(raw)
+        self.forward(raw)
+        self.until(lambda: self.crm.records.get(case),
+                   lambda row: row and row["status"] == "AWAITING_AUTHORITY", timeout=45)
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 6, 0))
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
+        self.assertEqual(self.query("SELECT MAX(cycle) FROM analysis_retries")[0], 2)
+        with self.store.db() as db:
+            policy = budget.policy_for(db)
+            self.assertEqual((policy.max_calls, policy.global_micro), (6, 250_000_000))
+            for change in ({"max_calls": 7}, {"global_micro": 251_000_000}, {"scope": "public_beta"}):
+                with self.assertRaises(budget.FinancialHold):
+                    replace(policy, **change).validate()
+            with self.assertRaisesRegex(budget.FinancialHold, "case_call_limit"):
+                budget.round_capacity(db, policy, self.cfg, case, 1, self.now[0])
+        self.assertLess(self.store.checkpoint(case, "VALIDATING")["provider_billing"]["billed_micro"], 250_000_000)
+
+    def test_iterative_authority_requires_its_own_document_and_cap(self):
+        with self.assertRaisesRegex(budget.FinancialHold, "closed_e2e_authority_version_mismatch"):
+            self.prepare_closed(iterative=True, doc_change=lambda doc: doc.update(schema=closed_e2e.STANDARD_AUTHORITY))
+        self.assertIsNone(self.query("SELECT name FROM sqlite_master WHERE name='closed_e2e_authority'"))
 
     def test_attachment_error_notices_respect_hold_and_send_at_most_once(self):
         self.prepare_closed()
