@@ -1,4 +1,4 @@
-"""Small isolated one-page renderer. Stored evidence -> immutable PDF revision."""
+"""Isolated A4 renderer for immutable diagnostic evidence."""
 
 import base64
 import hashlib
@@ -26,6 +26,18 @@ CROPS = {
 
 class ReportError(ValueError):
     pass
+
+
+def _verify_pdf(pdf, photo_count, *, max_pages, title=None):
+    if not isinstance(pdf, bytes) or not pdf.startswith(b"%PDF-") or len(pdf) > 5_000_000:
+        raise ReportError("invalid_pdf")
+    reader = PdfReader(BytesIO(pdf))
+    if (not 1 <= len(reader.pages) <= max_pages
+            or sum(len(page.images) for page in reader.pages) != photo_count
+            or any(abs(float(page.mediabox.width) - 595.276) > 0.1
+                   or abs(float(page.mediabox.height) - 841.89) > 0.1 for page in reader.pages)
+            or title and title not in " ".join(reader.pages[0].extract_text().split())):
+        raise ReportError("pdf_verification_failed")
 
 
 def fetch(url, *args, **kwargs):
@@ -65,41 +77,22 @@ def render(case, revision, normalized, result, *, report_date=None, restricted=F
     if manifest != result["photos"]:
         raise ReportError("photo_binding_mismatch")
     e = lambda value: escape(str(value), quote=True)
-    from . import texts
+    from . import premium_report, texts
 
     def rows(items):
         return "<ul>" + "".join("<li>" + e(i) + "</li>" for i in items) + "</ul>"
 
-    photos = "".join(
-        '<div class="photo"><img src="'
-        + i["data_uri"]
-        + '"><span>'
-        + e(texts.text("report_photo_caption", number=n + 1))
-        + "</span></div>"
-        for n, i in enumerate(normalized["images"])
-    )
     gate = result.get("quality_gate", {})
     date = report_date or datetime.now(timezone.utc).strftime("%d.%m.%Y")
     title = texts.TEXT["report_title"]
-    if restricted or gate.get("status") == "PASS":
-        from . import client_report
-
+    premium = restricted or gate.get("status") == "PASS"
+    rules = ""
+    if premium:
         try:
-            if restricted:
-                if gate.get("status") not in ("CLARIFY", "HOLD"):
-                    raise ValueError("restricted_report_requires_non_pass")
-                title_key, sections = client_report.restricted_sections(normalized, result)
-                title = texts.TEXT[title_key]
-            else:
-                sections = client_report.sections(normalized, result)
+            title, body = premium_report.render_body(normalized, result, date, restricted=restricted)
+            rules = premium_report.CSS.read_text(encoding="utf-8")
         except (ValueError, KeyError, TypeError) as exc:
             raise ReportError("report_projection_invalid") from exc
-        body = (
-            f'<div class="brand">АГРОСКАН <span>{e(date)}</span></div>'
-            f'<h1>{e(title)}</h1>'
-            f'<div class="photos">{photos}</div>'
-            + "".join(f"<h2>{e(texts.TEXT[title])}</h2>{rows(items)}" for title, items in sections)
-        )
     else:
         try:
             model = ReportComposer().compose(
@@ -107,9 +100,8 @@ def render(case, revision, normalized, result, *, report_date=None, restricted=F
             )
         except CompositionError as exc:
             raise ReportError(str(exc)) from exc
-        source_labels = {
-            i["id"]: "фото " + str(n + 1) for n, i in enumerate(normalized["images"])
-        }
+        source_labels = {i["id"]: f"F{n}" for n, i in enumerate(normalized["images"], start=1)}
+        photos = premium_report._photo_strip(normalized["images"], source_labels, {})
         source_labels["client_text"] = "со слов клиента"
         observation_rows = [
             o["text"] + " (" + ", ".join(source_labels[r] for r in o["source_refs"]) + ")"
@@ -128,35 +120,25 @@ def render(case, revision, normalized, result, *, report_date=None, restricted=F
         contrary_html = "".join(
             '<p class="counter">' + e(t) + "</p>" for t in counter_evidence
         )
-        body = f"""<div class="brand">AGROSCAN <span>{e(date)} · {e(case[:12])}</span></div>
+        body = f"""<header class="masthead"><span class="brand">AGROSCAN</span>
+        <span class="detail">Диагностика растений<br>{e(date)}</span></header>
         <h1>Агрономическое заключение</h1>
         <p class="crop">Культура со слов клиента: {e(CROPS[normalized["crop"]])}</p>
         <p class="summary">{e(model.summary)}</p>
-        <div class="photos">{photos}</div>
-        <h2>01 / Ключевые наблюдения</h2>{rows(observation_rows or ["Недостаточно различимых признаков."])}
-        <h2>02 / Возможные причины</h2>{rows(hypotheses or ["Обоснованная диагностическая гипотеза отсутствует."])}{contrary_html}
-        <h2>03 / Практические действия</h2><ol>{"".join("<li>" + e(a) + "</li>" for a in model.actions)}</ol>
+        {photos}
+        <h2>Ключевые наблюдения</h2>{rows(observation_rows or ["Недостаточно различимых признаков."])}
+        <h2>Возможные причины</h2>{rows(hypotheses or ["Обоснованная диагностическая гипотеза отсутствует."])}{contrary_html}
+        <h2>Практические действия</h2><ol class="priorities">{"".join("<li>" + e(a) + "</li>" for a in model.actions)}</ol>
         <div class="caveat"><strong>Ограничения оценки.</strong> {e(model.uncertainty)}</div>
-        <footer>Report {model.version} · Редакция {revision} · Кейс {e(case)}<br>
-        Предварительное заключение · Для внутренней приёмки</footer>"""
+        <footer>Предварительное заключение · Для внутренней приёмки</footer>"""
+        rules = premium_report.CSS.read_text(encoding="utf-8") + """
+        h2{margin-top:3mm;text-transform:uppercase;font-size:10pt}
+        ul{margin:0;padding-left:4.8mm}li{margin-bottom:1.2mm}
+        .crop{color:#53625a;margin:0 0 2mm}.caveat{margin-top:3mm}
+        """
     css = f"""@font-face{{font-family:Plex;src:url('{(FONTS / "IBMPlexSans-Regular.woff").as_uri()}')}}
     @font-face{{font-family:Plex;src:url('{(FONTS / "IBMPlexSans-SemiBold.woff").as_uri()}');font-weight:600}}
-    @page{{size:A4;margin:13mm 15mm}}*{{box-sizing:border-box}}
-    body{{font:10pt Plex;color:#202020;line-height:1.24;margin:0;overflow-wrap:anywhere}}
-    .brand{{font-weight:600;border-bottom:1px solid #264a36;color:#264a36;padding-bottom:2mm;font-size:16pt;letter-spacing:1px}}
-    .brand span{{float:right;font-size:8pt;font-weight:400;letter-spacing:0;padding-top:2mm}}
-    h1{{font-size:21pt;font-weight:600;margin:4mm 0 2mm;line-height:1.1}}
-    .crop{{font-size:8pt;color:#555;margin:0 0 2mm}}
-    .summary{{font-size:11pt;line-height:1.3;margin:0 0 3mm}}
-    .photos{{display:flex;gap:3mm;margin:3mm 0 4mm}}
-    .photo{{width:42.75mm;text-align:left;font-size:8pt;color:#555}}
-    .photo img{{width:42.75mm;height:44mm;object-fit:contain;display:block;margin-bottom:1mm}}
-    h2{{font-size:10pt;text-transform:uppercase;letter-spacing:.5px;border-top:0.5px solid #999;padding-top:2mm;margin:3mm 0 1.5mm;break-after:avoid}}
-    ul,ol{{margin:0;padding-left:5mm}}li{{margin-bottom:1.8mm;break-inside:avoid}}
-    .counter{{font-size:10pt;color:#444;margin:2mm 0}}
-    .caveat{{font-size:10pt;color:#444;margin-top:3mm;line-height:1.22}}
-    footer{{border-top:0.5px solid #999;margin-top:3mm;padding-top:2mm;font-size:7.5pt;color:#555}}
-    """
+    {rules}"""
     doc = HTML(
         string='<html lang="ru"><meta charset="utf-8"><style>'
         + css
@@ -165,16 +147,11 @@ def render(case, revision, normalized, result, *, report_date=None, restricted=F
         + "</html>",
         url_fetcher=fetch,
     ).render()
-    if len(doc.pages) != 1:
+    max_pages = 2 if premium else 1
+    if not 1 <= len(doc.pages) <= max_pages:
         raise ReportError("composition_requires_review:report_overflow")
     pdf = doc.write_pdf(pdf_identifier=b"agroscan-v7-report", custom_metadata=False)
-    reader = PdfReader(BytesIO(pdf))
-    if (
-        len(reader.pages) != 1
-        or len(reader.pages[0].images) != len(normalized["images"])
-        or title not in " ".join(reader.pages[0].extract_text().split())
-    ):
-        raise ReportError("pdf_verification_failed")
+    _verify_pdf(pdf, len(normalized["images"]), max_pages=max_pages, title=title)
     return pdf
 
 
@@ -193,13 +170,8 @@ def run_once(store, renderer=render, *, case_id=None, commercial=False):
             ).fetchone()[0]
         pdf = renderer(case, revision, normalized, result)
         # Check renderer boundary independently, including injected implementations.
-        if not isinstance(pdf, bytes) or not pdf.startswith(b"%PDF-"):
-            raise ReportError("invalid_pdf")
-        reader = PdfReader(BytesIO(pdf))
-        if len(reader.pages) != 1 or len(reader.pages[0].images) != len(
-            normalized["images"]
-        ):
-            raise ReportError("invalid_pdf")
+        max_pages = 2 if result.get("quality_gate", {}).get("status") == "PASS" else 1
+        _verify_pdf(pdf, len(normalized["images"]), max_pages=max_pages)
         sha = hashlib.sha256(pdf).hexdigest()
         ident = secrets.token_hex(16)
         with store.db(write=True) as db:

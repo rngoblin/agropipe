@@ -4,8 +4,10 @@ from . import phenology, quality, texts
 from .texts import ACTION_TEXT
 
 
-def _visual_rows(visual, crop):
+def _visual_rows(visual, crop, photo_labels=None):
     def photo_numbers(refs):
+        if photo_labels is not None:
+            return ", ".join(photo_labels[ref] for ref in refs)
         return ", ".join(ref.removeprefix("photo-") for ref in refs)
 
     wording = texts.VISUAL_TEXT
@@ -59,7 +61,7 @@ def preliminary(normalized, result, *, financial=False, can_resume=True):
     return "\n".join(lines)
 
 
-def restricted_sections(normalized, result):
+def restricted_sections(normalized, result, *, photo_labels=None):
     """Project photo-bound descriptions without using model hypotheses or free text."""
     from .intake import usable_photo
 
@@ -81,7 +83,7 @@ def restricted_sections(normalized, result):
         inputs.append(texts.text("report_declared_crop", crop=texts.CROPS[crop]))
     if normalized["client_text"]:
         inputs.append(texts.TEXT["report_submitted_description"])
-    stages, findings = _visual_rows(visual, confirmed) if visual else ((), ())
+    stages, findings = _visual_rows(visual, confirmed, photo_labels) if visual else ((), ())
     labels = set(quality.load_catalog()["signs"].values())
     observed = tuple(dict.fromkeys(item["text"] for item in observation["observations"]
                                   if item["kind"] == "OBSERVED" and item["text"] in labels
@@ -105,7 +107,7 @@ def restricted_sections(normalized, result):
     )
 
 
-def sections(normalized, result):
+def sections(normalized, result, *, photo_labels=None):
     gate = result["quality_gate"]
     catalog = quality.load_catalog()
     crop = phenology.effective_crop(normalized, result["observations"])
@@ -127,7 +129,7 @@ def sections(normalized, result):
     if visual := result.get("photo_assessment"):
         if visual != phenology.select(normalized, result["observations"]) or visual["crop"] != crop:
             raise ValueError("visual_projection_mismatch")
-        stage_lines, finding_lines = _visual_rows(visual, crop)
+        stage_lines, finding_lines = _visual_rows(visual, crop, photo_labels)
     support = tuple(dict.fromkeys(observations_by_ref[ref] for ref in gate["conclusion"]["supporting_refs"]))
     source = gate["source"]
     return (
