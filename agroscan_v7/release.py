@@ -26,7 +26,7 @@ def system_digest():
              "commercial.py", "commercial_profile.py", "ingress_bridge.py",
              "clarifications.py", "reanalysis.py", "voice.py", "max_http.py", "closed_e2e.py",
              "conversation.py", "texts.py", "client_report.py", "max_start.py", "contracts.py", "phenology.py",
-             "scientific_validation.py", "agronomic_eval.py", "knowledge_cards.py",
+             "scientific_validation.py", "agronomic_eval.py", "knowledge_cards.py", "safe_report.py",
              "../transcribe.py", "../audio_safety.py")
     return quality.digest({
         "templates": budget.template_digest(),
@@ -115,6 +115,18 @@ def require_current_decision(store, db, report_id, *, required=False):
         if not approval or auto["reference"] != report_id + ":" + approval["control_report_sha256"]:
             raise Conflict("automatic_release_hold")
         _require_qualified_region(db, report_id, approval)
+
+
+def require_delivery_evidence(store, db, report_id, *, auto_required, restricted_allowed=False):
+    from . import safe_report
+
+    if safe_report.is_restricted(db, report_id):
+        if not restricted_allowed:
+            raise Conflict("safe_document_hold")
+        safe_report.require_report(store, db, report_id)
+        return
+    quality.require_report(db, report_id)
+    require_current_decision(store, db, report_id, required=auto_required)
 
 
 def run_once(store, *, handoff_only=False, commercial_case=None):

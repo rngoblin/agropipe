@@ -25,6 +25,7 @@ def _hold(db, case, state):
 
 
 def preview(db, case):
+    from . import safe_report
     from .client_report import preliminary
 
     row = db.execute(
@@ -37,10 +38,15 @@ def preview(db, case):
         "SELECT reference FROM audit WHERE case_id=? AND event='DIAGNOSTIC_PAUSED' "
         "ORDER BY seq DESC LIMIT 1", (case,),
     ).fetchone()
+    result = Store._checkpoint(db, case, "VALIDATING", cycle) if cycle is not None else None
+    gate = (result or {}).get("quality_gate", {})
+    wrapping_up = safe_report.enabled() and bool(result and result.get("provider_billing")) and (
+        gate.get("reason") in safe_report.HOLD_REASONS or reason and reason[0] in safe_report.PAUSE_REASONS
+    )
     return preliminary(
-        Store._checkpoint(db, case, "NORMALIZING", cycle) if cycle is not None else None,
-        Store._checkpoint(db, case, "VALIDATING", cycle) if cycle is not None else None,
+        Store._checkpoint(db, case, "NORMALIZING", cycle) if cycle is not None else None, result,
         financial=bool(reason and reason[0] == "financial_limit"),
+        can_resume=not wrapping_up,
     )
 
 
@@ -53,7 +59,7 @@ def migrate(db):
     )
 
 
-def prepare(db, case):
+def prepare(store, db, case):
     request = pending_request(db, case)
     row = db.execute(
         "SELECT c.state,a.identity,coalesce(max(r.revision),0) AS revision "
@@ -84,7 +90,10 @@ def prepare(db, case):
                 ).fetchone()
                 if not questions or repeated:
                     state = "QUALITY_PAUSED"
-                    db.execute("UPDATE cases SET state=? WHERE id=?", (state, case))
+                    from . import intake
+
+                    # Preserve the ledger reason for restricted-document admission.
+                    intake.pause(store, db, case, "repeated_question")
                     message = preview(db, case)
             else:
                 message = request["message"]
@@ -93,7 +102,7 @@ def prepare(db, case):
         else:
             message = request["message"] if request else _hold(db, case, state)
         if state == "DELIVERY_ACCEPTED":
-            from . import client_report, quality
+            from . import client_report, quality, safe_report
 
             delivered = db.execute(
                 "SELECT r.id FROM reports r JOIN outbox o ON o.report_id=r.id "
@@ -103,15 +112,18 @@ def prepare(db, case):
             ).fetchone()
             if not delivered:
                 return
-            try:
-                result = quality.require_report(db, delivered["id"])
-                normalized = Store._checkpoint(db, case, "NORMALIZING", None)
-                message = client_report.message(normalized, result)
-            except (KeyError, TypeError, ValueError):
-                message = texts.TEXT["ready_pdf"]
+            if safe_report.is_restricted(db, delivered["id"]):
+                message = texts.TEXT["ready_restricted_pdf"]
+            else:
+                try:
+                    result = quality.require_report(db, delivered["id"])
+                    normalized = Store._checkpoint(db, case, "NORMALIZING", None)
+                    message = client_report.message(normalized, result)
+                except (KeyError, TypeError, ValueError):
+                    message = texts.TEXT["ready_pdf"]
         db.execute(
             "INSERT OR IGNORE INTO clarification_outbox VALUES(?,?,?,?,?,'READY',NULL)",
-            (case, row["revision"], row["state"], row["identity"], message),
+            (case, row["revision"], state, row["identity"], message),
         )
 
 

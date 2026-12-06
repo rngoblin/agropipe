@@ -526,5 +526,5 @@ def apply_waiting(store, db, case, binding, entitlement):
     if exhausted:
         intake.pause(store, db, case, "materials_exhausted")
     if collecting:
-        prepare(db, case)
+        prepare(store, db, case)
     return not result.get("unchanged", False) or exhausted

@@ -16,7 +16,7 @@ from io import BytesIO
 from PIL import Image, ImageOps
 from pypdf import PdfReader
 
-from agroscan_v7 import budget, closed_e2e, commercial, lifecycle, quality, release, service, texts
+from agroscan_v7 import budget, closed_e2e, commercial, lifecycle, quality, release, safe_report, service, texts
 from agroscan_v7.fixtures import envelope, synthetic_case
 from agroscan_v7.ingress_bridge import MAXForwarder
 from agroscan_v7.max_http import API, MAXHTTPTransport
@@ -367,6 +367,88 @@ class CommercialRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(budget.FinancialHold, "closed_e2e_authority_version_mismatch"):
             self.prepare_closed(iterative=True, doc_change=lambda doc: doc.update(schema=closed_e2e.STANDARD_AUTHORITY))
         self.assertIsNone(self.query("SELECT name FROM sqlite_master WHERE name='closed_e2e_authority'"))
+
+    def restricted_dialogue(self, *, mismatch_at_upload=False):
+        from test_phenology import visual_observation
+
+        reported = self.prepare_closed(iterative=True)
+        if mismatch_at_upload:
+            normal_balance = reported.side_effect
+
+            def balance(*args, **kwargs):
+                result = normal_balance(*args, **kwargs)
+                if self.uploads:
+                    result["used_micro"] += 1
+                    result["remaining_micro"] -= 1
+                return result
+
+            reported.side_effect = balance
+        self.book["rules"] = {}
+        self.outputs = visual_observation()
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", False)
+        self.deliveries_allowed()
+        os.environ[safe_report.FLAG] = "1"
+        self.web()
+        self.forward(self.message("safe-pdf-photos", text=None))
+        case = self.until(lambda: self.query("SELECT id,state FROM cases"),
+                          lambda row: row and row["state"] == "QUALITY_CLARIFY")["id"]
+        self.forward(self.message("safe-pdf-field", text="Заметны по всему полю.", photos=False))
+        return case
+
+    def test_closed_restricted_pdf_uses_one_charge_and_existing_outbox(self):
+        case = self.restricted_dialogue()
+        record = self.until(lambda: self.crm.records.get(case),
+                            lambda row: row and row["status"] == "DELIVERED", timeout=40)
+        self.forward(self.message("safe-pdf-field", text="Заметны по всему полю.", photos=False))
+        self.assertEqual(self.crm.charges, 1)
+        self.assertEqual(len(self.uploads), 1)
+        self.assertEqual(sum("attachments" in body for _, body in self.messages), 1)
+        self.assertEqual(self.query("SELECT actor FROM decisions")[0], safe_report.ACTOR)
+        self.assertEqual(self.store.checkpoint(case, "VALIDATING")["quality_gate"]["status"], "HOLD")
+        pdf = self.query("SELECT pdf,digest FROM reports")
+        self.assertEqual(base64.b64decode(record["report"]["pdf_base64"]), pdf["pdf"])
+        self.assertEqual(record["report"]["sha256"], pdf["digest"])
+        page = PdfReader(BytesIO(pdf["pdf"])).pages[0]
+        content = " ".join(page.extract_text().split())
+        self.assertIn("Предварительная диагностическая оценка", content)
+        self.assertIn("не подтверждает диагноз", content)
+        self.assertNotIn("пероноспороз", content.lower())
+        self.assertEqual(len(page.images), 4)
+
+    def test_closed_restricted_pdf_rechecks_entitlement_after_upload(self):
+        self.revoke_at_upload = True
+        case = self.restricted_dialogue()
+        self.until(lambda: self.query("SELECT state FROM cases")[0],
+                   lambda state: state == "UNKNOWN_DELIVERY_OUTCOME", timeout=40)
+        self.assertEqual(self.crm.charges, 1)
+        self.assertEqual(len(self.uploads), 1)
+        self.assertFalse(any("attachments" in body for _, body in self.messages))
+        self.assertNotIn("report", self.crm.records[case])
+
+    def test_closed_restricted_pdf_refuses_protective_hold(self):
+        self.prepare_closed(iterative=True)
+        self.outputs[1]["missing_information"] = ["Опрыскайте растения."]
+        self.outputs[1]["hypotheses"][0]["confidence"] = "medium"
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", False)
+        self.deliveries_allowed()
+        os.environ[safe_report.FLAG] = "1"
+        self.web()
+        self.forward(self.message("safe-pdf-denied"))
+        row = self.until(lambda: self.query("SELECT id,state FROM cases"),
+                         lambda row: row and row["state"] == "QUALITY_HOLD")
+        self.until(lambda: self.crm.records.get(row["id"]), lambda result: result and result["status"] == "HOLD")
+        self.assertEqual(self.store.checkpoint(row["id"], "VALIDATING")["quality_gate"]["reason"],
+                         "unverified_treatment_text")
+        self.assertFalse(self.uploads)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM outbox")[0], 0)
+
+    def test_closed_restricted_pdf_stops_on_billing_discrepancy_at_send(self):
+        case = self.restricted_dialogue(mismatch_at_upload=True)
+        self.until(lambda: self.query("SELECT state FROM cases")[0],
+                   lambda state: state == "UNKNOWN_DELIVERY_OUTCOME", timeout=40)
+        self.assertEqual((len(self.uploads), self.crm.charges), (1, 1))
+        self.assertFalse(any("attachments" in body for _, body in self.messages))
+        self.assertNotIn("report", self.crm.records[case])
 
     def test_candidate_questions_on_max_do_not_issue_a_diagnosis_or_charge_again(self):
         from agroscan_v7 import knowledge_cards

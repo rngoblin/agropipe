@@ -410,5 +410,5 @@ def record(store, db, client, key, digest, payload, target, *, commercial=False,
     if state == "clarify" and not conversational:
         from .clarifications import prepare
 
-        prepare(db, case)
+        prepare(store, db, case)
     return response(case, state, issues)

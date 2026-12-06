@@ -50,7 +50,7 @@ def fetch(url, *args, **kwargs):
     )
 
 
-def render(case, revision, normalized, result, *, report_date=None):
+def render(case, revision, normalized, result, *, report_date=None, restricted=False):
     validate_inline(normalized["images"])
     obs = observations(
         result["observations"], photo_ids=[i["id"] for i in normalized["images"]]
@@ -80,16 +80,23 @@ def render(case, revision, normalized, result, *, report_date=None):
     )
     gate = result.get("quality_gate", {})
     date = report_date or datetime.now(timezone.utc).strftime("%d.%m.%Y")
-    if gate.get("status") == "PASS":
+    title = texts.TEXT["report_title"]
+    if restricted or gate.get("status") == "PASS":
         from . import client_report
 
         try:
-            sections = client_report.sections(normalized, result)
+            if restricted:
+                if gate.get("status") not in ("CLARIFY", "HOLD"):
+                    raise ValueError("restricted_report_requires_non_pass")
+                title_key, sections = client_report.restricted_sections(normalized, result)
+                title = texts.TEXT[title_key]
+            else:
+                sections = client_report.sections(normalized, result)
         except (ValueError, KeyError, TypeError) as exc:
             raise ReportError("report_projection_invalid") from exc
         body = (
             f'<div class="brand">АГРОСКАН <span>{e(date)}</span></div>'
-            f'<h1>{e(texts.TEXT["report_title"])}</h1>'
+            f'<h1>{e(title)}</h1>'
             f'<div class="photos">{photos}</div>'
             + "".join(f"<h2>{e(texts.TEXT[title])}</h2>{rows(items)}" for title, items in sections)
         )
@@ -136,7 +143,7 @@ def render(case, revision, normalized, result, *, report_date=None):
     @font-face{{font-family:Plex;src:url('{(FONTS / "IBMPlexSans-SemiBold.woff").as_uri()}');font-weight:600}}
     @page{{size:A4;margin:13mm 15mm}}*{{box-sizing:border-box}}
     body{{font:10pt Plex;color:#202020;line-height:1.24;margin:0;overflow-wrap:anywhere}}
-    .brand{{font-weight:600;border-bottom:1px solid #222;padding-bottom:2mm;font-size:16pt;letter-spacing:1px}}
+    .brand{{font-weight:600;border-bottom:1px solid #264a36;color:#264a36;padding-bottom:2mm;font-size:16pt;letter-spacing:1px}}
     .brand span{{float:right;font-size:8pt;font-weight:400;letter-spacing:0;padding-top:2mm}}
     h1{{font-size:21pt;font-weight:600;margin:4mm 0 2mm;line-height:1.1}}
     .crop{{font-size:8pt;color:#555;margin:0 0 2mm}}
@@ -165,7 +172,7 @@ def render(case, revision, normalized, result, *, report_date=None):
     if (
         len(reader.pages) != 1
         or len(reader.pages[0].images) != len(normalized["images"])
-        or "Агрономическое заключение" not in reader.pages[0].extract_text()
+        or title not in " ".join(reader.pages[0].extract_text().split())
     ):
         raise ReportError("pdf_verification_failed")
     return pdf

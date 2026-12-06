@@ -395,7 +395,7 @@ def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False, c
         config = db.execute("SELECT * FROM max_pilot_config").fetchone()
         if public_beta:
             from .budget import COMMERCIAL_SCOPES, policy_for, require_worker_authority
-            from .quality import require_report
+            from .release import require_delivery_evidence
 
             policy = policy_for(db)
             if (
@@ -414,7 +414,8 @@ def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False, c
                 ).fetchone()
             ):
                 raise Conflict("approval_required")
-            require_report(db, row["report_id"])
+            require_delivery_evidence(store, db, row["report_id"], auto_required=False,
+                                      restricted_allowed=commercial_case is not None)
         if (
             not row
             or row["state"] != "READY"

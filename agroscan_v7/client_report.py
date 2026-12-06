@@ -29,7 +29,7 @@ def _visual_rows(visual, crop):
     return tuple(inputs), tuple(signs)
 
 
-def preliminary(normalized, result, *, financial=False):
+def preliminary(normalized, result, *, financial=False, can_resume=True):
     """Client-safe fallback. Only bounded visual evidence, with no causal claims."""
     lines = [texts.TEXT["preliminary_title"]]
     inputs, signs = (), ()
@@ -54,8 +54,55 @@ def preliminary(normalized, result, *, financial=False):
     if financial:
         lines.append(texts.TEXT["preliminary_budget"])
     lines.append(ACTION_TEXT["compare_affected_healthy"] if signs else texts.TEXT["hold"])
-    lines.append(texts.TEXT["preliminary_next"])
+    if can_resume:
+        lines.append(texts.TEXT["preliminary_next"])
     return "\n".join(lines)
+
+
+def restricted_sections(normalized, result):
+    """Project photo-bound descriptions without using model hypotheses or free text."""
+    from .intake import usable_photo
+
+    suitable = {photo["id"] for photo in normalized["images"] if usable_photo(photo)}
+    observation = result["observations"]
+    visual = phenology.select(normalized, observation)
+    declared = normalized["crop"]
+    confirmed = visual["crop"] if visual else "UNKNOWN"
+    if declared != "UNKNOWN" and confirmed not in (declared, "UNKNOWN"):
+        raise ValueError("restricted_report_crop_conflict")
+    crop = confirmed if confirmed != "UNKNOWN" else declared
+    title = "visual_report_title"
+    inputs = [texts.text("report_photos", photos=len(normalized["images"]))]
+    if crop == "UNKNOWN":
+        inputs.append(texts.TEXT["unknown"] + ".")
+    elif confirmed != "UNKNOWN":
+        inputs.append(texts.text("report_crop", crop=texts.CROPS[crop]))
+    else:
+        inputs.append(texts.text("report_declared_crop", crop=texts.CROPS[crop]))
+    if normalized["client_text"]:
+        inputs.append(texts.TEXT["report_submitted_description"])
+    stages, findings = _visual_rows(visual, confirmed) if visual else ((), ())
+    labels = set(quality.load_catalog()["signs"].values())
+    observed = tuple(dict.fromkeys(item["text"] for item in observation["observations"]
+                                  if item["kind"] == "OBSERVED" and item["text"] in labels
+                                  and item["source_refs"] and set(item["source_refs"]) <= suitable))
+    signs = (*findings, *observed[:3])
+    if crop != "UNKNOWN" and signs:
+        title = "preliminary_report_title"
+    limitation = texts.TEXT["preliminary_limit"]
+    actions = [ACTION_TEXT["compare_affected_healthy"] if signs else ACTION_TEXT["capture_whole_plant"]]
+    if not stages and confirmed != "UNKNOWN":
+        actions.append(texts.TEXT["report_request_stage_view"])
+    sources = [texts.TEXT["report_source_photos"]]
+    if stages:
+        sources.append(texts.TEXT["report_source_bbch"])
+    return title, (
+        ("report_inputs", (*inputs, *(stages or (texts.TEXT["preliminary_stage_unknown"],)))),
+        ("report_signs", signs or (texts.TEXT["report_findings_unknown"],)),
+        ("report_confidence", (limitation, texts.TEXT["report_restricted_use"])),
+        ("report_actions", tuple(actions)),
+        ("report_sources", tuple(sources)),
+    )
 
 
 def sections(normalized, result):
@@ -85,7 +132,8 @@ def sections(normalized, result):
     source = gate["source"]
     return (
         ("report_inputs", (texts.text("report_crop", crop=texts.CROPS[crop]),
-                           texts.text("report_photos", photos=len(normalized["images"])), *stage_lines)),
+                           texts.text("report_photos", photos=len(normalized["images"])),
+                           *(stage_lines or (texts.TEXT["preliminary_stage_unknown"],)))),
         ("report_signs", signs + finding_lines),
         ("report_hypothesis", (rule["label"], texts.text("report_support", signs=", ".join(support)))),
         ("report_alternatives", tuple(texts.text("report_alternative", label=label) for label in alternatives)

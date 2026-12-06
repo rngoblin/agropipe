@@ -118,24 +118,17 @@ def decide(store, actor, report_id, action, *, qualification=None):
             if action != "APPROVE":
                 raise Conflict("invalid_automatic_decision")
             reference = report_id + ":" + qualification(db, report, recipient[0])
-        db.execute(
-            "INSERT INTO decisions VALUES(?,?,?,?)",
-            (report_id, actor.name, action, store.now()),
-        )
-        if action == "APPROVE":
-            db.execute(
-                "INSERT INTO outbox VALUES(?,?,?,?,NULL,NULL,NULL)",
-                (secrets.token_hex(16), report_id, recipient[0], "READY"),
-            )
-        db.execute(
-            "UPDATE cases SET state=?,updated=? WHERE id=?",
-            (
-                "DELIVERING" if action == "APPROVE" else "REJECTED",
-                store.now(),
-                report["case_id"],
-            ),
-        )
+        _record_decision(store, db, actor, report_id, report["case_id"], recipient[0] if recipient else None, action)
         audit(store, db, actor, "AUTO_APPROVE" if qualification else action, reference)
+
+
+def _record_decision(store, db, actor, report_id, case, recipient, action):
+    db.execute("INSERT INTO decisions VALUES(?,?,?,?)", (report_id, actor.name, action, store.now()))
+    if action == "APPROVE":
+        db.execute("INSERT INTO outbox VALUES(?,?,?,?,NULL,NULL,NULL)",
+                   (secrets.token_hex(16), report_id, recipient, "READY"))
+    db.execute("UPDATE cases SET state=?,updated=? WHERE id=?",
+               ("DELIVERING" if action == "APPROVE" else "REJECTED", store.now(), case))
 
 
 def revise(store, actor, case):

@@ -300,7 +300,7 @@ class Store:
         if state == "QUALITY_CLARIFY":
             from .clarifications import prepare
 
-            prepare(db, job["case_id"])
+            prepare(self, db, job["case_id"])
 
     def _stop(self, db, job, *, uncertain):
         from .budget import expire_call

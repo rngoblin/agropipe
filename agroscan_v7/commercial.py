@@ -447,7 +447,7 @@ class Flow:
 
     def run_once(self):
         """Round-robin, with no wire checks for settled or parked cases."""
-        from . import clarifications, delivery, intake, release
+        from . import clarifications, delivery, intake, release, safe_report
 
         self.store.recover()
         delivery.recover(self.store)
@@ -486,7 +486,19 @@ class Flow:
                     ))
             inactive = (row["dialogue"] and state in ("INTAKE_CLARIFY", "QUALITY_CLARIFY")
                         and row["updated"] <= self.store.now() - intake.DIALOGUE_IDLE_SECONDS)
+            needs_safe_pdf = False
+            if (self.profile and self.profile.closed_recipient and row["dialogue"] and not row["has_report"]
+                    and inference_enabled and not delivery_hold and safe_report.enabled()
+                    and state in safe_report.TERMINAL):
+                with self.store.db() as db:
+                    try:
+                        needs_safe_pdf = safe_report._candidate(
+                            self.store, db, row["id"], self.profile.closed_recipient,
+                        ) is not None
+                    except Conflict:
+                        pass
             if (row["pending"] or should_sync or needs_notice or inactive
+                    or needs_safe_pdf
                     or inference_enabled and (row["work"] or state == "QUALITY_INPUT_RECEIVED")
                     or state == "AWAITING_APPROVAL" and os.environ.get(release.FLAG) == "1"
                     or state == "DELIVERING" and not delivery_hold):
@@ -512,7 +524,7 @@ class Flow:
         reconcile(self.store, actor, row["id"], self.max, commercial_case=case)
 
     def tick(self, case):
-        from . import budget, clarifications, conversation, delivery, intake, reanalysis, release, report
+        from . import budget, clarifications, closed_e2e, conversation, delivery, intake, reanalysis, release, report, safe_report
         from .lifecycle import Actor
         from .max_pilot import authorize_delivery
         from .pipeline import Pipeline
@@ -547,10 +559,13 @@ class Flow:
                     ).fetchone()
                     if inactive:
                         intake.pause(self.store, db, case, "inactivity")
-                        clarifications.prepare(db, case)
+                        clarifications.prepare(self.store, db, case)
                         return True
                 if state in clarifications.HOLD_STATES or state == "DELIVERY_ACCEPTED" and self.profile:
-                    clarifications.prepare(db, case)
+                    clarifications.prepare(self.store, db, case)
+            if (self.profile and self.profile.closed_recipient and state in safe_report.TERMINAL
+                    and safe_report.queue(self.store, case, recipient, self.provider.config)):
+                return True
             if self.profile is not None:
                 sent = clarifications.run_commercial_once(
                     self.store, self.max(recipient), self.profile, case,
@@ -576,9 +591,15 @@ class Flow:
                     int(access.mode() == "open_beta"), self.store.now(), case,
                 )).fetchone()
                 policy = budget.policy_for(db) if order else None
+                restricted = bool(order and safe_report.is_restricted(db, order["report_id"]))
             if not order:
                 return False
-            self._active(case)
+            def confirm_entitlement():
+                self._active(case)
+                if restricted:
+                    closed_e2e.verify_billing(self.store, self.provider.config)
+
+            confirm_entitlement()
             permit = authorize_delivery(
                 self.store, Actor("commercial-runtime" if self.profile else "commercial-mock", "admin"),
                 order["id"], expires=min(self.store.now() + 180, policy.evidence_expires, policy.expires),
@@ -588,7 +609,7 @@ class Flow:
             transport = self.max(recipient) if self.profile else self.max
             return delivery.run_once(
                 self.store, transport, permit_id=permit, commercial_case=case,
-                commercial_profile=self.profile, confirm_entitlement=lambda: self._active(case),
+                commercial_profile=self.profile, confirm_entitlement=confirm_entitlement,
             )
         except Conflict as exc:
             error = str(exc) if str(exc) in (

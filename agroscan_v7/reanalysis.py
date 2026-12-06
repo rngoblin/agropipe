@@ -72,7 +72,7 @@ def schedule(store, case, config):
             if str(exc) not in ("case_call_limit", "budget_exhausted", "external_budget_exhausted"):
                 return False
             intake.pause(store, db, case, "financial_limit")
-            clarifications.prepare(db, case)
+            clarifications.prepare(store, db, case)
             return True
         cycle = db.execute("SELECT coalesce(max(cycle),0)+1 FROM jobs WHERE case_id=?",
                            (case,)).fetchone()[0]

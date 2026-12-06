@@ -134,18 +134,15 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None,
         if commercial_case is not None and not governed:
             raise Conflict("public_delivery_hold")
         if permit and governed:
-            from .quality import require_report
-            from .release import require_current_decision
+            from .release import ACTOR, require_delivery_evidence
+            from .safe_report import is_restricted
 
-            require_report(db, row["report_id"])
-            require_current_decision(store, db, row["report_id"],
-                                     required=type(transport) is MAXHTTPTransport)
-            if commercial_case is not None:
-                from .release import ACTOR
-
-                if db.execute(
-                    "SELECT actor FROM decisions WHERE report_id=?", (row["report_id"],)
-                ).fetchone()[0] != ACTOR:
+            require_delivery_evidence(store, db, row["report_id"],
+                                      auto_required=type(transport) is MAXHTTPTransport,
+                                      restricted_allowed=live_commercial)
+            if commercial_case is not None and not is_restricted(db, row["report_id"]):
+                decision = db.execute("SELECT actor FROM decisions WHERE report_id=?", (row["report_id"],)).fetchone()
+                if decision[0] != ACTOR:
                     raise Conflict("commercial_release_authority_required")
         if hashlib.sha256(row["pdf"]).hexdigest() != row["digest"]:
             raise Conflict("report_integrity")
@@ -207,8 +204,8 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None,
                         if (current.scope not in COMMERCIAL_SCOPES or current.expires <= store.now()
                                 or db.execute("SELECT delivery_hold FROM controls").fetchone()[0]):
                             raise Conflict("public_delivery_hold")
-                        require_report(db, row["report_id"])
-                        require_current_decision(store, db, row["report_id"], required=True)
+                        require_delivery_evidence(store, db, row["report_id"], auto_required=True,
+                                                  restricted_allowed=live_commercial)
                 store._audit(
                     db,
                     row["case_id"],
