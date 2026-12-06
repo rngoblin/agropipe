@@ -2,6 +2,7 @@
 
 from html import escape
 from pathlib import Path
+import re
 
 from . import client_report, phenology, quality, texts
 from .intake import usable_photo
@@ -23,7 +24,10 @@ STAGE_NOTES = {
 
 
 def _list(items):
-    return "".join(f"<p>{escape(item)}</p>" for item in items)
+    return "".join(
+        "<p>" + re.sub(r"\bBBCH [0-9]{2}\b", r'<span class="bbch-code">\g<0></span>', escape(item)) + "</p>"
+        for item in items
+    )
 
 
 def _visual_details(visual, labels):
