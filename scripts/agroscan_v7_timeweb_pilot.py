@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 from types import SimpleNamespace
 from urllib.parse import quote, urlsplit
 
@@ -42,7 +43,20 @@ def config_file(name, content):
 
 
 def credential(name):
-    return private_text(Path(os.environ["CREDENTIALS_DIRECTORY"]) / name)
+    # LoadCredential mounts a root-owned 0440 file for the service user.
+    directory = Path(os.environ["CREDENTIALS_DIRECTORY"])
+    if directory.parent != Path("/run/credentials") or name not in ("max", "qwen"):
+        raise Conflict("pilot_credential_directory_invalid")
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o027:
+        raise Conflict("pilot_credential_directory_invalid")
+    descriptor = os.open(directory / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as file:
+        info = os.fstat(file.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) not in (0o400, 0o440)
+                or not 1 <= info.st_size <= 8192):
+            raise Conflict("pilot_credential_file_invalid")
+        return file.read(8193).decode().strip()
 
 
 def qwen():
