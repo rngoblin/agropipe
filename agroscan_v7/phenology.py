@@ -266,9 +266,29 @@ def same_crop_objects(visual):
     return tuple(selected.values())
 
 
+def reported_stage(normalized, crop):
+    value = normalized["context"]["growth_stage"].strip()
+    match = re.fullmatch(r"BBCH\s*([0-9]{2})", value, re.I)
+    if not match or crop not in reference()["crops"]:
+        return None
+    code = match.group(1)
+    book = reference()
+    declared_codes = book["crops"][crop]["stages"]
+    measured_codes = book["inspection_only"].get(crop, {})
+    leaf = code in ("11", "12", "13", "14", "15", "16", "17", "18", "19")
+    if crop == "sunflower" and code in ("11", "13"):
+        leaf = False
+    return code if leaf or code in declared_codes or code in measured_codes else None
+
+
 def conflicts_with_reported_stage(normalized, visual):
     stage = visual["stage"]
-    if stage is None or stage["leaf_count"] is None:
+    if stage is None:
+        return False
+    reported_code = reported_stage(normalized, stage["crop"])
+    if reported_code is not None:
+        return reported_code != stage["code"]
+    if stage["leaf_count"] is None:
         return False
     reported = re.fullmatch(r"(?:фаза\s+)?(\d{1,2})\s+лист(?:а|ов|ьев)?[.!]?",
                             normalized["context"]["growth_stage"].strip(), re.I)

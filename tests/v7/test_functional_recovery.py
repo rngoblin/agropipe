@@ -150,3 +150,14 @@ class FunctionalRecoveryTests(unittest.TestCase):
             self.assertEqual(measured_calculations.load(case, normalized)["gross_margin_rub_ha"], 40000)
             write(evidence, b"tampered")
             self.assertEqual(measured_calculations.load(case, normalized), {})
+
+    def test_ripening_by_inspection_is_reported_with_its_source_and_cannot_override_a_photo(self):
+        data = {**control_input(), "visual_first": True}
+        data["context"]["growth_stage"] = "BBCH 89"
+        obs, reason = visual_observation()
+        visual = phenology.select(data, obs)
+        self.assertTrue(phenology.conflicts_with_reported_stage(data, visual))
+        obs["visual"]["stage"] = None
+        visual = phenology.select(data, obs)
+        assessed = v31_adapter.assess(data, obs, visual)
+        self.assertEqual((assessed["stage"]["value"], assessed["stage"]["kind"]), ("ripening", "OWNER_REPORTED"))

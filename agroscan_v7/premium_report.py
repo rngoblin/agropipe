@@ -296,6 +296,8 @@ def render_body(normalized, result, date, *, restricted, archived_assessment=Non
     )
     if restricted:
         summary += " " + texts.TEXT["report_restricted_use"]
+    if not (visual and visual["stage"]) and (code := phenology.reported_stage(normalized, normalized["crop"])):
+        stage = (*stage, f"Фаза со слов клиента — BBCH {code}.")
     inputs = (*tuple(row for row in sections["report_inputs"] if row not in stage), *_field_context(normalized))
     compact = len(objects) <= 1 and len(relationships) <= 5
     observed_block = f'<h2>{texts.TEXT["report_signs"]}</h2>' + _list(visible)

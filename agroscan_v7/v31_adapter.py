@@ -37,6 +37,10 @@ def _phase(crop, visual, context, reference):
         return {"value": PHASES[crop].get(code[0], "unknown"), "label": "BBCH " + code,
                 "kind": "INFERRED", "source": "accepted_visual_stage"}
     reported = context.get("growth_stage", "")
+    code = phenology.reported_stage({"context": {"growth_stage": reported}}, crop)
+    if code is not None:
+        return {"value": PHASES[crop].get(code[0], "unknown"), "label": "BBCH " + code,
+                "kind": "OWNER_REPORTED", "source": "client_report"}
     extraction = {"identification": {"phase": {"value": reported, "source": "text"}}}
     result = v31_standard.stage_of(extraction, crop, reference)
     # A reported phase can select a branch, but the report never echoes user prose.
