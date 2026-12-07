@@ -118,11 +118,12 @@ runtime_call() {
 }
 
 health_legacy() {
-    local attempt
-    for attempt in 1 2 3; do
-        if curl -fsS --noproxy '*' --max-time 8 http://127.0.0.1:8000/health/workflow >/dev/null; then
+    local deadline=$((SECONDS + ${1:-18}))
+    while (( SECONDS < deadline )); do
+        if curl -fs --noproxy '*' --max-time 5 http://127.0.0.1:8000/health/workflow >/dev/null; then
             return 0
         fi
+        sleep 1
     done
     return 1
 }
@@ -270,13 +271,14 @@ EOF
             install -m 0644 "$pilot/prior-webhook.conf" "$drop"
             systemctl daemon-reload
             systemctl restart "$legacy"
+            health_legacy 35
         fi
     }
     trap rollback_edge EXIT
     install -m 0644 "$pilot/pilot-webhook.conf" "$drop"
     systemctl daemon-reload
     systemctl restart "$legacy"
-    health_legacy
+    health_legacy 35
     runtime_call arm
     health_pilot "$sha" 0
     expires=$(awk '/^PILOT_PREFLIGHT_HELD /{print $2}' "$pilot/preflight.log")
