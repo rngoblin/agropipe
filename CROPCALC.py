@@ -57,6 +57,7 @@ from artifact_contracts import (
     validate_refbook,
     validate_weather,
 )
+from agroscan_v7.agro_math import _daily_mean, days_to_maturity_range, gdd_accumulated, last_decade_rate, yield_kg_ha
 from crop_domain import REFBOOK_FILES, crop_family
 from cultivars import load_cultivars, lookup_cultivar
 import weather as weather_mod
@@ -209,7 +210,7 @@ def calc(extraction: dict) -> dict:
     else:
         per_plant = float(found["зёрен_в_колосе"]["value"])
 
-    y = density * per_plant * mass / 100
+    y = yield_kg_ha(density, per_plant, mass)
     low, high = round(y * (1 - RANGE_PCT)), round(y * (1 + RANGE_PCT))
 
     assumptions = [
@@ -289,31 +290,6 @@ def maturity_group_for(extraction: dict, refbook: dict,
                     f"группа спелости «{group_name}» принята по таблице сортов "
                     f"для позиции «{found.name}» (в материалах названа «{found.searched}»)")
     return None, None, None
-
-
-def _daily_mean(d: dict) -> float:
-    return (d["tmax_c"] + d["tmin_c"]) / 2
-
-
-def gdd_accumulated(weather: dict, base_temp_c: float) -> float | None:
-    if not weather.get("complete"):
-        return None
-    return round(sum(max(0.0, _daily_mean(d) - base_temp_c) for d in weather["days"]), 1)
-
-
-def last_decade_rate(weather: dict, base_temp_c: float) -> float | None:
-    days = sorted(weather.get("days", []), key=lambda d: d["date"])[-10:]
-    if len(days) < 10:
-        return None
-    return round(sum(max(0.0, _daily_mean(d) - base_temp_c) for d in days) / 10, 2)
-
-
-def days_to_maturity_range(gdd_now: float, group: dict, daily_rate: float) -> tuple | None:
-    if daily_rate <= 0:
-        return None
-    lo = max(0, round((group["gdd_min"] - gdd_now) / daily_rate))
-    hi = max(0, round((group["gdd_max"] - gdd_now) / daily_rate))
-    return (min(lo, hi), max(lo, hi))
 
 
 def _find_transition(days: list, base_temp_c: float) -> str | None:

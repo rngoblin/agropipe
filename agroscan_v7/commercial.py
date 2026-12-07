@@ -38,6 +38,9 @@ STATES = {
 
 
 # The deployed CRM v1 accepts a narrower photo projection than the V7 model contract.
+CRM_STAGE_MARKERS = frozenset(("expanded_leaves", "one_tiller", "spike_half_emerged",
+                               "whole_spike_emerged", "tassel_mid_emerged", "silks_visible",
+                               "bud_between_leaves", "ray_flowers_open"))
 CRM_VISUAL_ORGANS = frozenset(("leaf", "stem", "root", "head", "spike", "ear", "tassel"))
 CRM_VISUAL_PATTERNS = frozenset(("spot", "holes", "necrosis", "discoloration", "deformation", "pustules", "insect"))
 CRM_VISUAL_LOCATIONS = frozenset(("edge", "between_veins", "veins", "tip", "base", "underside", "surface", "unknown"))
@@ -47,7 +50,7 @@ CRM_VISUAL_VIEWS = frozenset(("whole_plant", "leaf_underside", "stem_base", "rep
 def _crm_photo_assessment(visual):
     from .phenology import reference
 
-    findings = [{key: value for key, value in item.items() if key not in ("pest_traits", "leaf_tier")}
+    findings = [{key: value for key, value in item.items() if key not in ("pest_traits", "leaf_tier", "appearance")}
                 for item in visual["findings"]
                 if item["organ"] in CRM_VISUAL_ORGANS and item["pattern"] in CRM_VISUAL_PATTERNS
                 and item["location"] in CRM_VISUAL_LOCATIONS][:6]
@@ -58,8 +61,11 @@ def _crm_photo_assessment(visual):
         extent = None
     if visual["reference"] != reference()["revision"]:
         raise Conflict("crm_photo_contract_unknown")
-    fields = ("reference", "crop", "crop_signs", "stage")
-    return {**{key: visual[key] for key in fields}, "findings": findings, "extent": extent,
+    fields = ("reference", "crop", "crop_signs")
+    stage = visual["stage"]
+    if stage and stage["marker"] not in CRM_STAGE_MARKERS:
+        stage = None
+    return {**{key: visual[key] for key in fields}, "stage": stage, "findings": findings, "extent": extent,
             "missing_views": [view for view in visual["missing_views"] if view in CRM_VISUAL_VIEWS]}
 
 

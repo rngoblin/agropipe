@@ -4,7 +4,8 @@ from html import escape
 from pathlib import Path
 import re
 
-from . import client_report, morphology, phenology, professional_assessment, quality, texts
+from . import agronomic_context, client_report, morphology, phenology, professional_assessment, quality, texts
+from . import v31_adapter, v31_standard
 from .intake import REGION, UNKNOWN_VALUES, usable_photo
 
 
@@ -52,7 +53,8 @@ def _visual_details(visual, labels, observation):
     captions.update({ref: " · ".join(dict.fromkeys(items)) for ref, items in finding_captions.items()})
     stages, _ = client_report._visual_rows(visual, visual["crop"], labels, observation=observation)
     if visual["stage"]:
-        stages += (STAGE_NOTES[visual["stage"]["marker"]],)
+        if note := STAGE_NOTES.get(visual["stage"]["marker"]):
+            stages += (note,)
     return captions, tuple(morphology), stages
 
 
@@ -167,6 +169,8 @@ def _field_context(normalized):
     for key, label in (("weather", "О погоде"), ("management_history", "О полевых операциях")):
         if context[key].strip().casefold() not in UNKNOWN_VALUES:
             rows.append(f"{label} есть сведения со слов клиента. Связь с видимыми изменениями требует проверки.")
+    for key, fact in sorted(agronomic_context.structured(context).items()):
+        rows.append(f'{agronomic_context.LABELS[key]} со слов клиента — {fact["value"]}.')
     return tuple(rows)
 
 
@@ -189,7 +193,60 @@ def _priorities(actions, has_damage, has_stage):
     )
 
 
-def render_body(normalized, result, date, *, restricted):
+def _standard_sections(assessment, labels):
+    refs = {row["id"]: row["photo_ids"] for row in assessment["chains"]}
+    observations = {row["id"]: row["photos"] for row in assessment["observations"]}
+
+    def sources(mapping, ids):
+        photos = sorted({photo for key in ids for photo in mapping.get(key, ()) if photo in labels})
+        return f' ({", ".join(labels[photo] for photo in photos)})' if photos else ""
+
+    dimensions = []
+    for key in ("vegetative", "roots", "stand"):
+        detail = assessment["condition"]["dimensions"][key]
+        if detail["evidence_refs"]:
+            dimensions.append(f'{v31_standard.DIMS[key]}{sources(refs, detail["evidence_refs"])}. {detail["note"]}.')
+    nutrition, references = [], []
+    for row in assessment["nutrition"]:
+        if row["level"]:
+            label = row["name"] + sources(observations, row["evidence_refs"])
+            nutrition.append(f'{label}. {row["objective"].rstrip(".")}. {row["verify"].rstrip(".")}. {row["limitations"]}.')
+            references.append(("Основания сравнительной проверки питания", row["reference"]))
+    outlook = assessment["outlook"]
+    perspective = (outlook["conditions"].rstrip(".") + ".", outlook["limits"].rstrip(".") + ".")
+    return dimensions, nutrition, perspective, tuple(dict.fromkeys(references))
+
+
+def _standard_priorities(standard):
+    blocks = []
+    for action in standard["actions"]:
+        if action["evidence_refs"]:
+            label = {1: "При ближайшем осмотре", 2: "До вмешательства", 3: "На следующей фазе"}[action["priority"]]
+            text = f'{action["what"]}. {action["decision_change"]}.'
+            blocks.append(f"<li><strong>{label}.</strong> {escape(text)}</li>")
+    return (
+        f'<section><h2>{texts.TEXT["report_actions"]}</h2><ol class="priorities">{"".join(blocks)}</ol></section>'
+    )
+
+
+def _measurements(result):
+    measured = result.get("measured_results", {})
+    rows = []
+    if "measured_yield_kg_ha" in measured:
+        rows.append(f'Ориентир по полевым замерам — {measured["measured_yield_kg_ha"]:g} кг/га.')
+    if "gdd_c_days" in measured:
+        rows.append(f'Накоплено {measured["gdd_c_days"]:g} градусо-дней по полному периоду замеров.')
+    if "maturity_days" in measured:
+        low, high = measured["maturity_days"]
+        rows.append(f'Сценарий достижения температурного ориентира спелости — {low}–{high} дней при сохранении условий последней декады.')
+    if "gross_margin_rub_ha" in measured:
+        rows.append(f'Выручка за вычетом учтённых прямых затрат — {measured["gross_margin_rub_ha"]:g} ₽/га.')
+    if not rows:
+        return ""
+    return '<section><h2>Расчёты по полевым данным</h2>' + _list(rows) + '</section>'
+
+
+def render_body(normalized, result, date, *, restricted, archived_assessment=None):
     images = normalized["images"]
     labels = {i["id"]: f"F{n}" for n, i in enumerate(images, start=1)}
     gate = result["quality_gate"]
@@ -218,6 +275,10 @@ def render_body(normalized, result, date, *, restricted):
         (f'Основание оценки · {row["label"]}', row["source"]) for row in relationships if "source" in row
     ))
     visible = _bind_observations(normalized, result["observations"], labels, captions, sections["report_signs"])
+    standard = archived_assessment or v31_adapter.assess(normalized, result["observations"], visual)
+    dimensions, specific_nutrition, specific_outlook, standard_sources = (
+        _standard_sections(standard, labels) if standard else ((), (), (), ())
+    )
     objects, object_sources = professional_assessment.build(
         visual, declared_crop=normalized["crop"], observed_crop=result["observations"]["crop"],
     )
@@ -242,13 +303,14 @@ def render_body(normalized, result, date, *, restricted):
         ("<h2>Морфология</h2>" + _list((*markers, *morphology_rows)) if markers or morphology_rows else "")
         + ("<h2>Положительные признаки</h2>" + _list(tuple(dict.fromkeys(positive))) if positive else "")
     )
+    condition_block = ("<h2>Физиология и состояние посева</h2>" + _list(dimensions) if dimensions else "")
     inputs_block = (f'<h2>{texts.TEXT["report_inputs"]}</h2>' + _list(inputs)
                     + ("<h2>Признаки развития</h2>" + _list(stage) if stage else ""))
     analyses = (
-        f'<div class="analysis"><section>{inputs_block}{observed_block}</section>'
+        f'<div class="analysis"><section>{inputs_block}{observed_block}{condition_block}</section>'
         f'<section>{morphology_block}</section></div>' if compact and morphology_block else
         f'<div class="analysis"><section>{inputs_block}{morphology_block}</section>'
-        f'<section>{observed_block}</section></div>'
+        f'<section>{observed_block}{condition_block}</section></div>'
     )
     nutrition_section = (
         "<section><h2>Питание и состояние растений</h2><p>Окраска листа сама по себе "
@@ -302,7 +364,14 @@ def render_body(normalized, result, date, *, restricted):
     if compact and nutrition:
         nutrition_section = ("<section><h2>Питание</h2><p>Сравнить один ярус. При устойчивом различии сопоставить "
                              "анализ тканей и почвы из двух зон. Дефицит по фото не установлен.</p></section>")
-    priorities = _priorities(actions, has_damage, bool(stage))
+    if specific_nutrition:
+        nutrition_section = '<section><h2>Питание и состояние растений</h2>' + _list(specific_nutrition) + '</section>'
+    if specific_outlook and (dimensions or specific_nutrition):
+        perspective = '<section><h2>Условная перспектива</h2>' + _list(specific_outlook) + '</section>'
+    priorities = (
+        _standard_priorities(standard) if standard and any(row["evidence_refs"] for row in standard["actions"])
+        else _priorities(actions, has_damage, bool(stage))
+    )
     follow_up = (
         '<div class="analysis lower-analysis"><section>' + nutrition_section + perspective
         + '</section><section>' + priorities + '</section></div>' + protection
@@ -319,6 +388,7 @@ def render_body(normalized, result, date, *, restricted):
         + (_alternatives(normalized, result) if confirmed else "")
         + _object_tables(objects, labels)
         + follow_up
+        + _measurements(result)
         + f'<footer><strong>{texts.TEXT["report_confidence"]}.</strong>{_list((*limits, *sources))}'
-        + _source_links((*morphology_sources, *object_sources)) + citation + '</footer></main>'
+        + _source_links((*morphology_sources, *object_sources, *standard_sources)) + citation + '</footer></main>'
     )

@@ -28,6 +28,7 @@ def system_digest():
              "conversation.py", "texts.py", "client_report.py", "max_start.py", "contracts.py", "phenology.py",
              "scientific_validation.py", "agronomic_eval.py", "knowledge_cards.py", "safe_report.py",
              "premium_report.py", "premium_report.css", "professional_assessment.py", "report_differential.py",
+             "measured_calculations.py", "agro_math.py",
              "../transcribe.py", "../audio_safety.py")
     return quality.digest({
         "templates": budget.template_digest(),

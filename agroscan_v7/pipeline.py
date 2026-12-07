@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 import hashlib
-from . import morphology
+from . import agronomic_context, measured_calculations, morphology, v31_adapter
 from pathlib import Path
 from . import budget, knowledge_cards, phenology, quality, __version__
 from .contracts import observations, reasoning_v2, ACTION_TEXT, InvalidEvidence
@@ -37,6 +37,7 @@ def normalize(payload):
         "management_history",
         "field_distribution",
         "region",
+        *agronomic_context.LABELS,
     }:
         raise InvalidEvidence("context_fields")
     if any(not isinstance(v, str) or len(v) > 1000 for v in context.values()):
@@ -48,13 +49,14 @@ def normalize(payload):
         "context": {
             **{k: context.get(k, "UNKNOWN")
                for k in ("growth_stage", "weather", "management_history", "field_distribution")},
+            **{k: fact["value"] for k, fact in agronomic_context.structured(context).items()},
             **({"region": context["region"]} if REGION.fullmatch(context.get("region", "")) else {}),
         },
         "images": normalize_images(payload["photos"]),
     }
 
 
-def knowledge(crop, *, observed_crop=None, visual=False):
+def knowledge(crop, *, observed_crop=None, visual=False, extended=False):
     raw = (ROOT / "knowledge/context-v2.json").read_bytes()
     card_documents = knowledge_cards.documents()
     book = strict_json(raw)
@@ -71,7 +73,7 @@ def knowledge(crop, *, observed_crop=None, visual=False):
             "context": hashlib.sha256(raw).hexdigest(),
             "reviewed_catalog": quality.digest(catalog),
             "candidate_cards": {key: hashlib.sha256(raw).hexdigest() for key, raw in card_documents.items()},
-            **({"phenology": hashlib.sha256(phenology.REFERENCE.read_bytes()).hexdigest()} if visual else {}),
+            **({"phenology": hashlib.sha256((phenology.REFERENCE if extended else phenology.BASE_REFERENCE).read_bytes()).hexdigest()} if visual else {}),
         }),
         "diagnostic_rules": {
             code: {
@@ -100,6 +102,7 @@ def inference_request(config, normalized, *, accepted=None, history=()):
     crop = normalized["crop"] if accepted is None else phenology.effective_crop(normalized, accepted)
     selected = knowledge(
         crop, observed_crop=accepted["crop"] if accepted is not None else None, visual=visual_first,
+        extended=normalized.get("extended_phenology", False),
     )
     data = {
         "crop_context": crop,
@@ -107,14 +110,14 @@ def inference_request(config, normalized, *, accepted=None, history=()):
         "knowledge": selected,
     }
     if visual_first:
-        book = phenology.reference()
+        book = phenology.reference(extended=normalized.get("extended_phenology", False))
         if accepted is None:
-            data["bbch_reference"] = book
+            data["bbch_reference"] = {key: value for key, value in book.items() if key != "inspection_only"}
             data["visual_vocabulary"] = {"organs": phenology.ORGANS, "patterns": phenology.PATTERNS,
                                          "locations": phenology.LOCATIONS, "pests": phenology.PESTS,
                                          "views": phenology.VIEWS, "pest_traits": phenology.PEST_TRAITS,
                                          "morphology": morphology.reference()["features"],
-                                         "leaf_tiers": phenology.LEAF_TIERS}
+                                         "leaf_tiers": phenology.LEAF_TIERS, "appearance": phenology.APPEARANCES}
         else:
             selected["bbch_reference"] = book["crops"].get(crop)
             data["photo_assessment"] = phenology.select(normalized, accepted)
@@ -124,6 +127,14 @@ def inference_request(config, normalized, *, accepted=None, history=()):
                     "standard": morphology.reference()["standard"],
                     "sha256": hashlib.sha256(morphology.REFERENCE.read_bytes()).hexdigest(),
                     "relationships": chains,
+                }
+            standard = v31_adapter.assess(normalized, accepted, data["photo_assessment"])
+            if standard:
+                data["v31_assessment"] = {
+                    "condition": standard["condition"]["overall"],
+                    "phase": standard["stage"]["value"],
+                    "nutrition": [row["nutrient"] for row in standard["nutrition"] if row["level"]],
+                    "limits": standard["outlook"]["limits"],
                 }
             reproductive = phenology.reproductive_context(data["photo_assessment"], accepted)
             if reproductive:
@@ -205,6 +216,7 @@ class Pipeline:
         try:
             if stage == "NORMALIZING":
                 normalized = normalize(self.store.payload(case, cycle=cycle))
+                normalized["extended_phenology"] = True
                 with self.store.db() as db:
                     dialogue = db.execute(
                         "SELECT 1 FROM sqlite_master WHERE name='max_dialogue_replies' AND type='table'"
@@ -224,6 +236,7 @@ class Pipeline:
                 deferred = reason["schema"] == "agro.v7.deferred-reasoning/v1"
                 if obs["provenance"]["knowledge_sha256"] != knowledge(
                     normalized["crop"], visual=normalized.get("visual_first", False),
+                    extended=normalized.get("extended_phenology", False),
                 )["version_sha256"]:
                     raise InvalidEvidence("knowledge_changed")
                 if deferred:
@@ -272,6 +285,7 @@ class Pipeline:
                     from .closed_e2e import verify_billing
 
                     billing["provider_billing"] = verify_billing(self.store, self.provider.config)
+                measured = measured_calculations.load(case, normalized)
                 self.store.complete(
                     lease,
                     {
@@ -298,6 +312,7 @@ class Pipeline:
                         "quality_gate": gate,
                         **({"differential_question": question} if question else {}),
                         **({"photo_assessment": visual} if visual else {}),
+                        **({"measured_results": measured} if measured else {}),
                         **billing,
                     },
                     quality_state=(

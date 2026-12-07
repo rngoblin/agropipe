@@ -8,12 +8,13 @@ from io import BytesIO
 
 from PIL import Image, ImageFilter, ImageStat
 
-from . import access, texts
+from . import access, agronomic_context, texts
 from .images import InvalidImage, normalize_images
 from .store import Conflict, canonical
 
 
 FIELDS = {
+    **agronomic_context.FIELDS,
     "фаза": "growth_stage",
     "погода": "weather",
     "обработки": "management_history",
@@ -302,6 +303,43 @@ def merge_payload(prior, payload):
     return merged
 
 
+def _photo_digest(item):
+    try:
+        return normalize_images([{**item, "id": "photo-1"}])[0]["sha256"]
+    except InvalidImage:
+        return None
+
+
+def archived_photos(db, case):
+    """Recover every frame from case-scoped immutable revisions in arrival order."""
+    rows = db.execute(
+        "SELECT payload FROM (SELECT 0 AS revision, payload FROM cases WHERE id=? "
+        "UNION ALL SELECT revision,payload FROM intake_revisions WHERE case_id=?) ORDER BY revision",
+        (case, case),
+    )
+    # Each revision includes a window, so keep the first byte-identical copy.
+    frames = {}
+    for row in rows:
+        for photo in json.loads(row[0]).get("photos", ()):
+            frames.setdefault(photo["base64"], photo)
+    return tuple(frames.values())
+
+
+def merge_case_payload(db, case, payload, *, prior=None):
+    if prior is None:
+        prior = latest_input(db, case)
+    if not payload.get("photos"):
+        return merge_payload(prior, payload)
+    archive = archived_photos(db, case)
+    current_frames = {photo["base64"] for photo in prior["photos"]}
+    old_frames = {photo["base64"]: photo for photo in archive if photo["base64"] not in current_frames}
+    incoming = [photo for photo in payload["photos"] if photo["base64"] not in old_frames]
+    if old_frames and incoming:
+        known = {digest for item in old_frames.values() if (digest := _photo_digest(item))}
+        incoming = [item for item in incoming if _photo_digest(item) not in known]
+    return merge_payload(prior, {**payload, "photos": incoming})
+
+
 def latest_input(db, case):
     row = db.execute(
         "SELECT coalesce((SELECT payload FROM intake_revisions WHERE case_id=c.id "
@@ -358,7 +396,7 @@ def finalize(store, db, client, key, digest, payload, case):
         return state
     payload = {**payload, "finalize": True}
     current = latest_input(db, case)
-    updated = merge_payload(current, payload)
+    updated = merge_case_payload(db, case, payload, prior=current)
     progress = new_evidence(analysis_input(db, case), updated)
     record(store, db, client, key, digest, payload, case, commercial=True,
            conversational=True, collecting=not progress)
@@ -385,7 +423,7 @@ def quality_missing(db, case, addition=None):
     if addition is None:
         addition = {"crop": "UNKNOWN", "photos": [], "text": "", "context": {}}
     baseline = analysis_input(db, case)
-    combined = merge_payload(latest_input(db, case), addition)
+    combined = merge_case_payload(db, case, addition)
     from .store import Store
 
     original = Store._checkpoint(db, case, "NORMALIZING", None) or {}
@@ -445,7 +483,7 @@ def record(store, db, client, key, digest, payload, target, *, commercial=False,
             revision = previous["revision"] + 1
         else:
             prior = json.loads(db.execute("SELECT payload FROM cases WHERE id=?", (target,)).fetchone()[0])
-        payload = merge_payload(prior, payload)
+        payload = merge_case_payload(db, target, payload, prior=prior)
         if conversational and prior == payload:
             issues = ascertain(prior, visual_first=True)
             state = "clarify" if case_state == "INTAKE_CLARIFY" else "review_pending"

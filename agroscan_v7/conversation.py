@@ -500,7 +500,7 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
         session["pending"] = canonical({"case": target, "payload": payload, "key": key, "digest": digest})
         return _result(texts.TEXT["buffered"], case=target) if busy else _result(_menu(session, list(active.values())))
     if target in amendments:
-        proposed = intake.merge_payload(intake.latest_input(db, target), payload)
+        proposed = intake.merge_case_payload(db, target, payload)
         if not intake.new_evidence(intake.analysis_input(db, target), proposed):
             return _result(texts.TEXT["unchanged"], case=target)
         if payload.get("finalize"):
@@ -519,7 +519,7 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
 
             message = texts.TEXT["finalizing"] if state == "QUALITY_INPUT_RECEIVED" else preview(db, target)
             return _result(message, case=target, kind="intake_feedback")
-        if not intake.merge_payload(intake.latest_input(db, target), payload)["photos"]:
+        if not intake.merge_case_payload(db, target, payload)["photos"]:
             intake.record(store, db, client, key, digest, payload, target, commercial=True, conversational=True)
             intake.pause(store, db, target, "materials_exhausted")
             return _result(texts.TEXT["no_visual_report"], case=target, kind="intake_feedback")
@@ -530,7 +530,7 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
             prompt = pending_prompt or intake.pending_request(db, target)
             missing = intake.quality_missing(db, target, payload)
             recent = intake.latest_input(db, target)
-            combined = intake.merge_payload(recent, payload)
+            combined = intake.merge_case_payload(db, target, payload, prior=recent)
             progress = intake.new_evidence(intake.analysis_input(db, target), combined)
             only_refusal = (bool(payload.get("unavailable")) and not payload.get("continue_without")
                             and not intake.new_evidence(recent, combined))
@@ -628,7 +628,7 @@ def apply_waiting(store, db, case, binding, entitlement):
     missing_now = intake.quality_missing(db, case) if prompt and (prompt.get("differential") or prompt.get("pest_group")) else ()
     exhausted = _followup_materials(session, case, payload, prompt, missing=missing_now)
     missing = intake.quality_missing(db, case, payload)
-    combined = intake.merge_payload(intake.latest_input(db, case), payload)
+    combined = intake.merge_case_payload(db, case, payload)
     progress = intake.new_evidence(intake.analysis_input(db, case), combined)
     collecting = exhausted or bool(missing or not progress)
     result = intake.record(store, db, binding["identity"], pending["key"], pending["digest"], payload,

@@ -4,6 +4,7 @@ from . import morphology, phenology, report_differential
 
 
 METHODS = {
+    "growing_point": "Сопоставить верхушки растений той же фазы в изменённой и соседней зонах. Отметить целостность точки роста.",
     "ear": "Сопоставить целый початок, его основание и верхушку. Отдельно отметить изменения зерна и обёртки.",
     "husk": "Осмотреть наружную и внутреннюю стороны обёртки и соседнее зерно на том же початке.",
     "head": "Сопоставить лицевую и тыльную стороны одних и тех же корзинок. Указать участок диска, глубину изменения и состояние соседних семянок.",
@@ -125,7 +126,7 @@ def build(visual, *, declared_crop="UNKNOWN", observed_crop="UNKNOWN"):
         if _lower_local_leaf(item) and visual["crop"] in morphology.reference()["crops"]:
             reference = morphology.reference()["crops"][visual["crop"]]["green"]["source"]
             sources.append(("Окраска и локальные симптомы листьев", reference))
-        label = phenology.PESTS[item["pest"]] if item["pest"] else phenology.PATTERNS[pattern]
+        label = phenology.PESTS[item["pest"]] if item["pest"] else phenology.APPEARANCES.get(item.get("appearance"), phenology.PATTERNS[pattern])
         objects.append({"title": f"{phenology.ORGANS[organ].capitalize()} · {label}", "photos": tuple(item["photos"]),
                         "location": location, "confidence": item["confidence"],
                         "method": ("Осмотреть нижний ярус невыкопанных растений в нескольких точках. "

@@ -23,9 +23,10 @@ EXCLUDED = {
 
 
 def build():
-    crops = {}
+    crops, profiles = {}, {}
     for crop in CROPS:
         profile = load_profile(crop)
+        profiles[crop] = [vars(value) for value in profile.values()]
         rows = {}
         for feature in FEATURE_LABELS.keys() - EXCLUDED[crop]:
             ident, dimension, interpretation, significance, limits, action = knowledge(crop, feature)
@@ -39,7 +40,7 @@ def build():
                 "source": profile[ident].source,
             }
         crops[crop] = rows
-    return {"standard": VERSION, "features": FEATURE_LABELS, "crops": crops}
+    return {"standard": VERSION, "features": FEATURE_LABELS, "crops": crops, "profiles": profiles}
 
 
 if __name__ == "__main__":

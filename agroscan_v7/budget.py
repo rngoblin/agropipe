@@ -319,8 +319,13 @@ def template_digest():
                 "quality.py",
                 "knowledge/diagnostic-rules-v1.json",
                 "knowledge/bbch-v1.json",
+                "knowledge/bbch-v2.json",
                 "knowledge/morphology-v31.json",
                 "morphology.py",
+                "v31_standard.py",
+                "v31_decisions.py",
+                "v31_adapter.py",
+                "agronomic_context.py",
                 "phenology.py",
             )
         )
@@ -571,7 +576,7 @@ invalid_json missing_evidence_not_explained action_evidence_required bbch_leaf_c
 bbch_marker_mismatch contradictory_reference duplicate_hypothesis duplicate_observation duplicate_reference
 duplicate_visual_refs empty_visual_refs hypothesis_kind hypothesis_limit invalid_actions invalid_bbch_code
 invalid_confidence invalid_evidence_refs invalid_list invalid_observations invalid_text invalid_visible_sample
-invalid_visual_code invalid_visual_fields invalid_visual_list invented_action_evidence invented_observation
+appearance_context_mismatch leaf_tier_without_leaf invalid_visual_code invalid_visual_fields invalid_visual_list invented_action_evidence invented_observation
 missing_fact_as_hypothesis observation_kind photo_limit schema_version unapproved_action
 undefined_sunflower_bbch_code unexpected_fields unknown_source unseen_pest unsupported_certainty
 unsupported_observed_crop visual_support_required

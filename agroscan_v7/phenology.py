@@ -8,15 +8,41 @@ from . import morphology
 from .contracts import InvalidEvidence
 from .intake import usable_photo
 
-REFERENCE = Path(__file__).parent / "knowledge" / "bbch-v1.json"
+BASE_REFERENCE = Path(__file__).parent / "knowledge" / "bbch-v1.json"
+REFERENCE = BASE_REFERENCE.with_name("bbch-v2.json")
 ORGANS = {"leaf": "лист", "stem": "стебель", "root": "корень", "head": "корзинка",
           "spike": "колос", "ear": "початок", "tassel": "метёлка", "grain": "зерно",
-          "achene": "семянка", "head_back": "тыльная сторона корзинки", "husk": "обёртка початка"}
+          "growing_point": "точка роста", "achene": "семянка", "head_back": "тыльная сторона корзинки", "husk": "обёртка початка"}
 PATTERNS = {"spot": "пятна", "holes": "отверстия", "necrosis": "отмершие участки",
             "discoloration": "изменение окраски", "deformation": "деформация",
             "pustules": "пустулы", "insect": "видимое насекомое", "tunnel": "видимый ход в ткани",
             "webbing": "тонкие нити между частями растения", "frass_like": "частицы, похожие на экскременты",
             "surface_loss": "участок утраты ткани", "gall_like": "вздутый нарост", "unfilled": "участок без выполненных зёрен или семянок"}
+APPEARANCES = {
+    "yellow": "пожелтение пластинки", "purple": "фиолетовая окраска",
+    "interveinal_yellow": "межжилковый хлороз", "pale_bands": "светлые полосы",
+    "dry_tip": "подсохший кончик", "dry_margin": "краевой некроз",
+    "wilted": "увядание", "distorted": "деформация",
+    "apex_dead": "точка роста отмирает", "root_brown": "побурение корней",
+    "raised_pustule": "выпуклые пустулы", "flat_patch": "плоское пятно",
+    "long_tapered": "вытянутое пятно с суженными концами",
+    "vein_bounded": "прямые границы пятна по жилкам",
+    "powdery": "поверхностный мучнистый налёт",
+    "pustule_rows": "продольные ряды пустул",
+    "pustules_scattered": "разрозненные округлые пустулы",
+    "galls_with_normal_kernels": "сохранившиеся обычные зерновки рядом с наростом",
+}
+APPEARANCE_PATTERNS = {
+    "yellow": ("discoloration",), "purple": ("discoloration",),
+    "interveinal_yellow": ("discoloration",), "pale_bands": ("discoloration",),
+    "dry_tip": ("necrosis",), "dry_margin": ("necrosis",), "wilted": ("deformation",),
+    "distorted": ("deformation",), "apex_dead": ("necrosis",),
+    "root_brown": ("necrosis", "discoloration"),
+    "raised_pustule": ("pustules",), "flat_patch": ("spot", "necrosis"),
+    "long_tapered": ("spot", "necrosis"), "vein_bounded": ("spot", "necrosis"),
+    "powdery": ("spot",), "pustule_rows": ("pustules",),
+    "pustules_scattered": ("pustules",), "galls_with_normal_kernels": ("gall_like",),
+}
 LEAF_TIERS = {"lower": "нижний ярус", "middle": "средний ярус", "upper": "верхний ярус"}
 LOCATIONS = {"edge": "по краю", "between_veins": "между жилками", "veins": "вдоль жилок",
              "tip": "на верхушке", "base": "у основания", "underside": "на нижней стороне",
@@ -31,8 +57,8 @@ VIEWS = ("whole_plant", "leaf_underside", "stem_base", "root_detail", "reproduct
 TRACE_PATTERNS = frozenset(("holes", "tunnel", "webbing", "frass_like", "surface_loss"))
 
 
-def reference():
-    return json.loads(REFERENCE.read_bytes())
+def reference(*, extended=True):
+    return json.loads((REFERENCE if extended else BASE_REFERENCE).read_bytes())
 
 
 def _object(value, keys, field):
@@ -104,7 +130,7 @@ def validate(value, photos):
     findings = "$.visual.findings"
     for index, item in enumerate(_list(value["findings"], 8, findings)):
         path = f"{findings}[{index}]"
-        required = ({key: raw for key, raw in item.items() if key not in ("pest_traits", "leaf_tier")}
+        required = ({key: raw for key, raw in item.items() if key not in ("pest_traits", "leaf_tier", "appearance")}
                     if isinstance(item, dict) else item)
         _object(required, "organ pattern location pest photos confidence", path)
         _enum(item["organ"], ORGANS, path + ".organ")
@@ -114,6 +140,16 @@ def validate(value, photos):
             if item["organ"] != "leaf":
                 raise InvalidEvidence("leaf_tier_without_leaf", field=path + ".leaf_tier")
             _enum(item["leaf_tier"], LEAF_TIERS, path + ".leaf_tier")
+        if "appearance" in item:
+            trait = item["appearance"]
+            _enum(trait, APPEARANCES, path + ".appearance")
+            if (item["pattern"] not in APPEARANCE_PATTERNS[trait]
+                    or (trait == "galls_with_normal_kernels" and item["organ"] not in ("ear", "grain"))
+                    or (trait == "root_brown" and item["organ"] != "root")
+                    or (trait == "apex_dead" and item["organ"] not in ("stem", "growing_point"))
+                    or (trait == "dry_tip" and item["location"] != "tip")
+                    or (trait == "dry_margin" and item["location"] != "edge")):
+                raise InvalidEvidence("appearance_context_mismatch", field=path + ".appearance")
         _enum(item["confidence"], ("medium", "high"), path + ".confidence")
         _refs(item["photos"], photos, path + ".photos")
         traits = _list(item.get("pest_traits", []), len(PEST_TRAITS), path + ".pest_traits")
@@ -223,7 +259,7 @@ def same_crop_objects(visual):
     for finding in visual.get("findings", ()) if visual else ():
         refs = tuple(sorted(set(finding["photos"])))
         traits = tuple(sorted(set(finding.get("pest_traits", ()))))
-        key = (finding["organ"], finding["pattern"], finding["location"], finding["pest"], refs, traits, finding.get("leaf_tier"))
+        key = (finding["organ"], finding["pattern"], finding["location"], finding["pest"], refs, traits, finding.get("leaf_tier"), finding.get("appearance"))
         previous = selected.setdefault(key, {**finding, "photos": refs, "pest_traits": traits})
         if previous["confidence"] != finding["confidence"]:
             previous["confidence"] = "medium"
