@@ -9,6 +9,12 @@ from .lifecycle import audit
 from . import access
 
 
+BLOCKING_ATTEMPT = (
+    "SELECT 1 FROM delivery_attempts t WHERE t.outbox_id=o.id AND NOT EXISTS("
+    "SELECT 1 FROM admin_audit a WHERE a.action='MAX_PRE_SEND_RECOVERED' AND a.reference=t.id)"
+)
+
+
 READY_REPORT = (
     "SELECT o.*,r.pdf,r.digest,r.case_id FROM outbox o JOIN reports r ON r.id=o.report_id "
     "JOIN decisions d ON d.report_id=r.id AND d.action='APPROVE' "
@@ -17,7 +23,7 @@ READY_REPORT = (
     "JOIN grants g ON g.id=a.grant_id AND g.identity=a.identity "
     "WHERE o.state='READY' AND (?=1 OR g.expires>?) "
     "AND NOT EXISTS(SELECT 1 FROM grants blocked WHERE blocked.identity=a.identity AND blocked.revoked=1) "
-    "AND NOT EXISTS(SELECT 1 FROM delivery_attempts t WHERE t.outbox_id=o.id)"
+    f"AND NOT EXISTS({BLOCKING_ATTEMPT})"
 )
 
 
@@ -255,6 +261,51 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None,
         )
         store._audit(db, row["case_id"], "DELIVERY_" + state, attempt)
     return True
+
+
+def recover_before_send(store, actor, outbox_id):
+    """One operator recovery when durable evidence proves MAX send never began."""
+    from . import budget
+
+    actor.require("admin")
+    with store.db(write=True) as db:
+        if tuple(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()) != (1, 1):
+            raise Conflict("max_recovery_requires_both_holds")
+        row = db.execute(
+            "SELECT o.recipient,r.case_id,c.state FROM outbox o JOIN reports r ON r.id=o.report_id "
+            "JOIN cases c ON c.id=r.case_id WHERE o.id=? AND o.state='UNKNOWN' AND o.receipt IS NULL",
+            (outbox_id,),
+        ).fetchone()
+        if not row or row["state"] != "UNKNOWN_DELIVERY_OUTCOME":
+            raise Conflict("not_unknown_delivery")
+        policy = budget.policy_for(db)
+        if policy.scope not in budget.ISOLATED_SCOPES:
+            raise Conflict("max_recovery_scope")
+        budget.require_worker_authority(store, db, policy, case=row["case_id"], recipient=row["recipient"])
+        access.require_active(db, row["recipient"])
+        existing = db.execute("SELECT t.id,d.status FROM delivery_attempts t "
+                              "LEFT JOIN delivery_outcomes d ON d.attempt_id=t.id WHERE t.outbox_id=?",
+                              (outbox_id,)).fetchall()
+        if len(existing) != 1 or existing[0]["status"] != "UNKNOWN":
+            raise Conflict("max_recovery_not_proven")
+        attempt = existing[0]["id"]
+        if (not db.execute("SELECT 1 FROM max_delivery_use WHERE attempt_id=?", (attempt,)).fetchone()
+                or db.execute("SELECT 1 FROM max_upload_receipts WHERE outbox_id=?", (outbox_id,)).fetchone()
+                or db.execute("SELECT 1 FROM admin_audit WHERE action='MAX_PRE_SEND_RECOVERED' AND reference=?",
+                              (attempt,)).fetchone()):
+            raise Conflict("max_recovery_not_proven")
+        events = db.execute(
+            "SELECT json_extract(reference,'$.phase'),json_extract(reference,'$.category'),"
+            "json_extract(reference,'$.http_status') FROM audit WHERE case_id=? "
+            "AND event='MAX_TRANSPORT_EVENT' AND json_extract(reference,'$.attempt_id')=? ORDER BY seq",
+            (row["case_id"], attempt),
+        ).fetchall()
+        if [tuple(event) for event in events] != [("upload_url", "http_response", 200)]:
+            raise Conflict("max_recovery_not_proven")
+        audit(store, db, actor, "MAX_PRE_SEND_RECOVERED", attempt)
+        store._audit(db, row["case_id"], "MAX_PRE_SEND_RECOVERED", attempt)
+        db.execute("UPDATE outbox SET state='READY' WHERE id=?", (outbox_id,))
+        db.execute("UPDATE cases SET state='DELIVERING',updated=? WHERE id=?", (store.now(), row["case_id"]))
 
 
 def reconcile(store, actor, outbox_id, transport, *, commercial_case=None):

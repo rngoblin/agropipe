@@ -62,6 +62,7 @@ class CommercialRuntimeTests(unittest.TestCase):
             f"/photo-{i}": (base64.b64decode(photo["base64"]), photo["media_type"])
             for i, photo in enumerate(synthetic_case()["photos"], 1)
         }
+        self.upload_host = "st.max.ru"
         ledger = Store.create(self.root / "route.sqlite")
         self.route = {
             "schema": "agro.v7.max-route/v1", "accept_new_v7": True,
@@ -133,14 +134,14 @@ class CommercialRuntimeTests(unittest.TestCase):
                             ident=f"synthetic-{len(self.models)}")
             data["usage"]["prompt_tokens_details"] = {"cached_tokens": self.cached_input_tokens}
             return httpx.Response(200, json={**data, "model": model})
-        if request.url.host in ("st.max.ru", "i.oneme.ru"):
+        if request.url.host in ("st.max.ru", "i.oneme.ru", "fu.oneme.ru"):
             self.assertNotIn("Authorization", request.headers)
             if request.method == "GET":
                 if self.attachment_failure:
                     return httpx.Response(404)
                 photo, mime = self.photos[request.url.path]
                 return httpx.Response(200, content=photo, headers={"Content-Type": mime})
-            self.assertEqual(request.url.host, "st.max.ru")
+            self.assertEqual(request.url.host, self.upload_host)
             self.uploads.append(request.content)
             if self.revoke_at_upload:
                 self.crm.blocked.add("10001")
@@ -148,7 +149,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual(request.url.host, httpx.URL(API).host)
         self.assertEqual(request.headers["Authorization"], self.max_token)
         if request.url.path == "/uploads":
-            return httpx.Response(200, json={"url": "https://st.max.ru/upload"})
+            return httpx.Response(200, json={"url": "https://" + self.upload_host + "/upload"})
         self.assertEqual(request.url.path, "/messages")
         recipient = int(request.url.params["user_id"])
         data = json.loads(request.content)
@@ -416,7 +417,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual((len(self.models), len(self.uploads), self.crm.charges, reported.call_count),
                          (4, 1, 1, 7))
         self.assertEqual({recipient for recipient, _ in self.messages}, {10001})
-        self.assertEqual(sum("attachments" in body for _, body in self.messages), 1)
+        self.assertEqual(sum(includes_pdf(body) for _, body in self.messages), 1)
         self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
         self.assertEqual(self.query("SELECT COUNT(*) FROM analysis_retries")[0], 1)
         self.assertEqual(self.query("SELECT COUNT(*) FROM intake_revisions")[0], 4)
@@ -684,6 +685,40 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual((len(self.uploads), self.crm.charges), (1, 1))
         self.assertFalse(any(includes_pdf(body) for _, body in self.messages))
         self.assertNotIn("report", self.crm.records[case])
+        from agroscan_v7.delivery import recover_before_send
+
+        admin = lifecycle.Actor("test", "admin")
+        for hold in ("inference", "delivery"):
+            lifecycle.set_hold(self.store, admin, hold, True)
+        with self.assertRaisesRegex(Conflict, "max_recovery_not_proven"):
+            recover_before_send(self.store, admin, self.query("SELECT id FROM outbox")[0])
+
+    def test_denied_upload_origin_recovers_once_without_duplicate_max_send(self):
+        from agroscan_v7.delivery import recover_before_send
+
+        self.upload_host = "untrusted.invalid"
+        case = self.restricted_dialogue()
+        self.until(lambda: self.query("SELECT state FROM cases")[0],
+                   lambda state: state == "UNKNOWN_DELIVERY_OUTCOME", timeout=45)
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 4, 0))
+        oid, digest = self.query("SELECT o.id,r.digest FROM outbox o JOIN reports r ON r.id=o.report_id")
+        actor = lifecycle.Actor("test", "admin")
+        with self.assertRaisesRegex(Conflict, "max_recovery_requires_both_holds"):
+            recover_before_send(self.store, actor, oid)
+        for hold in ("inference", "delivery"):
+            lifecycle.set_hold(self.store, actor, hold, True)
+        recover_before_send(self.store, actor, oid)
+        with self.assertRaisesRegex(Conflict, "not_unknown_delivery"):
+            recover_before_send(self.store, actor, oid)
+        self.upload_host = "fu.oneme.ru"
+        lifecycle.set_hold(self.store, actor, "inference", False)
+        self.deliveries_allowed()
+        record = self.until(lambda: self.crm.records.get(case),
+                            lambda r: r and r["status"] == "DELIVERED", timeout=45)
+        self.assertEqual(record["report"]["sha256"], digest)
+        self.assertEqual(self.query("SELECT id,state FROM outbox")[:], (oid, "API_ACCEPTED"))
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 4, 1))
+        self.assertEqual(sum(includes_pdf(body) for _, body in self.messages), 1)
 
     def test_candidate_questions_on_max_do_not_issue_a_diagnosis_or_charge_again(self):
         from agroscan_v7 import knowledge_cards

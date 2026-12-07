@@ -15,6 +15,7 @@ from .store import Conflict
 API = "https://platform-api2.max.ru"
 # MAX documents this exact media origin. It is allowed only for photo downloads.
 IMAGE_CDN = "i.oneme.ru"
+FILE_UPLOAD_CDN = "fu.oneme.ru"
 AUDIO_MIME = frozenset(("audio/ogg", "audio/opus", "application/ogg", "audio/mpeg",
                         "audio/mp4", "audio/x-m4a", "audio/wav", "audio/x-wav"))
 
@@ -70,12 +71,13 @@ class MAXHTTPTransport:
         self._receipts = {}
         self._attempted = set()
 
-    def _media_url(self, url, *, photo=False):
+    def _media_url(self, url, *, photo=False, upload=False):
         try:
             p = urlsplit(url)
             if (
                 p.scheme != "https"
-                or (p.hostname not in self.media_hosts and not (photo and p.hostname == IMAGE_CDN))
+                or (p.hostname not in self.media_hosts and not (photo and p.hostname == IMAGE_CDN)
+                    and not (upload and p.hostname == FILE_UPLOAD_CDN))
                 or p.port not in (None, 443)
                 or p.username
                 or p.password
@@ -211,7 +213,7 @@ class MAXHTTPTransport:
         self._phase = "upload_url"
         try:
             upload = self._json("POST", "/uploads", params={"type": "file"})
-            url = self._media_url(upload["url"])
+            url = self._media_url(upload["url"], upload=True)
             # Upload URL is a capability; do not forward the bot's Authorization.
             self._phase = "upload_bytes"
             started = time.monotonic()

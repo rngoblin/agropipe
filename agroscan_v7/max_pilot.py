@@ -424,16 +424,12 @@ def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False, c
             or (not public_beta and row["recipient"] != config["user_id"])
         ):
             raise Conflict("permit_scope")
-        if db.execute(
-            "SELECT 1 FROM delivery_attempts WHERE outbox_id=? LIMIT 1", (outbox_id,)
-        ).fetchone() or db.execute(
-            "SELECT 1 FROM max_delivery_permits p JOIN max_delivery_use u ON u.permit_id=p.id "
-            "WHERE p.outbox_id=? LIMIT 1", (outbox_id,)
-        ).fetchone():
-            raise Conflict("delivery_attempt_already_started")
-        from .delivery import READY_REPORT
+        from .delivery import BLOCKING_ATTEMPT, READY_REPORT
         from .commercial import case_filter
 
+        if db.execute(f"SELECT 1 FROM outbox o WHERE o.id=? AND EXISTS({BLOCKING_ATTEMPT})",
+                      (outbox_id,)).fetchone():
+            raise Conflict("delivery_attempt_already_started")
         if not db.execute(
             READY_REPORT + case_filter(db, "r.case_id", commercial_case is not None)
             + " AND o.id=? AND (? IS NULL OR r.case_id=?)",
@@ -441,7 +437,8 @@ def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False, c
         ).fetchone():
             raise Conflict("delivery_gate_closed")
         prior = db.execute(
-            "SELECT * FROM max_delivery_permits WHERE outbox_id=? AND expires>? ORDER BY expires DESC LIMIT 1",
+            "SELECT p.* FROM max_delivery_permits p WHERE p.outbox_id=? AND p.expires>? "
+            "AND NOT EXISTS(SELECT 1 FROM max_delivery_use u WHERE u.permit_id=p.id) ORDER BY p.expires DESC LIMIT 1",
             (outbox_id, store.now()),
         ).fetchone()
         if prior:

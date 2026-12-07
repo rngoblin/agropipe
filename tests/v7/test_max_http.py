@@ -87,6 +87,17 @@ class WireTests(unittest.TestCase):
             t.send_pdf("other", "456", b"%PDF-test")
         self.assertEqual(len(calls), 4)
 
+    def test_file_allocator_origin_cannot_be_used_for_media_downloads(self):
+        transport, calls = self.make()
+        url = "https://fu.oneme.ru/file-upload"
+        self.assertEqual(transport._media_url(url, upload=True), url)
+        for read in (transport.attachment, transport.audio):
+            with self.assertRaisesRegex(Conflict, "max_media_origin_denied"):
+                read(url)
+        with self.assertRaisesRegex(Conflict, "max_media_origin_denied"):
+            transport._media_url("https://fu.oneme.ru.example.test/file-upload", upload=True)
+        self.assertEqual(calls, [])
+
     def test_ambiguous_send_and_not_ready_never_retry(self):
         for mode in ("timeout", "not_ready"):
             t, calls = self.make(mode)
