@@ -299,7 +299,10 @@ class Store:
         )
         if state == "QUALITY_CLARIFY":
             from .clarifications import prepare
+            from .intake import analysis_input, pause
 
+            if (analysis_input(db, job["case_id"]) or {}).get("finalize"):
+                pause(self, db, job["case_id"], "materials_exhausted")
             prepare(self, db, job["case_id"])
 
     def _stop(self, db, job, *, uncertain):

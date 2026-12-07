@@ -320,6 +320,8 @@ def _inference_authorized(store, db, config_hash, *, case=None):
 
 def _update(store, case, crm, config_hash):
     """Persist the exact operation before transport; even a lost ACK keeps its key."""
+    from . import safe_report
+
     with store.db(write=True) as db:
         row = binding_for(db, case)
         if not row or row["retry_at"] > store.now():
@@ -335,6 +337,8 @@ def _update(store, case, crm, config_hash):
             from .intake import latest_input
 
             status = _wire_status(current, row["charged"])
+            if status == "DELIVERED" and safe_report.resumable(db, case):
+                status = "HOLD"
             if (status == "RUNNING" and not row["charged"]
                     and not _inference_authorized(store, db, config_hash, case=case)):
                 status = "QUEUED"
@@ -468,6 +472,8 @@ class Flow:
                 "WHERE c.id>? AND cc.retry_at<=? ORDER BY c.id LIMIT 32",
                 (self.store.now(), self.cursor, self.store.now()),
             ).fetchall()
+            resumable = {row["id"] for row in rows if row["state"] == "DELIVERY_ACCEPTED"
+                         and safe_report.resumable(db, row["id"])}
             delivery_hold = db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
             config_hash = self.provider.config.digest
             inference_enabled = _inference_authorized(self.store, db, config_hash)
@@ -475,6 +481,8 @@ class Flow:
             self.cursor = row["id"]
             state = row["state"]
             status = _wire_status(row, row["charged"])
+            if row["id"] in resumable:
+                status = "HOLD"
             if status == "RUNNING" and not row["charged"] and not inference_enabled:
                 status = "QUEUED"
             previous = json.loads(row["synced"] or "{}")
@@ -489,7 +497,7 @@ class Flow:
             inactive = (row["dialogue"] and state in ("INTAKE_CLARIFY", "QUALITY_CLARIFY")
                         and row["updated"] <= self.store.now() - intake.DIALOGUE_IDLE_SECONDS)
             needs_safe_pdf = False
-            if (self.profile and self.profile.isolated and row["dialogue"] and not row["has_report"]
+            if (self.profile and self.profile.isolated and row["dialogue"]
                     and inference_enabled and not delivery_hold and safe_report.enabled()
                     and state in safe_report.TERMINAL):
                 with self.store.db() as db:

@@ -209,8 +209,13 @@ def owned_case(db, case, client, *, commercial=False):
     states = ("INTAKE_CLARIFY", "INTAKE_PAUSED", *RESUMABLE_STATES) if commercial else (
         "INTAKE_CLARIFY", "QUALITY_CLARIFY", "QUALITY_INPUT_RECEIVED",
     )
-    if not row or is_bound(db, case) != commercial or row["state"] not in states:
+    if not row or is_bound(db, case) != commercial:
         raise Conflict("intake_case_unavailable")
+    if row["state"] not in states:
+        from .safe_report import resumable
+
+        if not (commercial and row["state"] == "DELIVERY_ACCEPTED" and resumable(db, case)):
+            raise Conflict("intake_case_unavailable")
     return row["state"]
 
 
@@ -242,6 +247,8 @@ def merge_payload(prior, payload):
         merged["voice_notes"] = list(notes_by_event.values())
     if alternate := payload.get("alternate", prior.get("alternate")):
         merged["alternate"] = alternate
+    if payload.get("finalize"):
+        merged["finalize"] = True
     return merged
 
 
@@ -288,6 +295,27 @@ def pause(store, db, case, reason):
         "THEN 'INTAKE_PAUSED' ELSE 'QUALITY_PAUSED' END,updated=? WHERE id=?", (store.now(), case),
     )
     store._audit(db, case, "DIAGNOSTIC_PAUSED", reason)
+
+
+def finalize(store, db, client, key, digest, payload, case):
+    """Close intake at the client's request, preserving any new evidence for analysis."""
+    state = owned_case(db, case, client, commercial=True)
+    if state not in ("QUALITY_CLARIFY", "QUALITY_PAUSED", "QUALITY_HOLD"):
+        raise Conflict("case_finalization_unavailable")
+    if replay(db, key, digest):
+        return state
+    payload = {**payload, "finalize": True}
+    current = latest_input(db, case)
+    updated = merge_payload(current, payload)
+    progress = new_evidence(analysis_input(db, case), updated)
+    record(store, db, client, key, digest, payload, case, commercial=True,
+           conversational=True, collecting=not progress)
+    if not progress and state != "QUALITY_HOLD":
+        pause(store, db, case, "materials_exhausted")
+    db.execute("UPDATE clarification_outbox SET state='SKIPPED' WHERE case_id=? "
+               "AND phase='QUALITY_CLARIFY' AND state='READY'", (case,))
+    store._audit(db, case, "CLIENT_REQUESTED_FINALIZATION", key)
+    return db.execute("SELECT state FROM cases WHERE id=?", (case,)).fetchone()[0]
 
 
 def alternate_target(request):
@@ -373,7 +401,9 @@ def record(store, db, client, key, digest, payload, target, *, commercial=False,
         payload = {**payload, "photos": merge_photos((), payload["photos"])}
         payload.pop("continue_without", None)
     issues = ascertain(payload, visual_first=conversational)
-    state = ("collecting" if collecting else "review_pending") if case_state in RESUMABLE_STATES else (
+    state = ("collecting" if collecting else "review_pending") if case_state in (
+        *RESUMABLE_STATES, "DELIVERY_ACCEPTED",
+    ) else (
         "clarify" if issues else "accepted"
     )
     raw = canonical(payload)

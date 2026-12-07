@@ -31,6 +31,10 @@ prepare_approval = CommercialTests.approval
 del CommercialTests
 
 
+def includes_pdf(message):
+    return any(item["type"] == "file" for item in message.get("attachments", ()))
+
+
 class CommercialRuntimeTests(unittest.TestCase):
     def setUp(self):
         source = public.PublicBudgetTests()
@@ -353,7 +357,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.until(lambda: self.query("SELECT count(*) FROM outbox WHERE state='API_ACCEPTED' AND recipient='10001'")[0],
                    lambda count: count == 1, timeout=40)
         self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (2, 6, 1))
-        self.assertEqual([user for user, message in self.messages if "attachments" in message], [10001])
+        self.assertEqual([user for user, message in self.messages if includes_pdf(message)], [10001])
         with patch.object(budget, "PILOT_CASES", 2):
             with self.store.db(write=True) as db, self.assertRaisesRegex(budget.FinancialHold, "closed_pilot_case_limit"):
                 closed_e2e.limit_new_case(self.store, db, "10001")
@@ -509,7 +513,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.forward(self.message("safe-pdf-field", text="Заметны по всему полю.", photos=False))
         self.assertEqual(self.crm.charges, 1)
         self.assertEqual(len(self.uploads), 1)
-        self.assertEqual(sum("attachments" in body for _, body in self.messages), 1)
+        self.assertEqual(sum(includes_pdf(body) for _, body in self.messages), 1)
         self.assertEqual(self.query("SELECT actor FROM decisions")[0], safe_report.ACTOR)
         self.assertEqual(self.store.checkpoint(case, "VALIDATING")["quality_gate"]["status"], "HOLD")
         pdf = self.query("SELECT pdf,digest FROM reports")
@@ -607,8 +611,54 @@ class CommercialRuntimeTests(unittest.TestCase):
                    lambda state: state == "UNKNOWN_DELIVERY_OUTCOME", timeout=40)
         self.assertEqual(self.crm.charges, 1)
         self.assertEqual(len(self.uploads), 1)
-        self.assertFalse(any("attachments" in body for _, body in self.messages))
+        self.assertFalse(any(includes_pdf(body) for _, body in self.messages))
         self.assertNotIn("report", self.crm.records[case])
+
+    def test_explicit_finish_delivers_safe_pdf_and_can_amend_without_another_charge(self):
+        from agroscan_v7 import conversation
+        from test_phenology import visual_observation
+
+        self.assertFalse(conversation.finish_requested("Не завершайте диагностику, я пришлю фото."))
+        self.assertFalse(conversation.finish_requested("По имеющимся фото на листе виден налёт."))
+        self.assertTrue(conversation.finish_requested("Пятна по всему полю. Завершите диагностику по имеющимся материалам."))
+        self.assertTrue(conversation.finish_requested("Получить заключение"))
+        self.prepare_closed(iterative=True)
+        self.book["rules"] = {}
+        obs, reason = visual_observation()
+        obs["visual"]["missing_views"] = ["leaf_underside"]
+        self.outputs = [obs, reason]
+        os.environ[safe_report.FLAG] = "1"
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", False)
+        self.deliveries_allowed()
+        self.web()
+        self.forward(self.message("finalize-photos", text=None))
+        case = self.until(lambda: self.query("SELECT id,state FROM cases"),
+                          lambda row: row and row["state"] == "QUALITY_CLARIFY")["id"]
+        self.until(lambda: self.query("SELECT state FROM clarification_outbox"),
+                   lambda row: row and row[0] == "API_ACK")
+        self.assertTrue(any(attachment["type"] == "inline_keyboard" and attachment["payload"]["buttons"]
+                            == [[{"type": "message", "text": "Получить заключение"}]]
+                            for _, body in self.messages for attachment in body.get("attachments", [])))
+        finish = self.message("explicit-finalize", text="Заметны по всему полю. Завершите диагностику по имеющимся материалам.", photos=False)
+        self.forward(finish)
+        self.forward(finish)
+        self.until(lambda: self.query("SELECT count(*) FROM outbox WHERE state='API_ACCEPTED'")[0],
+                   lambda count: count == 1, timeout=50)
+        self.until(lambda: self.crm.records.get(case), lambda row: row and row["status"] == "HOLD")
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 4, 1))
+        self.assertEqual(self.query("SELECT count(*) FROM clarification_outbox WHERE phase='QUALITY_CLARIFY'")[0], 1)
+        self.assertNotEqual(self.store.checkpoint(case, "VALIDATING")["quality_gate"]["status"], "PASS")
+        self.assertTrue(self.query("SELECT pdf FROM reports")[0].startswith(b"%PDF-"))
+
+        self.forward(self.message("select-amendment", text="Дополнить обращение", photos=False))
+        more = self.message("amend-finalized", text="Края пятен бурые. Получить заключение.", photos=False)
+        self.forward(more)
+        self.forward(more)
+        self.until(lambda: self.query("SELECT count(*) FROM outbox WHERE state='API_ACCEPTED'")[0],
+                   lambda count: count == 2, timeout=50)
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 6, 2))
+        self.assertEqual(self.query("SELECT count(*) FROM cases")[0], 1)
+        self.assertEqual(self.query("SELECT count(DISTINCT digest) FROM reports")[0], 2)
 
     def test_closed_restricted_pdf_refuses_protective_hold(self):
         self.prepare_closed(iterative=True)
@@ -632,7 +682,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.until(lambda: self.query("SELECT state FROM cases")[0],
                    lambda state: state == "UNKNOWN_DELIVERY_OUTCOME", timeout=40)
         self.assertEqual((len(self.uploads), self.crm.charges), (1, 1))
-        self.assertFalse(any("attachments" in body for _, body in self.messages))
+        self.assertFalse(any(includes_pdf(body) for _, body in self.messages))
         self.assertNotIn("report", self.crm.records[case])
 
     def test_candidate_questions_on_max_do_not_issue_a_diagnosis_or_charge_again(self):
@@ -910,7 +960,7 @@ class CommercialRuntimeTests(unittest.TestCase):
             self.assertIn(heading.casefold(), pdf_copy)
             self.assertIn(heading, max_copy)
         self.assertNotIn(case, pdf_copy + max_copy)
-        self.assertEqual((len(self.uploads), sum("attachments" in m for _, m in self.messages), self.crm.charges),
+        self.assertEqual((len(self.uploads), sum(includes_pdf(m) for _, m in self.messages), self.crm.charges),
                          (1, 1, 1))
         self.assertEqual(self.query("SELECT actor FROM decisions")[0], release.ACTOR)
         self.assertTrue(client.get("/health").json()["commercial_executor"])

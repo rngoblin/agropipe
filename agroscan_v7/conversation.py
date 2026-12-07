@@ -18,7 +18,7 @@ CONTROLS = {
     "тариф": "terms", "тарифы": "terms", "лимит": "terms",
     "мои обращения": "cases", "выбрать обращение": "cases", "статус": "status",
     "готово": "status", "отправил": "status", "отправила": "status",
-    "новое обращение": "start_new", "дальше": "next", "назад": "previous",
+    "новое обращение": "start_new", "дополнить обращение": "amend", "дальше": "next", "назад": "previous",
     "спасибо": "thanks", "благодарю": "thanks", "ок": "thanks", "понятно": "thanks",
 }
 CROP_FORMS = {
@@ -37,6 +37,14 @@ NO_PHOTOS = re.compile(r"\b(?:(?:нет|без)\s+(?:новых\s+|дополн�
                        r"не\s+(?:могу|получится)\s+(?:сделать\s+фото|сфотографировать|снять))\b", re.I)
 NO_MORE = re.compile(r"^(?:(?:других|новых|больше)\s+(?:данных|сведений|материалов)\s+нет|"
                      r"больше\s+ничего\s+(?:нет|не\s+знаю)|это\s+все|всё|это\s+всё)[ .!?]*$", re.I)
+FINISH = re.compile(
+    r"\b(?:(?:заверш\w*|законч\w*|подвед\w*)\s+(?:диагностик\w*|анализ\w*|обращен\w*|итог\w*)|"
+    r"(?:получить|подготов\w*|сформиру\w*|сдела\w*|пришл\w*|выда\w*|дайте)\s+(?:итоговое\s+)?заключен\w*|"
+    r"продолж\w*\s+без\s+(?:новых\s+|дополнительных\s+)?(?:фото\w*|снимк\w*|данных)|"
+    r"(?:больше\s+не\s+могу|не\s+могу)\s+(?:предоставить|добавить|прислать)\s+(?:других\s+|дополнительн\w*\s+)?(?:данных|сведений|материалов))\b",
+    re.I,
+)
+FINISH_NEGATION = re.compile(r"\b(?:не|рано)\s+(?:надо\s+|нужно\s+|хочу\s+)?(?:заверш\w*|законч\w*|готов\w*\s+заключен\w*)", re.I)
 UNKNOWN_ANSWER = re.compile(r"^(?:нет|не знаю|не могу проверить|не могу уточнить|"
                             r"не получится (?:проверить|уточнить)|не уверен[а]?|неизвестно)[ .!?]*$", re.I)
 WEATHER = re.compile(r"\b(?:дожд\w*|осадк\w*|град\w*|замороз\w*|мороз\w*|засух\w*|"
@@ -75,6 +83,22 @@ def control(text):
     if choice:
         return int(choice[1])
     return "unsupported" if value.startswith("/") and value.split()[0] not in ("/case", "/supplement") else None
+
+
+def finish_requested(text):
+    for sentence in re.split(r"[.!?;\n]+", text):
+        if not FINISH_NEGATION.search(sentence) and (FINISH.search(sentence) or NO_MORE.fullmatch(sentence.strip())):
+            return True
+    return False
+
+
+def mark_finalization(payload, message):
+    if finish_requested(message + "\n" + payload["text"]):
+        payload["finalize"] = True
+        payload["text"] = "\n".join(
+            FINISH.sub("", line).strip(" ,.;!?") for line in payload["text"].splitlines()
+            if not NO_MORE.fullmatch(line.strip())
+        ).strip()
 
 
 def freeform(payload, raw, expected=()):
@@ -316,11 +340,24 @@ def _followup_reply(session, case, prompt, missing):
 
 
 def _handle(store, db, session, entitlement, key, digest, raw, payload, target, command):
-    from . import commercial
+    from . import commercial, safe_report
 
     bot, client = session["bot"], session["recipient"]
     rows = _cases(db, session)
     active = {r["id"]: r for r in rows if r["state"] in ACTIVE}
+    amendments = {r["id"]: r for r in rows if r["state"] == "DELIVERY_ACCEPTED"
+                  and safe_report.resumable(db, r["id"])}
+    if command == "amend":
+        if not amendments:
+            return _result(texts.TEXT["no_case"])
+        if len(amendments) == 1:
+            case = next(iter(amendments))
+            session.update(selected=case, choices="[]", start_new=0, asked=None)
+            return _result(texts.TEXT["selected"], case=case)
+        return _result(_menu(session, list(amendments.values())))
+    amend = target if target in amendments else session["selected"]
+    if amend in amendments or isinstance(command, int):
+        active.update(amendments if isinstance(command, int) else {amend: amendments[amend]})
     pending = json.loads(session["pending"]) if session["pending"] else None
     if pending and pending["case"] is not None and pending["case"] not in active:
         session["pending"] = None
@@ -365,12 +402,15 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
         elif command == "start_new" and not (payload and payload["photos"]):
             return _result(texts.TEXT["start_new"])
     elif target is None and not session["start_new"]:
-        if session["selected"] in active:
+        if payload and payload.get("finalize") and len(active) > 1:
+            pass  # The text button carries no case identifier. Ask which case to finish.
+        elif session["selected"] in active:
             target = session["selected"]
         elif len(active) == 1 and not json.loads(session["choices"]):
             target = next(iter(active))
     if payload is None or not (explicit == ["/case"] or payload["text"] or payload["photos"]
                                or payload["context"] or payload.get("voice_notes")
+                               or payload.get("finalize")
                                or payload["crop"] != "UNKNOWN"):
         return _result(texts.TEXT["unsupported"])
     if target:
@@ -403,7 +443,7 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
         payload = freeform(payload, raw, expected)
     if target and payload["crop"] not in ("UNKNOWN", active[target]["crop"]) and active[target]["crop"] not in (None, "UNKNOWN") and explicit != ["/supplement"]:
         return _result(texts.TEXT["crop_changed"], case=target)
-    busy = target is not None and active[target]["state"] not in EDITABLE
+    busy = target is not None and active[target]["state"] not in EDITABLE and target not in amendments
     choosing = target is None and active and not session["start_new"]
     if pending and (busy or choosing) and pending["case"] != target and not isinstance(command, int):
         return _result(texts.TEXT["pending_choice" if pending["case"] is None else "pending_saved"])
@@ -419,6 +459,30 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
     if busy or choosing:
         session["pending"] = canonical({"case": target, "payload": payload, "key": key, "digest": digest})
         return _result(texts.TEXT["buffered"], case=target) if busy else _result(_menu(session, list(active.values())))
+    if target in amendments:
+        proposed = intake.merge_payload(intake.latest_input(db, target), payload)
+        if not intake.new_evidence(intake.analysis_input(db, target), proposed):
+            return _result(texts.TEXT["unchanged"], case=target)
+        if payload.get("finalize"):
+            store._audit(db, target, "CLIENT_REQUESTED_FINALIZATION", key)
+        intake.record(store, db, client, key, digest, payload, target, commercial=True, conversational=True)
+        session.update(pending=None, selected=target, asked=None)
+        return _result(texts.TEXT["finalizing" if payload.get("finalize") else "followup"],
+                       case=target, kind="intake_feedback")
+    if payload.get("finalize"):
+        if not target:
+            return _result(texts.TEXT["no_case"])
+        if active[target]["state"] in ("QUALITY_CLARIFY", "QUALITY_PAUSED", "QUALITY_HOLD"):
+            state = intake.finalize(store, db, client, key, digest, payload, target)
+            session.update(pending=None, selected=target, asked=None)
+            from .clarifications import preview
+
+            message = texts.TEXT["finalizing"] if state == "QUALITY_INPUT_RECEIVED" else preview(db, target)
+            return _result(message, case=target, kind="intake_feedback")
+        if not intake.merge_payload(intake.latest_input(db, target), payload)["photos"]:
+            intake.record(store, db, client, key, digest, payload, target, commercial=True, conversational=True)
+            intake.pause(store, db, target, "materials_exhausted")
+            return _result(texts.TEXT["no_visual_report"], case=target, kind="intake_feedback")
     if target and active[target]["state"] in ("QUALITY_CLARIFY", "QUALITY_PAUSED", "QUALITY_HOLD"):
         from .clarifications import preview
 
@@ -515,6 +579,11 @@ def apply_waiting(store, db, case, binding, entitlement):
     from .clarifications import prepare
 
     payload = pending["payload"]
+    if payload.get("finalize"):
+        intake.finalize(store, db, binding["identity"], pending["key"], pending["digest"], payload, case)
+        session.update(pending=None, asked=None)
+        _save(db, session)
+        return True
     prompt = intake.pending_request(db, case)
     missing_now = intake.quality_missing(db, case) if prompt and prompt.get("differential") else ()
     exhausted = _followup_materials(session, case, payload, prompt, missing=missing_now)

@@ -20,6 +20,17 @@ def enabled():
     return os.environ.get(FLAG) == "1"
 
 
+def resumable(db, case):
+    """Keep client-requested preliminary deliveries open in the CRM contract."""
+    row = db.execute(
+        "SELECT d.actor,o.state,o.receipt FROM reports r JOIN decisions d ON d.report_id=r.id "
+        "JOIN outbox o ON o.report_id=r.id WHERE r.case_id=? ORDER BY r.revision DESC LIMIT 1", (case,),
+    ).fetchone()
+    return bool(row and row["actor"] == ACTOR and row["state"] == "API_ACCEPTED" and row["receipt"]
+                and db.execute("SELECT 1 FROM audit WHERE case_id=? AND event='CLIENT_REQUESTED_FINALIZATION'",
+                               (case,)).fetchone())
+
+
 def _authority(store, db, case, recipient):
     policy = budget.policy_for(db)
     if (not enabled() or policy.scope not in budget.ISOLATED_SCOPES or policy.expires <= store.now()
@@ -74,7 +85,6 @@ def _candidate(store, db, case, recipient):
         "SELECT c.state FROM cases c JOIN commercial_cases b ON b.case_id=c.id AND b.charged=1 "
         "JOIN admissions a ON a.case_id=c.id "
         "WHERE c.id=? AND a.identity=? AND b.pending IS NULL AND b.error IS NULL "
-        "AND NOT EXISTS(SELECT 1 FROM reports WHERE case_id=c.id) "
         "AND EXISTS(SELECT 1 FROM max_dialogue_replies WHERE case_id=c.id AND kind='intake_feedback')",
         (case, recipient),
     ).fetchone()
@@ -85,7 +95,12 @@ def _candidate(store, db, case, recipient):
         return None
     _authority(store, db, case, recipient)
     evidence = _evidence(db, case, row[0])
-    return (row[0], evidence) if evidence else None
+    if not evidence:
+        return None
+    previous = db.execute("SELECT evidence_digest FROM reports WHERE case_id=?", (case,)).fetchall()
+    if previous and (not resumable(db, case) or any(entry[0] == evidence[2] for entry in previous)):
+        return None
+    return row[0], evidence, len(previous) + 1
 
 
 def queue(store, case, recipient, config):
@@ -98,19 +113,19 @@ def queue(store, case, recipient, config):
         candidate = _candidate(store, db, case, recipient)
     if not candidate:
         return False
-    terminal, (normalized, result, stamp) = candidate
+    terminal, (normalized, result, stamp), revision = candidate
     closed_e2e.verify_billing(store, config)
     try:
-        pdf = report.render(case, 1, normalized, result, restricted=True)
+        pdf = report.render(case, revision, normalized, result, restricted=True)
     except (ValueError, KeyError, TypeError) as exc:
         raise Conflict("safe_document_render_failed") from exc
     with store.db(write=True) as db:
         current = _candidate(store, db, case, recipient)
-        if not current or (current[0], current[1][2]) != (terminal, stamp):
+        if not current or (current[0], current[1][2], current[2]) != (terminal, stamp, revision):
             return False
         ident = secrets.token_hex(16)
         sha = hashlib.sha256(pdf).hexdigest()
-        db.execute("INSERT INTO reports VALUES(?,?,?,?,?,?,?)", (ident, case, 1, sha, pdf, stamp, store.now()))
+        db.execute("INSERT INTO reports VALUES(?,?,?,?,?,?,?)", (ident, case, revision, sha, pdf, stamp, store.now()))
         actor = lifecycle.Actor(ACTOR, "admin")
         lifecycle._record_decision(store, db, actor, ident, case, recipient, "APPROVE")
         lifecycle.audit(store, db, actor, AUDIT, f"{ident}:{terminal}:{stamp}")

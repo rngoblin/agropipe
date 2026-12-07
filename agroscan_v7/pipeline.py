@@ -22,7 +22,8 @@ def digest(value):
 def normalize(payload):
     required = {"crop", "text", "photos", "context"}
     if (not isinstance(payload, dict) or not required <= payload.keys()
-            or payload.keys() - required - {"unavailable", "voice_notes", "alternate"}):
+            or payload.keys() - required - {"unavailable", "voice_notes", "alternate", "finalize"}
+            or ("finalize" in payload and payload["finalize"] is not True)):
         raise InvalidEvidence("intake_fields")
     if payload["crop"] not in ("sunflower", "corn", "winter_wheat", "UNKNOWN"):
         raise InvalidEvidence("unsupported_crop")

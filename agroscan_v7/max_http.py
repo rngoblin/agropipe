@@ -136,10 +136,15 @@ class MAXHTTPTransport:
     def attachment(self, url):
         return self._download(url, {"image/jpeg", "image/png", "image/webp"}, 2_000_000, photo=True)
 
-    def send_notice(self, recipient, text):
+    def send_notice(self, recipient, text, *, finish_button=False):
         if recipient != self.recipient:
             raise Conflict("max_recipient_mismatch")
-        return self._json("POST", "/messages", params={"user_id": recipient}, json={"text": text})
+        body = {"text": text}
+        if finish_button:
+            body["attachments"] = [{"type": "inline_keyboard", "payload": {
+                "buttons": [[{"type": "message", "text": "Получить заключение"}]],
+            }}]
+        return self._json("POST", "/messages", params={"user_id": recipient}, json=body)
 
     def audio(self, url):
         from .voice import MAX_BYTES

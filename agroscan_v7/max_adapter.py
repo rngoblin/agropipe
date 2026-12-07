@@ -277,6 +277,7 @@ class MAXAdapter:
                 error = {"status": "invalid_message", "message": texts.TEXT["invalid"]}
             if payload is not None:
                 error = self._materials(body, payload, guided=True, beta=True)
+                conversation.mark_finalization(payload, text)
                 for note in payload.get("voice_notes", ()):
                     note["id"] = key
         with self.store.db(write=True) as db:

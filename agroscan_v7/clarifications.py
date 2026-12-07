@@ -131,7 +131,7 @@ def run_mock_once(store, transport, *, commercial_case=None):
     if type(transport) is not httpx.MockTransport:
         raise Conflict("clarification_live_transport_disabled")
 
-    def send(recipient, text):
+    def send(recipient, text, phase):
         with httpx.Client(transport=transport, follow_redirects=False, trust_env=False, timeout=5) as client:
             result = client.post(API + "/messages", params={"user_id": recipient}, json={"text": text})
             result.raise_for_status()
@@ -147,7 +147,10 @@ def run_commercial_once(store, transport, profile, case):
     if type(profile) is not CommercialProfile or type(transport) is not MAXHTTPTransport:
         raise Conflict("clarification_live_transport_disabled")
     profile.require_runtime(store)
-    return _run_once(store, transport.send_notice, case, "API_ACK", recipient=transport.recipient)
+    def send(recipient, text, phase):
+        return transport.send_notice(recipient, text, finish_button=phase == "QUALITY_CLARIFY" and profile.isolated)
+
+    return _run_once(store, send, case, "API_ACK", recipient=transport.recipient)
 
 
 def _run_once(store, send, commercial_case, ack_state, *, recipient=None):
@@ -197,7 +200,7 @@ def _run_once(store, send, commercial_case, ack_state, *, recipient=None):
             "WHERE case_id=? AND revision=? AND phase=?", (message, *key)
         )
     try:
-        message = send(row["recipient"], message)["message"]
+        message = send(row["recipient"], message, row["phase"])["message"]
         mid = message["body"]["mid"]
         if (
             str(message["recipient"]["user_id"]) != row["recipient"]
