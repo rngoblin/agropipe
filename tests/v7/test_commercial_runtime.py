@@ -397,6 +397,37 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.crm.members["20002"] = ("org-a", "employee-2")
         self.assertEqual(forward("company-changed", 20002), "denied")
 
+        # A paid, populated pilot remains the same authority after a release change.
+        billed = self.query("SELECT sum(actual_micro) FROM call_settlements")[0]
+        quota = dict(self.crm.remaining)
+        for hold in ("inference", "delivery"):
+            lifecycle.set_hold(self.store, admin, hold, True)
+        self.until(lambda: self.query("SELECT count(*) FROM max_events WHERE state='RUNNING'")[0], lambda n: n == 0)
+        next_template = "e" * 64
+        with patch.object(budget, "template_digest", return_value=next_template):
+            with patch("agroscan_v7.proxyapi_balance.inspect", return_value={"source": "authenticated_balance",
+                       "limit_micro": limit, "used_micro": billed + 1, "remaining_micro": limit - billed - 1}):
+                with self.assertRaisesRegex(budget.FinancialHold, "provider_budget_unconfirmed"):
+                    closed_pilot.rebind_revision(self.store, admin, self.cfg, previous_template=policy.template_sha256,
+                                                 release="a" * 40)
+            receipt = closed_pilot.rebind_revision(self.store, admin, self.cfg, previous_template=policy.template_sha256,
+                                                   release="a" * 40)
+            self.assertEqual((receipt["limit_micro"], receipt["expires"], receipt["billed_micro"], receipt["calls"]),
+                             (limit, expiry, billed, 10))
+            with self.store.db() as db:
+                effective = closed_pilot.current_policy(db)
+                self.assertEqual(effective, replace(policy, template_sha256=next_template))
+                self.assertEqual(closed_pilot.members_for(db), members)
+                budget.require_worker_authority(self.store, db, effective, config=self.cfg)
+            closed_pilot.rebind_revision(self.store, admin, self.cfg, previous_template=policy.template_sha256,
+                                         release="b" * 40, rollback=True)
+        with self.store.db() as db:
+            self.assertEqual(closed_pilot.current_policy(db), policy)
+            self.assertEqual(db.execute("SELECT count(*) FROM closed_pilot_revisions").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM cases").fetchone()[0], 4)
+            self.assertEqual(db.execute("SELECT count(*) FROM commercial_cases WHERE charged=1").fetchone()[0], 4)
+        self.assertEqual((self.crm.remaining, self.crm.charges, len(self.models), len(self.uploads)), (quota, 4, 10, 1))
+
     def test_closed_e2e_single_recipient_one_case_and_four_calls(self):
         self.cached_input_tokens = 512
         reported = self.prepare_closed()

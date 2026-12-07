@@ -1,6 +1,6 @@
 {
   "schema": "agro.v7.knowledge-cards/v1",
-  "revision": "2026-12-05.2",
+  "revision": "2026-12-07.pilot-pests",
   "crop": "corn",
   "status": "scientific_validation_required",
   "sources": {
@@ -81,6 +81,36 @@
       "title": "Northern corn leaf blight",
       "version": "Reviewed 2018",
       "url": "https://extension.umn.edu/agriculture/crop-production/corn/northern-corn-leaf-blight"
+    },
+    "eppo-heliar": {
+      "publisher": "EPPO",
+      "title": "Helicoverpa armigera: datasheet",
+      "version": "HELIAR, веб-издание, 07.12.2026",
+      "url": "https://gd.eppo.int/taxon/HELIAR/datasheet"
+    },
+    "rsc-no-corn": {
+      "publisher": "Северо-Осетинский филиал Россельхозцентра",
+      "title": "Основные вредители на посевах кукурузы",
+      "version": "Веб-издание, 07.12.2026",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/severo-kavkazskiy/respublika-severnaya-osetiya-alaniya/osnovnye-vrediteli-na-posevakh-kukuruzy/"
+    },
+    "rsc-orl-borer": {
+      "publisher": "Орловский филиал Россельхозцентра",
+      "title": "Стеблевой (кукурузный) мотылёк",
+      "version": "Листок №26, 25.07.2023",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/tsentralnyy-okrug/orlovskaya-oblast/informatsionnyy-listok-26-steblevoy-kukuruznyy-motylyek/"
+    },
+    "umn-grub": {
+      "publisher": "University of Minnesota Extension",
+      "title": "White grubs",
+      "version": "Веб-издание, 07.12.2026",
+      "url": "https://extension.umn.edu/agriculture/crop-production/corn/white-grubs"
+    },
+    "umn-wireworm": {
+      "publisher": "University of Minnesota Extension",
+      "title": "Wireworms and corn",
+      "version": "Веб-издание, 07.12.2026",
+      "url": "https://extension.umn.edu/agriculture/crop-production/corn/wireworms-and-corn"
     }
   },
   "cards": [
@@ -1579,6 +1609,442 @@
         "capture_whole_plant",
         "compare_affected_healthy",
         "consult_agronomist"
+      ]
+    },
+    {
+      "id": "corn-stem-borer",
+      "label": "Стеблевой кукурузный мотылёк",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Стебель, метёлка и початок.",
+          "refs": [
+            {
+              "source": "rsc-orl-borer",
+              "locator": "Описание перехода гусениц к внутренней ткани и повреждения обёрток"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "В Орловской области яйцекладку связывали с выходом метёлки и началом цветения.",
+          "refs": [
+            {
+              "source": "rsc-orl-borer",
+              "locator": "Описание перехода гусениц к внутренней ткани и повреждения обёрток"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Полевые сообщения относятся к Орловской области и Северной Осетии. Сроки и роль вида уточняются по месту.",
+          "refs": [
+            {
+              "source": "rsc-orl-borer",
+              "locator": "Описание перехода гусениц к внутренней ткани и повреждения обёрток"
+            },
+            {
+              "source": "rsc-no-corn",
+              "locator": "Разделы о хлопковой совке и стеблевом мотыльке"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Ищите внутренние повреждения стебля и отверстия обёртки. Сплюснутые группы яиц снизу листа служат отдельным признаком.",
+          "refs": [
+            {
+              "source": "rsc-orl-borer",
+              "locator": "Описание перехода гусениц к внутренней ткани и повреждения обёрток"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Отверстие в початке и загнивание неспецифичны. Нужны расположение хода и образец гусеницы.",
+          "refs": [
+            {
+              "source": "rsc-orl-borer",
+              "locator": "Описание перехода гусениц к внутренней ткани и повреждения обёрток"
+            },
+            {
+              "source": "rsc-no-corn",
+              "locator": "Разделы о хлопковой совке и стеблевом мотыльке"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "corn-ear-and-stem-insects",
+      "alternatives": [
+        {
+          "id": "corn-bollworm",
+          "distinguish": {
+            "text": "Сопоставьте наружное повреждение зерновок с внутренними ходами стебля и обёртки. Фотографии личинки помогают определить группу.",
+            "refs": [
+              {
+                "source": "rsc-no-corn",
+                "locator": "Разделы о хлопковой совке и стеблевом мотыльке"
+              },
+              {
+                "source": "rsc-orl-borer",
+                "locator": "Описание перехода гусениц к внутренней ткани и повреждения обёрток"
+              },
+              {
+                "source": "eppo-heliar",
+                "locator": "Detection and identification, Morphology, Larva"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-bollworm",
+          "field": "photos",
+          "text": "Покажите повреждённую часть початка и ближайшее междоузлие. Если виден ход, снимите его рядом с масштабом.",
+          "without_photo": "Повреждения ограничены зерном початка или есть ходы в стебле и сбоку под обёрткой?",
+          "refs": [
+            {
+              "source": "rsc-no-corn",
+              "locator": "Разделы о хлопковой совке и стеблевом мотыльке"
+            },
+            {
+              "source": "rsc-orl-borer",
+              "locator": "Описание перехода гусениц к внутренней ткани и повреждения обёрток"
+            },
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "corn-bollworm",
+      "label": "Хлопковая совка на кукурузе",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Початок и зерновки.",
+          "refs": [
+            {
+              "source": "rsc-no-corn",
+              "locator": "Разделы о хлопковой совке и стеблевом мотыльке"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "В Северной Осетии повреждения початков описаны в период цветения и налива.",
+          "refs": [
+            {
+              "source": "rsc-no-corn",
+              "locator": "Разделы о хлопковой совке и стеблевом мотыльке"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Северо-Осетинский филиал описывает местные наблюдения. Активность в другом районе требует подтверждения.",
+          "refs": [
+            {
+              "source": "rsc-no-corn",
+              "locator": "Разделы о хлопковой совке и стеблевом мотыльке"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Повреждаются зерновки початка. У старших личинок рисунок полос и окраска изменчивы.",
+          "refs": [
+            {
+              "source": "rsc-no-corn",
+              "locator": "Разделы о хлопковой совке и стеблевом мотыльке"
+            },
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "По цвету гусеницы или одному повреждению початка вид не устанавливают.",
+          "refs": [
+            {
+              "source": "rsc-no-corn",
+              "locator": "Разделы о хлопковой совке и стеблевом мотыльке"
+            },
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "corn-ear-and-stem-insects",
+      "alternatives": [
+        {
+          "id": "corn-stem-borer",
+          "distinguish": {
+            "text": "Сопоставьте наружное повреждение зерновок с внутренними ходами стебля и обёртки. Фотографии личинки помогают определить группу.",
+            "refs": [
+              {
+                "source": "rsc-no-corn",
+                "locator": "Разделы о хлопковой совке и стеблевом мотыльке"
+              },
+              {
+                "source": "rsc-orl-borer",
+                "locator": "Описание перехода гусениц к внутренней ткани и повреждения обёрток"
+              },
+              {
+                "source": "eppo-heliar",
+                "locator": "Detection and identification, Morphology, Larva"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-stem-borer",
+          "field": "photos",
+          "text": "Покажите повреждённую часть початка и ближайшее междоузлие. Если виден ход, снимите его рядом с масштабом.",
+          "without_photo": "Повреждения ограничены зерном початка или есть ходы в стебле и сбоку под обёрткой?",
+          "refs": [
+            {
+              "source": "rsc-no-corn",
+              "locator": "Разделы о хлопковой совке и стеблевом мотыльке"
+            },
+            {
+              "source": "rsc-orl-borer",
+              "locator": "Описание перехода гусениц к внутренней ткани и повреждения обёрток"
+            },
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "corn-wireworm",
+      "label": "Проволочники на всходах кукурузы",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Зародыш семени, корни и подземное основание стебля.",
+          "refs": [
+            {
+              "source": "umn-wireworm",
+              "locator": "Identification; Damage symptoms; Scouting"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Наиболее уязвимы прорастающие семена и молодые растения.",
+          "refs": [
+            {
+              "source": "umn-wireworm",
+              "locator": "Identification; Damage symptoms; Scouting"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Детали осмотра приведены по наблюдениям в Миннесоте. Определение местной группы возможно по морфологии, местные виды оцениваются отдельно.",
+          "refs": [
+            {
+              "source": "umn-wireworm",
+              "locator": "Identification; Damage symptoms; Scouting"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Личинка удлинённая, с плотными покровами и короткими ножками. Возможны отверстия и ходы в семени или нижней части стебля.",
+          "refs": [
+            {
+              "source": "umn-wireworm",
+              "locator": "Identification; Damage symptoms; Scouting"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Разреженные всходы и увядание требуют осмотра семени и основания. По этим признакам вид щелкуна не определяется.",
+          "refs": [
+            {
+              "source": "umn-wireworm",
+              "locator": "Identification; Damage symptoms; Scouting"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "corn-early-root-insects",
+      "alternatives": [
+        {
+          "id": "corn-root-white-grub",
+          "distinguish": {
+            "text": "Различайте тонкую жёсткую личинку и крупную светлую дугообразную. Сопоставьте её положение с отверстиями в семени и повреждением корней.",
+            "refs": [
+              {
+                "source": "umn-wireworm",
+                "locator": "Identification; Damage symptoms; Scouting"
+              },
+              {
+                "source": "umn-grub",
+                "locator": "Identification; Crop damage"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-root-white-grub",
+          "field": "photos",
+          "text": "Снимите выкопанное повреждённое растение с корнями и областью семени. Если есть личинка, сделайте отдельный кадр с масштабом.",
+          "without_photo": "Личинка вытянутая с плотным телом или светлая и согнута дугой? Есть ли отверстие в семени или основании стебля?",
+          "refs": [
+            {
+              "source": "umn-wireworm",
+              "locator": "Identification; Damage symptoms; Scouting"
+            },
+            {
+              "source": "umn-grub",
+              "locator": "Identification; Crop damage"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "corn-root-white-grub",
+      "label": "С-образные личинки пластинчатоусых в корневой зоне",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Корни молодых растений.",
+          "refs": [
+            {
+              "source": "umn-grub",
+              "locator": "Identification; Crop damage"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Корневое повреждение особенно существенно в начале развития.",
+          "refs": [
+            {
+              "source": "umn-grub",
+              "locator": "Identification; Crop damage"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Признаки описаны для кукурузы Миннесоты. Данные не указывают, какие виды встречаются в конкретном районе РФ.",
+          "refs": [
+            {
+              "source": "umn-grub",
+              "locator": "Identification; Crop damage"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Светлая мясистая личинка обычно согнута дугой, хорошо различимы голова и три пары ног. Повреждение корней требует поиска личинки в прилегающей почве.",
+          "refs": [
+            {
+              "source": "umn-grub",
+              "locator": "Identification; Crop damage"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Увядание и отсутствие корней не подтверждают связь с насекомым. Определение вида требует деталей экземпляра.",
+          "refs": [
+            {
+              "source": "umn-grub",
+              "locator": "Identification; Crop damage"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "corn-early-root-insects",
+      "alternatives": [
+        {
+          "id": "corn-wireworm",
+          "distinguish": {
+            "text": "Различайте тонкую жёсткую личинку и крупную светлую дугообразную. Сопоставьте её положение с отверстиями в семени и повреждением корней.",
+            "refs": [
+              {
+                "source": "umn-wireworm",
+                "locator": "Identification; Damage symptoms; Scouting"
+              },
+              {
+                "source": "umn-grub",
+                "locator": "Identification; Crop damage"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-wireworm",
+          "field": "photos",
+          "text": "Снимите выкопанное повреждённое растение с корнями и областью семени. Если есть личинка, сделайте отдельный кадр с масштабом.",
+          "without_photo": "Личинка вытянутая с плотным телом или светлая и согнута дугой? Есть ли отверстие в семени или основании стебля?",
+          "refs": [
+            {
+              "source": "umn-wireworm",
+              "locator": "Identification; Damage symptoms; Scouting"
+            },
+            {
+              "source": "umn-grub",
+              "locator": "Identification; Crop damage"
+            }
+          ]
+        }
       ]
     }
   ]

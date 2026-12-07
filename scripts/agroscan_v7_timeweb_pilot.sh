@@ -111,7 +111,7 @@ runtime_call() {
     systemd-run --quiet --wait --pipe --collect --service-type=exec \
         -p "RootDirectory=$rootfs" -p User=nikita -p WorkingDirectory=/opt/agroscan-v7 \
         -p "BindPaths=$state:/run/agro-v7-pilot/state $pilot/route:/run/agro-v7-pilot/route" \
-        -p "BindReadOnlyPaths=$pilot/runtime:/opt/agroscan-v7 $pilot/resolv.conf:/etc/resolv.conf $pilot/ca-bundle.pem:$cert $base/iterative-local-voice/model:/opt/agroscan-voice-model $relay:$relay" \
+        -p "BindReadOnlyPaths=${PILOT_CODE:-$pilot/runtime}:/opt/agroscan-v7 $pilot/resolv.conf:/etc/resolv.conf $pilot/ca-bundle.pem:$cert $base/iterative-local-voice/model:/opt/agroscan-voice-model $relay:$relay" \
         -p PrivateDevices=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p PrivateTmp=yes -p UMask=0077 \
         "$@" /usr/bin/env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/agroscan-v7 \
         /usr/local/bin/python3 -B /opt/agroscan-v7/scripts/agroscan_v7_timeweb_pilot.py "$command"
@@ -327,6 +327,7 @@ receive_key() {
     echo PILOT_KEY_STORED_FOR_SERVER_VALIDATION
 }
 
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 case "$1" in
     stage) test "$#" = 3; stage "$2" "$3" ;;
     receive-key) test "$#" = 2; receive_key "$2" ;;
@@ -337,3 +338,4 @@ case "$1" in
     balance) runtime_call balance -p "LoadCredential=qwen:$pilot/proxyapi-pilot-key" ;;
     *) exit 64 ;;
 esac
+fi

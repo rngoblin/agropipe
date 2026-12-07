@@ -123,6 +123,21 @@ CROP_QUESTIONS = {
     "winter_wheat": "Пшеница ещё кустится, вытягивается в стебель или колос уже вышел? Можно прислать общий вид и крупный план верхней части.",
 }
 SUNFLOWER_VISIBLE_HEAD_QUESTION = "Трубчатые цветки раскрылись по краю корзинки, ближе к центру или ещё закрыты?"
+REPRODUCTIVE_DETAIL = {
+    "head_visible": SUNFLOWER_VISIBLE_HEAD_QUESTION,
+    "flowering": SUNFLOWER_VISIBLE_HEAD_QUESTION,
+    "ear_visible": "Как выглядят рыльца початка: ещё свежие или уже подсохли?",
+    "tassel_visible": "На веточках метёлки видны пыльники? Если можете, покажите её сбоку.",
+    "spike_visible": "Основание колоса уже вышло из влагалища верхнего листа?",
+    "spike_emerged": "Видны ли на вынесенном колосе раскрытые цветки или пыльники?",
+}
+REPRODUCTIVE_OBSERVATIONS = {
+    "head_visible": "На снимках видна корзинка подсолнечника.",
+    "ear_visible": "На снимках виден початок кукурузы.",
+    "tassel_visible": "На снимках видна метёлка кукурузы.",
+    "spike_visible": "На снимках виден колос пшеницы.",
+    "spike_emerged": "На снимках колос вышел из влагалища верхнего листа.",
+}
 PEST_OBSERVATIONS = {
     "caterpillar_like": "видны личинки, похожие на гусениц.",
     "aphid_like": "видны насекомые, похожие на тлю.",
@@ -136,12 +151,27 @@ PEST_QUESTIONS = {
     "feeding": "Удалось ли увидеть, чем они питаются? Если нет, опишите, на какой части растения есть свежие следы питания.",
     "spread": "На каких частях соседних растений видны такие же насекомые? Они встречаются поодиночке, группами или по всему участку?",
 }
+PEST_LOCATIONS = {"head": "На корзинке", "spike": "На колосе", "ear": "На початке", "stem": "На стебле",
+                  "root": "На корнях", "leaf": "На листьях", "tassel": "На метёлке"}
+PEST_FEEDING_BY_ORGAN = {
+    "ear": "Видели ли вы питание насекомых? Где свежие следы: на рыльцах, у верхушки початка или под обёрткой сбоку?",
+    "spike": "Есть ли такие же насекомые на соседних колосьях снаружи или за чешуйками? Опишите свежие изменения зёрен, если их видно.",
+    "stem": "Видны ли свежие отверстия или ход внутри стебля? Если стебель уже надломлен, опишите или покажите место излома.",
+    "root": "Сравните уже выкопанные растения. Корни обрезаны по длине или видны отдельные отверстия и ходы?",
+}
+PEST_TRACE_FOLLOWUP = "Если получится, сравните с соседним растением. Есть ли там свежие следы в том же месте и видели ли вы, как насекомое питается?"
+
+
+def pest_feeding_question(organ, traces_visible):
+    return PEST_TRACE_FOLLOWUP if traces_visible else PEST_FEEDING_BY_ORGAN.get(organ, PEST_QUESTIONS["feeding"])
 WHEAT_TYPE_QUESTION = "По снимкам растение похоже на пшеницу. Вы выращиваете озимую пшеницу?"
 WHEAT_TYPE_NEGATIVE = "Спасибо за уточнение. Пока я проверяю только озимую пшеницу. Для другой культуры напишите её название."
 VIEW_QUESTIONS = {
     "whole_plant": "Снимите растение целиком, чтобы были видны основание и верхушка. Добавьте крупный план симптома.",
+    "whole_plant_context": "Добавьте общий снимок того же растения от основания до верхушки для сравнения.",
     "leaf_underside": "Снимите нижнюю сторону повреждённого листа и то же место сверху.",
     "stem_base": "Снимите основание стебля у почвы вблизи и целое растение сбоку.",
+    "root_detail": "Снимите корни повреждённого и соседнего растения для сравнения. Покажите основание стебля и место свежего повреждения.",
     "closeup": "Снимите границу между здоровой и изменённой тканью с двух ракурсов при рассеянном свете.",
     "field_view": "Снимите группу растений в месте повреждения и рядом, где признаки слабее или отсутствуют.",
 }
@@ -158,8 +188,10 @@ MATERIAL_LABELS = {
 }
 ALTERNATIVE_QUESTIONS = {
     "whole_plant": "Опишите, где начались изменения: у основания растения, на верхушке или сразу по всему растению. Это поможет уточнить характер повреждения.",
+    "whole_plant_context": "Опишите, как выглядит растение целиком и какие части на нём ещё изменились.",
     "leaf_underside": "Сравните обе стороны повреждённого листа. Где видны пятна, налёт или выпуклые точки? Так можно различить похожие повреждения.",
     "stem_base": "Осмотрите основание стебля. Оно твёрдое или размягчённое? Есть ли потемнение у почвы? Это уточнит, где начинается повреждение.",
+    "root_detail": "На уже выкопанных растениях сравните длину и целостность корней. Укажите, где видно повреждение относительно основания стебля.",
     "field_view": "Сравните несколько соседних растений. У них повреждены те же части или признаки заметны только на отдельных растениях?",
     "reproductive": "Опишите, появились ли метёлка, колос или корзинка и насколько они раскрылись. Это поможет уточнить фазу развития.",
     "closeup": "Опишите края пятен: чёткие или размытые, есть ли налёт или выпуклые точки. Это поможет различить похожие повреждения.",
@@ -200,35 +232,36 @@ def text(key, **values):
 
 
 def question(issues, *, quality=False, crop="UNKNOWN", view=None, numbered=False, differential=None,
-             reproductive=None, pest_group=None):
+             reproductive=None, pest_group=None, pest_organ=None, pest_traces=False):
     keys = list(dict.fromkeys(issues))
     if not keys:
         return TEXT["q_alternatives"] if quality else TEXT["help"]
     preferred = {
         "crop": WHEAT_TYPE_QUESTION if crop == "winter_wheat" else None,
-        "growth_stage": SUNFLOWER_VISIBLE_HEAD_QUESTION if reproductive else CROP_QUESTIONS.get(crop),
+        "growth_stage": REPRODUCTIVE_DETAIL.get(reproductive, CROP_QUESTIONS.get(crop)),
         "photos": (REPRODUCTIVE_QUESTIONS.get(crop) if view == "reproductive" else VIEW_QUESTIONS.get(view)),
         "visual_description": ALTERNATIVE_QUESTIONS.get(view, ALTERNATIVE_QUESTIONS["closeup"]),
     }
     if view == "reproductive" and reproductive:
-        preferred["visual_description"] = SUNFLOWER_VISIBLE_HEAD_QUESTION
+        preferred["visual_description"] = REPRODUCTIVE_DETAIL[reproductive]
     if differential:
         preferred[differential["field"]] = differential["text"]
         if differential.get("without_photo"):
             preferred["visual_description"] = differential["without_photo"]
     if pest_group:
-        preferred.update(pest_size=PEST_QUESTIONS["size"], pest_feeding=PEST_QUESTIONS["feeding"],
+        preferred.update(pest_size=PEST_QUESTIONS["size"],
+                         pest_feeding=pest_feeding_question(pest_organ, pest_traces),
                          field_distribution=PEST_QUESTIONS["spread"])
-    sentences = [preferred.get(key) or TEXT["q_" + key] for key in keys]
+    sentences = list(dict.fromkeys(preferred.get(key) or TEXT["q_" + key] for key in keys))
     if numbered and not (len(sentences) == 1 and sentences[0] == WHEAT_TYPE_QUESTION):
         return "\n".join(f"{index}. {sentence}" for index, sentence in enumerate(sentences, 1))
     return " ".join(sentences)
 
 
-def clarification_message(questions, *, reproductive=None, pest_group=None, pest_on_head=False):
+def clarification_message(questions, *, reproductive=None, pest_group=None, pest_organ=None):
     intro = []
     if pest_group:
-        location = "На корзинке" if pest_on_head else "На снимках"
+        location = PEST_LOCATIONS.get(pest_organ, "На снимках")
         intro.extend((f"{location} {PEST_OBSERVATIONS[pest_group]}", PEST_LIMIT))
     if reproductive == "flowering":
         intro.append(SUNFLOWER_FLOWERING)

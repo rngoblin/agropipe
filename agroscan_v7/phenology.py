@@ -11,13 +11,16 @@ ORGANS = {"leaf": "лист", "stem": "стебель", "root": "корень", 
           "spike": "колос", "ear": "початок", "tassel": "метёлка"}
 PATTERNS = {"spot": "пятна", "holes": "отверстия", "necrosis": "отмершие участки",
             "discoloration": "изменение окраски", "deformation": "деформация",
-            "pustules": "пустулы", "insect": "видимое насекомое"}
+            "pustules": "пустулы", "insect": "видимое насекомое", "tunnel": "видимый ход в ткани",
+            "webbing": "тонкие нити между частями растения", "frass_like": "частицы, похожие на экскременты",
+            "surface_loss": "участок утраты ткани"}
 LOCATIONS = {"edge": "по краю", "between_veins": "между жилками", "veins": "вдоль жилок",
              "tip": "на верхушке", "base": "у основания", "underside": "на нижней стороне",
              "surface": "на поверхности", "unknown": ""}
 PESTS = {"aphid_like": "насекомое, похожее на тлю", "caterpillar_like": "личинка, похожая на гусеницу",
          "beetle_like": "насекомое, похожее на жука", "unidentified": "насекомое без определённого вида"}
-VIEWS = ("whole_plant", "leaf_underside", "stem_base", "reproductive", "closeup", "field_view")
+VIEWS = ("whole_plant", "leaf_underside", "stem_base", "root_detail", "reproductive", "closeup", "field_view")
+TRACE_PATTERNS = frozenset(("holes", "tunnel", "webbing", "frass_like", "surface_loss"))
 
 
 def reference():
@@ -149,6 +152,27 @@ def sunflower_reproductive_context(visual, observed):
         return "flowering"
     if head_photos or any(f["organ"] == "head" for f in visual["findings"]):
         return "head_visible"
+    return None
+
+
+def reproductive_context(visual, observed):
+    if not visual or visual["crop"] == "UNKNOWN":
+        return None
+    if visual["crop"] == "sunflower":
+        return sunflower_reproductive_context(visual, observed)
+    organs = {item["marker"] for item in visual["crop_signs"]} | {item["organ"] for item in visual["findings"]}
+    stage = (observed.get("visual") or {}).get("stage")
+    spike_photos = {item["photo"] for item in visual["crop_signs"] if item["marker"] == "wheat_spike"}
+    if visual["crop"] == "winter_wheat" and organs.intersection({"wheat_spike", "spike"}):
+        if (stage and stage["crop"] == "winter_wheat" and stage["marker"] == "whole_spike_emerged"
+                and len(stage["photos"]) >= 2 and set(stage["photos"]) <= spike_photos):
+            return "spike_emerged"
+        return "spike_visible"
+    if visual["crop"] == "corn":
+        if "ear" in organs:
+            return "ear_visible"
+        if "tassel" in organs:
+            return "tassel_visible"
     return None
 
 

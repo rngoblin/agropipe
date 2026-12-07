@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from pypdf import PdfReader
 
-from agroscan_v7 import quality, report
+from agroscan_v7 import phenology, quality, report, texts
 from test_intelligent_diagnostics import catalog_fixture, control_input
 from test_phenology import visual_observation
 
@@ -76,6 +76,39 @@ class PremiumReportTests(unittest.TestCase):
         self.assertIn("Культура пока не определена", text)
         self.assertNotIn("Озимая", text)
         self.assertNotIn("Условная перспектива", text)
+
+    def test_pest_observations_and_crop_specific_clarifications_reach_all_three_pdfs(self):
+        for crop, organ, marker, other, label in (
+            ("sunflower", "head", "sunflower_head", "broad_heart_leaf", "корзинка подсолнечника"),
+            ("corn", "ear", "ear", "tassel", "початок кукурузы"),
+            ("winter_wheat", "spike", "wheat_spike", "wheat_ligule_auricles", "колос пшеницы"),
+        ):
+            with self.subTest(crop=crop):
+                self.normalized["crop"] = self.observed["crop"] = crop
+                self.normalized["context"]["field_distribution"] = "группами"
+                self.observed["visual"].update(stage=None, extent=None, missing_views=["reproductive"], crop_signs=[
+                    {"crop": crop, "marker": marker, "photo": "photo-1"},
+                    {"crop": crop, "marker": other, "photo": "photo-2"},
+                ], findings=[
+                    {"organ": organ, "pattern": kind, "location": "surface", "pest": pest,
+                     "confidence": "high", "photos": [photo]}
+                    for kind, pest, photo in (("holes", None, "photo-1"), ("insect", "unidentified", "photo-1"),
+                                              ("insect", "unidentified", "photo-2"), ("webbing", None, "photo-2"),
+                                              ("surface_loss", None, "photo-3"), ("tunnel", None, "photo-4"))
+                ])
+                visual = self.observed_visual()
+                known = phenology.reproductive_context(visual, self.observed)
+                question = texts.question(["growth_stage", "visual_description"], crop=crop,
+                                          view="reproductive", reproductive=known)
+                self.assertIn(texts.REPRODUCTIVE_DETAIL[known], question)
+                self.assertNotIn("появились ли", question)
+                self.assertIsNone(visual["stage"])
+                text = self.pdf_text(self.evidence({"status": "HOLD", "requested_view": "reproductive"}), restricted=True)
+                for expected in (label, "снимки F1, F2", "тонкие нити", "участок утраты ткани",
+                                 "видимый ход в ткани", "группами"):
+                    self.assertIn(expected, text)
+                self.assertNotIn("появились ли", text)
+                self.assertNotRegex(text, r"BBCH\s+\d{2}")
 
 
 if __name__ == "__main__":

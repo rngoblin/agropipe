@@ -149,15 +149,16 @@ def ascertain(payload, *, visual_first=False):
 
 
 def response(case, state, issues, *, crop="UNKNOWN", view=None, differential=None, reproductive=None,
-             pest_group=None, pest_on_head=False):
+             pest_group=None, pest_organ=None, pest_traces=False):
     result = {"case_id": case, "status": state}
     if state == "clarify":
         result["fields"] = list(issues)
         result["request"] = texts.question(issues, quality=True, crop=crop, view=view, differential=differential,
-                                           reproductive=reproductive, pest_group=pest_group)
+                                           reproductive=reproductive, pest_group=pest_group, pest_organ=pest_organ,
+                                           pest_traces=pest_traces)
         result["reply_command"] = "/supplement " + case
         result["message"] = texts.clarification_message(result["request"], reproductive=reproductive,
-                                                        pest_group=pest_group, pest_on_head=pest_on_head)
+                                                        pest_group=pest_group, pest_organ=pest_organ)
     elif state == "review_pending":
         result["message"] = texts.TEXT["followup"]
     else:
@@ -210,18 +211,20 @@ def pending_request(db, case):
 
 
 def _photo_questions(db, case, cycle, validated, fields, options):
-    from .phenology import sunflower_reproductive_context
+    from .phenology import TRACE_PATTERNS, reproductive_context
     from .store import Store
 
     visual = validated.get("photo_assessment")
     if not visual or "crop" in fields or visual["crop"] != options["crop"] or visual["crop"] == "UNKNOWN":
         return fields, options
     observed = validated["observations"]
-    reproductive = sunflower_reproductive_context(visual, observed)
+    reproductive = reproductive_context(visual, observed)
     if reproductive == "flowering":
         # A two-photo flowering cue changes the interview, never the accepted BBCH or verdict.
         fields = [field for field in fields if field != "growth_stage"]
     options = {**options, "reproductive": reproductive}
+    if visual["findings"] and options["view"] == "whole_plant":
+        options["view"] = "whole_plant_context"
     insects = [f for f in visual["findings"] if f["pattern"] == "insect" and f["confidence"] == "high"]
     if not insects:
         return fields, options
@@ -239,7 +242,10 @@ def _photo_questions(db, case, cycle, validated, fields, options):
     if questions:
         remaining = questions + [field for field in remaining if field != "photos"]
     # Keep unrelated evidence requests if no insect-specific question is still open.
-    return remaining, {**options, "pest_group": group, "pest_on_head": all(f["organ"] == "head" for f in insects),
+    organs = {item["organ"] for item in insects}
+    traces = any(f["organ"] in organs and f["pattern"] in TRACE_PATTERNS for f in visual["findings"])
+    return remaining, {**options, "pest_group": group, "pest_organ": organs.pop() if len(organs) == 1 else None,
+                       "pest_traces": traces,
                        "differential": None if questions else options["differential"]}
 
 
@@ -402,7 +408,8 @@ def quality_missing(db, case, addition=None):
             if (field in fields and field not in unavailable
                     and combined["context"].get(field, "").strip().casefold() in UNKNOWN_VALUES):
                 missing.append(field)
-    if "photos" in fields and len(added) < 2:
+    new_views = 1 if request.get("view") == "whole_plant_context" else 2
+    if "photos" in fields and len(added) < new_views:
         if "photos" not in unavailable:
             missing.append("photos" if not added else "remaining_photo")
         elif (not unavailable.intersection({"visual_description", alternate_target(request)})

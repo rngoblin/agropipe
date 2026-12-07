@@ -344,7 +344,8 @@ def _followup_reply(session, case, prompt, missing):
         issues = [field] if field == "visual_description" else missing
         question = texts.question(issues, quality=True, crop=crop, view=view, numbered=True,
                                   differential=differential, reproductive=prompt.get("reproductive"),
-                                  pest_group=prompt.get("pest_group"))
+                                  pest_group=prompt.get("pest_group"), pest_organ=prompt.get("pest_organ"),
+                                  pest_traces=prompt.get("pest_traces", False))
     return texts.TEXT["partial_followup"] + "\n" + question
 
 

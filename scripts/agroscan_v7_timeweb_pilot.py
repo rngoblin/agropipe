@@ -178,7 +178,8 @@ def notify(store, bot, subject):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "serve", "arm", "hold", "status", "balance", "notify"))
+    parser.add_argument("command", choices=("prepare", "serve", "arm", "hold", "status", "balance", "notify",
+                                           "upgrade-check", "rebind", "rollback-bind"))
     args = parser.parse_args()
     os.umask(0o077)
     store = Store(DATABASE)
@@ -194,6 +195,24 @@ def main():
         print(canonical(closed_e2e.verify_billing(store, qwen())))
     elif args.command == "status":
         closed_pilot_status(store)
+    elif args.command == "upgrade-check":
+        with store.db() as db:
+            policy, billed, calls = closed_pilot.upgrade_snapshot(store, db)
+        print("PILOT_UPGRADE_QUIESCENT", policy.template_sha256, policy.expires, billed, calls)
+    elif args.command in ("rebind", "rollback-bind"):
+        target = os.environ["PILOT_TARGET_RELEASE"]
+        receipt = closed_pilot.rebind_revision(
+            store, OPERATOR, qwen(), previous_template=os.environ["PILOT_PREVIOUS_TEMPLATE"],
+            release=target, rollback=args.command == "rollback-bind",
+        )
+        # A failed write is handled by the launcher before either hold is released.
+        profile = json.loads(private_text(STATE / "commercial.json"))
+        config_file("commercial.json", {**profile, "release": target})
+        tmp = STATE / "release.upgrade"
+        with tmp.open("x", encoding="ascii") as output:
+            output.write(target + "\n")
+        tmp.replace(STATE / "release")
+        print("PILOT_REVISION_REBOUND", canonical(receipt))
     else:
         arm = args.command == "arm"
         with store.db(write=True) as db:

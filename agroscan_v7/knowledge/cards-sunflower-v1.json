@@ -1,6 +1,6 @@
 {
   "schema": "agro.v7.knowledge-cards/v1",
-  "revision": "2026-12-05.2",
+  "revision": "2026-12-07.pilot-pests",
   "crop": "sunflower",
   "status": "scientific_validation_required",
   "sources": {
@@ -63,6 +63,36 @@
       "title": "Ложная мучнистая роса подсолнечника",
       "version": "Сигнализационное сообщение № 43 от 10.07.2023",
       "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/tsentralnyy-okrug/voronezhskaya-oblast/signalizatsionnoe-soobshchenie-43-ot-10-07-2023-g-lozhnaya-muchnistaya-rosa-podsolnechnika/"
+    },
+    "eppo-heliar": {
+      "publisher": "EPPO",
+      "title": "Helicoverpa armigera: datasheet",
+      "version": "HELIAR, веб-издание, 07.12.2026",
+      "url": "https://gd.eppo.int/taxon/HELIAR/datasheet"
+    },
+    "semerenko-2023": {
+      "publisher": "С. А. Семеренко, ВНИИМК",
+      "title": "Борьба с вредителями подсолнечника",
+      "version": "Научное сопровождение и производство растениеводства, № 2 (20), 2023",
+      "url": "https://vniimk.ru/news/borba-s-vreditelyami-podsolnechnika-shag-na-puti-k-bogatomu-urozhayu/"
+    },
+    "vniimk-guide-2011": {
+      "publisher": "ВНИИМК",
+      "title": "Подсолнечник",
+      "version": "Научное издание, 2011",
+      "url": "https://www.vniimk.ru/upload/b9e09831fcf567d8b74e8d3833913f4d.pdf#page=41"
+    },
+    "vniimk-stem-2019": {
+      "publisher": "ВНИИМК",
+      "title": "Материалы X Всероссийской конференции молодых учёных и специалистов",
+      "version": "2019, ВНИИМК",
+      "url": "https://vniimk.ru/upload/documents/kurilov_zelensky_kremneva_sadkovsky.pdf"
+    },
+    "vrn-sunflower": {
+      "publisher": "ВРНИКЦ",
+      "title": "Основные вредные организмы в посевах подсолнечника",
+      "version": "Веб-издание, 07.12.2026",
+      "url": "https://vrnikc.ru/news/osnovnye-vrednye-organizmy-v-posevah-podsolnechnika-i-mery-borby-s-nimi/"
     }
   },
   "cards": [
@@ -1464,6 +1494,463 @@
       "allowed_actions": [
         "capture_whole_plant",
         "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "sunflower-head-moth",
+      "label": "Подсолнечниковая огнёвка",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Корзинка, обёртка и семянки.",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Цветение и развитие семянок. Характер питания меняется с возрастом личинки.",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Огнёвка отмечена в обследованных посевах Воронежской области. Для другого района нужна проверка местных данных.",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Младшие личинки питаются частями цветков. Старшие могут проникать в семянки и донце. Сопутствующие нити и частицы на корзинке требуют осмотра.",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            },
+            {
+              "source": "vniimk-guide-2011",
+              "locator": "Раздел «Подсолнечниковая огнёвка»"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Нити и утрата цветков встречаются при разных повреждениях. Нужна морфология личинки и привязка повреждения к месту питания.",
+          "refs": [
+            {
+              "source": "vniimk-guide-2011",
+              "locator": "Раздел «Подсолнечниковая огнёвка»"
+            },
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "sunflower-head-insects",
+      "alternatives": [
+        {
+          "id": "sunflower-head-bollworm",
+          "distinguish": {
+            "text": "Сопоставьте направление повреждения в диске и донце с морфологией личинки. Полосы или нити в одиночку вид не определяют.",
+            "refs": [
+              {
+                "source": "vrn-sunflower",
+                "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+              },
+              {
+                "source": "vniimk-guide-2011",
+                "locator": "Раздел «Подсолнечниковая огнёвка»"
+              },
+              {
+                "source": "eppo-heliar",
+                "locator": "Detection and identification, Morphology, Larva"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-head-bollworm",
+          "field": "photos",
+          "text": "Если личинка подвижна, снимите её сбоку рядом с линейкой и покажите место, где она находится на корзинке.",
+          "without_photo": "Какова длина личинки и где свежие следы: среди цветков, в семянках или в толще корзинки?",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            },
+            {
+              "source": "vniimk-guide-2011",
+              "locator": "Раздел «Подсолнечниковая огнёвка»"
+            },
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sunflower-head-bollworm",
+      "label": "Хлопковая совка на подсолнечнике",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Корзинка и семянки.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях корзинки, наблюдения хлопковой совки в Краснодарском крае"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Период от бутонизации до созревания по наблюдениям ВНИИМК.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях корзинки, наблюдения хлопковой совки в Краснодарском крае"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Сведения ВНИИМК относятся к Краснодарскому краю. В Воронежской области вид также отмечен при обследованиях.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях корзинки, наблюдения хлопковой совки в Краснодарском крае"
+            },
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "У части возрастов заметны продольные линии и тёмные основания щетинок. Окраска и проявление полос меняются с возрастом.",
+          "refs": [
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        },
+        {
+          "text": "В обследованиях личинок отмечали в корзинках. Повреждение семянок само по себе вид не определяет.",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            },
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях корзинки, наблюдения хлопковой совки в Краснодарском крае"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Сходные гусеницы требуют осмотра, а некоторые виды комплекса различаются только специальными методами.",
+          "refs": [
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "sunflower-head-insects",
+      "alternatives": [
+        {
+          "id": "sunflower-head-moth",
+          "distinguish": {
+            "text": "Сопоставьте направление повреждения в диске и донце с морфологией личинки. Полосы или нити в одиночку вид не определяют.",
+            "refs": [
+              {
+                "source": "vrn-sunflower",
+                "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+              },
+              {
+                "source": "vniimk-guide-2011",
+                "locator": "Раздел «Подсолнечниковая огнёвка»"
+              },
+              {
+                "source": "eppo-heliar",
+                "locator": "Detection and identification, Morphology, Larva"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-head-moth",
+          "field": "photos",
+          "text": "Если личинка подвижна, снимите её сбоку рядом с линейкой и покажите место, где она находится на корзинке.",
+          "without_photo": "Какова длина личинки и где свежие следы: среди цветков, в семянках или в толще корзинки?",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            },
+            {
+              "source": "vniimk-guide-2011",
+              "locator": "Раздел «Подсолнечниковая огнёвка»"
+            },
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sunflower-stem-longhorn",
+      "label": "Подсолнечниковый усач",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Сердцевина и нижняя часть стебля.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Осенью личинка может находиться у основания стебля.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "ВНИИМК описывает разную частоту встречаемости стеблевых вредителей по регионам. Для поля нужны местные наблюдения.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Личинка может прокладывать продольный ход по сердцевине к основанию стебля. Побег иногда ломается.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Один перелом без осмотра сердцевины неспецифичен. Форма хода помогает выбрать место осмотра.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            },
+            {
+              "source": "vniimk-stem-2019",
+              "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "sunflower-stem-borers",
+      "alternatives": [
+        {
+          "id": "sunflower-stem-mordellid",
+          "distinguish": {
+            "text": "Отметьте, тянется ли один ход к основанию или есть несколько узких извилистых ходов. Для определения вида нужна личинка или взрослая особь.",
+            "refs": [
+              {
+                "source": "semerenko-2023",
+                "locator": "Раздел о вредителях стебля"
+              },
+              {
+                "source": "vniimk-stem-2019",
+                "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-stem-mordellid",
+          "field": "photos",
+          "text": "Снимите продольный срез уже сломанного стебля, включая основание. При наличии личинки добавьте крупный кадр.",
+          "without_photo": "В изломе виден один ход к основанию или несколько узких ходов с поворотами? Есть ли личинки?",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            },
+            {
+              "source": "vniimk-stem-2019",
+              "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sunflower-stem-mordellid",
+      "label": "Шипоноски в стебле подсолнечника",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Сердцевина, в том числе нижняя часть стебля.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Остатки стеблей могут содержать зимующие личинки.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Данные ВНИИМК о встречаемости относятся к обследованным районам. В изломе вид личинки требует подтверждения.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Описаны узкие извилистые ходы личинок в сердцевине. Следы могут различаться по количеству и направлению.",
+          "refs": [
+            {
+              "source": "vniimk-stem-2019",
+              "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+            },
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Ломкость стебля и положение личинки в нижней части сами по себе не различают двух стеблевых вредителей.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            },
+            {
+              "source": "vniimk-stem-2019",
+              "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "sunflower-stem-borers",
+      "alternatives": [
+        {
+          "id": "sunflower-stem-longhorn",
+          "distinguish": {
+            "text": "Отметьте, тянется ли один ход к основанию или есть несколько узких извилистых ходов. Для определения вида нужна личинка или взрослая особь.",
+            "refs": [
+              {
+                "source": "semerenko-2023",
+                "locator": "Раздел о вредителях стебля"
+              },
+              {
+                "source": "vniimk-stem-2019",
+                "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-stem-longhorn",
+          "field": "photos",
+          "text": "Снимите продольный срез уже сломанного стебля, включая основание. При наличии личинки добавьте крупный кадр.",
+          "without_photo": "В изломе виден один ход к основанию или несколько узких ходов с поворотами? Есть ли личинки?",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            },
+            {
+              "source": "vniimk-stem-2019",
+              "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+            }
+          ]
+        }
       ]
     }
   ]

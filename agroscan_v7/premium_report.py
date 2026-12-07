@@ -10,7 +10,8 @@ from .intake import usable_photo
 
 CSS = Path(__file__).with_name("premium_report.css")
 NUTRITION_REFERENCE = "https://blog-crop-news.extension.umn.edu/2023/03/plant-tissue-analysis-what-to-know.html"
-FIELD_DISTRIBUTION = frozenset(("очагами", "по краю поля", "по всему полю", "отдельные растения"))
+FIELD_DISTRIBUTION = frozenset(("очагами", "по краю", "по краю поля", "по всему полю", "по всему участку",
+                                "отдельные растения", "группами", "поодиночке", "на нескольких растениях"))
 STAGE_NOTES = {
     "expanded_leaves": "Число развёрнутых листьев описывает развитие главного побега.",
     "one_tiller": "Боковой побег показывает начало кущения. Продуктивность побегов по этим кадрам не определяют.",
@@ -30,7 +31,7 @@ def _list(items):
     )
 
 
-def _visual_details(visual, labels):
+def _visual_details(visual, labels, observation):
     if not visual:
         return {}, (), ()
     captions, morphology = {}, []
@@ -42,13 +43,15 @@ def _visual_details(visual, labels):
             refs.setdefault(marker, []).append(labels[item["photo"]])
             captions.setdefault(item["photo"], marker)
         morphology = [f"{marker} ({', '.join(dict.fromkeys(names))})." for marker, names in refs.items()]
-    for item in visual["findings"]:
+    finding_captions = {}
+    for item in sorted(visual["findings"], key=lambda f: f["pattern"] != "insect"):
         organ = phenology.ORGANS[item["organ"]].capitalize()
         pattern = phenology.PESTS[item["pest"]] if item["pest"] else phenology.PATTERNS[item["pattern"]]
         for photo in item["photos"]:
-            captions[photo] = f"{organ} · {pattern}"
-    stages, _ = client_report._visual_rows(visual, visual["crop"], labels)
-    if stages:
+            finding_captions.setdefault(photo, []).append(f"{organ} · {pattern}")
+    captions.update({ref: " · ".join(dict.fromkeys(items)) for ref, items in finding_captions.items()})
+    stages, _ = client_report._visual_rows(visual, visual["crop"], labels, observation=observation)
+    if visual["stage"]:
         stages += (STAGE_NOTES[visual["stage"]["marker"]],)
     return captions, tuple(morphology), stages
 
@@ -144,7 +147,7 @@ def render_body(normalized, result, date, *, restricted):
     title = texts.TEXT[title_key]
     sections = dict(rows)
     visual = phenology.select(normalized, result["observations"])
-    captions, morphology, stage = _visual_details(visual, labels)
+    captions, morphology, stage = _visual_details(visual, labels, result["observations"])
     visible = _bind_observations(normalized, result["observations"], labels, captions, sections["report_signs"])
     has_damage = visible != (texts.TEXT["report_findings_unknown"],)
     nutrition = bool(visual and any(
@@ -191,7 +194,11 @@ def render_body(normalized, result, date, *, restricted):
         if nutrition else ""
     )
     actions = sections["report_actions"]
-    if restricted and (view := gate.get("requested_view")) in texts.ALTERNATIVE_QUESTIONS:
+    reproductive = phenology.reproductive_context(visual, result["observations"])
+    view = gate.get("requested_view")
+    if restricted and view == "reproductive" and reproductive:
+        actions = (texts.REPRODUCTIVE_DETAIL[reproductive], *actions)
+    elif restricted and view in texts.ALTERNATIVE_QUESTIONS and not client_report.visual_actions(visual):
         actions = (texts.ALTERNATIVE_QUESTIONS[view], *actions)
     return title, (
         f'<header class="masthead"><span class="brand">AGROSCAN</span><span class="detail">Диагностика растений<br>{escape(date)}</span></header>'

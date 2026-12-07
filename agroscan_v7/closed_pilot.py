@@ -1,6 +1,7 @@
 """A seven-day invitation-only authority for a dedicated CRM and ProxyAPI key."""
 
 import argparse
+from dataclasses import replace
 import hashlib
 import hmac
 import json
@@ -27,6 +28,10 @@ def _authority(db):
 
 def current_policy(db):
     policy = budget.BudgetPolicy(**json.loads(_authority(db)["policy"]))
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='closed_pilot_revisions' AND type='table'").fetchone():
+        row = db.execute("SELECT template_sha256 FROM closed_pilot_revisions ORDER BY id DESC LIMIT 1").fetchone()
+        if row:
+            policy = replace(policy, template_sha256=row[0])
     policy.validate()
     return policy
 
@@ -86,6 +91,67 @@ def require_member(store, recipient, company):
         authority = require_scope(db, recipient=recipient)
         if members_for(db, authority)[recipient] != company:
             raise budget.FinancialHold("crm_access_denied")
+
+
+def upgrade_snapshot(store, db):
+    """An OBSERVING checkpoint and its knowledge must finish under the same release."""
+    if tuple(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()) != (1, 1):
+        raise budget.FinancialHold("activation_requires_both_holds")
+    if any(db.execute(query).fetchone() for query in (
+        "SELECT 1 FROM jobs WHERE state='RUNNING' OR (state='READY' AND stage IN ('REASONING','VALIDATING')) LIMIT 1",
+        "SELECT 1 FROM outbox WHERE state IN ('SENDING','UNKNOWN') LIMIT 1",
+        "SELECT 1 FROM max_events WHERE state IN ('RUNNING','ATTACHMENT_NOTICE_UNKNOWN') LIMIT 1",
+        "SELECT 1 FROM provider_calls p LEFT JOIN call_settlements s ON s.job_id=p.job_id "
+        "WHERE s.job_id IS NULL OR s.status!='REPORTED' LIMIT 1",
+    )):
+        raise budget.FinancialHold("pilot_upgrade_work_in_flight_or_unresolved")
+    policy = current_policy(db)
+    if policy.expires <= store.now() or policy.database_path != str(store.path):
+        raise budget.FinancialHold("pilot_upgrade_authority_scope")
+    billed = closed_e2e._billed_micro(db, policy)
+    calls = db.execute("SELECT count(*) FROM dispatch_receipts").fetchone()[0]
+    return policy, billed, calls
+
+
+def rebind_revision(store, actor, config, *, previous_template, release, rollback=False):
+    """Bind the existing pilot to the locally installed code without changing authority terms."""
+    from .lifecycle import audit
+
+    actor.require("admin")
+    if not re.fullmatch(r"[a-f0-9]{64}", previous_template) or not re.fullmatch(r"[a-f0-9]{40}", release):
+        raise budget.FinancialHold("invalid_pilot_revision")
+    config.require_live_profile()
+    destination = budget.template_digest()
+    with store.db(write=True) as db:
+        snapshot = upgrade_snapshot(store, db)
+        policy, billed, calls = snapshot
+        require_scope(db, config=config)
+        candidate = destination
+        if rollback:
+            if policy.template_sha256 != candidate:
+                raise budget.FinancialHold("pilot_upgrade_authority_scope")
+            row = db.execute("SELECT previous_template FROM closed_pilot_revisions ORDER BY id DESC LIMIT 1").fetchone()
+            if not row or row[0] != previous_template:
+                raise budget.FinancialHold("pilot_upgrade_authority_scope")
+            destination, previous_template = previous_template, candidate
+        if policy.config_hash != config.digest or policy.template_sha256 != previous_template:
+            raise budget.FinancialHold("pilot_upgrade_authority_scope")
+    reading = closed_e2e._require_balance(config, policy, used=billed)
+    with store.db(write=True) as db:
+        if upgrade_snapshot(store, db) != snapshot:
+            raise budget.FinancialHold("pilot_upgrade_state_changed")
+        if destination != previous_template:
+            db.execute("CREATE TABLE IF NOT EXISTS closed_pilot_revisions("
+                       "id INTEGER PRIMARY KEY,release TEXT NOT NULL,previous_template TEXT NOT NULL,"
+                       "template_sha256 TEXT NOT NULL,billed_micro INTEGER NOT NULL,calls INTEGER NOT NULL,"
+                       "created REAL NOT NULL)")
+            for verb in ("UPDATE", "DELETE"):
+                db.execute(f"CREATE TRIGGER IF NOT EXISTS closed_pilot_revisions_no_{verb.lower()} "
+                           f"BEFORE {verb} ON closed_pilot_revisions BEGIN SELECT RAISE(ABORT,'immutable'); END")
+            db.execute("INSERT INTO closed_pilot_revisions(release,previous_template,template_sha256,billed_micro,calls,created) "
+                       "VALUES(?,?,?,?,?,?)", (release, previous_template, destination, billed, calls, store.now()))
+            audit(store, db, actor, "CLOSED_PILOT_REVISION_REBOUND", release)
+    return {**reading, "calls": calls, "expires": policy.expires, "template_sha256": destination}
 
 
 def extend_roster(store, actor, path, approval_sha256, crm_profile):

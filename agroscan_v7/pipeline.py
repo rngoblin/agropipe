@@ -115,9 +115,9 @@ def inference_request(config, normalized, *, accepted=None, history=()):
         else:
             selected["bbch_reference"] = book["crops"].get(crop)
             data["photo_assessment"] = phenology.select(normalized, accepted)
-            reproductive = phenology.sunflower_reproductive_context(data["photo_assessment"], accepted)
+            reproductive = phenology.reproductive_context(data["photo_assessment"], accepted)
             if reproductive:
-                data["sunflower_reproductive_context"] = reproductive
+                data[f"{crop}_reproductive_context"] = reproductive
     if history:
         data["earlier_visual_context"] = {
             "use": "Earlier photo observations for context only. Current source references must point to current photos.",

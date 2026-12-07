@@ -4,7 +4,7 @@ from . import phenology, quality, texts
 from .texts import ACTION_TEXT
 
 
-def _visual_rows(visual, crop, photo_labels=None):
+def _visual_rows(visual, crop, photo_labels=None, *, observation=None):
     def photo_numbers(refs):
         if photo_labels is not None:
             return ", ".join(photo_labels[ref] for ref in refs)
@@ -18,12 +18,21 @@ def _visual_rows(visual, crop, photo_labels=None):
                        else catalog["stages"][stage["code"]][1].lower())
         inputs.append(wording["stage"].format(description=description, code=stage["code"],
                                               photos=photo_numbers(stage["photos"])))
-    for item in visual["findings"][:2]:
-        pattern = phenology.PESTS[item["pest"]] if item["pest"] else phenology.PATTERNS[item["pattern"]]
-        location = phenology.LOCATIONS[item["location"]]
-        signs.append(wording["finding"].format(organ=phenology.ORGANS[item["organ"]].capitalize(),
-                     pattern=pattern, location=f" {location}" if location else "",
-                     photos=photo_numbers(item["photos"])))
+    elif observation is not None:
+        reproductive = phenology.reproductive_context(visual, observation)
+        if reproductive == "flowering":
+            inputs.append(texts.SUNFLOWER_FLOWERING)
+        elif reproductive in texts.REPRODUCTIVE_OBSERVATIONS:
+            inputs.append(texts.REPRODUCTIVE_OBSERVATIONS[reproductive])
+    findings = {}
+    for item in sorted(visual["findings"], key=lambda f: (f["pattern"] != "insect", f["confidence"] != "high")):
+        group = (item["organ"], item["pattern"], item["pest"], item["location"])
+        findings.setdefault(group, set()).update(item["photos"])
+    for (organ, pattern, pest, location), refs in findings.items():
+        label = phenology.PESTS[pest] if pest else phenology.PATTERNS[pattern]
+        location = phenology.LOCATIONS[location]
+        signs.append(wording["finding"].format(organ=phenology.ORGANS[organ].capitalize(),
+                     pattern=label, location=f" {location}" if location else "", photos=photo_numbers(sorted(refs))))
     if extent := visual["extent"]:
         signs.append(wording["extent"].format(affected=extent["affected"], visible=extent["visible"],
                      unit={"leaf": "листья", "plant": "растения"}[extent["unit"]],
@@ -31,11 +40,22 @@ def _visual_rows(visual, crop, photo_labels=None):
     return tuple(inputs), tuple(signs)
 
 
+def visual_actions(visual):
+    if not visual:
+        return ()
+    organs = {item["organ"] for item in visual["findings"] if item["pattern"] == "insect"}
+    if not organs:
+        return ()
+    traces = {item["organ"] for item in visual["findings"] if item["pattern"] in phenology.TRACE_PATTERNS}
+    actions = [texts.pest_feeding_question(organ, organ in traces) for organ in sorted(organs)]
+    return tuple(dict.fromkeys([*actions, texts.PEST_QUESTIONS["spread"]]))
+
+
 def preliminary(normalized, result, *, financial=False, can_resume=True):
     """Client-safe fallback. Only bounded visual evidence, with no causal claims."""
     lines = [texts.TEXT["preliminary_title"]]
     inputs, signs = (), ()
-    known_crop = False
+    known_crop, actions = False, ()
     if normalized and result:
         visual = result.get("photo_assessment")
         if visual and visual == phenology.select(normalized, result["observations"]):
@@ -43,7 +63,8 @@ def preliminary(normalized, result, *, financial=False, can_resume=True):
             if crop != "UNKNOWN":
                 known_crop = True
                 lines.append(texts.text("report_crop", crop=texts.CROPS[crop]))
-                inputs, signs = _visual_rows(visual, crop)
+            inputs, signs = _visual_rows(visual, crop, observation=result["observations"])
+            actions = visual_actions(visual)
         if not signs:
             labels = set(quality.load_catalog()["signs"].values())
             signs = tuple(dict.fromkeys(item["text"] for item in result["observations"]["observations"]
@@ -55,7 +76,7 @@ def preliminary(normalized, result, *, financial=False, can_resume=True):
     lines.append(texts.TEXT["preliminary_limit"])
     if financial:
         lines.append(texts.TEXT["preliminary_budget"])
-    lines.append(ACTION_TEXT["compare_affected_healthy"] if signs else texts.TEXT["hold"])
+    lines.extend(actions or (ACTION_TEXT["compare_affected_healthy"] if signs else texts.TEXT["hold"],))
     if can_resume:
         lines.append(texts.TEXT["preliminary_next"])
     return "\n".join(lines)
@@ -83,7 +104,7 @@ def restricted_sections(normalized, result, *, photo_labels=None):
         inputs.append(texts.text("report_declared_crop", crop=texts.CROPS[crop]))
     if normalized["client_text"]:
         inputs.append(texts.TEXT["report_submitted_description"])
-    stages, findings = _visual_rows(visual, confirmed, photo_labels) if visual else ((), ())
+    stages, findings = _visual_rows(visual, confirmed, photo_labels, observation=observation) if visual else ((), ())
     labels = set(quality.load_catalog()["signs"].values())
     observed = tuple(dict.fromkeys(item["text"] for item in observation["observations"]
                                   if item["kind"] == "OBSERVED" and item["text"] in labels
@@ -92,7 +113,8 @@ def restricted_sections(normalized, result, *, photo_labels=None):
     if crop != "UNKNOWN" and signs:
         title = "preliminary_report_title"
     limitation = texts.TEXT["preliminary_limit"]
-    actions = [ACTION_TEXT["compare_affected_healthy"] if signs else ACTION_TEXT["capture_whole_plant"]]
+    actions = list(visual_actions(visual) or (ACTION_TEXT["compare_affected_healthy"] if signs
+                                               else ACTION_TEXT["capture_whole_plant"],))
     if not stages and confirmed != "UNKNOWN":
         actions.append(texts.TEXT["report_request_stage_view"])
     sources = [texts.TEXT["report_source_photos"]]
@@ -129,7 +151,7 @@ def sections(normalized, result, *, photo_labels=None):
     if visual := result.get("photo_assessment"):
         if visual != phenology.select(normalized, result["observations"]) or visual["crop"] != crop:
             raise ValueError("visual_projection_mismatch")
-        stage_lines, finding_lines = _visual_rows(visual, crop, photo_labels)
+        stage_lines, finding_lines = _visual_rows(visual, crop, photo_labels, observation=result["observations"])
     support = tuple(dict.fromkeys(observations_by_ref[ref] for ref in gate["conclusion"]["supporting_refs"]))
     source = gate["source"]
     return (
