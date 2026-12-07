@@ -56,9 +56,13 @@ class FinancialHold(Conflict):
     pass
 
 
-COMMERCIAL_SCOPES = ("public_beta", "closed_e2e")
+ISOLATED_SCOPES = ("closed_e2e", "closed_pilot")
+COMMERCIAL_SCOPES = ("public_beta", *ISOLATED_SCOPES)
 LIVE_SCOPES = ("canary", *COMMERCIAL_SCOPES)
 CLOSED_E2E_LIMIT_MICRO = 250_000_000
+PILOT_LIMIT_MICRO = 6_100_000_000
+PILOT_CASES = 30
+PILOT_CALLS = 6
 ITERATIVE_E2E_CALLS = 6
 ITERATIVE_E2E_BUDGET_ID = "closed-e2e-iterative-v2"
 
@@ -129,9 +133,9 @@ class BudgetPolicy:
             <= self.daily_micro
             <= self.global_micro
             <= (
-                3_000_000_000
-                if self.scope == "public_beta"
-                else (1_000_000_000 if self.currency == "RUB" else 10_000_000)
+                {"closed_pilot": PILOT_LIMIT_MICRO, "public_beta": 3_000_000_000}.get(
+                    self.scope, 1_000_000_000 if self.currency == "RUB" else 10_000_000
+                )
             )
             or self.max_concurrent > 4
             or not isinstance(self.config_hash, str)
@@ -170,13 +174,13 @@ class BudgetPolicy:
             ):
                 raise FinancialHold("invalid_authority_field")
         iterative = self.budget_id == ITERATIVE_E2E_BUDGET_ID
-        allowed_calls = (range(2, 33, 2) if self.scope == "public_beta" else
-                         (2, 4) if self.scope == "closed_e2e" else (2,))
+        allowed_calls = {"public_beta": range(2, 33, 2), "closed_e2e": (2, 4),
+                         "closed_pilot": (PILOT_CALLS,)}
         if iterative:
             if (self.scope != "closed_e2e" or self.max_calls != ITERATIVE_E2E_CALLS
                     or self.global_micro != CLOSED_E2E_LIMIT_MICRO):
                 raise FinancialHold("invalid_iterative_e2e_authority")
-        elif not self.budget_id.strip() or self.max_calls not in allowed_calls:
+        elif not self.budget_id.strip() or self.max_calls not in allowed_calls.get(self.scope, (2,)):
             raise FinancialHold("invalid_case_authority")
         if self.provider == "proxyapi" and (
             self.model != "qwen/qwen4-max"
@@ -228,9 +232,9 @@ class BudgetPolicy:
                 or self.external_headroom_micro > 3_000_000_000
             ):
                 raise FinancialHold("invalid_public_beta_authority")
-        if self.scope == "closed_e2e" and (
+        if self.scope in ISOLATED_SCOPES and (
             self.provider != "proxyapi"
-            or self.global_micro > CLOSED_E2E_LIMIT_MICRO
+            or (self.scope == "closed_e2e" and self.global_micro > CLOSED_E2E_LIMIT_MICRO)
             or self.case_micro > self.global_micro
             or self.max_concurrent != 1
             or self.opening_exposure_micro != 0
@@ -247,7 +251,7 @@ class BudgetPolicy:
             or self.case_id
             or self.observing_only
         ):
-            raise FinancialHold("invalid_closed_e2e_authority")
+            raise FinancialHold(f"invalid_{self.scope}_authority")
         if self.scope == "canary":
             if self.authorization_basis == "verified_exposure":
                 if not self.maximum_exposure_verified:
@@ -306,6 +310,7 @@ def template_digest():
                 "store.py",
                 "provider.py",
                 "closed_e2e.py",
+                "closed_pilot.py",
                 "proxyapi_balance.py",
                 "reanalysis.py",
                 "privacy.py",
@@ -331,7 +336,7 @@ def _install_authority(store, policy):
         raise FinancialHold("expired_authority")
     with store.db(write=True) as db:
         if db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='closed_e2e_authority'"
+            "SELECT 1 FROM sqlite_master WHERE name IN ('closed_e2e_authority','closed_pilot_authority')"
         ).fetchone():
             raise FinancialHold("closed_e2e_authority_immutable")
         db.execute(
@@ -360,6 +365,12 @@ def cost(policy, input_tokens, output_tokens):
 
 def policy_for(db):
     row = None
+    if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='closed_pilot_authority'"
+    ).fetchone():
+        from .closed_pilot import current_policy
+
+        return current_policy(db)
     if db.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='public_beta_authority'"
     ).fetchone():
@@ -487,6 +498,8 @@ def reserve(store, lease, request, config, *, live=False):
                 raise FinancialHold("canary_binding_mismatch")
         if policy.expires <= store.now() or policy.config_hash != config.digest:
             raise FinancialHold("authority_scope_mismatch")
+        if policy.scope == "closed_pilot" and policy.expires <= store.now() + config.request_window_seconds + 5:
+            raise FinancialHold("pilot_lease_shorter_than_request")
         if job["deadline"] - store.now() <= config.request_window_seconds + 5:
             raise FinancialHold("lease_shorter_than_request")
         round_calls = 2 if job["stage"] == "OBSERVING" and not policy.observing_only else 1
@@ -980,10 +993,11 @@ def require_worker_authority(store, db, policy, *, case=None, config=None, recip
     if policy.scope not in COMMERCIAL_SCOPES:
         raise FinancialHold("worker_authority_required")
     _public_gate(store, db, policy)
-    if policy.scope == "closed_e2e":
-        from .closed_e2e import require_scope
+    if policy.scope in ISOLATED_SCOPES:
+        from . import closed_e2e, closed_pilot
 
-        require_scope(db, case=case, config=config, recipient=recipient)
+        authority = closed_e2e if policy.scope == "closed_e2e" else closed_pilot
+        authority.require_scope(db, case=case, config=config, recipient=recipient)
 
 
 def authorize_public_beta(
@@ -1012,7 +1026,7 @@ def authorize_public_beta(
         ).fetchone():
             raise FinancialHold("activation_requires_settled_attempts")
         previous = policy_for(db)
-        if previous.scope == "closed_e2e":
+        if previous.scope in ISOLATED_SCOPES:
             raise FinancialHold("closed_e2e_authority_immutable")
         if previous.scope == "public_beta" and any(
             getattr(previous, key) != getattr(policy, key)

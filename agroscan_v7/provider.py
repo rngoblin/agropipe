@@ -304,22 +304,26 @@ class QwenProvider:
 
     @classmethod
     def for_closed_e2e(cls, config, store):
-        from .budget import policy_for, require_worker_authority, FinancialHold
+        return cls.for_isolated_scope(config, store, "closed_e2e")
+
+    @classmethod
+    def for_isolated_scope(cls, config, store, scope):
+        from .budget import ISOLATED_SCOPES, policy_for, require_worker_authority, FinancialHold
 
         with store.db() as db:
             policy = policy_for(db)
-            if policy.scope != "closed_e2e" or policy.config_hash != config.digest:
+            if scope not in ISOLATED_SCOPES or policy.scope != scope or policy.config_hash != config.digest:
                 raise FinancialHold("closed_e2e_authority_mismatch")
             require_worker_authority(store, db, policy, config=config)
         return cls.for_canary(config)
 
     def execute_reserved(self, store, lease, request):
-        from .budget import dispatch, policy_for
+        from .budget import ISOLATED_SCOPES, dispatch, policy_for
 
         if self.live:
             self.config.require_live_profile()
             with store.db() as db:
-                closed = policy_for(db).scope == "closed_e2e"
+                closed = policy_for(db).scope in ISOLATED_SCOPES
             if closed:
                 from .closed_e2e import verify_billing
 

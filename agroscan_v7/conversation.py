@@ -451,12 +451,14 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
     if not target:
         if not entitlement.remaining:
             return _result(texts.TEXT["quota"])
-        if _closed(db):
+        if _isolated(db):
             from .closed_e2e import limit_new_case
 
             try:
                 limit_new_case(store, db, client)
             except budget.FinancialHold as exc:
+                if str(exc) == "closed_pilot_case_limit":
+                    return _result(texts.TEXT["pilot_limit"])
                 if str(exc) != "closed_e2e_case_limit":
                     raise
                 return _result(texts.TEXT["one_case"])
@@ -482,8 +484,9 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
     return _result(_feedback(db, session, result), case=case, kind="intake_feedback")
 
 
-def _closed(db):
-    return db.execute("SELECT 1 FROM sqlite_master WHERE name='closed_e2e_authority' AND type='table'").fetchone()
+def _isolated(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                      "AND name IN ('closed_e2e_authority','closed_pilot_authority')").fetchone()
 
 
 def has_waiting(store, case, binding):

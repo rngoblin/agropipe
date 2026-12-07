@@ -172,7 +172,7 @@ def run_once(store, *, handoff_only=False, commercial_case=None):
             or approval["expires"] <= store.now()
             or db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
             or policy.scope not in budget.COMMERCIAL_SCOPES or policy.expires <= store.now()
-            or (policy.scope == "closed_e2e" and commercial_case is None)
+            or (policy.scope in budget.ISOLATED_SCOPES and commercial_case is None)
             or approval["model_config_sha256"] != policy.config_hash
         ):
             raise Conflict("automatic_release_hold")

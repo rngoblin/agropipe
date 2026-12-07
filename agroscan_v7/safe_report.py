@@ -22,7 +22,7 @@ def enabled():
 
 def _authority(store, db, case, recipient):
     policy = budget.policy_for(db)
-    if (not enabled() or policy.scope != "closed_e2e" or policy.expires <= store.now()
+    if (not enabled() or policy.scope not in budget.ISOLATED_SCOPES or policy.expires <= store.now()
             or any(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone())):
         raise Conflict("safe_document_hold")
     budget.require_worker_authority(store, db, policy, case=case, recipient=recipient)
@@ -81,7 +81,7 @@ def _candidate(store, db, case, recipient):
     if not row or row[0] not in TERMINAL:
         return None
     policy = budget.policy_for(db)
-    if policy.scope != "closed_e2e":
+    if policy.scope not in budget.ISOLATED_SCOPES:
         return None
     _authority(store, db, case, recipient)
     evidence = _evidence(db, case, row[0])

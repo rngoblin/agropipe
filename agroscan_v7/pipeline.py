@@ -254,7 +254,7 @@ class Pipeline:
                     gate["reason"] == "unverified_treatment_text"
                 )
                 billing = {}
-                if scope == "closed_e2e":
+                if scope in budget.ISOLATED_SCOPES:
                     from .closed_e2e import verify_billing
 
                     billing["provider_billing"] = verify_billing(self.store, self.provider.config)

@@ -84,6 +84,8 @@ def limit_new_case(store, db, recipient):
     budget.require_worker_authority(store, db, policy, recipient=recipient)
     if policy.scope == "closed_e2e" and db.execute("SELECT 1 FROM cases LIMIT 1").fetchone():
         raise budget.FinancialHold("closed_e2e_case_limit")
+    if policy.scope == "closed_pilot" and db.execute("SELECT count(*) FROM cases").fetchone()[0] >= budget.PILOT_CASES:
+        raise budget.FinancialHold("closed_pilot_case_limit")
 
 
 def _require_balance(config, policy, *, used, reserve=0):
@@ -142,9 +144,12 @@ def _billed_micro(db, policy):
 def verify_billing(store, config, *, before_dispatch=False):
     with store.db() as db:
         policy = budget.policy_for(db)
-        if policy.scope != "closed_e2e":
-            raise budget.FinancialHold("closed_e2e_authority_required")
+        if policy.scope not in budget.ISOLATED_SCOPES:
+            raise budget.FinancialHold("isolated_authority_required")
         budget.require_worker_authority(store, db, policy, config=config)
+        if (before_dispatch and policy.scope == "closed_pilot"
+                and policy.expires <= store.now() + config.request_window_seconds + 5):
+            raise budget.FinancialHold("pilot_lease_shorter_than_request")
         if (policy.input_rate, policy.output_rate) != (INPUT_RATE, OUTPUT_RATE):
             raise budget.FinancialHold("closed_e2e_tariff_mismatch")
         used = _billed_micro(db, policy)
@@ -159,7 +164,8 @@ def _require_fresh_database(store, db):
     if tuple(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()) != (1, 1):
         raise budget.FinancialHold("activation_requires_both_holds")
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if tables.intersection(("public_beta_authority", "closed_e2e_authority", "commercial_runtime_scope")):
+    if tables.intersection(("public_beta_authority", "closed_e2e_authority", "closed_pilot_authority",
+                            "commercial_runtime_scope")):
         raise budget.FinancialHold("closed_e2e_fresh_database_required")
     if any(db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in (
         "budget_authority", "provider_calls", "cases", "max_events", "grants", "max_pilot_config"

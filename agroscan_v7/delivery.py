@@ -86,12 +86,12 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None,
             if not permit:
                 return False
             config = db.execute("SELECT * FROM max_pilot_config").fetchone()
-            from .budget import COMMERCIAL_SCOPES, policy_for, require_worker_authority
+            from .budget import COMMERCIAL_SCOPES, ISOLATED_SCOPES, policy_for, require_worker_authority
 
             governed = bool(
                 db.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' "
-                    "AND name IN ('public_beta_authority','closed_e2e_authority')"
+                    "AND name IN ('public_beta_authority','closed_e2e_authority','closed_pilot_authority')"
                 ).fetchone()
             )
             policy = policy_for(db) if governed else None
@@ -99,7 +99,7 @@ def run_once(store, transport, *, permit_id=None, commercial_case=None,
                 require_worker_authority(store, db, policy, case=commercial_case,
                                          recipient=permit["recipient"])
                 if (db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
-                        or (policy.scope == "closed_e2e" and not live_commercial)
+                        or (policy.scope in ISOLATED_SCOPES and not live_commercial)
                         or (live_commercial and (policy.scope not in COMMERCIAL_SCOPES
                                                  or policy.expires <= store.now()))):
                     return False

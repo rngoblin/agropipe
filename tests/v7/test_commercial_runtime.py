@@ -17,7 +17,7 @@ from io import BytesIO
 from PIL import Image, ImageOps
 from pypdf import PdfReader
 
-from agroscan_v7 import budget, closed_e2e, commercial, lifecycle, quality, release, safe_report, service, texts
+from agroscan_v7 import budget, closed_e2e, closed_pilot, commercial, lifecycle, quality, release, safe_report, service, texts
 from agroscan_v7.fixtures import envelope, synthetic_case
 from agroscan_v7.ingress_bridge import MAXForwarder
 from agroscan_v7.max_http import API, MAXHTTPTransport
@@ -50,6 +50,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.crm = MockCRM()
         self.models, self.messages, self.uploads = [], [], []
         self.outputs = guided.control_outputs()
+        self.reply_by_stage = False
         self.cached_input_tokens = 0
         self.attachment_failure = False
         self.fail_qwen = self.lose_notice = self.revoke_at_upload = False
@@ -115,12 +116,16 @@ class CommercialRuntimeTests(unittest.TestCase):
             return self.crm.respond(request)
         if str(request.url) == self.cfg.endpoint:
             self.assertEqual(request.headers["Authorization"], "Bearer " + self.cfg.api_key)
-            model = json.loads(request.content)["model"]
+            body = json.loads(request.content)
+            model = body["model"]
             self.assertEqual(model, "qwen/qwen4-max")
             self.models.append(request.content)
             if self.fail_qwen:
                 raise httpx.ReadTimeout("synthetic Qwen response loss")
-            data = envelope(self.outputs[(len(self.models) - 1) % 2],
+            index = (len(self.models) - 1) % 2
+            if self.reply_by_stage:
+                index = int(not any(item["type"] == "image_url" for item in body["messages"][1]["content"]))
+            data = envelope(self.outputs[index],
                             ident=f"synthetic-{len(self.models)}")
             data["usage"]["prompt_tokens_details"] = {"cached_tokens": self.cached_input_tokens}
             return httpx.Response(200, json={**data, "model": model})
@@ -253,6 +258,107 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.route_path.write_text(canonical(self.route))
         self.forwarder = MAXForwarder.from_file(self.route_path, self.webhook)
         return reported
+
+    def test_closed_pilot_keeps_two_companies_isolated_through_the_guarded_webhook(self):
+        from agroscan_v7.pilot_hook import Pilot
+        from test_phenology import visual_observation
+
+        self.store = Store.create(self.root / "invited.sqlite", now=lambda: self.now[0])
+        service.Store.return_value = self.store
+        self.args.db, self.args.closed_pilot = str(self.store.path), True
+        self.document["database_path"] = str(self.store.path)
+        self.profile.write_text(canonical(self.document))
+        self.route["v7_users"] = ["10001", "20002"]
+        self.route_path.write_text(canonical(self.route))
+        edge = self.private("edge.json", canonical({**self.route, "accept_new_v7": False,
+                            "exclusive_v7": False, "legacy_new_events": True}))
+        self.private("historical-v7-routes.json", canonical({"bot": self.bot, "routes": {}}))
+        guard = Pilot(edge, self.webhook, closed_pilot=True)
+        admin = lifecycle.Actor("test", "admin")
+        for hold in ("inference", "delivery"):
+            lifecycle.set_hold(self.store, admin, hold, True)
+        limit = budget.PILOT_LIMIT_MICRO
+        expiry = int(self.store.now()) + closed_pilot.DURATION
+        policy = budget.BudgetPolicy(self.cfg.digest, expiry, global_micro=limit, daily_micro=limit,
+            request_micro=34_000_000, case_micro=203_000_000, max_calls=6, input_rate=300_000_000,
+            output_rate=900_000_000, provider="proxyapi", model=self.cfg.model, currency="RUB",
+            scope="closed_pilot", budget_id="fixture-pilot", database_path=str(self.store.path),
+            template_sha256=budget.template_digest(), external_headroom_micro=limit,
+            evidence_expires=expiry, maximum_exposure_verified=True, approval_reference="fixture",
+            permission_reference="fixture", exposure_review_reference="fixture")
+        authority = {"schema": closed_pilot.VERSION, "policy": asdict(policy), "bot": self.bot,
+                     "members": {"10001": "org-a", "20002": "org-b"}, "crm_origin": self.origin,
+                     "key_sha256": hashlib.sha256(self.cfg.api_key.encode()).hexdigest()}
+
+        def balance(_key, *, timeout):
+            used = self.query("SELECT coalesce(sum(actual_micro),0) FROM call_settlements")[0]
+            return {"source": "authenticated_balance", "limit_micro": limit, "used_micro": used,
+                    "remaining_micro": limit - used}
+
+        self.enterContext(patch("agroscan_v7.proxyapi_balance.inspect", side_effect=balance))
+        path = self.private("pilot-authority.json", canonical(authority))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        with patch("agroscan_v7.proxyapi_balance.inspect", return_value={
+            "source": "authenticated_balance", "limit_micro": 250_000_000,
+            "used_micro": 0, "remaining_micro": 250_000_000,
+        }), self.assertRaisesRegex(budget.FinancialHold, "provider_budget_unconfirmed"):
+            closed_pilot.install(self.store, path, digest, self.cfg)
+        self.assertIsNone(self.query("SELECT name FROM sqlite_master WHERE name='closed_pilot_authority'"))
+        closed_pilot.install(self.store, path, digest, self.cfg)
+        self.assertTrue(service.public_authority_ready(self.store, closed_pilot=True))
+        self.assertFalse(service.public_authority_ready(self.store, closed_e2e=True))
+        os.environ[safe_report.FLAG] = "1"
+        self.book["rules"] = {}
+        self.outputs = visual_observation()
+        self.reply_by_stage = True
+        self.web()
+        guard.target.transport = self.forwarder.transport
+
+        def forward(mid, user, *, text=None, photos=True, attachment=None, legacy=None):
+            event = SimpleNamespace(event_type="message_created", source_event_id=mid, serialization_key=str(user))
+            body = json.loads(self.message(mid, subject=user, text=text, photos=photos))
+            if attachment:
+                body["message"]["body"]["attachments"] = [attachment]
+            if not guard.match(event, body):
+                return "legacy"
+            return asyncio.run(guard.forward(canonical(body).encode(), self.headers, event, legacy))
+
+        self.assertEqual(forward("ordinary-while-closed", 98888), "legacy")
+        with self.assertRaisesRegex(Conflict, "v7_ingress_paused"):
+            forward("paused-voice", 10001, photos=False, attachment={"type": "audio"})
+        self.assertEqual(forward("already-accepted-by-legacy", 10001, legacy=object()), "legacy_duplicate")
+        self.assertEqual(self.query("SELECT count(*) FROM max_events")[0], 0)
+        self.assertEqual((self.crm.charges, len(self.models)), (0, 0))
+        lifecycle.set_hold(self.store, admin, "inference", False)
+        self.deliveries_allowed()
+        self.private("pilot-until", str(int(time.time()) + 3600))
+        self.assertEqual(forward("pilot-company-a", 10001), "persisted")
+        self.assertEqual(forward("pilot-company-b", 20002), "persisted")
+        self.until(lambda: self.query("SELECT count(*) FROM clarification_outbox WHERE state='API_ACK'")[0],
+                   lambda count: count == 2, timeout=30)
+        self.assertEqual((self.crm.charges, len(self.models)), (2, 4))
+        (self.root / "pilot-until").unlink()
+        with self.assertRaisesRegex(Conflict, "v7_ingress_paused"):
+            forward("watchdog-gap", 10001, text="Заметны по всему полю.", photos=False)
+        self.assertEqual(forward("ordinary-during-pause", 98888), "legacy")
+        self.assertEqual(forward("pilot-company-a", 10001), "persisted")
+        self.private("pilot-until", str(int(time.time()) + 3600))
+        self.assertEqual(forward("watchdog-gap", 10001, text="Заметны по всему полю.", photos=False), "persisted")
+        self.assertEqual(forward("watchdog-gap", 10001, text="Заметны по всему полю.", photos=False), "persisted")
+        case = self.query("SELECT case_id FROM admissions WHERE identity='10001'")[0]
+        self.until(lambda: self.query("SELECT state FROM cases WHERE id=?", (case,))[0],
+                   lambda state: state in ("QUALITY_HOLD", "QUALITY_PAUSED", "DELIVERY_ACCEPTED"), timeout=35)
+        gate = self.store.checkpoint(case, "VALIDATING")
+        self.assertIn(gate["quality_gate"]["reason"], safe_report.HOLD_REASONS)
+        self.until(lambda: self.query("SELECT count(*) FROM outbox WHERE state='API_ACCEPTED' AND recipient='10001'")[0],
+                   lambda count: count == 1, timeout=40)
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (2, 6, 1))
+        self.assertEqual([user for user, message in self.messages if "attachments" in message], [10001])
+        with patch.object(budget, "PILOT_CASES", 2):
+            with self.store.db(write=True) as db, self.assertRaisesRegex(budget.FinancialHold, "closed_pilot_case_limit"):
+                closed_e2e.limit_new_case(self.store, db, "10001")
+        self.crm.members["20002"] = ("org-a", "employee-2")
+        self.assertEqual(forward("company-changed", 20002), "denied")
 
     def test_closed_e2e_single_recipient_one_case_and_four_calls(self):
         self.cached_input_tokens = 512

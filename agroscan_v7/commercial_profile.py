@@ -13,7 +13,7 @@ from .store import APP_ID, Conflict, Store, canonical
 
 class CommercialProfile:
     @classmethod
-    def load(cls, path, store, *, release, bot, secret, closed_recipient=None):
+    def load(cls, path, store, *, release, bot, secret, closed_recipient=None, closed_pilot=False):
         from .commercial import CRM
 
         try:
@@ -34,13 +34,17 @@ class CommercialProfile:
                 from .closed_e2e import require_route
 
                 require_route(store, route, config["crm_origin"], closed_recipient)
+            if closed_pilot:
+                from .closed_pilot import require_route
+
+                require_route(store, route, config["crm_origin"])
             ledger = Store(route["route_db"])
             if ledger.path == store.path or ledger.path.samefile(store.path):
                 raise ValueError()
             crm = CRM.from_profile(config["crm_profile"], allowed_origin=config["crm_origin"])
             result = cls(store, bot, ledger, tuple(route["v7_users"]), crm, config["crm_origin"],
                          crm_admission=route["admission_mode"] == "crm",
-                         closed_recipient=closed_recipient)
+                         closed_recipient=closed_recipient, closed_pilot=closed_pilot)
             result._route_query("SELECT 1 FROM bridge_routes LIMIT 1")
             return result
         except Conflict:
@@ -49,16 +53,20 @@ class CommercialProfile:
             raise Conflict("commercial_profile_invalid") from None
 
     def __init__(self, store, bot, ledger, users, crm, origin, *,
-                 crm_admission=False, closed_recipient=None):
+                 crm_admission=False, closed_recipient=None, closed_pilot=False):
         self.store_path, self.bot, self.ledger, self.crm = store.path, bot, ledger, crm
         self.users = frozenset(users)
         self.crm_admission = crm_admission
         self.closed_recipient = closed_recipient
+        self.budget_scope = "closed_pilot" if closed_pilot else "closed_e2e" if closed_recipient else "public_beta"
+        self.isolated = closed_pilot or closed_recipient is not None
         scope = [bot, str(ledger.path), origin]
         if crm_admission:
             scope.append("crm")
         if closed_recipient is not None:
             scope.extend(("closed_e2e", closed_recipient))
+        if closed_pilot:
+            scope.extend(("closed_pilot", sorted(self.users)))
         self.scope = canonical(scope)
 
     def bind(self, store):
@@ -118,14 +126,20 @@ class CommercialProfile:
             row = db.execute("SELECT scope FROM commercial_runtime_scope WHERE id=1").fetchone()
             if not row or row["scope"] != self.scope:
                 raise Conflict("commercial_runtime_scope_mismatch")
-            if self.closed_recipient is not None:
+            if self.isolated:
                 from .budget import FinancialHold, policy_for, require_worker_authority
 
                 policy = policy_for(db)
-                if policy.scope != "closed_e2e":
-                    raise FinancialHold("closed_e2e_authority_mismatch")
+                if policy.scope != self.budget_scope:
+                    raise FinancialHold("isolated_authority_mismatch")
                 require_worker_authority(store, db, policy, recipient=self.closed_recipient,
                                          config=provider.config if provider else None)
+
+    def require_company(self, store, user, entitlement):
+        if self.budget_scope == "closed_pilot":
+            from .closed_pilot import require_member
+
+            require_member(store, user, entitlement.company)
 
     def require_event(self, user, key, digest):
         if not self.crm_admission and user not in self.users:

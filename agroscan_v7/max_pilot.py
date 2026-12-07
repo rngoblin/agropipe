@@ -165,6 +165,8 @@ class Receiver:
                 with self.store.db() as db:
                     access.require_active(db, user)
                 resolved = self.adapter.crm.resolve(config["bot_id"], user, self.store.now())
+                if profile is not None:
+                    profile.require_company(self.store, user, resolved)
                 if not self.adapter.dialogue:
                     try:
                         _, target, _ = intake.parse(command)
@@ -394,13 +396,13 @@ def authorize_delivery(store, actor, outbox_id, *, expires, public_beta=False, c
         ).fetchone()
         config = db.execute("SELECT * FROM max_pilot_config").fetchone()
         if public_beta:
-            from .budget import COMMERCIAL_SCOPES, policy_for, require_worker_authority
+            from .budget import COMMERCIAL_SCOPES, ISOLATED_SCOPES, policy_for, require_worker_authority
             from .release import require_delivery_evidence
 
             policy = policy_for(db)
             if (
                 policy.scope not in COMMERCIAL_SCOPES
-                or (policy.scope == "closed_e2e" and commercial_case is None)
+                or (policy.scope in ISOLATED_SCOPES and commercial_case is None)
                 or db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
             ):
                 raise Conflict("public_delivery_hold")

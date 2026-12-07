@@ -441,6 +441,8 @@ class Flow:
                 raise Conflict("crm_access_denied")
             access.require_active(db, row["identity"])
         entitlement = self.crm.resolve(row["bot"], row["identity"], self.store.now())
+        if self.profile:
+            self.profile.require_company(self.store, row["identity"], entitlement)
         with self.store.db() as db:
             require_binding(db, case, entitlement, row["bot"], row["identity"])
         return row["identity"]
@@ -455,14 +457,14 @@ class Flow:
                     if self.profile else "0")
         with self.store.db() as db:
             rows = db.execute(
-                "SELECT c.id,c.state,c.updated,cc.pending,cc.synced,cc.charged,"
+                "SELECT c.id,c.state,c.updated,a.identity,cc.pending,cc.synced,cc.charged,"
                 "coalesce((SELECT max(revision) FROM intake_revisions WHERE case_id=c.id),0) AS revision,"
                 "EXISTS(SELECT 1 FROM reports WHERE case_id=c.id) AS has_report,"
                 "(SELECT state FROM clarification_outbox WHERE case_id=c.id AND phase=c.state "
                 " AND revision=coalesce((SELECT max(revision) FROM intake_revisions WHERE case_id=c.id),0)) AS notice,"
                 f"{dialogue} AS dialogue,"
                 "EXISTS(SELECT 1 FROM jobs WHERE case_id=c.id AND state='READY' AND available<=?) AS work "
-                "FROM commercial_cases cc JOIN cases c ON c.id=cc.case_id "
+                "FROM commercial_cases cc JOIN cases c ON c.id=cc.case_id JOIN admissions a ON a.case_id=c.id "
                 "WHERE c.id>? AND cc.retry_at<=? ORDER BY c.id LIMIT 32",
                 (self.store.now(), self.cursor, self.store.now()),
             ).fetchall()
@@ -487,13 +489,13 @@ class Flow:
             inactive = (row["dialogue"] and state in ("INTAKE_CLARIFY", "QUALITY_CLARIFY")
                         and row["updated"] <= self.store.now() - intake.DIALOGUE_IDLE_SECONDS)
             needs_safe_pdf = False
-            if (self.profile and self.profile.closed_recipient and row["dialogue"] and not row["has_report"]
+            if (self.profile and self.profile.isolated and row["dialogue"] and not row["has_report"]
                     and inference_enabled and not delivery_hold and safe_report.enabled()
                     and state in safe_report.TERMINAL):
                 with self.store.db() as db:
                     try:
                         needs_safe_pdf = safe_report._candidate(
-                            self.store, db, row["id"], self.profile.closed_recipient,
+                            self.store, db, row["id"], row["identity"],
                         ) is not None
                     except Conflict:
                         pass
@@ -537,6 +539,17 @@ class Flow:
         delivery.recover(self.store)
         try:
             recipient = self._active(case)
+            if self.profile and self.profile.budget_scope == "closed_pilot" and not (row["charged"] or row["pending"]):
+                from .budget import policy_for, round_capacity
+
+                with self.store.db() as db:
+                    config = self.provider.config
+                    starting = (db.execute("SELECT state FROM cases WHERE id=?", (case,)).fetchone()[0] == "RECEIVED"
+                                and _inference_authorized(self.store, db, config.digest, case=case))
+                    if starting:
+                        round_capacity(db, policy_for(db), config, case, 2, self.store.now())
+                if starting:
+                    closed_e2e.verify_billing(self.store, config, before_dispatch=True)
             if self.profile is not None and conversation.has_waiting(self.store, case, row):
                 active = self.crm.resolve(row["bot"], recipient, self.store.now())
                 with self.store.db(write=True) as db:
@@ -563,7 +576,7 @@ class Flow:
                         return True
                 if state in clarifications.HOLD_STATES or state == "DELIVERY_ACCEPTED" and self.profile:
                     clarifications.prepare(self.store, db, case)
-            if (self.profile and self.profile.closed_recipient and state in safe_report.TERMINAL
+            if (self.profile and self.profile.isolated and state in safe_report.TERMINAL
                     and safe_report.queue(self.store, case, recipient, self.provider.config)):
                 return True
             if self.profile is not None:
@@ -596,7 +609,7 @@ class Flow:
                 return False
             def confirm_entitlement():
                 self._active(case)
-                if restricted:
+                if restricted or (self.profile and self.profile.budget_scope == "closed_pilot"):
                     closed_e2e.verify_billing(self.store, self.provider.config)
 
             confirm_entitlement()

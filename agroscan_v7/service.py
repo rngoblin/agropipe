@@ -167,14 +167,14 @@ def create_app(
     return api
 
 
-def public_authority_ready(store, *, closed_e2e=False):
+def public_authority_ready(store, *, closed_e2e=False, closed_pilot=False):
     """An expired authority disables executors, not health/inspection startup."""
     from .budget import FinancialHold, policy_for, require_worker_authority
 
     try:
         with store.db() as db:
             policy = policy_for(db)
-            scope = "closed_e2e" if closed_e2e else "public_beta"
+            scope = "closed_pilot" if closed_pilot else "closed_e2e" if closed_e2e else "public_beta"
             if policy.scope != scope or policy.expires <= store.now():
                 return False
             require_worker_authority(store, db, policy)
@@ -192,7 +192,9 @@ def main():
     parser.add_argument("--release", required=True)
     parser.add_argument("--voice-config")
     parser.add_argument("--commercial-config")
-    parser.add_argument("--closed-e2e", action="store_true")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--closed-e2e", action="store_true")
+    scope.add_argument("--closed-pilot", action="store_true")
     args = parser.parse_args()
     api = build_app(args)
     uvicorn.run(api, host="127.0.0.1", port=args.port, access_log=False)
@@ -231,11 +233,16 @@ def build_app(args):
     direct = os.environ.get("AGROSCAN_V7_DIRECT_MAX") == "1"
     commercial = os.environ.get("AGROSCAN_V7_COMMERCIAL_RUNTIME") == "1"
     closed_e2e = getattr(args, "closed_e2e", False)
+    closed_pilot = getattr(args, "closed_pilot", False)
+    if closed_pilot and closed_e2e:
+        raise Conflict("isolated_runtime_scope_conflict")
     if commercial != bool(args.commercial_config):
         raise Conflict("explicit_commercial_profile_required")
-    if closed_e2e and not commercial:
+    if (closed_e2e or closed_pilot) and not commercial:
         raise Conflict("closed_e2e_commercial_profile_required")
-    if closed_e2e and not public_authority_ready(store, closed_e2e=True):
+    if (closed_e2e or closed_pilot) and not public_authority_ready(
+        store, closed_e2e=closed_e2e, closed_pilot=closed_pilot,
+    ):
         raise Conflict("closed_e2e_runtime_not_authorized")
     if not commercial and direct and CommercialProfile.is_bound(store):
         raise Conflict("commercial_runtime_profile_required")
@@ -253,7 +260,7 @@ def build_app(args):
     )
     public_worker = os.environ.get(
         "AGROSCAN_V7_PUBLIC_WORKER"
-    ) == "1" and public_authority_ready(store, closed_e2e=closed_e2e)
+    ) == "1" and public_authority_ready(store, closed_e2e=closed_e2e, closed_pilot=closed_pilot)
     profile = None
     completed_bridge = Bridge(
         store,
@@ -271,7 +278,7 @@ def build_app(args):
             raise Conflict("commercial_runtime_not_authorized")
         profile = CommercialProfile.load(args.commercial_config, store, release=args.release,
                                          bot=bot, secret=secret,
-                                         closed_recipient=user if closed_e2e else None)
+                                         closed_recipient=user if closed_e2e else None, closed_pilot=closed_pilot)
 
     pipeline = provider = None
     if public_worker:
@@ -279,8 +286,11 @@ def build_app(args):
         from .pipeline import Pipeline
 
         config = worker_config()
-        provider = (QwenProvider.for_closed_e2e(config, store) if closed_e2e
-                    else QwenProvider.for_public_beta(config, store))
+        if closed_pilot:
+            provider = QwenProvider.for_isolated_scope(config, store, "closed_pilot")
+        else:
+            provider = (QwenProvider.for_closed_e2e(config, store) if closed_e2e
+                        else QwenProvider.for_public_beta(config, store))
         if profile is None:
             pipeline = Pipeline(store, provider)
         else:

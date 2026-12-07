@@ -140,8 +140,7 @@ class MAXAdapter:
 
             with store.db() as db:
                 policy = policy_for(db)
-                expected = ("closed_e2e" if commercial_profile and commercial_profile.closed_recipient
-                            else "public_beta")
+                expected = commercial_profile.budget_scope if commercial_profile else "public_beta"
                 if policy.scope != expected:
                     raise Conflict("public_authority_required")
                 require_worker_authority(store, db, policy)
@@ -169,8 +168,12 @@ class MAXAdapter:
 
     def require_commercial_event(self, event, user, mid):
         if self.commercial_profile is not None:
-            if self.commercial_profile.closed_recipient:
+            if self.commercial_profile.isolated:
                 self.commercial_profile.require_runtime(self.store)
+            if self.commercial_profile.budget_scope == "closed_pilot":
+                with self.store.db() as db:
+                    if any(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()):
+                        raise Conflict("pilot_paused")
             key = hashlib.sha256(canonical([self.scope, mid]).encode()).hexdigest()
             digest = hashlib.sha256(canonical(event).encode()).hexdigest()
             self.commercial_profile.require_event(user, key, digest)
@@ -260,6 +263,7 @@ class MAXAdapter:
         with self.store.db() as db:
             access.require_active(db, client)
         entitlement = self.crm.resolve(self.scope, client, self.store.now())
+        self.commercial_profile.require_company(self.store, client, entitlement)
         with self.store.db() as db:
             self.commercial_profile.require_membership(db, key, entitlement)
             if saved := conversation.saved_reply(db, key):
@@ -415,7 +419,7 @@ class MAXAdapter:
             return error
         with self.store.db(write=True) as db:
             access.require_active(db, client)
-            if (self.commercial_profile and self.commercial_profile.closed_recipient
+            if (self.commercial_profile and self.commercial_profile.isolated
                     and target is None and not intake.replay(db, key, digest)):
                 from .closed_e2e import limit_new_case
 
