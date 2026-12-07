@@ -188,7 +188,7 @@ TasksMax=96
 RuntimeMaxSec=604800
 Restart=on-failure
 RestartSec=10
-ExecStart=/usr/local/bin/python3 -B /opt/agroscan-v7/scripts/agroscan_v7_timeweb_pilot.py serve
+ExecStart=/usr/bin/env /usr/local/bin/python3 -B /opt/agroscan-v7/scripts/agroscan_v7_timeweb_pilot.py serve
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -228,7 +228,10 @@ activate() {
     test "$(sha256sum "$pilot/proxyapi-pilot-key" | cut -d' ' -f1)" = "$(cat "$pilot/key-provider-scope-verified")"
     cmp -s "$pilot/prior-webhook.conf" "$drop"
     health_legacy
+    test -x "$rootfs/usr/local/bin/python3" && test -x "$rootfs/usr/bin/env"
     write_units
+    systemd-analyze verify "/etc/systemd/system/$unit" "/etc/systemd/system/$watch" \
+        /etc/systemd/system/agroscan-v7-pilot-crm-relay.service
     systemctl start agroscan-v7-pilot-crm-relay.service
     for n in {1..30}; do test ! -S "$relay/https.sock" || break; sleep 0.1; done
     test -S "$relay/https.sock"
