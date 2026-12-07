@@ -217,6 +217,8 @@ def render_body(normalized, result, date, *, restricted):
         f"{visible[0]} {texts.TEXT['preliminary_limit']}" if has_damage else
         f"{texts.TEXT['report_findings_unknown']} {texts.TEXT['preliminary_limit']}"
     )
+    if restricted:
+        summary += " " + texts.TEXT["report_restricted_use"]
     inputs = tuple(row for row in sections["report_inputs"] if row not in stage)
     analyses = (
         f'<div class="analysis"><section><h2>{texts.TEXT["report_inputs"]}</h2>' + _list(inputs)
@@ -244,6 +246,7 @@ def render_body(normalized, result, date, *, restricted):
         limits = limits[:-1]
     else:
         sources = sections["report_sources"]
+        limits = limits[:-1]
     citation = (
         f'<p><a href="{NUTRITION_REFERENCE}">University of Minnesota Extension · сравнительный отбор образцов, 2023</a></p>'
         if nutrition else ""

@@ -162,9 +162,10 @@ class PipelineTests(unittest.TestCase):
             candidates = book["research_candidates"]
             self.assertEqual(candidates["status"], "scientific_validation_required")
             ids = {rule["id"] for rule in candidates["rules"]}
-            self.assertEqual(len(ids), 14)
+            self.assertEqual(len(ids), 16)
             self.assertTrue({"corn-nclb", "corn-gls", "corn-rootworm", "corn-storm", "corn-stem-borer",
-                             "corn-bollworm", "corn-wireworm", "corn-root-white-grub"} <= ids)
+                             "corn-bollworm", "corn-wireworm", "corn-root-white-grub",
+                             "corn-colonial-aphids", "corn-silk-clipping-beetles"} <= ids)
             self.assertNotIn("https://", json.dumps(candidates))
             self.assertNotIn("image_url", request.body_json)
 
