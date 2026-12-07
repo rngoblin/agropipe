@@ -369,7 +369,9 @@ def policy_for(db):
     if row is None and db.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='closed_e2e_authority'"
     ).fetchone():
-        row = db.execute("SELECT policy FROM closed_e2e_authority WHERE id=1").fetchone()
+        from .closed_e2e import current_policy
+
+        return current_policy(db)
     if row is None:
         row = db.execute("SELECT policy FROM budget_authority WHERE id=1").fetchone()
     if row is None:

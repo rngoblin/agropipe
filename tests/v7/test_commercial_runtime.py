@@ -5,6 +5,7 @@ import json
 import os
 import time
 import unittest
+from contextlib import ExitStack
 from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -164,9 +165,9 @@ class CommercialRuntimeTests(unittest.TestCase):
             m["body"]["attachments"] = []
         return canonical(event).encode()
 
-    def web(self):
+    def web(self, context=None):
         api = service.build_app(self.args)
-        client = self.enterContext(TestClient(api))
+        client = context.enter_context(TestClient(api)) if context else self.enterContext(TestClient(api))
 
         def loopback(request):
             response = client.post("/internal/max", headers=dict(request.headers), content=request.content)
@@ -414,6 +415,84 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertIn("не подтверждает диагноз", content)
         self.assertNotIn("пероноспороз", content.lower())
         self.assertEqual(len(page.images), 4)
+
+    def test_closed_e2e_resumes_same_case_after_expiry_and_delivers_one_pdf(self):
+        from test_phenology import visual_observation
+
+        actor = lifecycle.Actor("test", "admin")
+        observed_balance = self.prepare_closed(iterative=True)
+        self.book["rules"] = {}
+        self.outputs = visual_observation()
+        os.environ[safe_report.FLAG] = "1"
+        initial = self.message("resume-original-photos", text=None)
+        lifecycle.set_hold(self.store, actor, "inference", False)
+        self.deliveries_allowed()
+        with ExitStack() as context:
+            self.web(context)
+            self.forward(initial)
+            self.until(lambda: self.query("SELECT state FROM clarification_outbox"), lambda row: row and row[0] == "API_ACK")
+        case = self.query("SELECT id FROM cases")[0]
+        self.assertEqual((self.crm.charges, len(self.models)), (1, 2))
+        previous_policy = self.query("SELECT policy FROM closed_e2e_authority")[0]
+        template = json.loads(previous_policy)["template_sha256"]
+        materials = self.query("SELECT payload FROM intake_revisions WHERE revision=1")[0]
+        outcome = self.store.checkpoint(case, "VALIDATING")
+        with self.store.db() as db:
+            requests = list(db.execute("SELECT * FROM dispatch_receipts ORDER BY created,job_id"))
+        for hold in ("inference", "delivery"):
+            lifecycle.set_hold(self.store, actor, hold, True)
+        self.now[0] += 8 * 86400
+        self.crm.expiry = self.now[0] + 86400
+        self.assertFalse(service.public_authority_ready(self.store, closed_e2e=True))
+        parked = MAXForwarder.from_file(self.private("max-parked.json", canonical({
+            **self.route, "accept_new_v7": False, "exclusive_v7": False, "legacy_new_events": True,
+        })), self.webhook)
+        self.assertEqual(parked.bridge.route(initial, self.headers), "v7")
+
+        normal_balance = observed_balance.side_effect
+        observed_balance.side_effect = lambda *a, **kw: {
+            **normal_balance(*a, **kw), "remaining_micro": 0,
+        }
+        with self.assertRaisesRegex(budget.FinancialHold, "provider_budget_unconfirmed"):
+            closed_e2e.resume(self.store, case, self.cfg, seconds=1200, previous_template=template)
+        self.assertFalse(service.public_authority_ready(self.store, closed_e2e=True))
+        observed_balance.side_effect = normal_balance
+        with self.assertRaisesRegex(budget.FinancialHold, "closed_e2e_case_denied"):
+            closed_e2e.resume(self.store, "another-case", self.cfg, seconds=1200, previous_template=template)
+        with self.assertRaisesRegex(budget.FinancialHold, "closed_e2e_key_mismatch"):
+            closed_e2e.resume(self.store, case, replace(self.cfg, api_key="fixture-other-key"),
+                              seconds=1200, previous_template=template)
+        with self.assertRaisesRegex(budget.FinancialHold, "closed_e2e_resume_scope_mismatch"):
+            closed_e2e.resume(self.store, case, self.cfg, seconds=1200, previous_template="0" * 64)
+        self.assertIsNone(self.query("SELECT name FROM sqlite_master WHERE name='closed_e2e_renewals'"))
+
+        next_template = "e" * 64
+        self.enterContext(patch.object(budget, "template_digest", return_value=next_template))
+        receipt = closed_e2e.resume(self.store, case, self.cfg, seconds=1200, previous_template=template)
+        self.assertEqual(receipt["remaining_calls"], 4)
+        self.assertEqual(receipt["billed_micro"], outcome["provider_billing"]["billed_micro"])
+        self.assertEqual(self.query("SELECT policy FROM closed_e2e_authority")[0], previous_policy)
+        self.assertEqual(self.query("SELECT payload FROM intake_revisions WHERE revision=1")[0], materials)
+        self.assertEqual(self.store.checkpoint(case, "VALIDATING"), outcome)
+        with self.store.db() as db:
+            self.assertEqual(list(db.execute("SELECT * FROM dispatch_receipts ORDER BY created,job_id")), requests)
+        self.assertEqual(lifecycle.controls(self.store), {"inference_hold": 1, "delivery_hold": 1})
+        self.assertTrue(service.public_authority_ready(self.store, closed_e2e=True))
+        with self.assertRaisesRegex(budget.FinancialHold, "closed_e2e_authority_still_active"):
+            closed_e2e.resume(self.store, case, self.cfg, seconds=1200, previous_template=next_template)
+
+        lifecycle.set_hold(self.store, actor, "inference", False)
+        self.deliveries_allowed()
+        self.web()
+        self.forward(initial)
+        answer = self.message("resume-new-information", text="Заметны по всему полю.", photos=False)
+        self.forward(answer)
+        self.forward(answer)
+        self.until(lambda: self.crm.records.get(case),
+                   lambda row: row and row["status"] == "DELIVERED", timeout=40)
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 4, 1))
+        self.assertEqual(self.query("SELECT id FROM cases")[0], case)
+        self.assertEqual(self.query("SELECT count(*) FROM cases")[0], 1)
 
     def test_closed_restricted_pdf_rechecks_entitlement_after_upload(self):
         self.revoke_at_upload = True

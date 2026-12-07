@@ -1,6 +1,7 @@
-"""Install and enforce a single-recipient financial authority on a fresh test DB."""
+"""Install and resume single-recipient financial authority for the closed test."""
 
 import argparse
+from dataclasses import replace
 import hashlib
 import hmac
 import json
@@ -22,6 +23,23 @@ OUTPUT_RATE = 900_000_000
 STANDARD_AUTHORITY = "agro.v7.closed-e2e-authority/v1"
 ITERATIVE_AUTHORITY = "agro.v7.closed-e2e-iterative-authority/v1"
 
+
+
+def current_policy(db):
+    row = db.execute("SELECT policy FROM closed_e2e_authority WHERE id=1").fetchone()
+    if row is None:
+        raise budget.FinancialHold("closed_e2e_authority_required")
+    policy = budget.BudgetPolicy(**json.loads(row[0]))
+    if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='closed_e2e_renewals'"
+    ).fetchone():
+        last = db.execute(
+            "SELECT expires,template_sha256 FROM closed_e2e_renewals ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if last:
+            policy = replace(policy, expires=last[0], evidence_expires=last[0], template_sha256=last[1])
+    policy.validate()
+    return policy
 
 
 def _scope(db):
@@ -208,19 +226,99 @@ def install(store, path, approval_sha256, config):
             )
 
 
+def _resume_snapshot(store, db, case, config, previous_template):
+    if tuple(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()) != (1, 1):
+        raise budget.FinancialHold("activation_requires_both_holds")
+    policy = budget.policy_for(db)
+    if (policy.scope != "closed_e2e" or policy.database_path != str(store.path)
+            or policy.config_hash != config.digest or policy.template_sha256 != previous_template
+            or (policy.input_rate, policy.output_rate) != (INPUT_RATE, OUTPUT_RATE)):
+        raise budget.FinancialHold("closed_e2e_resume_scope_mismatch")
+    if policy.expires > store.now():
+        raise budget.FinancialHold("closed_e2e_authority_still_active")
+    require_scope(db, case=case, config=config)
+    row = db.execute(
+        "SELECT c.state,cc.charged FROM cases c JOIN commercial_cases cc ON cc.case_id=c.id WHERE c.id=?",
+        (case,),
+    ).fetchone()
+    if (row[0] not in ("QUALITY_CLARIFY", "QUALITY_PAUSED", "QUALITY_INPUT_RECEIVED") or row[1] != 1
+            or db.execute("SELECT 1 FROM reports WHERE case_id=?", (case,)).fetchone()
+            or db.execute("SELECT 1 FROM jobs WHERE state='RUNNING'").fetchone()):
+        raise budget.FinancialHold("closed_e2e_case_not_resumable")
+    if db.execute(
+        "SELECT 1 FROM provider_calls c JOIN jobs j ON j.id=c.job_id "
+        "LEFT JOIN dispatch_receipts d ON d.job_id=c.job_id "
+        "WHERE j.case_id!=? OR d.job_id IS NULL OR c.request_hash!=d.request_hash LIMIT 1", (case,),
+    ).fetchone():
+        raise budget.FinancialHold("unresolved_exposure")
+    used = _billed_micro(db, policy)
+    calls = db.execute("SELECT count(*) FROM dispatch_receipts").fetchone()[0]
+    remaining = policy.max_calls - calls
+    if remaining < 0:
+        raise budget.FinancialHold("case_call_limit")
+    reserve = budget.round_capacity(db, policy, config, case, remaining, store.now()) if remaining else 0
+    return policy, used, calls, remaining * reserve
+
+
+def resume(store, case, config, *, seconds, previous_template):
+    """Append a fresh time limit to the same charged case and reconcile its existing ledger."""
+    if type(seconds) is not int or not 1 <= seconds <= 3600:
+        raise budget.FinancialHold("invalid_closed_e2e_resume_duration")
+    config.require_live_profile()
+    with store.db(write=True) as db:
+        snapshot = _resume_snapshot(store, db, case, config, previous_template)
+    policy, billed, calls, reserve = snapshot
+    reading = _require_balance(config, policy, used=billed, reserve=reserve)
+    with store.db(write=True) as db:
+        if _resume_snapshot(store, db, case, config, previous_template) != snapshot:
+            raise budget.FinancialHold("closed_e2e_resume_state_changed")
+        now = int(store.now())
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS closed_e2e_renewals("
+            "id INTEGER PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id), "
+            "expires INTEGER NOT NULL, template_sha256 TEXT NOT NULL, prior_expires INTEGER NOT NULL UNIQUE, "
+            "prior_template_sha256 TEXT NOT NULL, billed_micro INTEGER NOT NULL, calls INTEGER NOT NULL, "
+            "created INTEGER NOT NULL)"
+        )
+        for verb in ("UPDATE", "DELETE"):
+            db.execute(
+                f"CREATE TRIGGER IF NOT EXISTS closed_e2e_renewals_no_{verb.lower()} BEFORE {verb} "
+                "ON closed_e2e_renewals BEGIN SELECT RAISE(ABORT,'immutable'); END"
+            )
+        db.execute(
+            "INSERT INTO closed_e2e_renewals(case_id,expires,template_sha256,prior_expires,"
+            "prior_template_sha256,billed_micro,calls,created) VALUES(?,?,?,?,?,?,?,?)",
+            (case, now + seconds, budget.template_digest(), policy.expires, previous_template, billed, calls, now),
+        )
+    return {**reading, "remaining_calls": policy.max_calls - calls, "expires": now + seconds}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True)
-    parser.add_argument("--authority", required=True)
-    parser.add_argument("--approval-sha256", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--authority")
+    mode.add_argument("--resume-case")
+    parser.add_argument("--approval-sha256")
+    parser.add_argument("--previous-template-sha256")
+    parser.add_argument("--seconds", type=int)
     args = parser.parse_args()
     from .service import worker_config
 
     try:
-        install(Store(args.db), args.authority, args.approval_sha256, worker_config())
+        if args.resume_case:
+            if not args.previous_template_sha256 or args.seconds is None or args.approval_sha256:
+                parser.error("Resume requires --previous-template-sha256 and --seconds.")
+            receipt = resume(Store(args.db), args.resume_case, worker_config(), seconds=args.seconds,
+                             previous_template=args.previous_template_sha256)
+            print(canonical(receipt))
+        else:
+            if not args.approval_sha256 or args.previous_template_sha256 or args.seconds is not None:
+                parser.error("Installation requires --approval-sha256.")
+            install(Store(args.db), args.authority, args.approval_sha256, worker_config())
+            print("Closed E2E authority installed; both HOLD remain enabled.")
     except (Conflict, ValueError):
-        parser.exit(2, "Closed E2E authority could not be installed. HOLD remains in effect.\n")
-    print("Closed E2E authority installed; both HOLD remain enabled.")
+        parser.exit(2, "Closed E2E authority could not be applied. HOLD remains in effect.\n")
 
 
 if __name__ == "__main__":
