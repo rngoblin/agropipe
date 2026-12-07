@@ -276,6 +276,10 @@ def handle(store, db, *, bot, client, entitlement, key, digest, raw, payload, ta
            command=None, mixed_media=False):
     session = _session(db, bot, client, entitlement)
     result = _handle(store, db, session, entitlement, key, digest, raw, payload, target, command)
+    if (db.execute("SELECT 1 FROM sqlite_master WHERE name='closed_pilot_authority'").fetchone()
+            and not db.execute("SELECT 1 FROM max_dialogue_replies WHERE recipient=? AND company=? "
+                               "AND state IN ('API_ACK','UNKNOWN')", (client, entitlement.company)).fetchone()):
+        result["message"] = texts.PILOT_NOTICE + "\n\n" + result["message"]
     if mixed_media and result["status"] == "intake_feedback":
         result["message"] += " " + texts.TEXT["mixed_media"]
     if payload and result["status"] == "intake_feedback":

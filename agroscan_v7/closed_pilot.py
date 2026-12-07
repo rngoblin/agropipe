@@ -15,6 +15,7 @@ from .store import Store, canonical
 
 VERSION = "agro.v7.closed-pilot-authority/v1"
 DURATION = 7 * 86400
+MAX_COMPANIES = 4
 
 
 def _authority(db):
@@ -34,9 +35,28 @@ def _key_digest(config):
     return hashlib.sha256(config.api_key.encode()).hexdigest()
 
 
+def _validate_members(value):
+    if not isinstance(value, dict):
+        raise ValueError("invalid_pilot_members")
+    members = {access.identity(user): reference(company) for user, company in value.items()}
+    if not 1 <= len(members) <= 30 or not 1 <= len(set(members.values())) <= MAX_COMPANIES:
+        raise ValueError("pilot_roster_limit")
+    return members
+
+
+def members_for(db, authority=None):
+    if authority is None:
+        authority = _authority(db)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='closed_pilot_roster' AND type='table'").fetchone():
+        last = db.execute("SELECT members FROM closed_pilot_roster ORDER BY id DESC LIMIT 1").fetchone()
+        if last:
+            return _validate_members(json.loads(last[0]))
+    return _validate_members(json.loads(authority["members"]))
+
+
 def require_scope(db, *, case=None, config=None, recipient=None):
     authority = _authority(db)
-    members = json.loads(authority["members"])
+    members = members_for(db, authority)
     if recipient is not None and recipient not in members:
         raise budget.FinancialHold("closed_pilot_recipient_denied")
     if config is not None and not hmac.compare_digest(_key_digest(config), authority["key_sha256"]):
@@ -54,8 +74,9 @@ def require_scope(db, *, case=None, config=None, recipient=None):
 def require_route(store, route, origin):
     with store.db() as db:
         authority = _authority(db)
+        members = members_for(db, authority)
     if (route["admission_mode"] != "allowlist" or route["legacy_new_events"] or route["legacy_users"]
-            or sorted(route["v7_users"]) != sorted(json.loads(authority["members"]))
+            or sorted(route["v7_users"]) != sorted(members)
             or route["bot"] != authority["bot"] or origin != authority["crm_origin"]):
         raise budget.FinancialHold("closed_pilot_route_denied")
 
@@ -63,8 +84,55 @@ def require_route(store, route, origin):
 def require_member(store, recipient, company):
     with store.db() as db:
         authority = require_scope(db, recipient=recipient)
-        if json.loads(authority["members"])[recipient] != company:
+        if members_for(db, authority)[recipient] != company:
             raise budget.FinancialHold("crm_access_denied")
+
+
+def extend_roster(store, actor, path, approval_sha256, crm_profile):
+    """Append approved, CRM-bound participants without granting new money or time."""
+    from .commercial import CRM
+    from .lifecycle import audit
+
+    actor.require("admin")
+    try:
+        raw = private_read(path, 16_000)
+        if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), approval_sha256):
+            raise budget.FinancialHold("approval_hash_mismatch")
+        additions = _validate_members(strict_json(raw))
+    except (OSError, ValueError, TypeError):
+        raise budget.FinancialHold("invalid_pilot_members") from None
+
+    with store.db() as db:
+        authority = _authority(db)
+        policy = current_policy(db)
+        budget.require_worker_authority(store, db, policy)
+    crm = CRM.from_profile(crm_profile, allowed_origin=authority["crm_origin"])
+    if any(crm.resolve(authority["bot"], user, store.now()).company != company
+           for user, company in additions.items()):
+        raise budget.FinancialHold("crm_access_denied")
+
+    with store.db(write=True) as db:
+        if tuple(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()) != (1, 1):
+            raise budget.FinancialHold("activation_requires_both_holds")
+        budget.require_worker_authority(store, db, policy)
+        previous = members_for(db)
+        if any(user in previous and previous[user] != additions[user] for user in additions):
+            raise budget.FinancialHold("closed_pilot_recipient_rebind_denied")
+        try:
+            approved = _validate_members({**previous, **additions})
+        except ValueError:
+            raise budget.FinancialHold("pilot_roster_limit") from None
+        if approved == previous:
+            return approved
+        db.execute("CREATE TABLE IF NOT EXISTS closed_pilot_roster(id INTEGER PRIMARY KEY,"
+                   "members TEXT NOT NULL,approval_sha256 TEXT NOT NULL,created REAL NOT NULL)")
+        for verb in ("UPDATE", "DELETE"):
+            db.execute(f"CREATE TRIGGER IF NOT EXISTS closed_pilot_roster_no_{verb.lower()} BEFORE {verb} "
+                       "ON closed_pilot_roster BEGIN SELECT RAISE(ABORT,'immutable'); END")
+        db.execute("INSERT INTO closed_pilot_roster(members,approval_sha256,created) VALUES(?,?,?)",
+                   (canonical(approved), approval_sha256, store.now()))
+        audit(store, db, actor, "CLOSED_PILOT_ROSTER_EXTENDED", approval_sha256)
+        return approved
 
 
 def install(store, path, approval_sha256, config):
@@ -77,9 +145,7 @@ def install(store, path, approval_sha256, config):
         if (set(doc) != {"schema", "policy", "bot", "members", "crm_origin", "key_sha256"}
                 or doc["schema"] != VERSION or not isinstance(doc["members"], dict)):
             raise ValueError()
-        members = {access.identity(user): reference(company) for user, company in doc["members"].items()}
-        if not 1 <= len(members) <= 30 or not 1 <= len(set(members.values())) <= 3:
-            raise ValueError()
+        members = _validate_members(doc["members"])
         bot, origin, key = access.identity(doc["bot"]), doc["crm_origin"], doc["key_sha256"]
         if (not re.fullmatch(r"https://[a-z0-9.-]+", origin)
                 or origin.rstrip(".") in (PRODUCTION_ORIGIN, "https://www.agroscan.pro")
@@ -128,9 +194,11 @@ def main():
     parser.add_argument("--db", required=True)
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument("--approval-file")
+    operation.add_argument("--add-members")
     operation.add_argument("--status", action="store_true")
     operation.add_argument("--stop", action="store_true")
     parser.add_argument("--approval-sha256")
+    parser.add_argument("--crm-profile")
     args = parser.parse_args()
     store = Store(args.db)
     if args.stop:
@@ -154,7 +222,14 @@ def main():
                              ledger_billed_micro=billed, controls=controls)))
         return
     if args.approval_sha256 is None:
-        parser.error("--approval-sha256 is required with --approval-file")
+        parser.error("--approval-sha256 is required for approval files")
+    if args.add_members:
+        if args.crm_profile is None:
+            parser.error("--crm-profile is required to add members")
+        roster = extend_roster(store, Actor("pilot-operator", "admin"), args.add_members,
+                               args.approval_sha256, args.crm_profile)
+        print("CLOSED_PILOT_ROSTER_HOLD_HOLD", len(roster), len(set(roster.values())))
+        return
     install(store, args.approval_file, args.approval_sha256, worker_config())
     print("CLOSED_PILOT_AUTHORITY_INSTALLED_HOLD_HOLD")
 

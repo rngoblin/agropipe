@@ -264,7 +264,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.forwarder = MAXForwarder.from_file(self.route_path, self.webhook)
         return reported
 
-    def test_closed_pilot_keeps_two_companies_isolated_through_the_guarded_webhook(self):
+    def test_closed_pilot_keeps_four_companies_isolated_through_the_guarded_webhook(self):
         from agroscan_v7.pilot_hook import Pilot
         from test_phenology import visual_observation
 
@@ -273,12 +273,12 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.args.db, self.args.closed_pilot = str(self.store.path), True
         self.document["database_path"] = str(self.store.path)
         self.profile.write_text(canonical(self.document))
-        self.route["v7_users"] = ["10001", "20002"]
+        self.crm.members.update({"30003": ("org-c", "employee-4"), "40004": ("org-d", "employee-5"),
+                                 "50005": ("org-e", "employee-6")})
+        self.crm.remaining.update({"org-c": 1, "org-d": 1, "org-e": 1})
+        self.route["v7_users"] = ["10001"]
         self.route_path.write_text(canonical(self.route))
-        edge = self.private("edge.json", canonical({**self.route, "accept_new_v7": False,
-                            "exclusive_v7": False, "legacy_new_events": True}))
         self.private("historical-v7-routes.json", canonical({"bot": self.bot, "routes": {}}))
-        guard = Pilot(edge, self.webhook, closed_pilot=True)
         admin = lifecycle.Actor("test", "admin")
         for hold in ("inference", "delivery"):
             lifecycle.set_hold(self.store, admin, hold, True)
@@ -292,7 +292,7 @@ class CommercialRuntimeTests(unittest.TestCase):
             evidence_expires=expiry, maximum_exposure_verified=True, approval_reference="fixture",
             permission_reference="fixture", exposure_review_reference="fixture")
         authority = {"schema": closed_pilot.VERSION, "policy": asdict(policy), "bot": self.bot,
-                     "members": {"10001": "org-a", "20002": "org-b"}, "crm_origin": self.origin,
+                     "members": {"10001": "org-a"}, "crm_origin": self.origin,
                      "key_sha256": hashlib.sha256(self.cfg.api_key.encode()).hexdigest()}
 
         def balance(_key, *, timeout):
@@ -310,6 +310,24 @@ class CommercialRuntimeTests(unittest.TestCase):
             closed_pilot.install(self.store, path, digest, self.cfg)
         self.assertIsNone(self.query("SELECT name FROM sqlite_master WHERE name='closed_pilot_authority'"))
         closed_pilot.install(self.store, path, digest, self.cfg)
+
+        def invite(extra):
+            path = self.private("approved-members.json", canonical(extra))
+            return closed_pilot.extend_roster(self.store, admin, path,
+                                              hashlib.sha256(path.read_bytes()).hexdigest(), self.crm_path)
+
+        members = invite({"20002": "org-b", "30003": "org-c", "40004": "org-d"})
+        self.assertEqual(len(set(members.values())), 4)
+        with self.assertRaisesRegex(budget.FinancialHold, "pilot_roster_limit"):
+            invite({"50005": "org-e"})
+        with self.store.db() as db:
+            self.assertEqual(closed_pilot.current_policy(db), policy)
+            self.assertEqual(closed_pilot.members_for(db), members)
+        self.route["v7_users"] = sorted(members)
+        self.route_path.write_text(canonical(self.route))
+        edge = self.private("edge.json", canonical({**self.route, "accept_new_v7": False,
+                            "exclusive_v7": False, "legacy_new_events": True}))
+        guard = Pilot(edge, self.webhook, closed_pilot=True)
         self.assertTrue(service.public_authority_ready(self.store, closed_pilot=True))
         self.assertFalse(service.public_authority_ready(self.store, closed_e2e=True))
         os.environ[safe_report.FLAG] = "1"
@@ -339,9 +357,24 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.private("pilot-until", str(int(time.time()) + 3600))
         self.assertEqual(forward("pilot-company-a", 10001), "persisted")
         self.assertEqual(forward("pilot-company-b", 20002), "persisted")
+        self.assertEqual(forward("pilot-company-c", 30003), "persisted")
+        self.assertEqual(forward("pilot-company-d", 40004), "persisted")
         self.until(lambda: self.query("SELECT count(*) FROM clarification_outbox WHERE state='API_ACK'")[0],
-                   lambda count: count == 2, timeout=30)
-        self.assertEqual((self.crm.charges, len(self.models)), (2, 4))
+                   lambda count: count == 4, timeout=40)
+        self.assertEqual((self.crm.charges, len(self.models)), (4, 8))
+        with self.store.db() as db:
+            self.assertEqual({(item[0],item[1]) for item in db.execute(
+                "SELECT a.identity,c.company FROM admissions a JOIN commercial_cases c USING(case_id)"
+            )}, set(members.items()))
+        self.assertEqual({str(recipient) for recipient, msg in self.messages
+                          if texts.PILOT_NOTICE in msg.get("text", "")}, set(members))
+        case = self.query("SELECT case_id FROM admissions WHERE identity='10001'")[0]
+        for participant in (20002, 30003, 40004):
+            mid = f"cross-company-{participant}"
+            self.assertEqual(forward(mid, participant, text=f"/supplement {case} Пятна на листьях.", photos=False), "persisted")
+        self.until(lambda: self.query("SELECT count(*) FROM max_events WHERE state='REJECTED' AND case_id IS NULL")[0],
+                   lambda count: count == 3)
+        self.assertEqual(self.query("SELECT count(*) FROM intake_revisions WHERE case_id=?", (case,))[0], 1)
         (self.root / "pilot-until").unlink()
         with self.assertRaisesRegex(Conflict, "v7_ingress_paused"):
             forward("watchdog-gap", 10001, text="Заметны по всему полю.", photos=False)
@@ -350,16 +383,15 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.private("pilot-until", str(int(time.time()) + 3600))
         self.assertEqual(forward("watchdog-gap", 10001, text="Заметны по всему полю.", photos=False), "persisted")
         self.assertEqual(forward("watchdog-gap", 10001, text="Заметны по всему полю.", photos=False), "persisted")
-        case = self.query("SELECT case_id FROM admissions WHERE identity='10001'")[0]
         self.until(lambda: self.query("SELECT state FROM cases WHERE id=?", (case,))[0],
                    lambda state: state in ("QUALITY_HOLD", "QUALITY_PAUSED", "DELIVERY_ACCEPTED"), timeout=35)
         gate = self.store.checkpoint(case, "VALIDATING")
         self.assertIn(gate["quality_gate"]["reason"], safe_report.HOLD_REASONS)
         self.until(lambda: self.query("SELECT count(*) FROM outbox WHERE state='API_ACCEPTED' AND recipient='10001'")[0],
                    lambda count: count == 1, timeout=40)
-        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (2, 6, 1))
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (4, 10, 1))
         self.assertEqual([user for user, message in self.messages if includes_pdf(message)], [10001])
-        with patch.object(budget, "PILOT_CASES", 2):
+        with patch.object(budget, "PILOT_CASES", 4):
             with self.store.db(write=True) as db, self.assertRaisesRegex(budget.FinancialHold, "closed_pilot_case_limit"):
                 closed_e2e.limit_new_case(self.store, db, "10001")
         self.crm.members["20002"] = ("org-a", "employee-2")

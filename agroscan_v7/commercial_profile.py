@@ -66,7 +66,7 @@ class CommercialProfile:
         if closed_recipient is not None:
             scope.extend(("closed_e2e", closed_recipient))
         if closed_pilot:
-            scope.extend(("closed_pilot", sorted(self.users)))
+            scope.append("closed_pilot")
         self.scope = canonical(scope)
 
     def bind(self, store):
@@ -134,6 +134,11 @@ class CommercialProfile:
                     raise FinancialHold("isolated_authority_mismatch")
                 require_worker_authority(store, db, policy, recipient=self.closed_recipient,
                                          config=provider.config if provider else None)
+                if policy.scope == "closed_pilot":
+                    from .closed_pilot import members_for
+
+                    if self.users != members_for(db).keys():
+                        raise FinancialHold("closed_pilot_route_stale")
 
     def require_company(self, store, user, entitlement):
         if self.budget_scope == "closed_pilot":
