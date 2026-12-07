@@ -29,8 +29,10 @@ CROP_FORMS = {
 PHASE = re.compile(r"\b(?:всход\w*|перв\w*\s+лист\w*|кущени\w*|бутонизац\w*|цветени\w*|"
                    r"цвет[её]т|колошени\w*|колос\w*|корзинк\w*|мет[её]лк\w*|созревани\w*|"
                    r"\d{1,2}(?:\s*[-‐‑–—]\s*\d{1,2})?\s+лист\w*)\b", re.I)
+SUNFLOWER_FLOWERS = re.compile(r"\b(?:трубчат\w*\s+цветк\w*|цветк\w*\s+(?:диска|корзинки))\s+"
+                               r"(?:раскры\w*|откры\w*|закры\w*|цветут)\b", re.I)
 SPREAD = re.compile(r"\b(?:очаг\w*|единичн\w*|по\s+всему\s+(?:полю|участку|посеву)|(?:по|на)\s+кра(?:ю|ям)|"
-                    r"в\s+низин\w*|равномерно|нескольк\w*\s+растени\w*)\b", re.I)
+                    r"в\s+низин\w*|равномерно|поодиночке|группами|нескольк\w*\s+растени\w*)\b", re.I)
 UNKNOWN = intake.UNKNOWN_VALUES
 NO_PHOTOS = re.compile(r"\b(?:(?:нет|без)\s+(?:новых\s+|дополнительных\s+)?(?:фото\w*|снимк\w*)|"
                        r"(?:фото\w*|снимк\w*)\s+(?:(?:больше|дополнительных)\s+)?нет|"
@@ -127,7 +129,9 @@ def freeform(payload, raw, expected=()):
         explicit_phase = "growth_stage" in expected or not phase or not re.match(
             r"(?i)(?:колос|корзинк|мет[её]лк)", phase.group()
         )
-        if phase and len(piece) <= 120 and explicit_phase and (
+        if "growth_stage" in expected and len(piece) <= 120 and SUNFLOWER_FLOWERS.search(piece):
+            payload["context"].setdefault("growth_stage", piece)
+        elif phase and len(piece) <= 120 and explicit_phase and (
             re.fullmatch(r"(?:сейчас\s+|фаза\s+|стадия\s+|растение\s+){0,2}"
                          + PHASE.pattern.removeprefix(r"\b").removesuffix(r"\b"), piece, re.I)
             or "growth_stage" in expected
@@ -334,12 +338,13 @@ def _followup_reply(session, case, prompt, missing):
         return texts.text("still_missing", materials=", ".join(dict.fromkeys(labels)))
     session["asked"] = key
     differential = prompt.get("differential")
-    if field == "visual_description" and not differential:
+    if field == "visual_description" and not differential and not prompt.get("reproductive"):
         question = texts.alternative_question(view)
     else:
         issues = [field] if field == "visual_description" else missing
         question = texts.question(issues, quality=True, crop=crop, view=view, numbered=True,
-                                  differential=differential)
+                                  differential=differential, reproductive=prompt.get("reproductive"),
+                                  pest_group=prompt.get("pest_group"))
     return texts.TEXT["partial_followup"] + "\n" + question
 
 
@@ -441,7 +446,7 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
                     return _result(texts.WHEAT_TYPE_NEGATIVE, case=target)
     if pending_prompt or (explicit != ["/case"] and (not target or active[target]["state"] in EDITABLE)):
         prompt = pending_prompt or {"fields": ["photos"]}
-        missing_now = intake.quality_missing(db, target) if prompt.get("differential") else ()
+        missing_now = intake.quality_missing(db, target) if prompt.get("differential") or prompt.get("pest_group") else ()
         exhausted = _followup_materials(session, target, payload, prompt, missing=missing_now)
     if explicit not in (["/case"], ["/supplement"]) and not isinstance(command, int):
         payload = freeform(payload, raw, expected)
@@ -589,7 +594,7 @@ def apply_waiting(store, db, case, binding, entitlement):
         _save(db, session)
         return True
     prompt = intake.pending_request(db, case)
-    missing_now = intake.quality_missing(db, case) if prompt and prompt.get("differential") else ()
+    missing_now = intake.quality_missing(db, case) if prompt and (prompt.get("differential") or prompt.get("pest_group")) else ()
     exhausted = _followup_materials(session, case, payload, prompt, missing=missing_now)
     missing = intake.quality_missing(db, case, payload)
     combined = intake.merge_payload(intake.latest_input(db, case), payload)

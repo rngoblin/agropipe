@@ -82,8 +82,12 @@ def prepare(store, db, case):
                 fields = quality_missing(db, case)
                 questions = texts.question(fields, quality=True, crop=request["crop"],
                                            view=request["view"], numbered=True,
-                                           differential=request.get("differential")) if fields else ""
-                message = texts.text("clarify", questions=questions) + "\n" + texts.TEXT["reply_here"]
+                                           differential=request.get("differential"),
+                                           reproductive=request.get("reproductive"),
+                                           pest_group=request.get("pest_group")) if fields else ""
+                message = texts.clarification_message(questions, reproductive=request.get("reproductive"),
+                                                        pest_group=request.get("pest_group"),
+                                                        pest_on_head=request.get("pest_on_head", False))
                 repeated = db.execute(
                     "SELECT 1 FROM clarification_outbox WHERE case_id=? AND phase='QUALITY_CLARIFY' AND message=? "
                     "AND state IN ('API_ACK','MOCK_ACK','UNKNOWN')", (case, message),

@@ -1225,6 +1225,46 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertIn(b"earlier_visual_context", self.models[2])
         self.assertEqual(self.store.checkpoint(case, "VALIDATING", cycle=0)["quality_gate"]["status"], "CLARIFY")
 
+    def test_visible_insects_get_targeted_questions_and_text_followup_without_another_charge(self):
+        from test_phenology import pilot_sunflower_observation
+
+        self.prepare_closed(limit=200_000_000)
+        self.outputs = pilot_sunflower_observation()
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", False)
+        self.deliveries_allowed()
+        self.web()
+        self.forward(self.message("sunflower-pilot-photos", text=None))
+        case = self.until(lambda: self.query("SELECT id,state FROM cases"),
+                          lambda row: row and row["state"] == "QUALITY_CLARIFY")["id"]
+        self.until(lambda: self.query("SELECT state FROM clarification_outbox WHERE phase='QUALITY_CLARIFY'"),
+                   lambda row: row and row[0] == "API_ACK")
+        result = self.store.checkpoint(case, "VALIDATING", cycle=0)
+        self.assertEqual(result["quality_gate"]["status"], "CLARIFY")
+        self.assertIsNone(result["photo_assessment"]["stage"])
+        self.assertEqual(result["assessment"]["hypotheses"], [])
+        reply = self.messages[-1][1]["text"]
+        self.assertIn("На корзинке видны личинки, похожие на гусениц.", reply)
+        self.assertIn(texts.PEST_LIMIT, reply)
+        self.assertIn(texts.SUNFLOWER_FLOWERING, reply)
+        for i, key in enumerate(("size", "feeding", "spread"), 1):
+            self.assertIn(f"{i}. {texts.PEST_QUESTIONS[key]}", reply)
+        for removed in ("BBCH 61", "уже видна корзинка", texts.TEXT["q_symptoms"], texts.VIEW_QUESTIONS["whole_plant"]):
+            self.assertNotIn(removed, reply)
+
+        answer = self.message("sunflower-pilot-size", text="Примерно 12 мм.", photos=False)
+        self.forward(answer)
+        self.until(lambda: self.messages[-1][1]["text"], lambda text: "Удалось ли увидеть" in text
+                   and "Какова примерная длина" not in text)
+        self.assertEqual(len(self.models), 2)
+        answer = self.message("sunflower-pilot-feeding", text="Гусеницы едят цветки. Заметны очагами.", photos=False)
+        self.forward(answer)
+        self.forward(answer)
+        self.until(lambda: self.store.checkpoint(case, "VALIDATING", cycle=1), bool)
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 4, 0))
+        self.assertEqual(self.query("SELECT count(*) FROM cases")[0], 1)
+        self.assertIn("12 мм", self.store.payload(case, cycle=1)["text"])
+        self.assertIn(b"sunflower_reproductive_context", self.models[1])
+
     def test_idle_intake_pauses_without_spending_and_stays_resumable(self):
         from agroscan_v7.intake import DIALOGUE_IDLE_SECONDS
 

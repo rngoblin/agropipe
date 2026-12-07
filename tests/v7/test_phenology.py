@@ -28,6 +28,34 @@ def visual_observation():
     return obs, reason
 
 
+def pilot_sunflower_observation():
+    # Redacted evidence shape from cycle zero. No pilot images or client data are included.
+    obs, reason = visual_observation()
+    visual = obs["visual"]
+    visual.update(
+        crop_signs=[
+            {"crop": "sunflower", "marker": "sunflower_head", "photo": "photo-1"},
+            {"crop": "sunflower", "marker": "sunflower_head", "photo": "photo-2"},
+            {"crop": "sunflower", "marker": "broad_heart_leaf", "photo": "photo-2"},
+        ],
+        stage={"crop": "sunflower", "marker": "ray_flowers_open", "leaf_count": None, "code": "61",
+               "photos": ["photo-1", "photo-2"], "confidence": "medium"},
+        findings=[{"organ": "head", "pattern": "insect", "location": "surface", "pest": "caterpillar_like",
+                   "photos": [photo], "confidence": "high"} for photo in ("photo-1", "photo-2")],
+        extent=None, missing_views=["whole_plant", "field_view"],
+    )
+    obs["observations"] = [
+        {"id": "obs-1", "kind": "OBSERVED", "text": "На корзинке видна личинка.", "source_refs": ["photo-1"]},
+        {"id": "obs-2", "kind": "OBSERVED", "text": "На диске видна личинка с полосами.", "source_refs": ["photo-2"]},
+    ]
+    obs["missing_evidence"] = ["Не видна остальная часть растения."]
+    reason["hypotheses"] = [{"id": "hyp-1", "label": "Питание личинок на корзинке", "kind": "HYPOTHESIS",
+                            "supporting_refs": ["obs-1", "obs-2"], "contradicting_refs": [], "confidence": "low"}]
+    reason["actions"][0]["observation_refs"] = ["obs-1"]
+    reason["missing_information"] = ["Нужно проверить свежие следы питания."]
+    return obs, reason
+
+
 class PhenologyTests(unittest.TestCase):
     def test_sunflower_is_inferred_and_only_field_distribution_is_requested(self):
         data = {**control_input(), "crop": "UNKNOWN", "client_text": "", "visual_first": True}
@@ -99,3 +127,18 @@ class PhenologyTests(unittest.TestCase):
         obs["visual"]["extent"]["visible"] = 1
         with self.assertRaises(InvalidEvidence):
             observations(obs, photo_ids=["photo-1", "photo-2"])
+
+    def test_flowering_context_needs_two_matching_usable_head_photos_and_does_not_confirm_bbch(self):
+        normalized = {**control_input(), "crop": "UNKNOWN", "visual_first": True, "client_text": ""}
+        obs, reason = pilot_sunflower_observation()
+        observed = observations(obs, photo_ids=["photo-1", "photo-2"])
+        selected = phenology.select(normalized, observed)
+        self.assertIsNone(selected["stage"])
+        self.assertEqual(phenology.sunflower_reproductive_context(selected, observed), "flowering")
+        self.assertNotEqual(quality.evaluate(normalized, observed, reason)["status"], "PASS")
+
+        observed["visual"]["stage"]["photos"] = ["photo-1"]
+        selected = phenology.select(normalized, observed)
+        self.assertEqual(phenology.sunflower_reproductive_context(selected, observed), "head_visible")
+        observed["visual"]["crop_signs"].pop()
+        self.assertIsNone(phenology.sunflower_reproductive_context(phenology.select(normalized, observed), observed))

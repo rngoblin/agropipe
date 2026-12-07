@@ -138,6 +138,20 @@ def effective_crop(normalized, accepted):
     return source
 
 
+def sunflower_reproductive_context(visual, observed):
+    """Use a visible head or broad flowering phase without accepting an exact BBCH code."""
+    if not visual or visual["crop"] != "sunflower":
+        return None
+    head_photos = {s["photo"] for s in visual["crop_signs"] if s["marker"] == "sunflower_head"}
+    stage = (observed.get("visual") or {}).get("stage")
+    if (stage and stage["crop"] == "sunflower" and stage["marker"] == "ray_flowers_open"
+            and len(stage["photos"]) >= 2 and set(stage["photos"]) <= head_photos):
+        return "flowering"
+    if head_photos or any(f["organ"] == "head" for f in visual["findings"]):
+        return "head_visible"
+    return None
+
+
 def conflicts_with_reported_stage(normalized, visual):
     stage = visual["stage"]
     if stage is None or stage["leaf_count"] is None:

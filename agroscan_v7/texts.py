@@ -122,6 +122,20 @@ CROP_QUESTIONS = {
     "sunflower": "У подсолнечника уже видна корзинка? Если не уверены, пришлите общий вид и снимок верхушки.",
     "winter_wheat": "Пшеница ещё кустится, вытягивается в стебель или колос уже вышел? Можно прислать общий вид и крупный план верхней части.",
 }
+SUNFLOWER_VISIBLE_HEAD_QUESTION = "Трубчатые цветки раскрылись по краю корзинки, ближе к центру или ещё закрыты?"
+PEST_OBSERVATIONS = {
+    "caterpillar_like": "видны личинки, похожие на гусениц.",
+    "aphid_like": "видны насекомые, похожие на тлю.",
+    "beetle_like": "видны насекомые, похожие на жуков.",
+    "unidentified": "видны насекомые.",
+}
+PEST_LIMIT = "Вид насекомых и их связь с повреждением ещё предстоит уточнить."
+SUNFLOWER_FLOWERING = "На корзинке видны признаки цветения."
+PEST_QUESTIONS = {
+    "size": "Какова примерная длина насекомых? Можно описать её словами или прислать снимок сбоку рядом с линейкой.",
+    "feeding": "Удалось ли увидеть, чем они питаются? Если нет, опишите, на какой части растения есть свежие следы питания.",
+    "spread": "На каких частях соседних растений видны такие же насекомые? Они встречаются поодиночке, группами или по всему участку?",
+}
 WHEAT_TYPE_QUESTION = "По снимкам растение похоже на пшеницу. Вы выращиваете озимую пшеницу?"
 WHEAT_TYPE_NEGATIVE = "Спасибо за уточнение. Пока я проверяю только озимую пшеницу. Для другой культуры напишите её название."
 VIEW_QUESTIONS = {
@@ -139,7 +153,8 @@ REPRODUCTIVE_QUESTIONS = {
 MATERIAL_LABELS = {
     "crop": "культура", "growth_stage": "фаза развития", "field_distribution": "расположение повреждений в поле",
     "symptoms": "видимые признаки", "photos": "новые фотографии", "remaining_photo": "ещё один ракурс",
-    "visual_description": "описание повреждения",
+    "visual_description": "описание повреждения", "pest_size": "размер насекомых",
+    "pest_feeding": "следы питания и их расположение",
 }
 ALTERNATIVE_QUESTIONS = {
     "whole_plant": "Опишите, где начались изменения: у основания растения, на верхушке или сразу по всему растению. Это поможет уточнить характер повреждения.",
@@ -184,24 +199,43 @@ def text(key, **values):
     return TEXT[key].format(**values)
 
 
-def question(issues, *, quality=False, crop="UNKNOWN", view=None, numbered=False, differential=None):
+def question(issues, *, quality=False, crop="UNKNOWN", view=None, numbered=False, differential=None,
+             reproductive=None, pest_group=None):
     keys = list(dict.fromkeys(issues))
     if not keys:
         return TEXT["q_alternatives"] if quality else TEXT["help"]
     preferred = {
         "crop": WHEAT_TYPE_QUESTION if crop == "winter_wheat" else None,
-        "growth_stage": CROP_QUESTIONS.get(crop),
+        "growth_stage": SUNFLOWER_VISIBLE_HEAD_QUESTION if reproductive else CROP_QUESTIONS.get(crop),
         "photos": (REPRODUCTIVE_QUESTIONS.get(crop) if view == "reproductive" else VIEW_QUESTIONS.get(view)),
         "visual_description": ALTERNATIVE_QUESTIONS.get(view, ALTERNATIVE_QUESTIONS["closeup"]),
     }
+    if view == "reproductive" and reproductive:
+        preferred["visual_description"] = SUNFLOWER_VISIBLE_HEAD_QUESTION
     if differential:
         preferred[differential["field"]] = differential["text"]
         if differential.get("without_photo"):
             preferred["visual_description"] = differential["without_photo"]
+    if pest_group:
+        preferred.update(pest_size=PEST_QUESTIONS["size"], pest_feeding=PEST_QUESTIONS["feeding"],
+                         field_distribution=PEST_QUESTIONS["spread"])
     sentences = [preferred.get(key) or TEXT["q_" + key] for key in keys]
     if numbered and not (len(sentences) == 1 and sentences[0] == WHEAT_TYPE_QUESTION):
         return "\n".join(f"{index}. {sentence}" for index, sentence in enumerate(sentences, 1))
     return " ".join(sentences)
+
+
+def clarification_message(questions, *, reproductive=None, pest_group=None, pest_on_head=False):
+    intro = []
+    if pest_group:
+        location = "На корзинке" if pest_on_head else "На снимках"
+        intro.extend((f"{location} {PEST_OBSERVATIONS[pest_group]}", PEST_LIMIT))
+    if reproductive == "flowering":
+        intro.append(SUNFLOWER_FLOWERING)
+    if intro:
+        return " ".join(intro) + "\n\n" + questions + "\n" + TEXT["reply_here"]
+    intro.append(text("clarify", questions=questions))
+    return " ".join(intro) + "\n" + TEXT["reply_here"]
 
 
 def hold_message(state, reason):

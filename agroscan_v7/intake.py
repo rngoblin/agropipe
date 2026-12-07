@@ -34,10 +34,17 @@ RESUMABLE_STATES = ("QUALITY_CLARIFY", "QUALITY_INPUT_RECEIVED", "QUALITY_PAUSED
 DIAGNOSTIC_WORDS = re.compile(
     r"\b(?:пятн\w*|крап\w*|полос\w*|нал[её]т\w*|пустул\w*|ржав\w*|дыр\w*|"
     r"желт\w*|пожелт\w*|сух\w*|лист\w*|корн\w*|стебл\w*|гни\w*|увяда\w*|"
-    r"насеком\w*|вредител\w*|кра[йя]\w*|бур\w*|бел\w*|т[её]мн\w*|"
+    r"насеком\w*|вредител\w*|личин\w*|гусениц\w*|кра[йя]\w*|бур\w*|бел\w*|т[её]мн\w*|"
     r"жилк\w*|бугорк\w*|выпукл\w*|порош\w*|споронош\w*|вздути\w*|"
     r"дожд\w*|очаг\w*|полив\w*|обработ\w*|признак\w*|симптом\w*)\b", re.I,
 )
+PEST_DETAILS = {
+    "pest_size": re.compile(r"\b(?:\d+(?:[.,]\d+)?\s*(?:мм|см|миллиметр\w*|сантиметр\w*)|"
+                            r"(?:около|примерно|с пол)\s+(?:миллиметр\w*|сантиметр\w*))\b", re.I),
+    "pest_feeding": re.compile(r"\b(?:пита[ею]тс\w*|едят|грыз[её]т\w*|объеда\w*|выеда\w*|"
+                               r"обгрыза\w*|след\w*\s+питани\w*|свеж\w*\s+погрыз\w*)\b", re.I),
+}
+PEST_SUBJECT = re.compile(r"\b(?:насеком\w*|личин\w*|гусениц\w*|жук\w*|тл[яеию])\b", re.I)
 
 
 def migrate(db):
@@ -141,14 +148,16 @@ def ascertain(payload, *, visual_first=False):
     return issues
 
 
-def response(case, state, issues, *, crop="UNKNOWN", view=None, differential=None):
+def response(case, state, issues, *, crop="UNKNOWN", view=None, differential=None, reproductive=None,
+             pest_group=None, pest_on_head=False):
     result = {"case_id": case, "status": state}
     if state == "clarify":
         result["fields"] = list(issues)
-        result["request"] = texts.question(issues, quality=True, crop=crop, view=view,
-                                           differential=differential)
+        result["request"] = texts.question(issues, quality=True, crop=crop, view=view, differential=differential,
+                                           reproductive=reproductive, pest_group=pest_group)
         result["reply_command"] = "/supplement " + case
-        result["message"] = texts.text("clarify", questions=result["request"]) + " " + texts.TEXT["reply_here"]
+        result["message"] = texts.clarification_message(result["request"], reproductive=reproductive,
+                                                        pest_group=pest_group, pest_on_head=pest_on_head)
     elif state == "review_pending":
         result["message"] = texts.TEXT["followup"]
     else:
@@ -177,7 +186,7 @@ def pending_request(db, case):
         return response(case, "clarify", json.loads(rev["issues"]))
     if row["state"] in ("QUALITY_CLARIFY", "QUALITY_PAUSED", "QUALITY_HOLD"):
         result = db.execute(
-            "SELECT o.result FROM jobs j JOIN attempts a ON a.job_id=j.id "
+            "SELECT j.cycle,o.result FROM jobs j JOIN attempts a ON a.job_id=j.id "
             "JOIN outcomes o ON o.attempt_id=a.id WHERE j.case_id=? AND j.stage='VALIDATING' "
             "AND o.status='SUCCEEDED' ORDER BY j.cycle DESC,a.number DESC LIMIT 1",
             (case,),
@@ -190,13 +199,48 @@ def pending_request(db, case):
         differential = (
             {key: chosen.get(key) for key in ("field", "text", "without_photo")} if chosen else None
         )
-        return response(
-            case, "clarify", gate.get("requested_fields", ["photos"]),
-            crop=gate.get("clarification_crop", "UNKNOWN"), view=gate.get("requested_view"),
-            differential=differential,
-        ) | {"crop": gate.get("clarification_crop", "UNKNOWN"), "view": gate.get("requested_view"),
-             **({"differential": differential} if differential else {})}
+        fields = gate.get("requested_fields", ["photos"])
+        options = {"crop": gate.get("clarification_crop", "UNKNOWN"), "view": gate.get("requested_view"),
+                   "differential": differential}
+        if (result and row["state"] != "QUALITY_HOLD" and gate.get("status") == "CLARIFY"
+                and gate.get("reason") == "insufficient_evidence"):
+            fields, options = _photo_questions(db, case, result["cycle"], validated, fields, options)
+        return response(case, "clarify", fields, **options) | options
     return None
+
+
+def _photo_questions(db, case, cycle, validated, fields, options):
+    from .phenology import sunflower_reproductive_context
+    from .store import Store
+
+    visual = validated.get("photo_assessment")
+    if not visual or "crop" in fields or visual["crop"] != options["crop"] or visual["crop"] == "UNKNOWN":
+        return fields, options
+    observed = validated["observations"]
+    reproductive = sunflower_reproductive_context(visual, observed)
+    if reproductive == "flowering":
+        # A two-photo flowering cue changes the interview, never the accepted BBCH or verdict.
+        fields = [field for field in fields if field != "growth_stage"]
+    options = {**options, "reproductive": reproductive}
+    insects = [f for f in visual["findings"] if f["pattern"] == "insect" and f["confidence"] == "high"]
+    if not insects:
+        return fields, options
+    normalized = Store._checkpoint(db, case, "NORMALIZING", cycle)
+    if normalized is None:
+        return fields, options
+    groups = {item["pest"] for item in insects}
+    group = groups.pop() if len(groups) == 1 else "unidentified"
+    insect_refs = {photo for item in insects for photo in item["photos"]}
+    measured = any(PEST_DETAILS["pest_size"].search(item["text"]) and PEST_SUBJECT.search(item["text"])
+                   for item in observed["observations"] if set(item["source_refs"]) <= insect_refs)
+    questions = [key for key, pattern in PEST_DETAILS.items() if not pattern.search(normalized["client_text"])
+                 and not (key == "pest_size" and measured)]
+    remaining = [field for field in fields if field != "symptoms"]
+    if questions:
+        remaining = questions + [field for field in remaining if field != "photos"]
+    # Keep unrelated evidence requests if no insect-specific question is still open.
+    return remaining, {**options, "pest_group": group, "pest_on_head": all(f["organ"] == "head" for f in insects),
+                       "differential": None if questions else options["differential"]}
 
 
 def owned_case(db, case, client, *, commercial=False):
@@ -280,6 +324,8 @@ def new_evidence(baseline, combined):
     added = phrases(combined["text"]) - phrases(baseline["text"])
     if any(DIAGNOSTIC_WORDS.search(piece) for piece in added):
         return True
+    if any(pattern.search(piece) for piece in added for pattern in PEST_DETAILS.values()):
+        return True
     if combined["crop"] != baseline["crop"] and combined["crop"] != "UNKNOWN":
         return True
     if any(value.strip().casefold() not in UNKNOWN_VALUES
@@ -337,7 +383,7 @@ def quality_missing(db, case, addition=None):
     from .store import Store
 
     original = Store._checkpoint(db, case, "NORMALIZING", None) or {}
-    fields = request["fields"] or ["photos"]
+    fields = request["fields"]
     prior = {item["base64"] for item in baseline["photos"]}
     added = {item["base64"] for item in combined["photos"]} - prior
     unavailable = set(combined.get("unavailable", ()))
@@ -347,6 +393,9 @@ def quality_missing(db, case, addition=None):
     if original.get("visual_first"):
         if "symptoms" in fields and not combined["text"].strip() and "symptoms" not in unavailable:
             missing.append("symptoms")
+        for field, pattern in PEST_DETAILS.items():
+            if field in fields and field not in unavailable and not added and not pattern.search(combined["text"]):
+                missing.append(field)
         for field in ("growth_stage", "field_distribution"):
             if field == "growth_stage" and len(added) >= 2:
                 continue
