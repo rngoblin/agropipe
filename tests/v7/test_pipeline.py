@@ -146,6 +146,14 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(provenance["provider_request_id"], "request-123")
         self.assertEqual(provenance["input_tokens"], 1000)
 
+    def test_visual_request_declares_only_the_v2_observation_contract(self):
+        data = {**normalize(synthetic_case("sunflower")), "visual_first": True}
+        request, _, _, prompt = inference_request(self.config, data)
+        self.assertNotIn("agro.v7.observations/v1", request.body_json)
+        self.assertIn("agro.v7.observations/v2", prompt)
+        self.assertIn("Exact object keys: schema, crop, uncertainty, observations, missing_evidence, visual.", prompt)
+        self.assertIn("Preserve source IDs exactly.", prompt)
+
     def test_research_candidates_are_crop_scoped_and_reasoning_only(self):
         normalized = normalize(synthetic_case("corn"))
         _, obs_payload, _, _ = inference_request(self.config, normalized)

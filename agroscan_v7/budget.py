@@ -563,8 +563,22 @@ def expire_call(store, db, job):
     return bool(row) or not job["tracked_dispatch"]
 
 
-def finish(store, lease, response, *, result=None, failure=None):
+EVIDENCE_VALIDATION_CODES = frozenset("""
+invalid_json missing_evidence_not_explained action_evidence_required bbch_leaf_count_mismatch
+bbch_marker_mismatch contradictory_reference duplicate_hypothesis duplicate_observation duplicate_reference
+duplicate_visual_refs empty_visual_refs hypothesis_kind hypothesis_limit invalid_actions invalid_bbch_code
+invalid_confidence invalid_evidence_refs invalid_list invalid_observations invalid_text invalid_visible_sample
+invalid_visual_code invalid_visual_fields invalid_visual_list invented_action_evidence invented_observation
+missing_fact_as_hypothesis observation_kind photo_limit schema_version unapproved_action
+undefined_sunflower_bbch_code unexpected_fields unknown_source unseen_pest unsupported_certainty
+unsupported_observed_crop visual_support_required
+""".split())
+
+
+def finish(store, lease, response, *, result=None, failure=None, validation_code=None):
     """Settle usage and publish checkpoint or failure in ONE fenced transaction."""
+    diagnostic = ({"validation_code": validation_code} if failure == "invalid_evidence"
+                  and validation_code in EVIDENCE_VALIDATION_CODES else {})
     with store.db(write=True) as db:
         job = store._leased(db, lease)
         call = db.execute(
@@ -580,6 +594,7 @@ def finish(store, lease, response, *, result=None, failure=None):
 
             metadata = asdict(response)
             metadata.pop("content")
+            metadata.update(diagnostic)
             metadata["validation_outcome"] = failure or (
                 "validated" if result is not None else "not_validated"
             )
@@ -637,6 +652,7 @@ def finish(store, lease, response, *, result=None, failure=None):
                         "schema": "agro.v7.provider-failure/v1",
                         "category": failure or response.category,
                         "billing": status,
+                        **diagnostic,
                     }
                 ),
             )
@@ -657,6 +673,7 @@ def finish(store, lease, response, *, result=None, failure=None):
                     "schema": "agro.v7.provider-failure/v1",
                     "request_id": response.request_id,
                     "response_hash": response.content_hash,
+                    **diagnostic,
                 },
             )
         else:

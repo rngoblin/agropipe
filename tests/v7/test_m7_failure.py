@@ -63,12 +63,16 @@ class ObservingFailureTests(unittest.TestCase):
         v["choices"][0]["message"]["content"] = '{"schema":'
         self.start_with(lambda _: httpx.Response(200, json=v))
         self.assertEqual(self.metadata()["finish_reason"], "stop")
+        self.assertEqual(self.metadata()["validation_code"], "invalid_json")
+        self.assertNotIn("content", self.metadata())
         with self.store.db() as db:
             self.assertEqual(
                 db.execute("SELECT category FROM call_settlements").fetchone()[0],
                 "invalid_evidence",
             )
         self.assertIsNone(self.store.checkpoint(self.case, "OBSERVING"))
+        self.assertFalse(self.pipe.run_once())
+        self.assertEqual(budget.summary(self.store)["calls"], 1)
 
     def test_interrupt_durably_unknown_without_retry(self):
         calls = []

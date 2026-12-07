@@ -94,8 +94,6 @@ def inference_request(config, normalized, *, accepted=None, history=()):
         if accepted is None else "reasoning-v2.txt"
     )
     prompt = prompt_path.read_text()
-    if visual_first and accepted is None:
-        prompt = (ROOT / "prompts" / "observations-v1.txt").read_text() + "\n" + prompt
     crop = normalized["crop"] if accepted is None else phenology.effective_crop(normalized, accepted)
     selected = knowledge(
         crop, observed_crop=accepted["crop"] if accepted is not None else None, visual=visual_first,
@@ -335,6 +333,7 @@ class Pipeline:
                     diagnostic_content=response.diagnostic_body,
                 )
                 failure = None
+                validation_code = None
                 result = None
                 if response.category == "success":
                     try:
@@ -380,15 +379,13 @@ class Pipeline:
                             "data": accepted,
                             "provenance": provenance,
                         }
-                    except (
-                        InvalidEvidence,
-                        ProviderContractError,
-                        TypeError,
-                        KeyError,
-                    ):
+                    except (InvalidEvidence, ProviderContractError) as exc:
+                        failure = "invalid_evidence"
+                        validation_code = str(exc)
+                    except (TypeError, KeyError):
                         failure = "invalid_evidence"
                 budget.finish(
-                    self.store, lease, response, result=result, failure=failure
+                    self.store, lease, response, result=result, failure=failure, validation_code=validation_code
                 )
         except budget.FinancialHold:
             if reserved:
