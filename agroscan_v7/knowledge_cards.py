@@ -175,14 +175,15 @@ def select(crop, obs, reason, gate, suitable, previous=(), *, visual=None):
         if not item["contradicting_refs"] and valid_refs.intersection(item["supporting_refs"])
     }
     book, sha = catalog(crop)
-    if len(remaining) < 2 and visual and visual["crop"] == crop:
+    # Apply the initial fallback only when no model version has been proposed.
+    # An explicit narrowing or a previous question must never reopen that group.
+    if not reason["hypotheses"] and not previous and visual and visual["crop"] == crop:
         groups = {group_for(crop, finding) for finding in visual["findings"]
                   if finding["photos"] and set(finding["photos"]) <= suitable}
         groups.discard(None)
         if len(groups) == 1:
             group = groups.pop()
-            contradicted = {item["label"] for item in reason["hypotheses"] if item["contradicting_refs"]}
-            remaining = {card["id"] for card in book["cards"] if card["group"] == group} - contradicted
+            remaining = {card["id"] for card in book["cards"] if card["group"] == group}
     if len(remaining) < 2:
         return None
     previous = set(previous)

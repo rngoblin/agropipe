@@ -319,6 +319,8 @@ def template_digest():
                 "quality.py",
                 "knowledge/diagnostic-rules-v1.json",
                 "knowledge/bbch-v1.json",
+                "knowledge/morphology-v31.json",
+                "morphology.py",
                 "phenology.py",
             )
         )

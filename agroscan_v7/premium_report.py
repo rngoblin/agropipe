@@ -233,6 +233,8 @@ def render_body(normalized, result, date, *, restricted):
         f"{morphology_rows[0]} {texts.TEXT['preliminary_limit']}" if relationships else
         f"{texts.TEXT['report_findings_unknown']} {texts.TEXT['preliminary_limit']}"
     )
+    if restricted:
+        summary += " " + texts.TEXT["report_restricted_use"]
     inputs = (*tuple(row for row in sections["report_inputs"] if row not in stage), *_field_context(normalized))
     compact = len(objects) <= 1 and len(relationships) <= 5
     observed_block = f'<h2>{texts.TEXT["report_signs"]}</h2>' + _list(visible)
@@ -283,8 +285,6 @@ def render_body(normalized, result, date, *, restricted):
         # Keep the object-specific field method in the priority list.
         actions = (objects[0]["method"], *checks[:1])
     qualification = "Динамика после съёмки не проверена."
-    if restricted and not compact:
-        qualification += " " + texts.TEXT["report_restricted_use"]
     limits = (*limits, qualification)
     reason = gate.get("reason")
     if reason in ("contradictory_evidence", "crop_conflict", "unresolved_alternatives"):
