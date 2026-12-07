@@ -150,7 +150,8 @@ def render(case, revision, normalized, result, *, report_date=None, restricted=F
     max_pages = 2 if premium else 1
     if not 1 <= len(doc.pages) <= max_pages:
         raise ReportError("composition_requires_review:report_overflow")
-    pdf = doc.write_pdf(pdf_identifier=b"agroscan-v7-report", custom_metadata=False)
+    identifier = hashlib.sha256(canonical(["agroscan-v7-report", case, revision]).encode()).hexdigest()
+    pdf = doc.write_pdf(pdf_identifier=identifier.encode("ascii"), custom_metadata=False)
     _verify_pdf(pdf, len(normalized["images"]), max_pages=max_pages, title=title)
     return pdf
 

@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import httpx
@@ -37,6 +38,49 @@ class BridgeTests(unittest.TestCase):
 
     def bridge(self, **kw):
         return IngressBridge(self.s, secret=SECRET, pilot_user="10001", **kw)
+
+    def test_watchdog_pause_does_not_send_invited_voice_to_legacy(self):
+        from agroscan_v7.pilot_hook import Pilot
+
+        body = json.loads(canonical(EVENT))
+        message = body["message"]
+        bot_id, subject = (str(message[k]["user_id"]) for k in ("recipient", "sender"))
+        message["body"]["attachments"][0]["type"] = "audio"
+        paths = {"bridge-secret": "offline-internal-secret-32-characters",
+                 "historical-v7-routes.json": canonical({"bot": bot_id, "routes": {}}),
+                 "route.json": canonical({"schema": "agro.v7.max-route/v1", "accept_new_v7": False,
+                        "route_db": str(self.s.path), "bot": bot_id, "v7_users": [subject],
+                        "legacy_users": [], "internal_secret_file": str(self.root / "bridge-secret")})}
+        for name, value in paths.items():
+            path = self.root / name
+            path.write_text(value)
+            path.chmod(0o600)
+        guard = Pilot(self.root / "route.json", SECRET)
+        normalized = normalize_event(body)
+        key = hashlib.sha256(canonical([bot_id, normalized.source_event_id]).encode()).hexdigest()
+        calls = []
+
+        def accepted(_):
+            calls.append(key)
+            return httpx.Response(200, json={"route": "v7", "status": "persisted", "event_id": key})
+
+        guard.target.transport = httpx.MockTransport(accepted)
+        self.assertTrue(guard.match(normalized, body))
+        raw = canonical(body).encode()
+        with self.assertRaisesRegex(Conflict, "v7_ingress_paused"):
+            asyncio.run(guard.forward(raw, HEADERS, normalized, None))
+        with self.s.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM bridge_routes").fetchone()[0], 0)
+        ordinary = json.loads(raw)
+        ordinary["message"]["sender"]["user_id"] = 20001
+        self.assertFalse(guard.match(normalize_event(ordinary), ordinary))
+        self.assertEqual(asyncio.run(guard.forward(raw, HEADERS, normalized, object())), "legacy_duplicate")
+        self.assertEqual(calls, [])
+        arm = self.root / "arm-until"
+        arm.write_text(str(int(time.time()) + 600))
+        arm.chmod(0o600)
+        self.assertEqual(asyncio.run(guard.forward(raw, HEADERS, normalized, None)), "persisted")
+        self.assertEqual(calls, [key])
 
     def test_selective_forwarder_preserves_the_legacy_ingress_contract(self):
         body = json.loads(canonical(EVENT))
