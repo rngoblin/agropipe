@@ -8,17 +8,22 @@ from .intake import usable_photo
 
 REFERENCE = Path(__file__).parent / "knowledge" / "bbch-v1.json"
 ORGANS = {"leaf": "лист", "stem": "стебель", "root": "корень", "head": "корзинка",
-          "spike": "колос", "ear": "початок", "tassel": "метёлка"}
+          "spike": "колос", "ear": "початок", "tassel": "метёлка", "grain": "зерно",
+          "achene": "семянка", "head_back": "тыльная сторона корзинки", "husk": "обёртка початка"}
 PATTERNS = {"spot": "пятна", "holes": "отверстия", "necrosis": "отмершие участки",
             "discoloration": "изменение окраски", "deformation": "деформация",
             "pustules": "пустулы", "insect": "видимое насекомое", "tunnel": "видимый ход в ткани",
             "webbing": "тонкие нити между частями растения", "frass_like": "частицы, похожие на экскременты",
-            "surface_loss": "участок утраты ткани"}
+            "surface_loss": "участок утраты ткани", "gall_like": "вздутый нарост", "unfilled": "участок без выполненных зёрен или семянок"}
 LOCATIONS = {"edge": "по краю", "between_veins": "между жилками", "veins": "вдоль жилок",
              "tip": "на верхушке", "base": "у основания", "underside": "на нижней стороне",
-             "surface": "на поверхности", "unknown": ""}
+             "surface": "на поверхности", "central": "в центре", "peripheral": "по периферии", "unknown": ""}
 PESTS = {"aphid_like": "насекомое, похожее на тлю", "caterpillar_like": "личинка, похожая на гусеницу",
          "beetle_like": "насекомое, похожее на жука", "unidentified": "насекомое без определённого вида"}
+PEST_TRAITS = {"elongated_body": "вытянутое тело", "visible_segments": "различимые сегменты тела",
+               "visible_head": "различимая головная капсула", "visible_legs": "различимые ноги",
+               "visible_wings": "различимые крылья", "visible_elytra": "различимые надкрылья",
+               "colony": "скопление особей"}
 VIEWS = ("whole_plant", "leaf_underside", "stem_base", "root_detail", "reproductive", "closeup", "field_view")
 TRACE_PATTERNS = frozenset(("holes", "tunnel", "webbing", "frass_like", "surface_loss"))
 
@@ -78,16 +83,20 @@ def validate(value, photos):
             rule = crops[stage["crop"]]["stages"].get(str(stage["code"]))
             if not rule or rule[0] != stage["marker"] or stage["leaf_count"] is not None:
                 raise ValueError("bbch_marker_mismatch")
-    for item in _list(value["findings"], 6):
-        _object(item, "organ pattern location pest photos confidence")
+    for item in _list(value["findings"], 8):
+        _object({key: value for key, value in item.items() if key != "pest_traits"} if isinstance(item, dict) else item,
+                "organ pattern location pest photos confidence")
         _enum(item["organ"], ORGANS)
         _enum(item["pattern"], PATTERNS)
         _enum(item["location"], LOCATIONS)
         _enum(item["confidence"], ("medium", "high"))
         _refs(item["photos"], photos)
+        traits = _list(item.get("pest_traits", []), len(PEST_TRAITS))
+        for trait in traits:
+            _enum(trait, PEST_TRAITS)
         if item["pattern"] == "insect":
             _enum(item["pest"], PESTS)
-        elif item["pest"] is not None:
+        elif item["pest"] is not None or traits:
             raise ValueError("unseen_pest")
     if (extent := value["extent"]) is not None:
         _object(extent, "photo affected visible unit")
@@ -174,6 +183,19 @@ def reproductive_context(visual, observed):
         if "tassel" in organs:
             return "tassel_visible"
     return None
+
+
+def same_crop_objects(visual):
+    """Deduplicate findings without assuming separate photos show the same plant."""
+    selected = {}
+    for finding in visual.get("findings", ()) if visual else ():
+        refs = tuple(sorted(set(finding["photos"])))
+        traits = tuple(sorted(set(finding.get("pest_traits", ()))))
+        key = (finding["organ"], finding["pattern"], finding["location"], finding["pest"], refs, traits)
+        previous = selected.setdefault(key, {**finding, "photos": refs, "pest_traits": traits})
+        if previous["confidence"] != finding["confidence"]:
+            previous["confidence"] = "medium"
+    return tuple(selected.values())
 
 
 def conflicts_with_reported_stage(normalized, visual):

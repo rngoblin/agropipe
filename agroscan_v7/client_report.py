@@ -113,8 +113,7 @@ def restricted_sections(normalized, result, *, photo_labels=None):
     if crop != "UNKNOWN" and signs:
         title = "preliminary_report_title"
     limitation = texts.TEXT["preliminary_limit"]
-    actions = list(visual_actions(visual) or (ACTION_TEXT["compare_affected_healthy"] if signs
-                                               else ACTION_TEXT["capture_whole_plant"],))
+    actions = [ACTION_TEXT["compare_affected_healthy"] if signs else ACTION_TEXT["capture_whole_plant"]]
     if not stages and confirmed != "UNKNOWN":
         actions.append(texts.TEXT["report_request_stage_view"])
     sources = [texts.TEXT["report_source_photos"]]

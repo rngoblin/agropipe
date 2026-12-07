@@ -1,6 +1,6 @@
 {
   "schema": "agro.v7.knowledge-cards/v1",
-  "revision": "2026-12-07.pilot-pests",
+  "revision": "2026-12-07.professional",
   "crop": "corn",
   "status": "scientific_validation_required",
   "sources": {
@@ -111,6 +111,12 @@
       "title": "Wireworms and corn",
       "version": "Веб-издание, 07.12.2026",
       "url": "https://extension.umn.edu/agriculture/crop-production/corn/wireworms-and-corn"
+    },
+    "umn-corn-aphids": {
+      "publisher": "University of Minnesota Extension",
+      "title": "Aphids in corn (post-pollination)",
+      "version": "Веб-издание, проверено 07.12.2026",
+      "url": "https://extension.umn.edu/agriculture/crop-production/corn/aphids-in-corn-post-pollination"
     }
   },
   "cards": [
@@ -2042,6 +2048,216 @@
             {
               "source": "umn-grub",
               "locator": "Identification; Crop damage"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "corn-colonial-aphids",
+      "label": "Колонии тлей на кукурузе",
+      "kind": "pest",
+      "group": "corn-silks-and-tassel-insects",
+      "organs": [
+        {
+          "text": "Метёлка, сходные верхние части и листья.",
+          "refs": [
+            {
+              "source": "umn-corn-aphids",
+              "locator": "The culprits; Aphid distribution"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Колонии возможны после опыления и во время налива.",
+          "refs": [
+            {
+              "source": "umn-corn-aphids",
+              "locator": "The culprits; Aphid distribution"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Наблюдения из Миннесоты помогают с распознаванием группы. Состав местных видов требует проверки.",
+          "refs": [
+            {
+              "source": "umn-corn-aphids",
+              "locator": "The culprits; Aphid distribution"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Искать скопления мелких особей и следы липких выделений. Наиболее плотные колонии могут быть на верхних органах.",
+          "refs": [
+            {
+              "source": "umn-corn-aphids",
+              "locator": "The culprits; Aphid distribution"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Одиночный след без различимого насекомого требует полевой проверки.",
+          "refs": [
+            {
+              "source": "umn-corn-aphids",
+              "locator": "The culprits; Aphid distribution"
+            },
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification, Symptoms, adult feeding"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "alternatives": [
+        {
+          "id": "corn-silk-clipping-beetles",
+          "distinguish": {
+            "text": "Сопоставьте плотные колонии с липкими следами и свежие обрывы рылец при наличии жуков. Один общий кадр недостаточен для вида.",
+            "refs": [
+              {
+                "source": "umn-corn-aphids",
+                "locator": "The culprits; Aphid distribution"
+              },
+              {
+                "source": "eppo-diabvi-2023",
+                "locator": "Detection and Identification, Symptoms, adult feeding"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-silk-clipping-beetles",
+          "field": "photos",
+          "text": "Снимите рыльца початка и участок с насекомыми крупным планом, чтобы были видны их форма и место повреждения.",
+          "without_photo": "Видны липкие скопления мелких насекомых или свежие обрывы рылец рядом с отдельными жуками?",
+          "refs": [
+            {
+              "source": "umn-corn-aphids",
+              "locator": "The culprits; Aphid distribution"
+            },
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification, Symptoms, adult feeding"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "corn-silk-clipping-beetles",
+      "label": "Жуки, повреждающие рыльца кукурузы",
+      "kind": "pest",
+      "group": "corn-silks-and-tassel-insects",
+      "organs": [
+        {
+          "text": "Рыльца початка и соседняя поверхность зерна.",
+          "refs": [
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification, Symptoms, adult feeding"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Период опыления особенно важен для оценки повреждения рылец.",
+          "refs": [
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification, Symptoms, adult feeding"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "EPPO описывает взрослых западных кукурузных жуков. Присутствие вида на поле устанавливают отдельно.",
+          "refs": [
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification, Symptoms, adult feeding"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "У взрослых жуков отмечено объедание рылец и тканей верхушки початка. Осмотреть свежий край обрыва и наличие жуков.",
+          "refs": [
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification, Symptoms, adult feeding"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Одиночный след без различимого насекомого требует полевой проверки.",
+          "refs": [
+            {
+              "source": "umn-corn-aphids",
+              "locator": "The culprits; Aphid distribution"
+            },
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification, Symptoms, adult feeding"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "alternatives": [
+        {
+          "id": "corn-colonial-aphids",
+          "distinguish": {
+            "text": "Сопоставьте плотные колонии с липкими следами и свежие обрывы рылец при наличии жуков. Один общий кадр недостаточен для вида.",
+            "refs": [
+              {
+                "source": "umn-corn-aphids",
+                "locator": "The culprits; Aphid distribution"
+              },
+              {
+                "source": "eppo-diabvi-2023",
+                "locator": "Detection and Identification, Symptoms, adult feeding"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "corn-colonial-aphids",
+          "field": "photos",
+          "text": "Снимите рыльца початка и участок с насекомыми крупным планом, чтобы были видны их форма и место повреждения.",
+          "without_photo": "Видны липкие скопления мелких насекомых или свежие обрывы рылец рядом с отдельными жуками?",
+          "refs": [
+            {
+              "source": "umn-corn-aphids",
+              "locator": "The culprits; Aphid distribution"
+            },
+            {
+              "source": "eppo-diabvi-2023",
+              "locator": "Detection and Identification, Symptoms, adult feeding"
             }
           ]
         }

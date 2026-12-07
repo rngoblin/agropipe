@@ -34,7 +34,7 @@ class KnowledgeCardsTests(unittest.TestCase):
         all_ids = {}
         for crop in knowledge_cards.FILES:
             book, _ = knowledge_cards.catalog(crop)
-            self.assertEqual((len(book["cards"]), book["status"]), (14, "scientific_validation_required"))
+            self.assertEqual((len(book["cards"]), book["status"]), (16, "scientific_validation_required"))
             self.assertEqual(quality.approved_rules(quality.load_catalog(), crop), {})
             for card in book["cards"]:
                 self.assertNotIn(card["id"], all_ids)
@@ -43,7 +43,7 @@ class KnowledgeCardsTests(unittest.TestCase):
                 for item in card["questions"]:
                     self.assertFalse(quality._TREATMENT.search(item["text"]))
                     self.assertFalse(quality._TREATMENT.search(item.get("without_photo", "")))
-        self.assertEqual(len(all_ids), 42)
+        self.assertEqual(len(all_ids), 48)
         self.assertEqual({key: all_ids[key] for key in original}, original)
 
     def test_all_groups_have_reciprocal_comparisons_and_a_photo_or_text_path(self):
@@ -64,7 +64,7 @@ class KnowledgeCardsTests(unittest.TestCase):
                     questions = [question for a, b in ((left, right), (right, left))
                                  for question in a["questions"] if question["against"] == b["id"]]
                     self.assertTrue(any(question.get("without_photo") for question in questions))
-        self.assertEqual((group_count, pair_count), (17, 36))
+        self.assertEqual((group_count, pair_count), (20, 39))
 
     def test_controls_choose_one_authored_question_and_photo_free_alternative(self):
         self.assertEqual(len(self.controls), 12)

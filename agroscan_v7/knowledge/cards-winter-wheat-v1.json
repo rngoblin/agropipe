@@ -1,6 +1,6 @@
 {
   "schema": "agro.v7.knowledge-cards/v1",
-  "revision": "2026-12-07.pilot-pests",
+  "revision": "2026-12-07.professional",
   "crop": "winter_wheat",
   "status": "scientific_validation_required",
   "sources": {
@@ -147,6 +147,12 @@
       "title": "Злаковые тли",
       "version": "Сообщение №13, 14.05.2026",
       "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/tsentralnyy-okrug/voronezhskaya-oblast/signalizatsionnoe-soobshchenie-13-ot-14-05-2026-g-zlakovye-tli/"
+    },
+    "rsc-vor-grain-bugs": {
+      "publisher": "Воронежский филиал Россельхозцентра",
+      "title": "О повреждении зерна пшеницы клопами",
+      "version": "Веб-издание, проверено 07.12.2026",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/tsentralnyy-okrug/voronezhskaya-oblast/povrezhdenie-zerna-pshenitsy-klopami/"
     }
   },
   "cards": [
@@ -2221,6 +2227,216 @@
             {
               "source": "rsc-kem-flies",
               "locator": "Наиболее вредоносные виды, раздел «Озимая муха» и раннее повреждение побегов"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wheat-grain-sunn-pest",
+      "label": "Повреждение зерна клопами, включая вредную черепашку",
+      "kind": "pest",
+      "group": "wheat-grain-insect-feeding",
+      "organs": [
+        {
+          "text": "Поверхность зерновок и ткань под повреждением.",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Формирование и налив зерна.",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Воронежский филиал описывает разную частоту повреждений в разных зонах. Определение вида требует отдельной проверки.",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Искать локальный прокол с изменением окраски ткани. Внешне сходное повреждение может принадлежать разным видам.",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Одиночный след без различимого насекомого требует полевой проверки.",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            },
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-grain-chafer",
+          "distinguish": {
+            "text": "Сопоставьте точечный след на целой зерновке и механическую утрату ткани или зерновок. Ищите насекомое на том же колосе.",
+            "refs": [
+              {
+                "source": "rsc-vor-grain-bugs",
+                "locator": "Дифференциация повреждённых зерновок"
+              },
+              {
+                "source": "rsc-tyva-cereal",
+                "locator": "Абзац «Жук-кузька хлебный»"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-grain-chafer",
+          "field": "photos",
+          "text": "Покажите повреждённые зерновки, целый колос и найденное насекомое отдельно.",
+          "without_photo": "Зерно остаётся целым с точечным следом или часть зерна объедена, а некоторые зерновки отсутствуют?",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            },
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wheat-grain-chafer",
+      "label": "Хлебные жуки на колосе",
+      "kind": "pest",
+      "group": "wheat-grain-insect-feeding",
+      "organs": [
+        {
+          "text": "Зёрна в колосках.",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Осмотр ближе к уборке, при доступном зерне.",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Источник из Тывы описывает несколько хлебных жуков. Наблюдения на яровой пшенице не доказывают присутствие в озимом посеве.",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Взрослые жуки могут объедать мягкие зёрна и выбивать более твёрдые из колоска. Осмотреть оставшиеся зёрна и рядом стоящие колосья.",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Одиночный след без различимого насекомого требует полевой проверки.",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            },
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-grain-sunn-pest",
+          "distinguish": {
+            "text": "Сопоставьте точечный след на целой зерновке и механическую утрату ткани или зерновок. Ищите насекомое на том же колосе.",
+            "refs": [
+              {
+                "source": "rsc-vor-grain-bugs",
+                "locator": "Дифференциация повреждённых зерновок"
+              },
+              {
+                "source": "rsc-tyva-cereal",
+                "locator": "Абзац «Жук-кузька хлебный»"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-grain-sunn-pest",
+          "field": "photos",
+          "text": "Покажите повреждённые зерновки, целый колос и найденное насекомое отдельно.",
+          "without_photo": "Зерно остаётся целым с точечным следом или часть зерна объедена, а некоторые зерновки отсутствуют?",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            },
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
             }
           ]
         }

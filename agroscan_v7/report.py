@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from .images import validate_inline
 from .store import Conflict, canonical
 
+PROFESSIONAL_PAGE_LIMIT = 12
+
 FONTS = Path(__file__).resolve().parents[1] / "template/fonts"
 CROPS = {
     "UNKNOWN": "Не установлена",
@@ -28,12 +30,25 @@ class ReportError(ValueError):
     pass
 
 
+def _painted_images(page):
+    """Count images used in page content, excluding shared but unused resources."""
+    resources = (page["/Resources"].get("/XObject", {}) if "/Resources" in page else {})
+    if hasattr(resources, "get_object"):
+        resources = resources.get_object()
+    contents = page.get_contents()
+    if contents is None:
+        return 0
+    return sum(operator == b"Do" and arguments[0] in resources
+               and resources[arguments[0]].get_object().get("/Subtype") == "/Image"
+               for arguments, operator in contents.operations)
+
+
 def _verify_pdf(pdf, photo_count, *, max_pages, title=None):
     if not isinstance(pdf, bytes) or not pdf.startswith(b"%PDF-") or len(pdf) > 5_000_000:
         raise ReportError("invalid_pdf")
     reader = PdfReader(BytesIO(pdf))
     if (not 1 <= len(reader.pages) <= max_pages
-            or sum(len(page.images) for page in reader.pages) != photo_count
+            or sum(_painted_images(page) for page in reader.pages) != photo_count
             or any(abs(float(page.mediabox.width) - 595.276) > 0.1
                    or abs(float(page.mediabox.height) - 841.89) > 0.1 for page in reader.pages)
             or title and title not in " ".join(reader.pages[0].extract_text().split())):
@@ -147,7 +162,7 @@ def render(case, revision, normalized, result, *, report_date=None, restricted=F
         + "</html>",
         url_fetcher=fetch,
     ).render()
-    max_pages = 2 if premium else 1
+    max_pages = PROFESSIONAL_PAGE_LIMIT if premium else 1
     if not 1 <= len(doc.pages) <= max_pages:
         raise ReportError("composition_requires_review:report_overflow")
     identifier = hashlib.sha256(canonical(["agroscan-v7-report", case, revision]).encode()).hexdigest()
@@ -171,7 +186,7 @@ def run_once(store, renderer=render, *, case_id=None, commercial=False):
             ).fetchone()[0]
         pdf = renderer(case, revision, normalized, result)
         # Check renderer boundary independently, including injected implementations.
-        max_pages = 2 if result.get("quality_gate", {}).get("status") == "PASS" else 1
+        max_pages = PROFESSIONAL_PAGE_LIMIT if result.get("quality_gate", {}).get("status") == "PASS" else 1
         _verify_pdf(pdf, len(normalized["images"]), max_pages=max_pages)
         sha = hashlib.sha256(pdf).hexdigest()
         ident = secrets.token_hex(16)

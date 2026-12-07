@@ -1,6 +1,6 @@
 {
   "schema": "agro.v7.knowledge-cards/v1",
-  "revision": "2026-12-07.pilot-pests",
+  "revision": "2026-12-07.professional",
   "crop": "sunflower",
   "status": "scientific_validation_required",
   "sources": {
@@ -93,6 +93,12 @@
       "title": "Основные вредные организмы в посевах подсолнечника",
       "version": "Веб-издание, 07.12.2026",
       "url": "https://vrnikc.ru/news/osnovnye-vrednye-organizmy-v-posevah-podsolnechnika-i-mery-borby-s-nimi/"
+    },
+    "vniimk-emergence": {
+      "publisher": "ВНИИМК",
+      "title": "Меры борьбы с вредителями и болезнями подсолнечника на фазе всходов",
+      "version": "Веб-издание, проверено 07.12.2026",
+      "url": "https://vniimk.ru/news/mery-borby-s-vreditelyami-i-boleznyami-podsolnechnika-na-faze-vskhodov/"
     }
   },
   "cards": [
@@ -1948,6 +1954,216 @@
             {
               "source": "vniimk-stem-2019",
               "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sunflower-wireworms",
+      "label": "Проволочники на всходах подсолнечника",
+      "kind": "pest",
+      "group": "sunflower-emergence-insects",
+      "organs": [
+        {
+          "text": "Проросток, корень и подземная часть стебля.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Прорастание и всходы.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "В России отмечены разные виды щелкунов. По расположению подземного повреждения вид не определяют.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Искать ходы или отверстия в семени и подземной части. Личинка щелкуна вытянутая, с плотными покровами.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Одиночный след без различимого насекомого требует полевой проверки.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            },
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-cutworms",
+          "distinguish": {
+            "text": "Различайте явный подрез побега на уровне почвы и отверстие или ход в подземной ткани. Проверьте форму личинки и привязку к растению.",
+            "refs": [
+              {
+                "source": "vniimk-emergence",
+                "locator": "Раздел «Щелкуны»"
+              },
+              {
+                "source": "vniimk-emergence",
+                "locator": "Раздел «Озимая совка»"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-cutworms",
+          "field": "photos",
+          "text": "Снимите основание подрезанного побега, корни и, если найдёте, личинку рядом с масштабом.",
+          "without_photo": "Стебель подрезан у земли или видно отверстие в его подземной части? Опишите форму личинки.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            },
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sunflower-cutworms",
+      "label": "Подгрызающие совки на всходах подсолнечника",
+      "kind": "pest",
+      "group": "sunflower-emergence-insects",
+      "organs": [
+        {
+          "text": "Основание стебля молодого растения.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Всходы и ранний рост.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Местные обследования нужны для определения численности и вида подгрызающих совок.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Подрезание побега у поверхности почвы и нахождение гусеницы рядом дают основание осмотреть зону изреживания.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Одиночный след без различимого насекомого требует полевой проверки.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            },
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-wireworms",
+          "distinguish": {
+            "text": "Различайте явный подрез побега на уровне почвы и отверстие или ход в подземной ткани. Проверьте форму личинки и привязку к растению.",
+            "refs": [
+              {
+                "source": "vniimk-emergence",
+                "locator": "Раздел «Щелкуны»"
+              },
+              {
+                "source": "vniimk-emergence",
+                "locator": "Раздел «Озимая совка»"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-wireworms",
+          "field": "photos",
+          "text": "Снимите основание подрезанного побега, корни и, если найдёте, личинку рядом с масштабом.",
+          "without_photo": "Стебель подрезан у земли или видно отверстие в его подземной части? Опишите форму личинки.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            },
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
             }
           ]
         }

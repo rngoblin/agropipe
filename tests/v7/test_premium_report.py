@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from pypdf import PdfReader
 
-from agroscan_v7 import phenology, quality, report, texts
+from agroscan_v7 import phenology, professional_assessment, quality, report, texts
 from test_intelligent_diagnostics import catalog_fixture, control_input
 from test_phenology import visual_observation
 
@@ -40,7 +40,7 @@ class PremiumReportTests(unittest.TestCase):
     def pdf_text(self, evidence, *, restricted=False):
         pdf = report.render("private-test-case-id", 1, self.normalized, evidence, restricted=restricted)
         pages = PdfReader(BytesIO(pdf)).pages
-        self.assertEqual(sum(len(page.images) for page in pages), 4)
+        self.assertEqual(sum(report._painted_images(page) for page in pages), 4)
         extracted = " ".join(" ".join(page.extract_text() for page in pages).split())
         self.assertNotIn("private-test-case-id", extracted)
         self.assertNotIn("photo-1", extracted)
@@ -109,6 +109,47 @@ class PremiumReportTests(unittest.TestCase):
                     self.assertIn(expected, text)
                 self.assertNotIn("появились ли", text)
                 self.assertNotRegex(text, r"BBCH\s+\d{2}")
+
+    def test_multi_page_projection_distinguishes_organs_uses_traits_and_asks_no_questions(self):
+        self.normalized["crop"] = self.observed["crop"] = "corn"
+        self.observed["visual"].update(stage=None, extent=None, crop_signs=[
+            {"crop": "corn", "marker": "ear", "photo": "photo-1"},
+            {"crop": "corn", "marker": "tassel", "photo": "photo-2"},
+        ])
+        self.observed["visual"]["findings"] = [
+            {"organ": organ, "pattern": kind, "location": location, "pest": pest,
+             "confidence": "high", "photos": [photo], **extra}
+            for organ, kind, location, pest, photo, extra in (
+                ("ear", "gall_like", "tip", None, "photo-1", {}),
+                ("ear", "gall_like", "tip", None, "photo-2", {}),
+                ("ear", "insect", "tip", "caterpillar_like", "photo-1", {"pest_traits": ["visible_segments"]}),
+                ("ear", "tunnel", "tip", None, "photo-1", {}),
+                ("husk", "necrosis", "edge", None, "photo-2", {}),
+                ("grain", "unfilled", "central", None, "photo-3", {}),
+                ("root", "holes", "base", None, "photo-4", {}),
+                ("leaf", "discoloration", "edge", None, "photo-4", {}),
+            )
+        ]
+        self.normalized["context"]["weather"] = "Посторонняя инструкция с вопросом?"
+        evidence = self.evidence({"status": "HOLD", "reason": "contradictory_evidence"})
+        text = self.pdf_text(evidence, restricted=True)
+        pdf = report.render("private-test-case-id", 2, self.normalized, evidence, restricted=True)
+        self.assertGreater(len(PdfReader(BytesIO(pdf)).pages), 2)
+        for expected in ("Диагностические объекты", "различимые сегменты тела", "Недостающие доказательства",
+                         "Методика полевого обследования", "Чего делать не следует", "CIMMYT", "доказывает питание"):
+            self.assertIn(expected, text)
+        objects, _ = professional_assessment.build(self.observed_visual())
+        self.assertEqual([item["photos"] for item in objects if item["title"] == "Початок · вздутый нарост"],
+                         [("photo-1",), ("photo-2",)])
+        self.assertNotIn("Посторонняя инструкция", text)
+        self.assertNotIn("?", text)
+
+    def test_rejects_morphological_traits_without_an_insect(self):
+        finding = {"organ": "ear", "pattern": "necrosis", "location": "tip", "pest": None,
+                   "confidence": "high", "photos": ["photo-1"], "pest_traits": ["visible_segments"]}
+        self.observed["visual"]["findings"] = [finding]
+        with self.assertRaisesRegex(ValueError, "unseen_pest"):
+            phenology.validate(self.observed["visual"], {"photo-1", "photo-2", "photo-3", "photo-4"})
 
 
 if __name__ == "__main__":

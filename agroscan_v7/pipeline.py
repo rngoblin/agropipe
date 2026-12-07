@@ -111,7 +111,7 @@ def inference_request(config, normalized, *, accepted=None, history=()):
             data["bbch_reference"] = book
             data["visual_vocabulary"] = {"organs": phenology.ORGANS, "patterns": phenology.PATTERNS,
                                          "locations": phenology.LOCATIONS, "pests": phenology.PESTS,
-                                         "views": phenology.VIEWS}
+                                         "views": phenology.VIEWS, "pest_traits": phenology.PEST_TRAITS}
         else:
             selected["bbch_reference"] = book["crops"].get(crop)
             data["photo_assessment"] = phenology.select(normalized, accepted)

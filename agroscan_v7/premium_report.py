@@ -4,8 +4,8 @@ from html import escape
 from pathlib import Path
 import re
 
-from . import client_report, phenology, quality, texts
-from .intake import usable_photo
+from . import client_report, phenology, professional_assessment, quality, texts
+from .intake import REGION, UNKNOWN_VALUES, usable_photo
 
 
 CSS = Path(__file__).with_name("premium_report.css")
@@ -57,13 +57,16 @@ def _visual_details(visual, labels, observation):
 
 
 def _photo_strip(images, labels, captions):
-    photos = "".join(
-        f'<figure><div class="frame"><img src="{escape(i["data_uri"], quote=True)}" alt=""></div>'
-        f'<figcaption><strong>{labels[i["id"]]}</strong> · {escape(captions.get(i["id"], "Исходный снимок"))}'
-        "</figcaption></figure>"
-        for i in images
-    )
-    return f'<div class="photos photos-{len(images)}">{photos}</div>'
+    strips = []
+    for offset in range(0, len(images), 4):
+        batch = images[offset:offset + 4]
+        photos = "".join(
+            f'<figure><div class="frame"><img src="{escape(i["data_uri"], quote=True)}" alt=""></div>'
+            f'<figcaption><strong>{labels[i["id"]]}</strong> · {escape(captions.get(i["id"], "Исходный снимок"))}'
+            "</figcaption></figure>" for i in batch
+        )
+        strips.append(f'<div class="photos photos-{len(batch)}">{photos}</div>')
+    return "".join(strips)
 
 
 def _bind_observations(normalized, observation, labels, captions, visible):
@@ -118,6 +121,59 @@ def _alternatives(normalized, result):
     )
 
 
+def _object_tables(objects, labels):
+    if not objects:
+        return ""
+    blocks = ['<section><h2>Диагностические объекты</h2>'
+              '<p>Версии ниже помогают выбрать полевую проверку. Статус вывода указан в резюме.</p></section>']
+    for item in objects:
+        photos = ", ".join(labels[photo] for photo in item["photos"])
+        location = f' · {item["location"]}' if item["location"] else ""
+        rows = []
+        for version in item["versions"]:
+            evidence = [("За", version["supports"]), ("Против", " ".join(version["against"])),
+                        ("Ограничение", version["limits"]), ("Недостающие доказательства", version["needed"])]
+            cells = "".join(f'<p><strong>{label}.</strong> {escape(value)}</p>' for label, value in evidence if value)
+            rows.append(f'<tr><th scope="row">{escape(version["label"])}</th><td>{cells}</td></tr>')
+        confidence = texts.CONFIDENCE[item["confidence"]]
+        morphology = "Видимые особенности насекомого — " + ", ".join(item["traits"]) + "." if item["traits"] else ""
+        blocks.append(f'<section class="diagnostic-object"><h3>{escape(item["title"])}</h3>'
+                      f'<p class="evidence-note">{escape(photos + location)}. Уверенность в наблюдении — {confidence}.</p>'
+                      f'{_list((morphology,)) if morphology else ""}'
+                      f'<table aria-label="Различение причин"><tbody>{"".join(rows)}</tbody></table></section>')
+    return "".join(blocks)
+
+
+def _field_methodology(objects):
+    if not objects:
+        return ""
+    methods = tuple(dict.fromkeys(item["method"] for item in objects))
+    sampling = ("На одном маршруте отдельно учитывать растения с признаком и число осмотренных растений. "
+                "Сравнить участки с изменениями и соседние участки той же фазы. "
+                "Сохранить привязку образцов и кадров к точкам осмотра.")
+    return '<section><h2>Методика полевого обследования</h2>' + _list((sampling, *methods)) + '</section>'
+
+
+def _field_context(normalized):
+    context = normalized["context"]
+    rows = []
+    if REGION.fullmatch(context.get("region", "")):
+        rows.append(f'Регион по данным обращения — {context["region"]}.')
+    distribution = context["field_distribution"].casefold().strip().rstrip(".")
+    if distribution in FIELD_DISTRIBUTION:
+        rows.append(f"Распределение со слов клиента — {distribution}.")
+    for key, label in (("weather", "О погоде"), ("management_history", "О полевых операциях")):
+        if context[key].strip().casefold() not in UNKNOWN_VALUES:
+            rows.append(f"{label} есть сведения со слов клиента. Связь с видимыми изменениями требует проверки.")
+    if not rows:
+        rows.append("Агротехнический контекст по фотографиям не установлен.")
+    return '<section><h2>Поле и агротехнический контекст</h2>' + _list(rows) + '</section>'
+
+
+def _source_links(sources):
+    return "".join(f'<p><a href="{escape(url, quote=True)}">{escape(label)}</a></p>' for label, url in sources)
+
+
 def _priorities(actions, has_damage, has_stage):
     items = [("Сейчас", actions[0] if actions else texts.ACTION_TEXT["capture_whole_plant"])]
     if len(actions) > 1:
@@ -149,6 +205,7 @@ def render_body(normalized, result, date, *, restricted):
     visual = phenology.select(normalized, result["observations"])
     captions, morphology, stage = _visual_details(visual, labels, result["observations"])
     visible = _bind_observations(normalized, result["observations"], labels, captions, sections["report_signs"])
+    objects, object_sources = professional_assessment.build(visual)
     has_damage = visible != (texts.TEXT["report_findings_unknown"],)
     nutrition = bool(visual and any(
         finding["organ"] == "leaf" and finding["pattern"] == "discoloration" for finding in visual["findings"]
@@ -161,9 +218,6 @@ def render_body(normalized, result, date, *, restricted):
         f"{texts.TEXT['report_findings_unknown']} {texts.TEXT['preliminary_limit']}"
     )
     inputs = tuple(row for row in sections["report_inputs"] if row not in stage)
-    distribution = normalized["context"]["field_distribution"].casefold().strip().rstrip(".")
-    if distribution in FIELD_DISTRIBUTION:
-        inputs += (f"Распределение со слов клиента — {distribution}.",)
     analyses = (
         f'<div class="analysis"><section><h2>{texts.TEXT["report_inputs"]}</h2>' + _list(inputs)
         + ("<h2>Морфология</h2>" + _list(morphology) if morphology else "")
@@ -177,8 +231,9 @@ def render_body(normalized, result, date, *, restricted):
         "из этих зон.</p></section>" if nutrition else ""
     )
     perspective = (
-        "<section><h2>Условная перспектива</h2><p>Если похожие изменения появятся на новых органах "
-        "или соседних растениях, зафиксируйте их распространение и повторите осмотр.</p></section>"
+        "<section><h2>Условная перспектива и риск бездействия</h2><p>Без повторного осмотра можно пропустить "
+        "появление признаков на новых органах и соседних растениях. Сравнение одних и тех же точек покажет, "
+        "остаётся ли изменение локальным. Масштаб для поля требует отдельного учёта.</p></section>"
         if has_damage else ""
     )
     limits = sections["report_confidence"]
@@ -193,22 +248,32 @@ def render_body(normalized, result, date, *, restricted):
         f'<p><a href="{NUTRITION_REFERENCE}">University of Minnesota Extension · сравнительный отбор образцов, 2023</a></p>'
         if nutrition else ""
     )
-    actions = sections["report_actions"]
-    reproductive = phenology.reproductive_context(visual, result["observations"])
-    view = gate.get("requested_view")
-    if restricted and view == "reproductive" and reproductive:
-        actions = (texts.REPRODUCTIVE_DETAIL[reproductive], *actions)
-    elif restricted and view in texts.ALTERNATIVE_QUESTIONS and not client_report.visual_actions(visual):
-        actions = (texts.ALTERNATIVE_QUESTIONS[view], *actions)
+    actions = ("Сопоставить затронутые и внешне здоровые растения по описанной методике.",) if objects else sections["report_actions"]
+    qualification = "Оценка относится к материалам обращения. Динамика после съёмки не проверена."
+    limits = (*limits, qualification)
+    reason = gate.get("reason")
+    if reason in ("contradictory_evidence", "crop_conflict", "unresolved_alternatives"):
+        limits = (*limits, texts.hold_message("QUALITY_HOLD", reason))
+    protection = ('<section><h2>Чего делать не следует</h2><p>Не выбирать обработку только по сходству с фотографией. '
+                  'Схему защиты составляют после подтверждения причины и проверки действующего регламента. '
+                  'Для решения о вмешательстве также требуется оценка распространённости.</p></section>')
+    outcome = ("Приоритет — сопоставить наблюдения с повторным осмотром того же участка. "
+               "Отдельные снимки не измеряют распространение по полю.") if has_damage else texts.TEXT["preliminary_limit"]
     return title, (
         f'<header class="masthead"><span class="brand">AGROSCAN</span><span class="detail">Диагностика растений<br>{escape(date)}</span></header>'
         f'<h1>{escape(title)}</h1><p class="deck">Оценка по материалам обращения</p>'
         f'<div class="summary">{escape(summary)}</div>'
+        + _field_context(normalized)
         + _photo_strip(images, labels, captions)
         + analyses
         + (_alternatives(normalized, result) if confirmed else "")
+        + _object_tables(objects, labels)
         + nutrition_section
         + perspective
+        + _field_methodology(objects)
+        + protection
         + _priorities(actions, has_damage, bool(stage))
-        + f'<footer><strong>{texts.TEXT["report_confidence"]}.</strong>{_list((*limits, *sources))}{citation}</footer>'
+        + '<section><h2>Итог</h2>' + _list((outcome,)) + '</section>'
+        + f'<footer><strong>{texts.TEXT["report_confidence"]}.</strong>{_list((*limits, *sources))}'
+        + _source_links(object_sources) + citation + '</footer>'
     )
