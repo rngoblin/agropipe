@@ -268,7 +268,8 @@ def render_body(normalized, result, date, *, restricted):
         limits = limits[:-1]
     else:
         sources = sections["report_sources"]
-        limits = limits[:-1]
+        # The same diagnostic scope is already in the lead.
+        limits = tuple(item for item in limits[:-1] if item != texts.TEXT["preliminary_limit"])
     citation = (
         f'<p><a href="{NUTRITION_REFERENCE}">University of Minnesota Extension · сравнительный отбор образцов, 2023</a></p>'
         if nutrition else ""

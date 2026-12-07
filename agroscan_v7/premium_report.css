@@ -57,3 +57,8 @@ footer a { color: #1d493d; }
 .compact .photos { margin-bottom: 2mm; }
 .compact .lower-analysis { margin-top: 1.5mm; }
 .compact footer { margin-top: 1.3mm; padding-top: 1.3mm; }
+
+@page compact { margin-top: 8mm; margin-bottom: 9mm; }
+main.compact { page: compact; }
+.compact h1 { font-size: 16pt; }
+.compact .summary { font-size: 10.5pt; margin-bottom: 2mm; }
