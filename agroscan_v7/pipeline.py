@@ -389,8 +389,10 @@ class Pipeline:
                     self.store, lease, response, result=result, failure=failure,
                     validation_code=validation_code, validation_field=validation_field,
                 )
-        except budget.FinancialHold:
-            if reserved:
+        except budget.FinancialHold as exc:
+            if stage == "VALIDATING" and str(exc) == "closed_e2e_provider_budget_unconfirmed":
+                self.store.defer_validation_billing(lease)
+            elif reserved:
                 self.store.fail(lease)
             else:
                 self.store.block(lease, "financial_hold")

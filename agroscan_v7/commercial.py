@@ -37,6 +37,31 @@ STATES = {
 }
 
 
+# The deployed CRM v1 accepts a narrower photo projection than the V7 model contract.
+CRM_VISUAL_ORGANS = frozenset(("leaf", "stem", "root", "head", "spike", "ear", "tassel"))
+CRM_VISUAL_PATTERNS = frozenset(("spot", "holes", "necrosis", "discoloration", "deformation", "pustules", "insect"))
+CRM_VISUAL_LOCATIONS = frozenset(("edge", "between_veins", "veins", "tip", "base", "underside", "surface", "unknown"))
+CRM_VISUAL_VIEWS = frozenset(("whole_plant", "leaf_underside", "stem_base", "reproductive", "closeup", "field_view"))
+
+
+def _crm_photo_assessment(visual):
+    from .phenology import reference
+
+    findings = [{key: value for key, value in item.items() if key != "pest_traits"}
+                for item in visual["findings"]
+                if item["organ"] in CRM_VISUAL_ORGANS and item["pattern"] in CRM_VISUAL_PATTERNS
+                and item["location"] in CRM_VISUAL_LOCATIONS][:6]
+    extent = visual["extent"]
+    if extent and not any(item["confidence"] == "high" and item["pattern"] != "insect"
+                          and extent["photo"] in item["photos"]
+                          and (extent["unit"] == "plant" or item["organ"] == "leaf") for item in findings):
+        extent = None
+    if visual["reference"] != reference()["revision"]:
+        raise Conflict("crm_photo_contract_unknown")
+    return {**visual, "findings": findings, "extent": extent,
+            "missing_views": [view for view in visual["missing_views"] if view in CRM_VISUAL_VIEWS]}
+
+
 def migrate(db):
     db.execute(
         "CREATE TABLE IF NOT EXISTS commercial_cases("
@@ -184,7 +209,8 @@ class CRM:
                 if reply.status_code == 409:
                     raise Conflict("crm_sync_conflict")
                 forbidden = reply.status_code == 403
-                if not forbidden:
+                rejected_photo = reply.status_code == 400 and method == "PUT" and "photo_assessment" in body
+                if not (forbidden or rejected_photo):
                     reply.raise_for_status()
                 if reply.headers.get("content-encoding", "identity") != "identity":
                     raise ValueError()
@@ -195,6 +221,10 @@ class CRM:
                     raw.extend(chunk)
             data = json.loads(raw)
             if type(data) is not dict or data.get("schema") != VERSION:
+                raise ValueError()
+            if rejected_photo:
+                if data.get("error") == "invalid_photo_assessment":
+                    raise Conflict("crm_photo_contract_rejected")
                 raise ValueError()
             if forbidden:
                 # A reverse proxy's 403 or a missing endpoint is an outage, not a customer's denial.
@@ -356,7 +386,7 @@ def _update(store, case, crm, config_hash):
                     "QUALITY_CLARIFY", "QUALITY_HOLD", "QUALITY_PAUSED", "AWAITING_APPROVAL", "DELIVERY_ACCEPTED")):
                 assessment = Store._checkpoint(db, case, "VALIDATING", None) or {}
                 if assessment.get("photo_assessment"):
-                    document["photo_assessment"] = assessment["photo_assessment"]
+                    document["photo_assessment"] = _crm_photo_assessment(assessment["photo_assessment"])
             if status == "DELIVERED":
                 delivered = db.execute(
                     "SELECT r.id,r.digest FROM reports r JOIN outbox o ON r.id=o.report_id "
@@ -388,7 +418,25 @@ def _update(store, case, crm, config_hash):
                 raise Conflict("report_integrity")
             payload["report"] = {**document["report"], "pdf_base64": base64.b64encode(pdf).decode()}
 
-    reply = crm.request("PUT", "?resource=case&key=" + case, payload, key=f"{case}:{sequence}")
+    try:
+        reply = crm.request("PUT", "?resource=case&key=" + case, payload, key=f"{case}:{sequence}")
+    except Conflict as exc:
+        if str(exc) != "crm_photo_contract_rejected" or "photo_assessment" not in document:
+            raise
+        visual = _crm_photo_assessment(document["photo_assessment"])
+        if visual == document["photo_assessment"]:
+            raise
+        # PHP validates the photo object before recording this sequence. A confirmed refusal
+        # can be corrected on the same sequence. A timeout or unknown response cannot.
+        revised = canonical({**document, "photo_assessment": visual})
+        with store.db(write=True) as db:
+            changed = db.execute(
+                "UPDATE commercial_cases SET pending=?,error=NULL,retry_at=0 "
+                "WHERE case_id=? AND sequence=? AND pending=?", (revised, case, sequence, pending),
+            ).rowcount
+            if changed:
+                store._audit(db, case, "CRM_REJECTED_PHOTO_PROJECTION_REPLACED", str(sequence))
+        return bool(changed)
     try:
         remote_id = reference(reply["case"])
         if (
@@ -637,7 +685,7 @@ class Flow:
         except Conflict as exc:
             error = str(exc) if str(exc) in (
                 "crm_unavailable", "crm_ack_mismatch", "crm_quota_exhausted", "crm_access_denied",
-                "crm_sync_conflict", "client_blocked", "intake_case_unavailable",
+                "crm_sync_conflict", "crm_photo_contract_rejected", "client_blocked", "intake_case_unavailable",
             ) else "execution_hold"
             with self.store.db(write=True) as db:
                 failures = db.execute("SELECT failures FROM commercial_cases WHERE case_id=?",

@@ -605,6 +605,61 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertIn(texts.TEXT["technical_retry_offer"], [m.get("text") for _, m in self.messages])
         return case
 
+    def test_crm_replaces_a_definitively_rejected_old_projection_on_the_same_sequence(self):
+        from test_phenology import visual_observation
+
+        actor, *_ = self.prepare_invited()
+        self.book["rules"] = {}
+        self.outputs = visual_observation()
+        visual = self.outputs[0]["visual"]
+        visual["findings"][1]["pest_traits"] = ["visible_segments"]
+        visual["findings"].append({**visual["findings"][0], "organ": "achene", "pattern": "unfilled"})
+        visual["missing_views"].append("root_detail")
+        self.reply_by_stage = True
+        lifecycle.set_hold(self.store, actor, "inference", False)
+        self.deliveries_allowed()
+        rejected_sequences = []
+        original = self.crm.respond
+
+        def contract(request):
+            if request.method == "PUT":
+                document = json.loads(request.content)
+                data = document.get("photo_assessment")
+                if data and any("pest_traits" in item for item in data["findings"]):
+                    if not rejected_sequences:
+                        rejected_sequences.append(document["sequence"])
+                        return httpx.Response(503)
+                    rejected_sequences.append(document["sequence"])
+                    return httpx.Response(400, json={"schema": commercial.VERSION, "error": "invalid_photo_assessment"})
+            return original(request)
+
+        self.crm.respond = contract
+        self.crm.fail_before = "CLARIFY"
+        self.web()
+        self.forward(self.message("pending-photo-projection"))
+        row = self.until(lambda: self.query("SELECT case_id,pending,sequence FROM commercial_cases WHERE error IS NOT NULL AND pending LIKE '%photo_assessment%'"), bool)
+        case, pending, sequence = row
+        updated = json.loads(pending)
+        full = self.store.checkpoint(case, "VALIDATING")["photo_assessment"]
+        self.assertNotEqual(updated["photo_assessment"], full)
+        updated["photo_assessment"] = full
+        with self.store.db(write=True) as db:
+            db.execute("UPDATE commercial_cases SET pending=?,retry_at=0 WHERE case_id=?", (canonical(updated), case))
+        self.crm.fail_before = None
+        self.until(lambda: self.query("SELECT error FROM commercial_cases WHERE case_id=?", (case,)),
+                   lambda row: row and row[0] == "crm_unavailable" and rejected_sequences == [sequence])
+        self.assertIn("pest_traits", self.query("SELECT pending FROM commercial_cases WHERE case_id=?", (case,))[0])
+        self.now[0] += 30
+        self.until(lambda: self.crm.records.get(case), lambda item: item and item["sequence"] == sequence)
+        delivered = self.crm.records[case]["photo_assessment"]
+        self.assertEqual(rejected_sequences, [sequence, sequence])
+        self.assertEqual(self.crm.records[case]["status"], "CLARIFY")
+        self.assertEqual(self.crm.charges, 1)
+        self.assertNotIn("root_detail", delivered["missing_views"])
+        self.assertNotIn("achene", {f["organ"] for f in delivered["findings"]})
+        self.assertFalse(any("pest_traits" in item for item in delivered["findings"]))
+        self.assertEqual(self.store.checkpoint(case, "VALIDATING")["photo_assessment"], full)
+
     def test_explicit_technical_retry_reuses_materials_and_delivers_one_pdf_and_charge(self):
         case = self.start_with_settled_model_failure()
         with self.store.db() as db:

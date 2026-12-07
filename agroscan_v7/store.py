@@ -336,6 +336,19 @@ class Store:
             job = self._leased(db, lease)
             self._stop(db, job, uncertain=job["stage"] in EXTERNAL)
 
+    def defer_validation_billing(self, lease):
+        """Recheck delayed billing locally without creating a provider job."""
+        with self.db(write=True) as db:
+            job = self._leased(db, lease)
+            if job["stage"] != "VALIDATING":
+                raise Conflict("validation_stage_required")
+            if job["attempts"] >= job["max_attempts"]:
+                self._block(db, job, "financial_hold")
+                return
+            self._outcome(db, job, "BILLING_PENDING")
+            db.execute("UPDATE jobs SET state='READY',available=?,lease=NULL,deadline=NULL WHERE id=?",
+                       (self.now() + 10 * job["attempts"], job["id"]))
+
     def recover(self):
         with self.db(write=True) as db:
             jobs = db.execute(

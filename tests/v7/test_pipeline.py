@@ -146,6 +146,17 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(provenance["provider_request_id"], "request-123")
         self.assertEqual(provenance["input_tokens"], 1000)
 
+    def test_delayed_billing_retries_only_the_local_validation_job(self):
+        case = self.advance_observation()
+        self.assertTrue(self.pipeline.run_once())  # reasoning
+        job = self.store.claim(stages=("VALIDATING",), case_id=case)
+        self.store.defer_validation_billing(job["lease"])
+        self.assertFalse(self.pipeline.run_once())
+        self.clock[0] += 10
+        self.assertTrue(self.pipeline.run_once())
+        self.assertEqual(budget.summary(self.store)["calls"], 2)
+        self.assertEqual(self.store.checkpoint(case, "VALIDATING")["schema"], "agro.v7.validated-assessment/v1")
+
     def test_visual_request_declares_only_the_v2_observation_contract(self):
         data = {**normalize(synthetic_case("sunflower")), "visual_first": True}
         request, _, _, prompt = inference_request(self.config, data)
