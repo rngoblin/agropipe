@@ -310,7 +310,7 @@ monitor() {
 
 receive_key() {
     local suffix=$1 key stage
-    [[ "$suffix" =~ ^[a-zA-Z0-9_-]{4,8}$ ]]
+    [[ "$suffix" =~ ^[a-zA-Z0-9_-]{3,8}$ ]]
     test ! -e "$pilot/proxyapi-pilot-key" && test ! -e "$marker"
     ! systemctl is-active --quiet "$unit"
     IFS= read -r -s -p 'Вставьте ограниченный пилотный ключ ProxyAPI: ' key
