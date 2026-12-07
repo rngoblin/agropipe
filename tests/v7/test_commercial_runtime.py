@@ -308,6 +308,55 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.forwarder = MAXForwarder.from_file(self.route_path, self.webhook)
         return admin, limit, expiry, policy
 
+    def test_technical_status_in_max_is_read_only_scoped_and_revocable(self):
+        admin, _, _, _ = self.prepare_invited()
+        path = self.private("approved-members.json", canonical({"20002": "org-b"}))
+        members = closed_pilot.extend_roster(self.store, admin, path,
+                                             hashlib.sha256(path.read_bytes()).hexdigest(), self.crm_path)
+        self.route["v7_users"] = sorted(members)
+        self.route_path.write_text(canonical(self.route))
+        self.forwarder = MAXForwarder.from_file(self.route_path, self.webhook)
+        self.args.technical_profile = self.private("technical-recipient", "10001")
+        self.web()
+        lifecycle.set_hold(self.store, admin, "inference", False)
+        self.deliveries_allowed()
+
+        def request(mid, user):
+            event = self.message(mid, subject=user, text="/v7_status", photos=False)
+            self.assertEqual(self.forward(event), "persisted")
+            self.assertEqual(self.forward(event), "persisted")
+            state = self.until(
+                lambda: self.query("SELECT q.kind,q.message,q.state FROM max_dialogue_replies q "
+                                   "JOIN max_events e USING(event_key) WHERE json_extract(e.raw, "
+                                   "'$.message.body.mid')=?", (mid,)),
+                lambda row: row and row["state"] == "API_ACK",
+            )
+            return state["kind"], state["message"]
+
+        other = self.message("other-private-case", subject=20002, text="/case", photos=False)
+        self.assertEqual(self.forward(other), "persisted")
+        self.until(lambda: self.query("SELECT count(*) FROM admissions WHERE identity='20002'")[0],
+                   lambda n: n == 1)
+        self.assertEqual(request("tech-empty", 10001),
+                         ("technical_status", f"V7 · ревизия {self.sha[:7]}\nУ этого аккаунта пока нет обращений."))
+        self.assertEqual(request("tech-denied", 20002)[0], "invalid_message")
+        own = self.message("own-private-case", subject=10001, text="/case", photos=False)
+        self.assertEqual(self.forward(own), "persisted")
+        self.until(lambda: self.query("SELECT count(*) FROM admissions WHERE identity='10001'")[0],
+                   lambda n: n == 1)
+        own_case = self.query("SELECT case_id FROM admissions WHERE identity='10001'")[0]
+        other_case = self.query("SELECT case_id FROM admissions WHERE identity='20002'")[0]
+        kind, message = request("tech-own", 10001)
+        self.assertEqual(kind, "technical_status")
+        self.assertIn("INTAKE_CLARIFY", message)
+        self.assertEqual(message.count("квота "), 1)
+        self.assertNotIn(own_case, message)
+        self.assertNotIn(other_case, message)
+        self.args.technical_profile.unlink()
+        self.assertEqual(request("tech-revoked", 10001)[0], "invalid_message")
+        self.assertEqual(self.query("SELECT count(*) FROM cases")[0], 2)
+        self.assertEqual((self.crm.charges, len(self.models)), (0, 0))
+
     def test_closed_pilot_keeps_four_companies_isolated_through_the_guarded_webhook(self):
         from agroscan_v7.pilot_hook import Pilot
         from test_phenology import visual_observation

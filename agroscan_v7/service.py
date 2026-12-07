@@ -311,6 +311,7 @@ def build_app(args):
             pilot_user=None if public_worker else user, public_beta=public_worker,
             crm=profile.crm if profile else None, commercial_profile=profile, voice=voice, dialogue=True,
             recovery_config=provider.config if closed_pilot and provider else None,
+            technical_profile=getattr(args, "technical_profile", None), release=args.release,
         ),
         notice_transport=for_recipient if profile else None,
     )

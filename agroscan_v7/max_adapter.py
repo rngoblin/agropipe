@@ -8,7 +8,7 @@ import secrets
 import os
 import sqlite3
 from pathlib import Path
-from . import access, commercial, conversation, intake, max_start, texts
+from . import access, commercial, conversation, intake, max_start, pilot_technical, texts
 from .images import normalize_images
 from .store import Conflict, canonical
 from .provider import strict_json
@@ -119,6 +119,8 @@ class MAXAdapter:
         voice=None,
         dialogue=False,
         recovery_config=None,
+        technical_profile=None,
+        release='',
     ):
         from .commercial_profile import CommercialProfile
         from .max_http import MAXHTTPTransport
@@ -131,6 +133,10 @@ class MAXAdapter:
             commercial_profile.require_runtime(store, crm=crm)
         elif crm is not None and (type(crm) is not commercial.CRM or crm.live or type(transport) is not MockMAX):
             raise Conflict("commercial_live_transport_disabled")
+        if technical_profile is not None and (commercial_profile is None
+                or commercial_profile.budget_scope != "closed_pilot" or not dialogue):
+            raise Conflict("technical_profile_outside_pilot")
+        self.technical_profile, self.release = technical_profile, release
         self.recovery_config = recovery_config
         self.crm = crm
         self.commercial_profile = commercial_profile
@@ -270,6 +276,21 @@ class MAXAdapter:
             self.commercial_profile.require_membership(db, key, entitlement)
             if saved := conversation.saved_reply(db, key):
                 return saved
+        if (self.technical_profile is not None and not attachments
+                and text.strip().casefold() == pilot_technical.COMMAND):
+            with self.store.db(write=True) as db:
+                access.require_active(db, client)
+                self.commercial_profile.require_membership(db, key, entitlement)
+                if saved := conversation.saved_reply(db, key):
+                    return saved
+                if pilot_technical.is_recipient(self.technical_profile, client):
+                    result = {"case_id": None, "status": pilot_technical.REPLY,
+                              "message": pilot_technical.status(db, bot=self.scope, identity=client,
+                                                                entitlement=entitlement, release=self.release)}
+                else:
+                    result = {"case_id": None, "status": "invalid_message", "message": texts.TEXT["invalid"]}
+                conversation.enqueue(db, key, client, entitlement, result)
+                return result
         payload = target = None
         error = None
         if command in (None, "start_new"):

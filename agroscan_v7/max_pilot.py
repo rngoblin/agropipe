@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import secrets
 import httpx
-from . import access, commercial, conversation, intake, max_start, texts
+from . import access, commercial, conversation, intake, max_start, pilot_technical, texts
 from .max_adapter import ATTACHMENT_NOTICE
 from .max_http import MAXHTTPTransport, valid_message_id
 from .store import Conflict, SCHEMA_VERSION, canonical
@@ -302,6 +302,12 @@ class Receiver:
                 if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
                     return False
                 require_worker_authority(self.store, db, policy_for(db), recipient=recipient)
+                if row["kind"] == pilot_technical.REPLY and (
+                    profile.budget_scope != "closed_pilot"
+                    or crm is None
+                    or not pilot_technical.is_recipient(self.adapter.technical_profile, recipient)
+                ):
+                    raise Conflict("technical_recipient_revoked")
                 if crm is not None:
                     access.require_active(db, recipient)
                     profile.require_membership(db, key, crm)
@@ -357,7 +363,8 @@ class Receiver:
             result = self.adapter.receive(
                 row["raw"].encode(), {"X-Max-Bot-Api-Secret": self.adapter.secret}
             )
-            state = "DONE" if result.get("case_id") or result.get("status") == "dialogue" else "REJECTED"
+            handled = result.get("case_id") or result.get("status") in ("dialogue", pilot_technical.REPLY)
+            state = "DONE" if handled else "REJECTED"
             if not self.adapter.dialogue and self.notice_transport is not None and result.get("status") == "attachment_unavailable":
                 state = "ATTACHMENT_REJECTED"
         except Conflict as exc:

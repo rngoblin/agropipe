@@ -145,7 +145,8 @@ def serve(release, bot, subject):
     })
     app = service.build_app(SimpleNamespace(db=str(DATABASE), release=release,
                             voice_config=str(STATE / "voice.json"),
-                            commercial_config=str(STATE / "commercial.json"), closed_pilot=True))
+                            commercial_config=str(STATE / "commercial.json"), closed_pilot=True,
+                            technical_profile=STATE / "technical-recipient"))
     uvicorn.run(app, host="127.0.0.1", port=8077, access_log=False)
 
 
