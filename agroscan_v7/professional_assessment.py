@@ -1,6 +1,6 @@
 """Conservative, photo-bound differential notes for a client report."""
 
-from . import phenology
+from . import morphology, phenology, report_differential
 
 
 METHODS = {
@@ -16,22 +16,17 @@ METHODS = {
     "leaf": "Сравнить один ярус на затронутых и внешне здоровых растениях. Осмотреть обе стороны листа, край повреждения и соседние листья.",
     "tassel": "Сопоставить целую метёлку и повреждённую веточку. Отдельно осмотреть соседние листья и верхнее междоузлие.",
 }
-CORN_SMUT_REFERENCES = (
-    ("CIMMYT. Maize Diseases: A Guide for Field Identification. 4-е изд., 2004.",
-     "https://repository.cimmyt.org/server/api/core/bitstreams/687d30d8-6eba-4f08-9b38-d9bbe5b2e734/content"),
-    ("EPPO Global Database. Sporisorium reilianum (SPHTRE).", "https://gd.eppo.int/taxon/SPHTRE"),
-)
 
 
 def _version(label, supports, limits, needed, *, against=()):
     return {"label": label, "supports": supports, "against": against, "limits": limits, "needed": needed}
 
 
-def _versions(item, crop, adjacent):
-    pattern, organ = item["pattern"], item["organ"]
+def _versions(item, adjacent):
+    pattern = item["pattern"]
     if pattern == "insect":
         traces = any(f["pattern"] in phenology.TRACE_PATTERNS for f in adjacent)
-        support = "Насекомое и след изменения ткани видны на одном органе в общем кадре." if traces else (
+        support = "В одном кадре видны насекомое и изменение ткани на органах этого типа." if traces else (
             "Насекомое видно непосредственно на обследуемом органе.")
         return (
             _version("Питание насекомого", support, "Присутствие на органе не доказывает питание.",
@@ -40,15 +35,27 @@ def _versions(item, crop, adjacent):
                      "Последовательность появления повреждения и насекомого неизвестна.",
                      "Сравнение с тканью без повреждения и наблюдение насекомого в месте свежего следа."),
         )
-    if crop == "corn" and organ in ("ear", "grain", "husk") and pattern == "gall_like":
+    if _lower_local_leaf(item):
+        location = "у кончика" if item["location"] == "tip" else "у основания"
+        indication = f"Изменение окраски или ткани нижнего яруса видно {location}."
         return (
-            _version("Пузырчатая головня как справочная версия", "На фото различимы вздутые наросты.",
-                     "Наросты по наружному виду сами по себе не подтверждают возбудителя.",
-                     "Распределение наростов по початку и строение внутренней ткани образца."),
-            _version("Пыльная головня как справочная версия", "", "Фото наростов не показывает, замещён ли весь початок.",
-                     "Внешний вид початка целиком и структура изменённой массы внутри обёртки."),
-            _version("Физическое изменение ткани", "", "Место исходного повреждения не установлено.",
-                     "Целостность обёртки, границы изменения и следы травмы."),
+            _version("Старение листа или локальная травма", indication,
+                     "Без динамики старение и травму по фото не различить.",
+                     "Сравнение того же яруса на невыкопанных растениях и состояние соседних листьев."),
+            _version("Водный стресс или корневое ограничение", "",
+                     "Один ракурс не показывает влагу и распределение признака по полю.",
+                     "Состояние корней и влаги в симптомной и соседней зонах, совпадение с рельефом."),
+            _version("Биотическое повреждение", "",
+                     "Специфический признак причины для этого листа не установлен.",
+                     "Сравнение границы повреждения и обратной стороны листа, повторный осмотр новых листьев."),
+        )
+    if pattern in ("webbing", "frass_like"):
+        return (
+            _version("След, связанный с присутствием насекомого", "На органе видны нити или частицы.",
+                     "Вид следа сам по себе не подтверждает, кто его оставил.",
+                     "Строение частиц и совпадение с видимым насекомым или свежей утратой ткани."),
+            _version("Посторонний материал на поверхности", "", "Происхождение материала по фото не установлено.",
+                     "Наличие хода или входного отверстия под материалом и повторяемость на соседних органах."),
         )
     if pattern in (*phenology.TRACE_PATTERNS, "deformation", "gall_like"):
         return (
@@ -73,7 +80,31 @@ def _versions(item, crop, adjacent):
     )
 
 
-def build(visual):
+def _lower_local_leaf(item):
+    return (item["organ"] == "leaf" and item["pattern"] in ("discoloration", "necrosis")
+            and item.get("leaf_tier") == "lower" and item["location"] in ("tip", "base"))
+
+
+EXAMPLE_MARKERS = {
+    "corn": {"ear": "ear", "tassel": "tassel"},
+    "sunflower": {"head": "sunflower_head"},
+    "winter_wheat": {"spike": "wheat_spike"},
+}
+
+
+def _comparison_crop(visual, item, declared_crop, observed_crop):
+    if visual["crop"] != "UNKNOWN":
+        return visual["crop"]
+    signs = visual["crop_signs"]
+    marker = EXAMPLE_MARKERS.get(declared_crop, {}).get(item["organ"])
+    if (marker is not None and declared_crop == observed_crop
+            and {sign["crop"] for sign in signs} == {declared_crop}
+            and set(item["photos"]) <= {sign["photo"] for sign in signs if sign["marker"] == marker}):
+        return declared_crop
+    return "UNKNOWN"
+
+
+def build(visual, *, declared_crop="UNKNOWN", observed_crop="UNKNOWN"):
     findings = phenology.same_crop_objects(visual)
     objects = []
     sources = []
@@ -81,12 +112,24 @@ def build(visual):
         organ, pattern = item["organ"], item["pattern"]
         adjacent = [f for f in findings if f is not item and f["organ"] == organ
                     and f["location"] == item["location"] and item["location"] != "unknown" and set(f["photos"]) & set(item["photos"])]
-        if visual["crop"] == "corn" and organ in ("ear", "grain", "husk") and pattern == "gall_like":
-            sources.extend(CORN_SMUT_REFERENCES)
-        location = phenology.LOCATIONS[item["location"]]
+        crop = _comparison_crop(visual, item, declared_crop, observed_crop)
+        literature, references = report_differential.comparisons(crop, item)
+        sources.extend(references)
+        versions = _versions(item, adjacent)
+        if literature:
+            # Keep the distinction between presence and causation for insects.
+            # For other findings the object-specific differential replaces generic versions.
+            versions = (*versions, *literature) if pattern == "insect" else literature
+        location = " · ".join(filter(None, (phenology.LEAF_TIERS.get(item.get("leaf_tier")),
+                                           phenology.LOCATIONS[item["location"]])))
+        if _lower_local_leaf(item) and visual["crop"] in morphology.reference()["crops"]:
+            reference = morphology.reference()["crops"][visual["crop"]]["green"]["source"]
+            sources.append(("Окраска и локальные симптомы листьев", reference))
         label = phenology.PESTS[item["pest"]] if item["pest"] else phenology.PATTERNS[pattern]
         objects.append({"title": f"{phenology.ORGANS[organ].capitalize()} · {label}", "photos": tuple(item["photos"]),
-                        "location": location, "confidence": item["confidence"], "method": METHODS[organ],
+                        "location": location, "confidence": item["confidence"],
+                        "method": ("Осмотреть нижний ярус невыкопанных растений в нескольких точках. "
+                                   "Отдельно отметить новый симптом выше по побегу." if _lower_local_leaf(item) else METHODS[organ]),
                         "traits": tuple(phenology.PEST_TRAITS[trait] for trait in item["pest_traits"]),
-                        "versions": _versions(item, visual["crop"], adjacent)})
+                        "versions": versions, "conditional_crop": bool(literature and crop != visual["crop"])})
     return tuple(objects), tuple(dict.fromkeys(sources))

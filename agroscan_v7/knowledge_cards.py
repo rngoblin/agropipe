@@ -21,6 +21,42 @@ FIELDS = {"photos", "field_distribution", "weather", "growth_stage", "management
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
+# One organ-pattern pair opens a comparison group. It supplies no evidence for
+# an individual cause and never participates in PASS or delivery authorization.
+GROUPS = {
+    "corn": {
+        "corn-smuts": (("ear", "grain", "husk"), ("gall_like",)),
+        "corn-ear-molds": (("ear", "grain"), ("necrosis", "discoloration")),
+        "corn-ear-and-stem-insects": (("ear", "stem", "husk"), ("insect", "tunnel", "frass_like")),
+        "corn-early-root-insects": (("root",), ("insect", "tunnel")),
+        "corn-silks-and-tassel-insects": (("tassel",), ("insect",)),
+        "corn-leaf-marks": (("leaf",), ("spot", "pustules")),
+    },
+    "sunflower": {
+        "sunflower-head-insects": (("head", "head_back", "achene"), ("insect", "webbing", "frass_like")),
+        "sunflower-head-rot": (("head", "head_back"), ("spot", "necrosis")),
+        "sunflower-stem-borers": (("stem",), ("insect", "tunnel", "frass_like")),
+        "sunflower-stem-lesions": (("stem",), ("spot", "necrosis")),
+        "sunflower-emergence-insects": (("root",), ("insect", "tunnel")),
+        "sunflower-leaf-lesions": (("leaf",), ("spot", "pustules")),
+        "sunflower-leaf-loss": (("leaf",), ("holes", "surface_loss")),
+    },
+    "winter_wheat": {
+        "wheat-rust-pustules": (("leaf", "stem", "spike"), ("pustules",)),
+        "wheat-leaf-marks": (("leaf",), ("spot",)),
+        "wheat-bleached-heads": (("spike",), ("discoloration",)),
+        "wheat-spike-insects": (("spike",), ("insect",)),
+        "wheat-stem-insects": (("stem",), ("insect", "tunnel", "frass_like")),
+        "wheat-grain-insect-feeding": (("grain",), ("insect", "surface_loss")),
+    },
+}
+
+
+def group_for(crop, finding):
+    return next((name for name, (organs, patterns) in GROUPS.get(crop, {}).items()
+                 if finding["organ"] in organs and finding["pattern"] in patterns), None)
+
+
 def _require(condition):
     if not condition:
         raise InvalidEvidence("candidate_card_catalog")
@@ -123,7 +159,7 @@ def _prompt_id(text):
     return hashlib.sha256(" ".join(text.casefold().split()).encode()).hexdigest()
 
 
-def select(crop, obs, reason, gate, suitable, previous=()):
+def select(crop, obs, reason, gate, suitable, previous=(), *, visual=None):
     """Choose one authored question only within an existing request for evidence."""
     fields = gate.get("requested_fields", ())
     if (gate["status"] != "CLARIFY" or not fields or "crop" in fields
@@ -138,9 +174,17 @@ def select(crop, obs, reason, gate, suitable, previous=()):
         item["label"] for item in reason["hypotheses"]
         if not item["contradicting_refs"] and valid_refs.intersection(item["supporting_refs"])
     }
+    book, sha = catalog(crop)
+    if len(remaining) < 2 and visual and visual["crop"] == crop:
+        groups = {group_for(crop, finding) for finding in visual["findings"]
+                  if finding["photos"] and set(finding["photos"]) <= suitable}
+        groups.discard(None)
+        if len(groups) == 1:
+            group = groups.pop()
+            contradicted = {item["label"] for item in reason["hypotheses"] if item["contradicting_refs"]}
+            remaining = {card["id"] for card in book["cards"] if card["group"] == group} - contradicted
     if len(remaining) < 2:
         return None
-    book, sha = catalog(crop)
     previous = set(previous)
     for field in fields:
         if field == "photos" and gate.get("requested_view") not in (None, "closeup"):

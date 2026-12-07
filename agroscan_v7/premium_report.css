@@ -43,3 +43,17 @@ tr { break-inside: avoid; }
 footer { border-top: 0.3mm solid #1d493d; padding-top: 2mm; margin-top: 1.8mm; font-size: 8.65pt; line-height: 1.2; break-inside: avoid; }
 footer p { margin: 0.6mm 0 0; }
 footer a { color: #1d493d; }
+
+.compact { font-size: 9.6pt; line-height: 1.21; }
+.compact .masthead { margin-bottom: 3mm; }
+.compact .summary { padding: 2mm 3mm; }
+.compact section { margin-bottom: 1.35mm; }
+.compact .analysis { gap: 4mm; }
+.compact .analysis h2:not(:first-child) { margin-top: 1.6mm; }
+.compact p { margin-bottom: .85mm; }
+.compact th, .compact td { padding-top: .9mm; padding-bottom: .9mm; }
+
+.compact .frame img { height: 23mm; }
+.compact .photos { margin-bottom: 2mm; }
+.compact .lower-analysis { margin-top: 1.5mm; }
+.compact footer { margin-top: 1.3mm; padding-top: 1.3mm; }

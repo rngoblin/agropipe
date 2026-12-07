@@ -47,7 +47,7 @@ CRM_VISUAL_VIEWS = frozenset(("whole_plant", "leaf_underside", "stem_base", "rep
 def _crm_photo_assessment(visual):
     from .phenology import reference
 
-    findings = [{key: value for key, value in item.items() if key != "pest_traits"}
+    findings = [{key: value for key, value in item.items() if key not in ("pest_traits", "leaf_tier")}
                 for item in visual["findings"]
                 if item["organ"] in CRM_VISUAL_ORGANS and item["pattern"] in CRM_VISUAL_PATTERNS
                 and item["location"] in CRM_VISUAL_LOCATIONS][:6]
@@ -58,7 +58,8 @@ def _crm_photo_assessment(visual):
         extent = None
     if visual["reference"] != reference()["revision"]:
         raise Conflict("crm_photo_contract_unknown")
-    return {**visual, "findings": findings, "extent": extent,
+    fields = ("reference", "crop", "crop_signs", "stage")
+    return {**{key: visual[key] for key in fields}, "findings": findings, "extent": extent,
             "missing_views": [view for view in visual["missing_views"] if view in CRM_VISUAL_VIEWS]}
 
 

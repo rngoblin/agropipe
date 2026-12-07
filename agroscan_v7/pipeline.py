@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import hashlib
+from . import morphology
 from pathlib import Path
 from . import budget, knowledge_cards, phenology, quality, __version__
 from .contracts import observations, reasoning_v2, ACTION_TEXT, InvalidEvidence
@@ -111,10 +112,19 @@ def inference_request(config, normalized, *, accepted=None, history=()):
             data["bbch_reference"] = book
             data["visual_vocabulary"] = {"organs": phenology.ORGANS, "patterns": phenology.PATTERNS,
                                          "locations": phenology.LOCATIONS, "pests": phenology.PESTS,
-                                         "views": phenology.VIEWS, "pest_traits": phenology.PEST_TRAITS}
+                                         "views": phenology.VIEWS, "pest_traits": phenology.PEST_TRAITS,
+                                         "morphology": morphology.reference()["features"],
+                                         "leaf_tiers": phenology.LEAF_TIERS}
         else:
             selected["bbch_reference"] = book["crops"].get(crop)
             data["photo_assessment"] = phenology.select(normalized, accepted)
+            chains = [row for row in morphology.project(data["photo_assessment"]) if row.get("relationship")]
+            if chains:
+                data["morphology_context"] = {
+                    "standard": morphology.reference()["standard"],
+                    "sha256": hashlib.sha256(morphology.REFERENCE.read_bytes()).hexdigest(),
+                    "relationships": chains,
+                }
             reproductive = phenology.reproductive_context(data["photo_assessment"], accepted)
             if reproductive:
                 data[f"{crop}_reproductive_context"] = reproductive
@@ -236,7 +246,7 @@ class Pipeline:
                         raise InvalidEvidence("knowledge_changed")
                 gate = quality.evaluate(normalized, accepted, assessment)
                 visual = phenology.select(normalized, accepted)
-                question = self._differential(case, cycle, normalized, accepted, assessment, gate)
+                question = self._differential(case, cycle, normalized, accepted, assessment, gate, visual)
                 projection = gate.pop("projection", None)
                 if projection:
                     accepted = projection["observations"]
@@ -413,7 +423,7 @@ class Pipeline:
                 self.store.block(lease, "invalid_stage_input")
         return True
 
-    def _differential(self, case, cycle, normalized, accepted, assessment, gate):
+    def _differential(self, case, cycle, normalized, accepted, assessment, gate, visual):
         if not normalized.get("visual_first") or gate["status"] != "CLARIFY":
             return None
         with self.store.db() as db:
@@ -424,5 +434,5 @@ class Pipeline:
             previous = {part for item in questions for part in (item["pair"], *item.get("prompts", ()))}
         return knowledge_cards.select(
             phenology.effective_crop(normalized, accepted), accepted, assessment, gate,
-            {item["id"] for item in normalized["images"] if usable_photo(item)}, previous,
+            {item["id"] for item in normalized["images"] if usable_photo(item)}, previous, visual=visual,
         )

@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+from . import morphology
 from .contracts import InvalidEvidence
 from .intake import usable_photo
 
@@ -16,6 +17,7 @@ PATTERNS = {"spot": "пятна", "holes": "отверстия", "necrosis": "о
             "pustules": "пустулы", "insect": "видимое насекомое", "tunnel": "видимый ход в ткани",
             "webbing": "тонкие нити между частями растения", "frass_like": "частицы, похожие на экскременты",
             "surface_loss": "участок утраты ткани", "gall_like": "вздутый нарост", "unfilled": "участок без выполненных зёрен или семянок"}
+LEAF_TIERS = {"lower": "нижний ярус", "middle": "средний ярус", "upper": "верхний ярус"}
 LOCATIONS = {"edge": "по краю", "between_veins": "между жилками", "veins": "вдоль жилок",
              "tip": "на верхушке", "base": "у основания", "underside": "на нижней стороне",
              "surface": "на поверхности", "central": "в центре", "peripheral": "по периферии", "unknown": ""}
@@ -60,7 +62,15 @@ def _refs(value, photos, field):
 
 
 def validate(value, photos):
-    _object(value, "crop_signs stage findings extent missing_views", "$.visual")
+    base = {key: item for key, item in value.items() if key != "morphology"} if isinstance(value, dict) else value
+    _object(base, "crop_signs stage findings extent missing_views", "$.visual")
+    path = "$.visual.morphology"
+    features = morphology.reference()["features"]
+    for index, item in enumerate(_list(value.get("morphology", []), len(features), path)):
+        item_path = f"{path}[{index}]"
+        _object(item, "feature photos", item_path)
+        _enum(item["feature"], features, item_path + ".feature")
+        _refs(item["photos"], photos, item_path + ".photos")
     crops = reference()["crops"]
     signs = "$.visual.crop_signs"
     for index, sign in enumerate(_list(value["crop_signs"], 8, signs)):
@@ -94,11 +104,16 @@ def validate(value, photos):
     findings = "$.visual.findings"
     for index, item in enumerate(_list(value["findings"], 8, findings)):
         path = f"{findings}[{index}]"
-        required = {key: raw for key, raw in item.items() if key != "pest_traits"} if isinstance(item, dict) else item
+        required = ({key: raw for key, raw in item.items() if key not in ("pest_traits", "leaf_tier")}
+                    if isinstance(item, dict) else item)
         _object(required, "organ pattern location pest photos confidence", path)
         _enum(item["organ"], ORGANS, path + ".organ")
         _enum(item["pattern"], PATTERNS, path + ".pattern")
         _enum(item["location"], LOCATIONS, path + ".location")
+        if "leaf_tier" in item:
+            if item["organ"] != "leaf":
+                raise InvalidEvidence("leaf_tier_without_leaf", field=path + ".leaf_tier")
+            _enum(item["leaf_tier"], LEAF_TIERS, path + ".leaf_tier")
         _enum(item["confidence"], ("medium", "high"), path + ".confidence")
         _refs(item["photos"], photos, path + ".photos")
         traits = _list(item.get("pest_traits", []), len(PEST_TRAITS), path + ".pest_traits")
@@ -149,9 +164,14 @@ def select(normalized, accepted):
         and (extent["unit"] == "plant" or f["organ"] == "leaf") for f in findings
     )):
         extent = None
+    # For crop-specific relationships require a crop cue on every cited frame.
+    # An unlabelled field photo does not establish that it depicts the same crop.
+    feature_photos = valid if crop == "UNKNOWN" else {s["photo"] for s in signs if s["crop"] == crop}
+    features = morphology.retain(data, crop, feature_photos, stage)
     return {"reference": reference()["revision"], "crop": crop, "crop_signs": signs,
             "stage": stage, "findings": findings, "extent": extent,
-            "missing_views": list(dict.fromkeys(data["missing_views"]))}
+            "missing_views": list(dict.fromkeys(data["missing_views"])),
+            **({"morphology": list(features)} if features else {})}
 
 
 def effective_crop(normalized, accepted):
@@ -203,7 +223,7 @@ def same_crop_objects(visual):
     for finding in visual.get("findings", ()) if visual else ():
         refs = tuple(sorted(set(finding["photos"])))
         traits = tuple(sorted(set(finding.get("pest_traits", ()))))
-        key = (finding["organ"], finding["pattern"], finding["location"], finding["pest"], refs, traits)
+        key = (finding["organ"], finding["pattern"], finding["location"], finding["pest"], refs, traits, finding.get("leaf_tier"))
         previous = selected.setdefault(key, {**finding, "photos": refs, "pest_traits": traits})
         if previous["confidence"] != finding["confidence"]:
             previous["confidence"] = "medium"

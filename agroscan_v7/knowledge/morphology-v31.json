@@ -1,0 +1,164 @@
+{
+  "crops": {
+    "corn": {
+      "architecture": {
+        "dimension": "vegetative",
+        "field_check": "Уточнить фазу и сравнить развитие растений на учётных площадках",
+        "interpretation": "Видимая архитектура помогает оценить развитие растения",
+        "limitations": "Не определяет продуктивность и сохранность всего посева",
+        "relationship": "corn_v_stage",
+        "significance": "Положительный локальный признак развития",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+      },
+      "cover": {
+        "dimension": "stand",
+        "field_check": "Сравнить края, понижения и центр; учесть растения и побеги",
+        "interpretation": "На кадре сформирован непрерывный покров",
+        "limitations": "Не заменяет измерение густоты и осмотр всего поля",
+        "relationship": "corn_v_stage",
+        "significance": "Поддерживает локальную оценку развития посева",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+      },
+      "green": {
+        "dimension": "vegetative",
+        "field_check": "Сравнить новые листья и динамику окраски при следующем осмотре",
+        "interpretation": "Зелёная листовая поверхность сохраняется",
+        "limitations": "Цвет не устанавливает обеспеченность питанием",
+        "relationship": "corn_leaf_nutrition",
+        "significance": "Поддерживает ассимиляцию и дальнейшее развитие",
+        "source": "https://blog-crop-news.extension.umn.edu/2021/06/scouting-for-nutrient-deficiencies-in.html"
+      },
+      "reproductive_structure": {
+        "dimension": "vegetative",
+        "field_check": "Проверить фазу на представительных растениях; перед уборкой выполнить полевые измерения",
+        "interpretation": "Видимые репродуктивные структуры показывают развитие растения",
+        "limitations": "Не определяют спелость всего поля, урожай или качество продукции",
+        "relationship": "corn_reproduction",
+        "significance": "Помогают уточнить локальную фазу",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+      },
+      "roots": {
+        "dimension": "roots",
+        "field_check": "Выкопать с комом, отмыть корни; сравнить симптомные и внешне здоровые растения",
+        "interpretation": "Видимые корневые структуры — признак укоренения",
+        "limitations": "Полная длина, масса, функция и здоровье не установлены",
+        "relationship": "corn_nodal_roots",
+        "significance": "Структурный признак укоренения, не измерение функции",
+        "source": "https://blog-crop-news.extension.umn.edu/2021/06/early-season-drought-effects-on-corn.html"
+      }
+    },
+    "sunflower": {
+      "architecture": {
+        "dimension": "vegetative",
+        "field_check": "Уточнить фазу и сравнить развитие растений на учётных площадках",
+        "interpretation": "Видимая архитектура помогает оценить развитие растения",
+        "limitations": "Не определяет продуктивность и сохранность всего посева",
+        "relationship": "sunflower_stage",
+        "significance": "Положительный локальный признак развития",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-12/a1995.pdf"
+      },
+      "cover": {
+        "dimension": "stand",
+        "field_check": "Сравнить края, понижения и центр; учесть растения и побеги",
+        "interpretation": "На кадре сформирован непрерывный покров",
+        "limitations": "Не заменяет измерение густоты и осмотр всего поля",
+        "relationship": "sunflower_stage",
+        "significance": "Поддерживает локальную оценку развития посева",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-12/a1995.pdf"
+      },
+      "green": {
+        "dimension": "vegetative",
+        "field_check": "Сравнить новые листья и динамику окраски при следующем осмотре",
+        "interpretation": "Зелёная листовая поверхность сохраняется",
+        "limitations": "Цвет не устанавливает обеспеченность питанием",
+        "relationship": "sunflower_leaf_water",
+        "significance": "Поддерживает ассимиляцию и дальнейшее развитие",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-12/a1995.pdf"
+      },
+      "reproductive_structure": {
+        "dimension": "vegetative",
+        "field_check": "Проверить фазу на представительных растениях; перед уборкой выполнить полевые измерения",
+        "interpretation": "Видимые репродуктивные структуры показывают развитие растения",
+        "limitations": "Не определяют спелость всего поля, урожай или качество продукции",
+        "relationship": "sunflower_stage",
+        "significance": "Помогают уточнить локальную фазу",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-12/a1995.pdf"
+      },
+      "roots": {
+        "dimension": "roots",
+        "field_check": "Выкопать с комом, отмыть корни; сравнить симптомные и внешне здоровые растения",
+        "interpretation": "Видимые корневые структуры — признак укоренения",
+        "limitations": "Полная длина, масса, функция и здоровье не установлены",
+        "relationship": "sunflower_root_collar",
+        "significance": "Структурный признак укоренения, не измерение функции",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-05/pp1727.pdf"
+      }
+    },
+    "winter_wheat": {
+      "adhesion": {
+        "dimension": "roots",
+        "field_check": "Сравнить при одинаковой технике выкопки и отмыть корни",
+        "interpretation": "Налипание совместимо с корне-почвенным контактом",
+        "limitations": "Влажность, связность и выкопка влияют на налипание; волоски и здоровье не доказаны",
+        "relationship": "wheat_soil_adhesion",
+        "significance": "Повод сопоставить условия корневой зоны",
+        "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4507764/"
+      },
+      "architecture": {
+        "dimension": "vegetative",
+        "field_check": "Уточнить фазу и сравнить развитие растений на учётных площадках",
+        "interpretation": "Боковые побеги формируют потенциальный стеблестой",
+        "limitations": "Не определяет продуктивность и сохранность всего посева",
+        "relationship": "wheat_tillering",
+        "significance": "Положительный локальный признак развития",
+        "source": "https://ahdb.org.uk/knowledge-library/leaf-emergence-and-tillering-growth-stages-in-winter-wheat-gs1-gs2"
+      },
+      "cover": {
+        "dimension": "stand",
+        "field_check": "Сравнить края, понижения и центр; учесть растения и побеги",
+        "interpretation": "На кадре сформирован непрерывный покров",
+        "limitations": "Не заменяет измерение густоты и осмотр всего поля",
+        "relationship": "wheat_tillering",
+        "significance": "Поддерживает локальную оценку развития посева",
+        "source": "https://ahdb.org.uk/knowledge-library/leaf-emergence-and-tillering-growth-stages-in-winter-wheat-gs1-gs2"
+      },
+      "green": {
+        "dimension": "vegetative",
+        "field_check": "Сравнить новые листья и динамику окраски при следующем осмотре",
+        "interpretation": "Зелёная листовая поверхность сохраняется",
+        "limitations": "Цвет не устанавливает обеспеченность питанием",
+        "relationship": "wheat_leaf_stress",
+        "significance": "Поддерживает ассимиляцию и дальнейшее развитие",
+        "source": "https://extension.umn.edu/agriculture/crop-production/small-grains/yellow-wheat"
+      },
+      "roots": {
+        "dimension": "roots",
+        "field_check": "Выкопать с комом, отмыть корни; сравнить симптомные и внешне здоровые растения",
+        "interpretation": "Видимые корневые структуры — признак укоренения",
+        "limitations": "Полная длина, масса, функция и здоровье не установлены",
+        "relationship": "wheat_roots",
+        "significance": "Структурный признак укоренения, не измерение функции",
+        "source": "https://ahdb.org.uk/knowledge-library/how-to-promote-and-measure-root-growth-and-distribution-in-cereals"
+      },
+      "shoots": {
+        "dimension": "vegetative",
+        "field_check": "Уточнить фазу и сравнить развитие растений на учётных площадках",
+        "interpretation": "Боковые побеги формируют потенциальный стеблестой",
+        "limitations": "Не определяет продуктивность и сохранность всего посева",
+        "relationship": "wheat_tillering",
+        "significance": "Положительный локальный признак развития",
+        "source": "https://ahdb.org.uk/knowledge-library/leaf-emergence-and-tillering-growth-stages-in-winter-wheat-gs1-gs2"
+      }
+    }
+  },
+  "features": {
+    "adhesion": "Почва остаётся на поверхности корней",
+    "architecture": "Видны главный побег и развёрнутые листья",
+    "cover": "Сомкнутый покров на снятом участке",
+    "green": "Зелёная листовая поверхность",
+    "reproductive_structure": "Видны репродуктивные органы",
+    "roots": "Видны корни и их разветвления",
+    "shoots": "Видимые боковые побеги от основания одного растения"
+  },
+  "standard": "3.1.0"
+}

@@ -4,7 +4,7 @@ from html import escape
 from pathlib import Path
 import re
 
-from . import client_report, phenology, professional_assessment, quality, texts
+from . import client_report, morphology, phenology, professional_assessment, quality, texts
 from .intake import REGION, UNKNOWN_VALUES, usable_photo
 
 
@@ -137,9 +137,11 @@ def _object_tables(objects, labels):
             rows.append(f'<tr><th scope="row">{escape(version["label"])}</th><td>{cells}</td></tr>')
         confidence = texts.CONFIDENCE[item["confidence"]]
         morphology = "Видимые особенности насекомого — " + ", ".join(item["traits"]) + "." if item["traits"] else ""
+        scope = ("Сравнение приведено для указанной культуры. Её определение по этому набору снимков пока ограничено."
+                 if item["conditional_crop"] else "")
         blocks.append(f'<section class="diagnostic-object"><h3>{escape(item["title"])}</h3>'
                       f'<p class="evidence-note">{escape(photos + location)}. Уверенность в наблюдении — {confidence}.</p>'
-                      f'{_list((morphology,)) if morphology else ""}'
+                      f'{_list(tuple(filter(None, (morphology, scope))))}'
                       f'<table aria-label="Различение причин"><tbody>{"".join(rows)}</tbody></table></section>')
     return "".join(blocks)
 
@@ -165,9 +167,7 @@ def _field_context(normalized):
     for key, label in (("weather", "О погоде"), ("management_history", "О полевых операциях")):
         if context[key].strip().casefold() not in UNKNOWN_VALUES:
             rows.append(f"{label} есть сведения со слов клиента. Связь с видимыми изменениями требует проверки.")
-    if not rows:
-        rows.append("Агротехнический контекст по фотографиям не установлен.")
-    return '<section><h2>Поле и агротехнический контекст</h2>' + _list(rows) + '</section>'
+    return tuple(rows)
 
 
 def _source_links(sources):
@@ -203,9 +203,24 @@ def render_body(normalized, result, date, *, restricted):
     title = texts.TEXT[title_key]
     sections = dict(rows)
     visual = phenology.select(normalized, result["observations"])
-    captions, morphology, stage = _visual_details(visual, labels, result["observations"])
+    captions, markers, stage = _visual_details(visual, labels, result["observations"])
+    relationships = morphology.project(visual)
+    for row in relationships:
+        for photo in row["photos"]:
+            captions.setdefault(photo, row["label"])
+    morphology_rows = tuple(
+        " ".join((f'{row["label"]} ({", ".join(labels[photo] for photo in row["photos"])}).',
+                  *(row[key] + "." for key in ("interpretation", "limitations") if key in row)))
+        for row in relationships
+    )
+    positive = tuple(row["significance"] + "." for row in relationships if row["positive"])
+    morphology_sources = tuple(dict.fromkeys(
+        (f'Основание оценки · {row["label"]}', row["source"]) for row in relationships if "source" in row
+    ))
     visible = _bind_observations(normalized, result["observations"], labels, captions, sections["report_signs"])
-    objects, object_sources = professional_assessment.build(visual)
+    objects, object_sources = professional_assessment.build(
+        visual, declared_crop=normalized["crop"], observed_crop=result["observations"]["crop"],
+    )
     has_damage = visible != (texts.TEXT["report_findings_unknown"],)
     nutrition = bool(visual and any(
         finding["organ"] == "leaf" and finding["pattern"] == "discoloration" for finding in visual["findings"]
@@ -215,16 +230,23 @@ def render_body(normalized, result, date, *, restricted):
         f"{texts.TEXT['report_hypothesis']} — {conclusions[0]}. {texts.TEXT['remote_limit']}"
         if conclusions else
         f"{visible[0]} {texts.TEXT['preliminary_limit']}" if has_damage else
+        f"{morphology_rows[0]} {texts.TEXT['preliminary_limit']}" if relationships else
         f"{texts.TEXT['report_findings_unknown']} {texts.TEXT['preliminary_limit']}"
     )
-    if restricted:
-        summary += " " + texts.TEXT["report_restricted_use"]
-    inputs = tuple(row for row in sections["report_inputs"] if row not in stage)
+    inputs = (*tuple(row for row in sections["report_inputs"] if row not in stage), *_field_context(normalized))
+    compact = len(objects) <= 1 and len(relationships) <= 5
+    observed_block = f'<h2>{texts.TEXT["report_signs"]}</h2>' + _list(visible)
+    morphology_block = (
+        ("<h2>Морфология</h2>" + _list((*markers, *morphology_rows)) if markers or morphology_rows else "")
+        + ("<h2>Положительные признаки</h2>" + _list(tuple(dict.fromkeys(positive))) if positive else "")
+    )
+    inputs_block = (f'<h2>{texts.TEXT["report_inputs"]}</h2>' + _list(inputs)
+                    + ("<h2>Признаки развития</h2>" + _list(stage) if stage else ""))
     analyses = (
-        f'<div class="analysis"><section><h2>{texts.TEXT["report_inputs"]}</h2>' + _list(inputs)
-        + ("<h2>Морфология</h2>" + _list(morphology) if morphology else "")
-        + ("<h2>Признаки развития</h2>" + _list(stage) if stage else "")
-        + f'</section><section><h2>{texts.TEXT["report_signs"]}</h2>' + _list(visible) + "</section></div>"
+        f'<div class="analysis"><section>{inputs_block}{observed_block}</section>'
+        f'<section>{morphology_block}</section></div>' if compact and morphology_block else
+        f'<div class="analysis"><section>{inputs_block}{morphology_block}</section>'
+        f'<section>{observed_block}</section></div>'
     )
     nutrition_section = (
         "<section><h2>Питание и состояние растений</h2><p>Окраска листа сама по себе "
@@ -251,32 +273,51 @@ def render_body(normalized, result, date, *, restricted):
         f'<p><a href="{NUTRITION_REFERENCE}">University of Minnesota Extension · сравнительный отбор образцов, 2023</a></p>'
         if nutrition else ""
     )
-    actions = ("Сопоставить затронутые и внешне здоровые растения по описанной методике.",) if objects else sections["report_actions"]
-    qualification = "Оценка относится к материалам обращения. Динамика после съёмки не проверена."
+    checks = tuple(dict.fromkeys(row["field_check"] + "." for row in relationships if "field_check" in row))
+    actions = (
+        ("Сравнить распространение признака по методике обследования.", *checks[:2]) if objects else
+        checks[:3] if checks else sections["report_actions"]
+    )
+    if compact and objects:
+        # Keep the object-specific field method in the priority list.
+        actions = (objects[0]["method"], *checks[:1])
+    qualification = "Динамика после съёмки не проверена."
+    if restricted and not compact:
+        qualification += " " + texts.TEXT["report_restricted_use"]
     limits = (*limits, qualification)
     reason = gate.get("reason")
     if reason in ("contradictory_evidence", "crop_conflict", "unresolved_alternatives"):
         limits = (*limits, texts.hold_message("QUALITY_HOLD", reason))
-    protection = ('<section><h2>Чего делать не следует</h2><p>Не выбирать обработку только по сходству с фотографией. '
-                  'Схему защиты составляют после подтверждения причины и проверки действующего регламента. '
-                  'Для решения о вмешательстве также требуется оценка распространённости.</p></section>')
-    outcome = ("Приоритет — сопоставить наблюдения с повторным осмотром того же участка. "
-               "Отдельные снимки не измеряют распространение по полю.") if has_damage else texts.TEXT["preliminary_limit"]
+    if compact:
+        protection = ("<p class='protection-note'><strong>До обработки.</strong> Подтвердить причину "
+                      "и проверить действующий регламент.</p>")
+    else:
+        protection = ("<section><h2>Чего делать не следует</h2><p>Не выбирать обработку только по сходству с фотографией. "
+                      "Схему защиты составляют после подтверждения причины и проверки действующего регламента. "
+                      "Для решения о вмешательстве также требуется оценка распространённости.</p></section>")
+    if compact and has_damage:
+        perspective = ("<section><h2>Условная перспектива</h2><p>Сравнить те же точки при следующем осмотре. "
+                       "Появление признаков на новых органах или растениях меняет приоритет обследования.</p></section>")
+    if compact and nutrition:
+        nutrition_section = ("<section><h2>Питание</h2><p>Сравнить один ярус. При устойчивом различии сопоставить "
+                             "анализ тканей и почвы из двух зон. Дефицит по фото не установлен.</p></section>")
+    priorities = _priorities(actions, has_damage, bool(stage))
+    follow_up = (
+        '<div class="analysis lower-analysis"><section>' + nutrition_section + perspective
+        + '</section><section>' + priorities + '</section></div>' + protection
+        if compact and (nutrition_section or perspective) else
+        nutrition_section + perspective + _field_methodology(objects) + protection + priorities
+    )
     return title, (
+        f'<main class="{"compact" if compact else "expanded"}">'
         f'<header class="masthead"><span class="brand">AGROSCAN</span><span class="detail">Диагностика растений<br>{escape(date)}</span></header>'
-        f'<h1>{escape(title)}</h1><p class="deck">Оценка по материалам обращения</p>'
+        f'<h1>{escape(title)}</h1>'
         f'<div class="summary">{escape(summary)}</div>'
-        + _field_context(normalized)
         + _photo_strip(images, labels, captions)
         + analyses
         + (_alternatives(normalized, result) if confirmed else "")
         + _object_tables(objects, labels)
-        + nutrition_section
-        + perspective
-        + _field_methodology(objects)
-        + protection
-        + _priorities(actions, has_damage, bool(stage))
-        + '<section><h2>Итог</h2>' + _list((outcome,)) + '</section>'
+        + follow_up
         + f'<footer><strong>{texts.TEXT["report_confidence"]}.</strong>{_list((*limits, *sources))}'
-        + _source_links(object_sources) + citation + '</footer>'
+        + _source_links((*morphology_sources, *object_sources)) + citation + '</footer></main>'
     )
