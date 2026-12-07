@@ -336,6 +336,10 @@ case "$1" in
     monitor) monitor ;;
     status) runtime_call status ;;
     balance) runtime_call balance -p "LoadCredential=qwen:$pilot/proxyapi-pilot-key" ;;
+    retry-analysis)
+        test "$#" = 2 && [[ "$2" =~ ^[a-f0-9]{32}$ ]] || exit 64
+        runtime_call retry-analysis -p "LoadCredential=qwen:$pilot/proxyapi-pilot-key" -E "PILOT_RECOVERY_CASE=$2"
+        ;;
     *) exit 64 ;;
 esac
 fi

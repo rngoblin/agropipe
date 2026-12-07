@@ -68,13 +68,16 @@ def _evidence(db, case, terminal):
     latest = intake.latest_input(db, case)
     if not analysis or not latest or intake.new_evidence(analysis, latest):
         return None
-    if db.execute(
-        "SELECT 1 FROM jobs WHERE case_id=? AND state!='DONE' "
-        "UNION ALL SELECT 1 FROM provider_calls p JOIN jobs j ON j.id=p.job_id "
+    from .technical_recovery import recovered_jobs
+
+    recovered = recovered_jobs(db, case)
+    unprocessed = db.execute("SELECT id FROM jobs WHERE case_id=? AND state!='DONE'", (case,))
+    unsettled = db.execute(
+        "SELECT j.id FROM provider_calls p JOIN jobs j ON j.id=p.job_id "
         "LEFT JOIN call_settlements s ON s.job_id=p.job_id "
-        "WHERE j.case_id=? AND (s.status IS NOT 'REPORTED' OR s.category IS NOT 'success') LIMIT 1",
-        (case, case),
-    ).fetchone():
+        "WHERE j.case_id=? AND (s.status IS NOT 'REPORTED' OR s.category IS NOT 'success')", (case,),
+    )
+    if any(row[0] not in recovered for row in unprocessed) or any(row[0] not in recovered for row in unsettled):
         return None
     stamp = quality.digest(["agro.v7.restricted-report/v1", case, terminal, normalized, gate_result, latest])
     return normalized, gate_result, stamp

@@ -4,7 +4,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from . import budget, intake, texts
+from . import budget, intake, technical_recovery, texts
 from .store import Conflict, canonical
 
 EDITABLE = ("INTAKE_CLARIFY", "INTAKE_PAUSED", *intake.RESUMABLE_STATES)
@@ -19,6 +19,7 @@ CONTROLS = {
     "мои обращения": "cases", "выбрать обращение": "cases", "статус": "status",
     "готово": "status", "отправил": "status", "отправила": "status",
     "новое обращение": "start_new", "дополнить обращение": "amend", "дальше": "next", "назад": "previous",
+    "повторить проверку": "retry_technical",
     "спасибо": "thanks", "благодарю": "thanks", "ок": "thanks", "понятно": "thanks",
 }
 CROP_FORMS = {
@@ -206,7 +207,9 @@ def _cases(db, session):
 def _label(row):
     date = datetime.fromtimestamp(row["created"], timezone.utc).strftime("%d.%m, %H:%M:%S UTC")
     state = row["state"]
-    if state in ("INTAKE_PAUSED", "QUALITY_PAUSED", "QUALITY_HOLD"):
+    if state == "BLOCKED":
+        label = "technical_retry_status"
+    elif state in ("INTAKE_PAUSED", "QUALITY_PAUSED", "QUALITY_HOLD"):
         label = "paused_dialogue"
     elif state in EDITABLE:
         label = "awaiting_materials"
@@ -277,9 +280,9 @@ def _feedback(db, session, result):
 
 
 def handle(store, db, *, bot, client, entitlement, key, digest, raw, payload, target=None,
-           command=None, mixed_media=False):
+           command=None, mixed_media=False, recovery_config=None):
     session = _session(db, bot, client, entitlement)
-    result = _handle(store, db, session, entitlement, key, digest, raw, payload, target, command)
+    result = _handle(store, db, session, entitlement, key, digest, raw, payload, target, command, recovery_config)
     if (db.execute("SELECT 1 FROM sqlite_master WHERE name='closed_pilot_authority'").fetchone()
             and not db.execute("SELECT 1 FROM max_dialogue_replies WHERE recipient=? AND company=? "
                                "AND state IN ('API_ACK','UNKNOWN')", (client, entitlement.company)).fetchone()):
@@ -349,12 +352,39 @@ def _followup_reply(session, case, prompt, missing):
     return texts.TEXT["partial_followup"] + "\n" + question
 
 
-def _handle(store, db, session, entitlement, key, digest, raw, payload, target, command):
+def _handle(store, db, session, entitlement, key, digest, raw, payload, target, command, recovery_config):
     from . import commercial, safe_report
 
     bot, client = session["bot"], session["recipient"]
     rows = _cases(db, session)
     active = {r["id"]: r for r in rows if r["state"] in ACTIVE}
+    if recovery_config and (command == "retry_technical" or isinstance(command, int)):
+        retryable = {r["id"]: r for r in rows if r["state"] == "BLOCKED"
+                     and technical_recovery.candidate(db, r["id"])}
+        if command == "retry_technical":
+            selected = session["selected"]
+            if selected in active and active[selected]["state"] in PROCESSING:
+                return _result(texts.TEXT["technical_retry_waiting"], case=selected)
+            if selected not in retryable:
+                if not retryable:
+                    return _result(texts.TEXT["technical_retry_unavailable"])
+                if selected in active or len(retryable) > 1:
+                    return _result(_menu(session, list(retryable.values())))
+                selected = next(iter(retryable))
+            try:
+                commercial.require_binding(db, selected, entitlement, bot, client)
+                technical_recovery.schedule(store, db, selected, recovery_config, recipient=client, actor="client")
+            except Conflict:
+                return _result(texts.TEXT["technical_retry_unavailable"], case=selected)
+            session.update(selected=selected, choices="[]", asked=None, start_new=0)
+            return _result(texts.TEXT["technical_retry_queued"], case=selected)
+        choices = json.loads(session["choices"])
+        if command <= len(choices) and choices[command - 1] in retryable:
+            selected = choices[command - 1]
+            session.update(selected=selected, choices="[]", asked=None, start_new=0)
+            return _result(texts.TEXT["technical_retry_offer"], case=selected)
+    if command == "retry_technical":
+        return _result(texts.TEXT["technical_retry_unavailable"])
     amendments = {r["id"]: r for r in rows if r["state"] == "DELIVERY_ACCEPTED"
                   and safe_report.resumable(db, r["id"])}
     if command == "amend":

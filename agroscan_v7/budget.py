@@ -313,6 +313,7 @@ def template_digest():
                 "closed_pilot.py",
                 "proxyapi_balance.py",
                 "reanalysis.py",
+                "technical_recovery.py",
                 "privacy.py",
                 "intake.py",
                 "quality.py",
@@ -575,10 +576,13 @@ unsupported_observed_crop visual_support_required
 """.split())
 
 
-def finish(store, lease, response, *, result=None, failure=None, validation_code=None):
+def finish(store, lease, response, *, result=None, failure=None, validation_code=None, validation_field=None):
     """Settle usage and publish checkpoint or failure in ONE fenced transaction."""
     diagnostic = ({"validation_code": validation_code} if failure == "invalid_evidence"
                   and validation_code in EVIDENCE_VALIDATION_CODES else {})
+    if diagnostic and isinstance(validation_field, str) and len(validation_field) <= 100 and re.fullmatch(
+            r"\$(?:\.[a-z_]+|\[[0-9]{1,3}\])*", validation_field):
+        diagnostic["validation_field"] = validation_field
     with store.db(write=True) as db:
         job = store._leased(db, lease)
         call = db.execute(
@@ -807,15 +811,12 @@ def validate_checkpoint(store, db, job, call, response, result):
             raise Conflict("invalid_provenance_hash")
 
     def prior(stage):
-        row = db.execute(
-            "SELECT o.result FROM outcomes o JOIN attempts a ON a.id=o.attempt_id "
-            "JOIN jobs j ON j.id=a.job_id WHERE j.case_id=? AND j.stage=? "
-            "AND j.cycle=? AND o.status='SUCCEEDED'",
-            (job["case_id"], stage, job["cycle"]),
-        ).fetchone()
-        if row is None:
+        from .store import Store
+
+        checkpoint = Store._checkpoint(db, job["case_id"], stage, job["cycle"])
+        if checkpoint is None:
             raise Conflict("missing_checkpoint")
-        return json.loads(row[0])
+        return checkpoint
 
     prompt_version = "reasoning-v2.txt"
     if job["stage"] == "OBSERVING":

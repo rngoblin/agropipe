@@ -333,7 +333,7 @@ class Pipeline:
                     diagnostic_content=response.diagnostic_body,
                 )
                 failure = None
-                validation_code = None
+                validation_code = validation_field = None
                 result = None
                 if response.category == "success":
                     try:
@@ -353,7 +353,7 @@ class Pipeline:
                             and not accepted["observations"]
                             and not accepted["missing_evidence"]
                         ):
-                            raise InvalidEvidence("missing_evidence_not_explained")
+                            raise InvalidEvidence("missing_evidence_not_explained", field="$.missing_evidence")
                         provenance = {
                             "model": self.provider.config.model,
                             "application_version": __version__,
@@ -382,10 +382,12 @@ class Pipeline:
                     except (InvalidEvidence, ProviderContractError) as exc:
                         failure = "invalid_evidence"
                         validation_code = str(exc)
+                        validation_field = getattr(exc, "field", None) or "$"
                     except (TypeError, KeyError):
                         failure = "invalid_evidence"
                 budget.finish(
-                    self.store, lease, response, result=result, failure=failure, validation_code=validation_code
+                    self.store, lease, response, result=result, failure=failure,
+                    validation_code=validation_code, validation_field=validation_field,
                 )
         except budget.FinancialHold:
             if reserved:

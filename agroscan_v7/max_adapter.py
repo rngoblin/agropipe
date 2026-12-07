@@ -118,6 +118,7 @@ class MAXAdapter:
         commercial_profile=None,
         voice=None,
         dialogue=False,
+        recovery_config=None,
     ):
         from .commercial_profile import CommercialProfile
         from .max_http import MAXHTTPTransport
@@ -130,6 +131,7 @@ class MAXAdapter:
             commercial_profile.require_runtime(store, crm=crm)
         elif crm is not None and (type(crm) is not commercial.CRM or crm.live or type(transport) is not MockMAX):
             raise Conflict("commercial_live_transport_disabled")
+        self.recovery_config = recovery_config
         self.crm = crm
         self.commercial_profile = commercial_profile
         self.voice = voice
@@ -291,7 +293,7 @@ class MAXAdapter:
                 return result
             return conversation.handle(self.store, db, bot=self.scope, client=client, entitlement=entitlement,
                                        key=key, digest=digest, raw=text, payload=payload, target=target,
-                                       command=command, mixed_media=mixed)
+                                       command=command, mixed_media=mixed, recovery_config=self.recovery_config)
 
     def receive(self, raw, headers):
         secret = next(

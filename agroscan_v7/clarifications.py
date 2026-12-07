@@ -2,7 +2,7 @@
 
 import httpx
 
-from . import access, texts
+from . import access, technical_recovery, texts
 from .intake import pending_request
 from .max_http import API, valid_message_id
 from .store import Conflict, Store
@@ -10,6 +10,15 @@ from .commercial import case_filter
 
 HOLD_STATES = ("QUALITY_HOLD", "BLOCKED", "FAILED", "UNKNOWN_PROVIDER_OUTCOME")
 NOTICE_STATES = HOLD_STATES + ("DELIVERY_ACCEPTED",)
+
+
+def retry_notice(db, case):
+    if technical_recovery.retry_failed(db, case):
+        return "RECOVERY_BLOCKED", texts.TEXT["technical_retry_failed"]
+    if (db.execute("SELECT 1 FROM sqlite_master WHERE name='closed_pilot_authority'").fetchone()
+            and technical_recovery.candidate(db, case)):
+        return "BLOCKED", texts.TEXT["technical_retry_offer"]
+    return "BLOCKED", texts.TEXT["hold_technical"]
 
 
 def _hold(db, case, state):
@@ -106,6 +115,8 @@ def prepare(store, db, case):
             message = preview(db, case) + "\n" + _hold(db, case, state)
         else:
             message = request["message"] if request else _hold(db, case, state)
+        if state == "BLOCKED":
+            state, message = retry_notice(db, case)
         if state == "DELIVERY_ACCEPTED":
             from . import client_report, quality, safe_report
 
@@ -172,7 +183,7 @@ def _run_once(store, send, commercial_case, ack_state, *, recipient=None):
             "SELECT q.* FROM clarification_outbox q JOIN cases c ON c.id=q.case_id "
             "JOIN admissions a ON a.case_id=c.id AND a.identity=q.recipient "
             "JOIN grants g ON g.id=a.grant_id AND g.identity=a.identity "
-            "WHERE q.state='READY' AND c.state=q.phase "
+            "WHERE q.state='READY' AND (c.state=q.phase OR c.state='BLOCKED' AND q.phase='RECOVERY_BLOCKED') "
             "AND (?=1 OR g.expires>?) "
             "AND coalesce((SELECT max(revision) FROM intake_revisions WHERE case_id=c.id),0)=q.revision "
             "AND NOT EXISTS(SELECT 1 FROM grants g WHERE g.identity=q.recipient AND g.revoked=1) "
@@ -193,6 +204,8 @@ def _run_once(store, send, commercial_case, ack_state, *, recipient=None):
             message = row["message"]
         elif row["phase"] == "QUALITY_HOLD":
             message = preview(db, row["case_id"]) + "\n" + _hold(db, row["case_id"], row["phase"])
+        elif row["phase"] == "BLOCKED":
+            _, message = retry_notice(db, row["case_id"])
         elif row["phase"] in HOLD_STATES:
             message = _hold(db, row["case_id"], row["phase"])
         elif current:

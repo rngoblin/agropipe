@@ -1,11 +1,25 @@
 """Small v1 evidence contracts; JSON shape is not agronomic approval."""
 
+from contextlib import contextmanager
+
 from .store import canonical
 from .texts import ACTION_TEXT
 
 
 class InvalidEvidence(ValueError):
-    pass
+    def __init__(self, code, *, field=None):
+        super().__init__(code)
+        self.field = field
+
+
+@contextmanager
+def evidence_field(field):
+    try:
+        yield
+    except InvalidEvidence as exc:
+        if exc.field is None:
+            exc.field = field
+        raise
 
 
 def _text(value):
@@ -39,41 +53,48 @@ def observations(value, *, photo_ids, has_client_text=True):
     if schema == "agro.v7.observations/v2":
         from .phenology import validate
 
-        _keys(value, (*fields, "visual"))
-        try:
-            validate(value["visual"], photo_ids)
-        except ValueError as exc:
-            raise InvalidEvidence(str(exc)) from exc
+        with evidence_field("$"):
+            _keys(value, (*fields, "visual"))
+        validate(value["visual"], photo_ids)
     elif schema == "agro.v7.observations/v1":
-        _keys(value, fields)
+        with evidence_field("$"):
+            _keys(value, fields)
     else:
-        raise InvalidEvidence("schema_version")
+        raise InvalidEvidence("schema_version", field="$.schema")
     photos = _strings(photo_ids)
     if len(photos) > 4:
         raise InvalidEvidence("photo_limit")
-    if _text(value["crop"]) not in ("sunflower", "corn", "winter_wheat", "UNKNOWN"):
-        raise InvalidEvidence("unsupported_observed_crop")
+    with evidence_field("$.crop"):
+        if _text(value["crop"]) not in ("sunflower", "corn", "winter_wheat", "UNKNOWN"):
+            raise InvalidEvidence("unsupported_observed_crop")
     sources = set(photos)
     if has_client_text:
         sources.add("client_text")
-    _text(value["uncertainty"])
-    _strings(value["missing_evidence"], allow_empty=True)
+    with evidence_field("$.uncertainty"):
+        _text(value["uncertainty"])
+    with evidence_field("$.missing_evidence"):
+        _strings(value["missing_evidence"], allow_empty=True)
     items = value["observations"]
     if not isinstance(items, list) or len(items) > 100:
-        raise InvalidEvidence("invalid_observations")
+        raise InvalidEvidence("invalid_observations", field="$.observations")
     seen = set()
-    for item in items:
-        _keys(item, ("id", "kind", "text", "source_refs"))
-        ident = _text(item["id"])
-        if ident in seen:
-            raise InvalidEvidence("duplicate_observation")
-        seen.add(ident)
+    for index, item in enumerate(items):
+        path = f"$.observations[{index}]"
+        with evidence_field(path):
+            _keys(item, ("id", "kind", "text", "source_refs"))
+        with evidence_field(path + ".id"):
+            ident = _text(item["id"])
+            if ident in seen:
+                raise InvalidEvidence("duplicate_observation")
+            seen.add(ident)
         if item["kind"] != "OBSERVED":
-            raise InvalidEvidence("observation_kind")
-        _text(item["text"])
-        refs = _strings(item["source_refs"])
-        if not set(refs) <= sources:
-            raise InvalidEvidence("unknown_source")
+            raise InvalidEvidence("observation_kind", field=path + ".kind")
+        with evidence_field(path + ".text"):
+            _text(item["text"])
+        with evidence_field(path + ".source_refs"):
+            refs = _strings(item["source_refs"])
+            if not set(refs) <= sources:
+                raise InvalidEvidence("unknown_source")
     # A detached copy prevents a caller mutating validated evidence by alias.
     import json
 

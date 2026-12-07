@@ -12,7 +12,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from agroscan_v7 import access, budget, closed_e2e, closed_pilot, lifecycle, service, texts
+from agroscan_v7 import access, budget, closed_e2e, closed_pilot, lifecycle, service, technical_recovery, texts
 from agroscan_v7.commercial import CRM, CRM_PATH
 from agroscan_v7.ingress_bridge import IngressBridge
 from agroscan_v7.max_http import API, MAXHTTPTransport, valid_message_id
@@ -179,7 +179,7 @@ def notify(store, bot, subject):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("prepare", "serve", "arm", "hold", "status", "balance", "notify",
-                                           "upgrade-check", "rebind", "rollback-bind"))
+                                           "upgrade-check", "rebind", "rollback-bind", "retry-analysis"))
     args = parser.parse_args()
     os.umask(0o077)
     store = Store(DATABASE)
@@ -193,6 +193,19 @@ def main():
         notify(store, bot, subject)
     elif args.command == "balance":
         print(canonical(closed_e2e.verify_billing(store, qwen())))
+    elif args.command == "retry-analysis":
+        config = qwen()
+        case = os.environ["PILOT_RECOVERY_CASE"]
+        crm = CRM.from_profile(STATE / "crm.json", allowed_origin=ORIGIN)
+        entitlement = crm.resolve(bot, subject, store.now())
+        from agroscan_v7.commercial import require_binding
+
+        closed_pilot.require_member(store, subject, entitlement.company)
+        closed_e2e.verify_billing(store, config, before_dispatch=True)
+        with store.db(write=True) as db:
+            require_binding(db, case, entitlement, bot, subject)
+            stage = technical_recovery.schedule(store, db, case, config, recipient=subject, actor="operator")
+        print("PILOT_TECHNICAL_RECOVERY_QUEUED", stage)
     elif args.command == "status":
         closed_pilot_status(store)
     elif args.command == "upgrade-check":

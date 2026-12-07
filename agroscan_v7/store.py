@@ -384,7 +384,12 @@ class Store:
             "AND o.status='SUCCEEDED' ORDER BY a.number DESC LIMIT 1",
             (case, stage, cycle, case),
         ).fetchone()
-        return json.loads(row[0]) if row else None
+        if row:
+            return json.loads(row[0])
+        from .technical_recovery import source_cycle
+
+        source = source_cycle(db, case, stage, cycle)
+        return Store._checkpoint(db, case, stage, source) if source is not None else None
 
     def backup(self, destination):
         target = Store(destination, now=self.now)
@@ -503,3 +508,10 @@ class Store:
             "UPDATE cases SET state='BLOCKED',updated=? WHERE id=?",
             (self.now(), job["case_id"]),
         )
+        if category in ("invalid_evidence", "output_limit"):
+            from .technical_recovery import retry_failed
+
+            if retry_failed(db, job["case_id"]):
+                from .clarifications import prepare
+
+                prepare(self, db, job["case_id"])

@@ -310,6 +310,7 @@ def build_app(args):
             store, transport, webhook_secret=secret, bot_scope=bot,
             pilot_user=None if public_worker else user, public_beta=public_worker,
             crm=profile.crm if profile else None, commercial_profile=profile, voice=voice, dialogue=True,
+            recovery_config=provider.config if closed_pilot and provider else None,
         ),
         notice_transport=for_recipient if profile else None,
     )

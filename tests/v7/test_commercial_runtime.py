@@ -264,18 +264,12 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.forwarder = MAXForwarder.from_file(self.route_path, self.webhook)
         return reported
 
-    def test_closed_pilot_keeps_four_companies_isolated_through_the_guarded_webhook(self):
-        from agroscan_v7.pilot_hook import Pilot
-        from test_phenology import visual_observation
-
+    def prepare_invited(self):
         self.store = Store.create(self.root / "invited.sqlite", now=lambda: self.now[0])
         service.Store.return_value = self.store
         self.args.db, self.args.closed_pilot = str(self.store.path), True
         self.document["database_path"] = str(self.store.path)
         self.profile.write_text(canonical(self.document))
-        self.crm.members.update({"30003": ("org-c", "employee-4"), "40004": ("org-d", "employee-5"),
-                                 "50005": ("org-e", "employee-6")})
-        self.crm.remaining.update({"org-c": 1, "org-d": 1, "org-e": 1})
         self.route["v7_users"] = ["10001"]
         self.route_path.write_text(canonical(self.route))
         self.private("historical-v7-routes.json", canonical({"bot": self.bot, "routes": {}}))
@@ -310,6 +304,18 @@ class CommercialRuntimeTests(unittest.TestCase):
             closed_pilot.install(self.store, path, digest, self.cfg)
         self.assertIsNone(self.query("SELECT name FROM sqlite_master WHERE name='closed_pilot_authority'"))
         closed_pilot.install(self.store, path, digest, self.cfg)
+
+        self.forwarder = MAXForwarder.from_file(self.route_path, self.webhook)
+        return admin, limit, expiry, policy
+
+    def test_closed_pilot_keeps_four_companies_isolated_through_the_guarded_webhook(self):
+        from agroscan_v7.pilot_hook import Pilot
+        from test_phenology import visual_observation
+
+        admin, limit, expiry, policy = self.prepare_invited()
+        self.crm.members.update({"30003": ("org-c", "employee-4"), "40004": ("org-d", "employee-5"),
+                                 "50005": ("org-e", "employee-6")})
+        self.crm.remaining.update({"org-c": 1, "org-d": 1, "org-e": 1})
 
         def invite(extra):
             path = self.private("approved-members.json", canonical(extra))
@@ -569,6 +575,72 @@ class CommercialRuntimeTests(unittest.TestCase):
                           lambda row: row and row["state"] == "QUALITY_CLARIFY")["id"]
         self.forward(self.message("safe-pdf-field", text="Заметны по всему полю.", photos=False))
         return case
+
+    def start_with_settled_model_failure(self, *, repeated=False):
+        from test_phenology import visual_observation
+
+        actor, *_ = self.prepare_invited()
+        self.book["rules"] = {}
+        self.outputs = visual_observation()
+        self.reply_by_stage = True
+        original = self.wire
+
+        def fail_observing(request):
+            response = original(request)
+            if str(request.url) == self.cfg.endpoint and (repeated or len(self.models) == 1):
+                document = response.json()
+                output = json.loads(document["choices"][0]["message"]["content"])
+                output["visual"]["findings"][0]["pattern"] = "non-vocabulary-secret-marker"
+                document["choices"][0]["message"]["content"] = canonical(output)
+                return httpx.Response(200, json=document)
+            return response
+
+        self.wire = fail_observing
+        lifecycle.set_hold(self.store, actor, "inference", False)
+        self.deliveries_allowed()
+        os.environ[safe_report.FLAG] = "1"
+        self.web()
+        self.forward(self.message("invalid-observations"))
+        case = self.until(lambda: self.query("SELECT case_id FROM clarification_outbox WHERE phase='BLOCKED' AND state='API_ACK'"), bool)[0]
+        self.assertIn(texts.TEXT["technical_retry_offer"], [m.get("text") for _, m in self.messages])
+        return case
+
+    def test_explicit_technical_retry_reuses_materials_and_delivers_one_pdf_and_charge(self):
+        case = self.start_with_settled_model_failure()
+        with self.store.db() as db:
+            old = dict(db.execute("SELECT * FROM call_settlements").fetchone())
+        self.assertEqual(self.crm.charges, 1)
+        retry = self.message("retry-same-case", text="Повторить проверку", photos=False)
+        self.forward(retry)
+        self.forward(retry)
+        self.until(lambda: self.query("SELECT state FROM outbox"), lambda row: row and row[0] == "API_ACCEPTED", timeout=40)
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 3, 1))
+        self.assertEqual(self.query("SELECT count(*) FROM cases")[0], 1)
+        self.assertEqual(self.query("SELECT count(*) FROM intake_revisions")[0], 1)
+        self.assertEqual(self.query("SELECT count(*) FROM technical_recoveries")[0], 1)
+        self.assertEqual(self.store.checkpoint(case, "NORMALIZING", cycle=0),
+                         self.store.checkpoint(case, "NORMALIZING", cycle=1))
+        self.assertEqual(dict(self.query("SELECT * FROM call_settlements WHERE job_id=?", (old["job_id"],))), old)
+        self.assertEqual(self.store.checkpoint(case, "VALIDATING")["quality_gate"]["status"], "HOLD")
+
+    def test_failed_technical_retry_records_field_without_another_dispatch_or_report(self):
+        case = self.start_with_settled_model_failure(repeated=True)
+        self.forward(self.message("retry-once", text="Повторить проверку", photos=False))
+        self.until(lambda: self.query("SELECT state FROM clarification_outbox WHERE phase='RECOVERY_BLOCKED'"),
+                   lambda row: row and row[0] == "API_ACK")
+        self.forward(self.message("retry-twice", text="Повторить проверку", photos=False))
+        self.until(lambda: self.query("SELECT count(*) FROM max_dialogue_replies WHERE state='API_ACK'")[0],
+                   lambda count: count >= 3)
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 2, 0))
+        with self.store.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM technical_recoveries").fetchone()[0], 1)
+            failed = db.execute("SELECT result FROM outcomes WHERE status='invalid_evidence'").fetchall()
+        for item, in failed:
+            failure = json.loads(item)
+            self.assertEqual(failure["validation_code"], "invalid_visual_code")
+            self.assertEqual(failure["validation_field"], "$.visual.findings[0].pattern")
+            self.assertNotIn("non-vocabulary-secret-marker", item)
+        self.assertEqual(self.store.inspect(case)["state"], "BLOCKED")
 
     def test_closed_restricted_pdf_uses_one_charge_and_existing_outbox(self):
         case = self.restricted_dialogue()

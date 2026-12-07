@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+from .contracts import InvalidEvidence
 from .intake import usable_photo
 
 REFERENCE = Path(__file__).parent / "knowledge" / "bbch-v1.json"
@@ -32,82 +33,93 @@ def reference():
     return json.loads(REFERENCE.read_bytes())
 
 
-def _object(value, keys):
+def _object(value, keys, field):
     if not isinstance(value, dict) or set(value) != set(keys.split()):
-        raise ValueError("invalid_visual_fields")
+        raise InvalidEvidence("invalid_visual_fields", field=field)
 
 
-def _list(value, limit):
+def _list(value, limit, field):
     if not isinstance(value, list) or len(value) > limit:
-        raise ValueError("invalid_visual_list")
+        raise InvalidEvidence("invalid_visual_list", field=field)
     return value
 
 
-def _enum(value, choices):
+def _enum(value, choices, field):
     if not isinstance(value, str) or value not in choices:
-        raise ValueError("invalid_visual_code")
+        raise InvalidEvidence("invalid_visual_code", field=field)
 
 
-def _refs(value, photos, *, limit=4):
-    _list(value, limit)
+def _refs(value, photos, field):
+    _list(value, 4, field)
     if not value:
-        raise ValueError("empty_visual_refs")
-    for ref in value:
-        _enum(ref, photos)
+        raise InvalidEvidence("empty_visual_refs", field=field)
+    for index, ref in enumerate(value):
+        _enum(ref, photos, f"{field}[{index}]")
     if len(set(value)) != len(value):
-        raise ValueError("duplicate_visual_refs")
+        raise InvalidEvidence("duplicate_visual_refs", field=field)
 
 
 def validate(value, photos):
-    _object(value, "crop_signs stage findings extent missing_views")
+    _object(value, "crop_signs stage findings extent missing_views", "$.visual")
     crops = reference()["crops"]
-    for sign in _list(value["crop_signs"], 8):
-        _object(sign, "crop marker photo")
-        _enum(sign["crop"], crops)
-        _enum(sign["marker"], crops[sign["crop"]]["crop_markers"])
-        _enum(sign["photo"], photos)
+    signs = "$.visual.crop_signs"
+    for index, sign in enumerate(_list(value["crop_signs"], 8, signs)):
+        path = f"{signs}[{index}]"
+        _object(sign, "crop marker photo", path)
+        _enum(sign["crop"], crops, path + ".crop")
+        _enum(sign["marker"], crops[sign["crop"]]["crop_markers"], path + ".marker")
+        _enum(sign["photo"], photos, path + ".photo")
     if (stage := value["stage"]) is not None:
-        _object(stage, "crop marker leaf_count code photos confidence")
-        _enum(stage["crop"], crops)
-        _enum(stage["confidence"], ("medium", "high"))
-        _refs(stage["photos"], photos)
+        path = "$.visual.stage"
+        _object(stage, "crop marker leaf_count code photos confidence", path)
+        _enum(stage["crop"], crops, path + ".crop")
+        _enum(stage["confidence"], ("medium", "high"), path + ".confidence")
+        _refs(stage["photos"], photos, path + ".photos")
         if not isinstance(stage["code"], str):
-            raise ValueError("invalid_bbch_code")
+            raise InvalidEvidence("invalid_bbch_code", field=path + ".code")
         if stage["marker"] == "expanded_leaves":
             count = stage["leaf_count"]
-            if type(count) is not int or not 1 <= count <= 30 or stage["code"] != str(10 + min(count, 9)):
-                raise ValueError("bbch_leaf_count_mismatch")
+            if type(count) is not int or not 1 <= count <= 30:
+                raise InvalidEvidence("bbch_leaf_count_mismatch", field=path + ".leaf_count")
+            if stage["code"] != str(10 + min(count, 9)):
+                raise InvalidEvidence("bbch_leaf_count_mismatch", field=path + ".code")
             if stage["crop"] == "sunflower" and count in (1, 3):
-                raise ValueError("undefined_sunflower_bbch_code")
+                raise InvalidEvidence("undefined_sunflower_bbch_code", field=path + ".code")
         else:
-            rule = crops[stage["crop"]]["stages"].get(str(stage["code"]))
-            if not rule or rule[0] != stage["marker"] or stage["leaf_count"] is not None:
-                raise ValueError("bbch_marker_mismatch")
-    for item in _list(value["findings"], 8):
-        _object({key: value for key, value in item.items() if key != "pest_traits"} if isinstance(item, dict) else item,
-                "organ pattern location pest photos confidence")
-        _enum(item["organ"], ORGANS)
-        _enum(item["pattern"], PATTERNS)
-        _enum(item["location"], LOCATIONS)
-        _enum(item["confidence"], ("medium", "high"))
-        _refs(item["photos"], photos)
-        traits = _list(item.get("pest_traits", []), len(PEST_TRAITS))
-        for trait in traits:
-            _enum(trait, PEST_TRAITS)
+            rule = crops[stage["crop"]]["stages"].get(stage["code"])
+            if not rule or rule[0] != stage["marker"]:
+                raise InvalidEvidence("bbch_marker_mismatch", field=path + ".code")
+            if stage["leaf_count"] is not None:
+                raise InvalidEvidence("bbch_marker_mismatch", field=path + ".leaf_count")
+    findings = "$.visual.findings"
+    for index, item in enumerate(_list(value["findings"], 8, findings)):
+        path = f"{findings}[{index}]"
+        required = {key: raw for key, raw in item.items() if key != "pest_traits"} if isinstance(item, dict) else item
+        _object(required, "organ pattern location pest photos confidence", path)
+        _enum(item["organ"], ORGANS, path + ".organ")
+        _enum(item["pattern"], PATTERNS, path + ".pattern")
+        _enum(item["location"], LOCATIONS, path + ".location")
+        _enum(item["confidence"], ("medium", "high"), path + ".confidence")
+        _refs(item["photos"], photos, path + ".photos")
+        traits = _list(item.get("pest_traits", []), len(PEST_TRAITS), path + ".pest_traits")
+        for position, trait in enumerate(traits):
+            _enum(trait, PEST_TRAITS, f"{path}.pest_traits[{position}]")
         if item["pattern"] == "insect":
-            _enum(item["pest"], PESTS)
+            _enum(item["pest"], PESTS, path + ".pest")
         elif item["pest"] is not None or traits:
-            raise ValueError("unseen_pest")
+            raise InvalidEvidence("unseen_pest", field=path + (".pest" if item["pest"] is not None else ".pest_traits"))
     if (extent := value["extent"]) is not None:
-        _object(extent, "photo affected visible unit")
-        _enum(extent["photo"], photos)
-        _enum(extent["unit"], ("leaf", "plant"))
-        if not (type(extent["affected"]) is type(extent["visible"]) is int
-                and 0 <= extent["affected"] <= extent["visible"] <= 100 and extent["visible"] >= 5):
-            raise ValueError("invalid_visible_sample")
-    views = _list(value["missing_views"], len(VIEWS))
-    for view in views:
-        _enum(view, VIEWS)
+        path = "$.visual.extent"
+        _object(extent, "photo affected visible unit", path)
+        _enum(extent["photo"], photos, path + ".photo")
+        _enum(extent["unit"], ("leaf", "plant"), path + ".unit")
+        if type(extent["visible"]) is not int or not 5 <= extent["visible"] <= 100:
+            raise InvalidEvidence("invalid_visible_sample", field=path + ".visible")
+        if type(extent["affected"]) is not int or not 0 <= extent["affected"] <= extent["visible"]:
+            raise InvalidEvidence("invalid_visible_sample", field=path + ".affected")
+    views = "$.visual.missing_views"
+    for index, view in enumerate(_list(value["missing_views"], len(VIEWS), views)):
+        _enum(view, VIEWS, f"{views}[{index}]")
 
 
 def select(normalized, accepted):
