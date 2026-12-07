@@ -164,6 +164,13 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("agro.v7.observations/v2", prompt)
         self.assertIn("Exact object keys: schema, crop, uncertainty, observations, missing_evidence, visual.", prompt)
         self.assertIn("Preserve source IDs exactly.", prompt)
+        from agroscan_v7 import phenology
+
+        system = json.loads(request.body_json)["messages"][0]["content"]
+        codes = json.dumps(list(phenology.VIEWS), separators=(",", ":"))
+        self.assertIn(f"exact, case-sensitive enum: {codes}", system)
+        self.assertIn("return [] for missing_views", system)
+        self.assertNotIn("{{missing_view_codes}}", system)
 
     def test_research_candidates_are_crop_scoped_and_reasoning_only(self):
         normalized = normalize(synthetic_case("corn"))

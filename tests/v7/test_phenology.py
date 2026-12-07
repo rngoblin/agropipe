@@ -116,6 +116,16 @@ class PhenologyTests(unittest.TestCase):
             selected = phenology.select({**data, "crop": crop}, obs)
             self.assertEqual((selected["crop"], selected["stage"]["code"]), (crop, code))
 
+    def test_view_enumeration_is_strict_and_pinpoints_the_invalid_item(self):
+        obs, _ = visual_observation()
+        obs["visual"]["missing_views"] = ["whole_plant", "unlisted_view", "root_detail"]
+        with self.assertRaises(InvalidEvidence) as rejected:
+            observations(obs, photo_ids=["photo-1", "photo-2"])
+        self.assertEqual(str(rejected.exception), "invalid_visual_code")
+        self.assertEqual(rejected.exception.field, "$.visual.missing_views[1]")
+        obs["visual"]["missing_views"] = ["whole_plant", "root_detail"]
+        observations(obs, photo_ids=["photo-1", "photo-2"])
+
     def test_out_of_scope_photo_and_invalid_measurements_are_refused(self):
         obs, _ = visual_observation()
         for delta in ({"photos": ["photo-1", "private"]}, {"code": "19"}, {"leaf_count": True}):

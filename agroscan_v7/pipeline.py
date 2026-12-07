@@ -94,6 +94,8 @@ def inference_request(config, normalized, *, accepted=None, history=()):
         if accepted is None else "reasoning-v2.txt"
     )
     prompt = prompt_path.read_text()
+    if visual_first and accepted is None:
+        prompt = prompt.replace("{{missing_view_codes}}", canonical(phenology.VIEWS))
     crop = normalized["crop"] if accepted is None else phenology.effective_crop(normalized, accepted)
     selected = knowledge(
         crop, observed_crop=accepted["crop"] if accepted is not None else None, visual=visual_first,
