@@ -1,5 +1,7 @@
 """Minimal operator queries and one-step worker; no shell or legacy config."""
 
+import re
+
 from . import __version__, budget, report, delivery
 from .lifecycle import controls
 from .commercial import overview as commercial_overview
@@ -91,6 +93,35 @@ def detail(store, case):
         )]
     result["evidence"] = store.checkpoint(case, "VALIDATING")
     return result
+
+
+def photo_listing(store, case):
+    from .intake import archived_photos
+
+    normalized = store.checkpoint(case, "NORMALIZING") or {}
+    current = [{"id": item["id"], "archived": False} for item in normalized.get("images", ())]
+    with store.db() as db:
+        frames = archived_photos(db, case)
+    return current + [{"id": f"archive-{index}", "archived": True}
+                      for index in range(1, len(frames) + 1)]
+
+
+def case_photo(store, case, photo):
+    from .intake import archived_photos
+    from .images import InvalidImage, normalize_images
+
+    if match := re.fullmatch(r"archive-([1-9][0-9]{0,2})", photo):
+        with store.db() as db:
+            frames = archived_photos(db, case)
+        index = int(match[1]) - 1
+        if index < len(frames):
+            try:
+                return normalize_images([{**frames[index], "id": "photo-1"}])[0]
+            except InvalidImage:
+                return None
+        return None
+    normalized = store.checkpoint(case, "NORMALIZING") or {}
+    return next((item for item in normalized.get("images", ()) if item["id"] == photo), None)
 
 
 def step(store, pipeline, max_transport):

@@ -1,0 +1,569 @@
+diff --git a/app/actions.php b/app/actions.php
+index ed82fc1..defa8c9 100644
+--- a/app/actions.php
++++ b/app/actions.php
+@@ -38,18 +38,27 @@ function action(string $action): string {
+  case 'payment_create':
+   permit('finance');$client=number('client_id');$planCode=value('plan_code',30,true);$reference=value('reference');
+   $id=transaction(function()use($client,$planCode,$reference){global $pdo;row('clients',$client,true);$p=db('SELECT * FROM plans WHERE code=? AND active=1',[$planCode])->fetch();if(!$p)fail(422,'Тариф недоступен');
+-   db('INSERT INTO payments(client_id,plan_code,amount,case_limit,duration_months,reference) VALUES(?,?,?,?,?,?)',[$client,$p['code'],$p['price'],$p['case_limit'],$p['duration_months'],$reference]);$id=(int)$pdo->lastInsertId();audit('create','payment',$id);return $id;});return '/admin/?page=payments';
++   db('INSERT INTO payments(client_id,plan_code,amount,case_limit,duration_months,reference,v7_unlimited) VALUES(?,?,?,?,?,?,?)',[$client,$p['code'],$p['price'],$p['case_limit'],$p['duration_months'],$reference,$p['v7_unlimited']]);$id=(int)$pdo->lastInsertId();audit('create','payment',$id);return $id;});return '/admin/?page=payments';
+  case 'payment_paid':
+  case 'payment_cancel':
+   permit('finance');$id=number('id');
+-  transaction(function()use($id,$action){$r=row('payments',$id,true);if($r['status']!=='PENDING')fail(409,'Платёж уже обработан');
++  transaction(function()use($id,$action){$client=row('payments',$id);row('clients',(int)$client['client_id'],true);$r=row('payments',$id,true);if($r['status']!=='PENDING')fail(409,'Платёж уже обработан');
+    if($action==='payment_paid'){
+-    db("UPDATE payments SET status='PAID',paid_at=UTC_TIMESTAMP(),expires_at=IF(duration_months=0,NULL,DATE_ADD(UTC_TIMESTAMP(),INTERVAL duration_months MONTH)) WHERE id=?",[$id]);
++    confirmCasePayment($r);
+    }else db("UPDATE payments SET status='CANCELLED' WHERE id=?",[$id]);audit($action,'payment',$id);
+   });return '/admin/?page=payments';
+  case 'plan_update':
+   permit('employees');$code=value('code',30,true);$price=number('price');$limit=number('case_limit');$months=value('duration_months',2,true);if(!ctype_digit($months)||(int)$months>12||$price>100000000||$limit>10000)fail(422,'Проверьте параметры тарифа');
+-  transaction(function()use($code,$price,$limit,$months){db('UPDATE plans SET price=?,case_limit=?,duration_months=? WHERE code=?',[$price,$limit,(int)$months,$code]);audit('update','plan',null,['code'=>$code]);});return '/admin/?page=plans';
++  $active=array_key_exists('active',$_POST)?(int)choice('active',['0','1']):null;
++  $unlimited=array_key_exists('v7_unlimited',$_POST)?(int)choice('v7_unlimited',['0','1']):null;
++  transaction(function()use($code,$price,$limit,$months,$active,$unlimited){
++   $before=db('SELECT price,case_limit,duration_months,active,v7_unlimited FROM plans WHERE code=? FOR UPDATE',[$code])->fetch();
++   if(!$before)fail(404,'Тариф не найден');$unlimited=$unlimited??(int)$before['v7_unlimited'];$active=$active??(int)$before['active'];
++   if($unlimited && $price===0)fail(422,'Укажите утверждённую стоимость безлимитного тарифа');
++   db('UPDATE plans SET price=?,case_limit=?,duration_months=?,active=?,v7_unlimited=? WHERE code=?',
++      [$price,$limit,(int)$months,$active,$unlimited,$code]);
++   audit('update','plan',null,['code'=>$code,'previous'=>$before,'price'=>$price,'quota'=>$limit,'months'=>(int)$months,'active'=>$active,'unlimited'=>$unlimited]);
++  });return '/admin/?page=plans';
+  case 'user_create':
+   permit('employees');$name=value('name',160,true);$email=emailValue();if(!$email)fail(422,'Укажите email');$role=choice('role',['OWNER','ADMIN','MANAGER']);$password=value('password',200,true);if(strlen($password)<12)fail(422,'Пароль: минимум 12 символов');
+   if(db('SELECT id FROM users WHERE email=?',[$email])->fetch())fail(409,'Email уже используется');
+diff --git a/app/case_billing.php b/app/case_billing.php
+index 09b6083..7cf2fa7 100644
+--- a/app/case_billing.php
++++ b/app/case_billing.php
+@@ -5,10 +5,11 @@ final class CaseQuotaExhausted extends RuntimeException {}
+
+ function eligibleCasePayments(int $client, bool $requireCapacity = false, bool $lock = false): array {
+     return db(
+-        "SELECT id,plan_code,case_limit,used_cases,UNIX_TIMESTAMP(expires_at) AS expiry
++        "SELECT id,plan_code,case_limit,used_cases,v7_unlimited,UNIX_TIMESTAMP(expires_at) AS expiry
+          FROM payments WHERE client_id=? AND status='PAID'
+-         AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP())"
+-        . ($requireCapacity ? ' AND used_cases<case_limit' : '')
++         AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP())
++         AND (v7_start_at IS NULL OR v7_start_at<=UTC_TIMESTAMP())"
++        . ($requireCapacity ? ' AND (v7_unlimited=1 OR used_cases<case_limit)' : '')
+         . ' ORDER BY (expires_at IS NULL),expires_at,id'
+         . ($lock ? ' LIMIT 1 FOR UPDATE' : ''),
+         [$client]
+@@ -26,6 +27,29 @@ function allocateCaseSlot(array $client): array {
+     if ($payment === null) {
+         throw new CaseQuotaExhausted();
+     }
+-    db('UPDATE payments SET used_cases=used_cases+1 WHERE id=?', [$payment['id']]);
++    if (!(bool)$payment['v7_unlimited']) {
++        db('UPDATE payments SET used_cases=used_cases+1 WHERE id=?', [$payment['id']]);
++    }
+     return [false, (int)$payment['id']];
+ }
++
++// The dashboard and existing CRM both take the same client lock before payment rows.
++function confirmCasePayment(array $payment): void {
++    $id = (int)$payment['id'];
++    $months = (int)$payment['duration_months'];
++    $start = db('SELECT UTC_TIMESTAMP()')->fetchColumn();
++    if ($months > 0 && (bool)$payment['v7_renewal']) {
++        $boundary = db(
++            "SELECT MAX(expires_at) FROM payments WHERE client_id=? AND plan_code=?
++             AND status='PAID' AND amount>0", [$payment['client_id'], $payment['plan_code']]
++        )->fetchColumn();
++        if ($boundary && $boundary > $start) {
++            $start = $boundary;
++        }
++    }
++    db(
++        "UPDATE payments SET status='PAID',paid_at=UTC_TIMESTAMP(),v7_start_at=?,
++         expires_at=IF(?=0,NULL,DATE_ADD(?,INTERVAL ? MONTH)) WHERE id=? AND status='PENDING'",
++        [$start,$months,$start,$months,$id]
++    );
++}
+diff --git a/app/v7_commercial.php b/app/v7_commercial.php
+index b2aeffe..77d8ca0 100644
+--- a/app/v7_commercial.php
++++ b/app/v7_commercial.php
+@@ -34,7 +34,7 @@ function v7Member(array $body, bool $lock = false): array {
+     $bot = v7Reference($body['bot'] ?? null, '/\A[a-zA-Z0-9_-]{1,80}\z/D');
+     $subject = v7Reference($body['max_user'] ?? null, '/\A[1-9][0-9]{0,19}\z/D');
+     $member = db(
+-        'SELECT m.id AS membership_id,m.active,c.id,a.enabled,c.first_free_used
++        'SELECT m.id AS membership_id,m.active,m.technical,c.id,a.enabled,c.first_free_used
+          FROM v7_max_memberships m JOIN clients c ON c.id=m.client_id
+          JOIN v7_max_access a ON a.client_id=c.id WHERE m.bot=? AND m.max_user=?'
+         . ($lock ? ' FOR UPDATE' : ''), [$bot,$subject]
+@@ -47,6 +47,10 @@ function v7Member(array $body, bool $lock = false): array {
+
+ function v7Entitlement(array $member): array {
+     $client = (int)$member['id'];
++    if ((bool)$member['technical']) {
++        return ['state'=>'ACTIVE','company'=>(string)$client,'employee'=>(string)$member['membership_id'],
++                'plan'=>'TECHNICAL','remaining'=>0,'expires_at'=>null,'unlimited'=>true];
++    }
+     $payments = eligibleCasePayments($client);
+     if (!$payments && db("SELECT 1 FROM payments WHERE client_id=? AND status='PAID' LIMIT 1", [$client])->fetchColumn()) {
+         throw new DomainException('access_denied', 403);
+@@ -54,7 +58,15 @@ function v7Entitlement(array $member): array {
+     $free = !(bool)$member['first_free_used'];
+     $remaining = (int)$free;
+     $selected = $payments[0] ?? null;
++    $unlimited = false;
+     foreach ($payments as $payment) {
++        if ((bool)$payment['v7_unlimited']) {
++            $unlimited = true;
++            if ($remaining === (int)$free) {
++                $selected = $payment;
++            }
++            continue;
++        }
+         $left = (int)$payment['case_limit'] - (int)$payment['used_cases'];
+         if ($left > 0 && $remaining === (int)$free) {
+             $selected = $payment;
+@@ -65,6 +77,7 @@ function v7Entitlement(array $member): array {
+         'state' => 'ACTIVE', 'company' => (string)$client, 'employee' => (string)$member['membership_id'],
+         'plan' => $free || !$selected ? 'FIRST_FREE' : $selected['plan_code'],
+         'remaining' => $remaining,
++        'unlimited' => $unlimited,
+         'expires_at' => $selected && $selected['expiry'] !== null ? (int)$selected['expiry'] : null,
+     ];
+ }
+@@ -137,9 +150,13 @@ function v7SyncCase(string $key, string $idempotency, string $digest, array $bod
+         );
+     }
+     if ($charge && (!$sync || !(bool)$sync['charged'])) {
+-        [$free,$payment] = allocateCaseSlot($member);
+-        db('UPDATE cases SET is_free=?,payment_id=? WHERE id=?', [(int)$free,$payment,$id]);
+-        audit('v7_quota_consumed','case',$id);
++        if ((bool)$member['technical']) {
++            audit('v7_technical_entitlement','case',$id);
++        } else {
++            [$free,$payment] = allocateCaseSlot($member);
++            db('UPDATE cases SET is_free=?,payment_id=? WHERE id=?', [(int)$free,$payment,$id]);
++            audit('v7_quota_consumed','case',$id);
++        }
+     }
+     if ($pdf !== null) {
+         db('INSERT INTO v7_delivered_reports(case_id,report_key,sha256,pdf) VALUES(?,?,?,?)', [$id,...$pdf]);
+diff --git a/app/v7_dashboard.php b/app/v7_dashboard.php
+new file mode 100644
+index 0000000..f20b62f
+--- /dev/null
++++ b/app/v7_dashboard.php
+@@ -0,0 +1,305 @@
++<?php
++declare(strict_types=1);
++
++const V7_DASHBOARD = 'agro.v7.crm-admin/v1';
++
++function dashboardError(string $message = 'invalid_request', int $status = 400): never {
++    throw new DomainException($message, $status);
++}
++
++function dashboardId(mixed $value): int {
++    if (!is_string($value) || !preg_match('/\A[1-9][0-9]{0,17}\z/D', $value)) {
++        dashboardError();
++    }
++    return (int)$value;
++}
++
++function dashboardText(mixed $value, int $limit, bool $required = false): string {
++    if (!is_string($value) || mb_strlen($value) > $limit || preg_match('/[\x00-\x1f\x7f]/', $value)) {
++        dashboardError();
++    }
++    $value = trim($value);
++    if ($required && $value === '') {
++        dashboardError();
++    }
++    return $value;
++}
++
++function dashboardContact(array $body): array {
++    $email = dashboardText($body['email'] ?? '', 190);
++    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
++        dashboardError();
++    }
++    return [dashboardText($body['name'] ?? '', 160, true), dashboardText($body['phone'] ?? '', 80), $email];
++}
++
++function dashboardBool(mixed $value): int {
++    if (!is_bool($value)) {
++        dashboardError();
++    }
++    return (int)$value;
++}
++
++function dashboardQuota(mixed $value, int $used = 0): int {
++    if (!is_int($value) || $value < $used || $value > 10000) {
++        dashboardError('invalid_quota', 422);
++    }
++    return $value;
++}
++
++function dashboardExpiry(mixed $value, bool $required = false): ?string {
++    if ($value === null && !$required) {
++        return null;
++    }
++    if (!is_int($value) || $value <= time() || $value > time()+3*366*86400) {
++        dashboardError('invalid_expiry', 422);
++    }
++    return gmdate('Y-m-d H:i:s', $value);
++}
++
++function dashboardCompany(int $company, bool $lock = false): array {
++    $client = db('SELECT id,name,company,phone,email,first_free_used FROM clients WHERE id=?'
++        . ($lock ? ' FOR UPDATE' : ''), [$company])->fetch();
++    if (!$client) {
++        dashboardError('company_missing', 404);
++    }
++    return $client;
++}
++
++function dashboardPayment(int $company, mixed $id): array {
++    $row = db('SELECT * FROM payments WHERE id=? AND client_id=? FOR UPDATE', [dashboardId($id),$company])->fetch();
++    if (!$row) {
++        dashboardError('payment_missing', 404);
++    }
++    return $row;
++}
++
++function dashboardPlan(mixed $name, bool $active = true): array {
++    $code = v7Reference($name, '/\A[a-zA-Z0-9_-]{1,30}\z/D');
++    $plan = db('SELECT * FROM plans WHERE code=?'.($active ? ' AND active=1' : ''), [$code])->fetch();
++    if (!$plan) {
++        dashboardError('plan_unavailable', 422);
++    }
++    return $plan;
++}
++
++function dashboardRead(array $body, string $bot): array {
++    switch ($body['action'] ?? '') {
++    case 'directory':
++        $after = isset($body['after']) ? dashboardId($body['after']) : 0;
++        $companies = db(
++            "SELECT c.id,c.name,c.company,a.enabled FROM clients c
++             LEFT JOIN v7_max_access a ON a.client_id=c.id WHERE c.id>? ORDER BY c.id LIMIT 51", [$after]
++        )->fetchAll();
++        $more = count($companies) > 50;
++        $companies = array_slice($companies,0,50);
++        return ['companies'=>$companies,'next'=>$more ? (string)end($companies)['id'] : null,
++                'plans'=>db('SELECT code,name,price,case_limit,duration_months,active,v7_unlimited FROM plans ORDER BY code')->fetchAll()];
++    case 'company':
++        $company = dashboardId($body['company'] ?? null);
++        $record = dashboardCompany($company);
++        $record['enabled'] = (bool)db('SELECT enabled FROM v7_max_access WHERE client_id=?',[$company])->fetchColumn();
++        $members = db(
++            'SELECT id,max_user,contact_name,phone,email,active,technical FROM v7_max_memberships
++             WHERE client_id=? AND bot=? ORDER BY id LIMIT 101', [$company,$bot]
++        )->fetchAll();
++        $payments = db(
++            'SELECT p.id,p.plan_code,p.amount,p.case_limit,p.used_cases,p.duration_months,p.status,p.reference,
++             p.paid_at,COALESCE(p.v7_start_at,p.paid_at) AS period_start,p.expires_at,p.v7_unlimited,p.v7_renewal,
++             p.created_at,t.name AS plan_name FROM payments p JOIN plans t ON p.plan_code=t.code
++             WHERE p.client_id=? AND p.id<? ORDER BY p.id DESC LIMIT 51',
++            [$company,isset($body['before']) ? dashboardId($body['before']) : PHP_INT_MAX]
++        )->fetchAll();
++        $paymentMore = count($payments) > 50;
++        $payments = array_slice($payments,0,50);
++        $available = eligibleCasePayments($company);
++        $unlimited = (bool)array_filter($available, fn(array $p): bool => (bool)$p['v7_unlimited']);
++        $remaining = (int)!(bool)$record['first_free_used'];
++        foreach ($available as $p) {
++            if (!(bool)$p['v7_unlimited']) {
++                $remaining += (int)$p['case_limit']-(int)$p['used_cases'];
++            }
++        }
++        $used = db(
++            "SELECT COUNT(*) FROM cases c
++             WHERE c.client_id=? AND (c.is_free=1 OR c.payment_id IS NOT NULL)",[$company]
++        )->fetchColumn();
++        $current = $available[0] ?? null;
++        foreach ($available as $candidate) {
++            if ((bool)$candidate['v7_unlimited'] || (int)$candidate['used_cases'] < (int)$candidate['case_limit']) {
++                $current = $candidate;
++                break;
++            }
++        }
++        $history = db(
++            "SELECT action,details,created_at FROM audit_logs WHERE entity_type='client' AND entity_id=?
++             AND action IN ('v7_assign_plan','v7_confirm_payment','v7_update_allowance','v7_grant_trial')
++             ORDER BY id DESC LIMIT 50",[$company]
++        )->fetchAll();
++        return ['company'=>$record,'members'=>$members,'payments'=>$payments,'tariff_history'=>$history,
++                'payment_next'=>$paymentMore ? (string)end($payments)['id'] : null,
++                'entitlement'=>['used'=>(int)$used,'remaining'=>$remaining,'unlimited'=>$unlimited,
++                    'plan'=>$current['plan_code'] ?? (!(bool)$record['first_free_used'] ? 'FIRST_FREE' : null),
++                    'expires_at'=>$current && $current['expiry'] !== null ? (int)$current['expiry'] : null]];
++    case 'metrics':
++        $row = db(
++            "SELECT COALESCE(SUM(m.revenue),0) AS revenue_kopeks,
++             SUM(m.revenue>0) AS paid_companies, SUM(m.revenue=0 AND m.tried IS NOT NULL) AS free_companies,
++             SUM(m.subscribed) AS active_subscriptions, SUM(m.tried IS NOT NULL) AS trial_companies,
++             SUM(m.tried IS NOT NULL AND m.paid_after_trial) AS converted_companies
++             FROM (
++                SELECT c.id, COALESCE((SELECT SUM(p.amount) FROM payments p
++                    WHERE p.client_id=c.id AND p.status='PAID'),0) AS revenue,
++                    EXISTS(SELECT 1 FROM payments p WHERE p.client_id=c.id AND p.status='PAID'
++                        AND p.amount>0 AND p.duration_months>0 AND p.expires_at>UTC_TIMESTAMP()
++                        AND COALESCE(p.v7_start_at,p.paid_at)<=UTC_TIMESTAMP())
++                        AND COALESCE(a.enabled,0)=1 AS subscribed,
++                    t.tried, EXISTS(SELECT 1 FROM payments p WHERE p.client_id=c.id AND p.status='PAID'
++                        AND p.amount>0 AND p.paid_at>=t.tried) AS paid_after_trial
++                FROM clients c LEFT JOIN v7_max_access a ON c.id=a.client_id
++                LEFT JOIN (SELECT cc.client_id,MIN(cc.created_at) AS tried FROM cases cc
++                    LEFT JOIN payments trial ON trial.id=cc.payment_id
++                    WHERE cc.is_free=1 OR trial.amount=0 GROUP BY cc.client_id) t ON t.client_id=c.id
++                WHERE EXISTS(SELECT 1 FROM v7_max_memberships e WHERE e.client_id=c.id AND e.bot=? AND e.technical=0)
++             ) m", [$bot]
++        )->fetch();
++        return ['metrics'=>array_map(fn($v): int=>(int)$v,$row)];
++    default:
++        dashboardError('unsupported_operation', 405);
++    }
++}
++
++function dashboardMutation(array $body, string $bot, array $owners, string $actor): array {
++    global $pdo;
++    $action = $body['action'];
++    if ($action === 'create_company') {
++        db('INSERT INTO clients(name,phone,email,company) VALUES(?,?,?,?)',
++            [...dashboardContact($body),dashboardText($body['company_name'] ?? '',190,true)]);
++        $company = (int)$pdo->lastInsertId();
++        db('INSERT INTO v7_max_access(client_id,enabled) VALUES(?,1)',[$company]);
++        return ['company'=>(string)$company];
++    }
++    $company = dashboardId($body['company'] ?? null);
++    dashboardCompany($company,true);
++    $answer = ['company'=>(string)$company];
++    switch ($action) {
++    case 'update_company':
++        db('UPDATE clients SET name=?,phone=?,email=?,company=? WHERE id=?',
++            [...dashboardContact($body),dashboardText($body['company_name'] ?? '',190,true),$company]);
++        return $answer;
++    case 'company_access':
++        $enabled = dashboardBool($body['enabled'] ?? null);
++        db('INSERT INTO v7_max_access(client_id,enabled) VALUES(?,?) ON DUPLICATE KEY UPDATE enabled=?',
++            [$company,$enabled,$enabled]);
++        return $answer;
++    case 'employee':
++        $contact = dashboardContact($body);
++        $member = isset($body['employee']) ? dashboardId($body['employee']) : null;
++        $max = $body['max_user'] ?? null;
++        if ($max !== null) {
++            v7Reference($max,'/\A[1-9][0-9]{0,19}\z/D');
++        }
++        $technical = dashboardBool($body['technical'] ?? false);
++        if ($technical && ($max === null || !in_array($max,$owners,true))) {
++            dashboardError('technical_identity_denied',403);
++        }
++        if ($member === null) {
++            if ((int)db('SELECT COUNT(*) FROM v7_max_memberships WHERE client_id=? AND bot=?',[$company,$bot])->fetchColumn() >= 100) {
++                dashboardError('employee_limit',422);
++            }
++            db('INSERT INTO v7_max_memberships(client_id,bot,max_user,active,contact_name,phone,email,technical)
++                VALUES(?,?,?,1,?,?,?,?)',[$company,$bot,$max,...$contact,$technical]);
++            return $answer+['employee'=>(string)$pdo->lastInsertId()];
++        }
++        $old = db('SELECT max_user,technical FROM v7_max_memberships WHERE id=? AND client_id=? AND bot=? FOR UPDATE',
++            [$member,$company,$bot])->fetch();
++        if (!$old || ($old['max_user'] !== null && $old['max_user'] !== $max)) {
++            dashboardError('binding_conflict',409);
++        }
++        db('UPDATE v7_max_memberships SET max_user=?,contact_name=?,phone=?,email=?,technical=? WHERE id=?',
++            [$max,...$contact,$technical,$member]);
++        return $answer+['employee'=>(string)$member];
++    case 'employee_access':
++        $member = dashboardId($body['employee'] ?? null);
++        $active = dashboardBool($body['enabled'] ?? null);
++        if (!db('SELECT 1 FROM v7_max_memberships WHERE id=? AND client_id=? AND bot=?',[$member,$company,$bot])->fetchColumn()) {
++            dashboardError('employee_missing',404);
++        }
++        db('UPDATE v7_max_memberships SET active=? WHERE id=?',[$active,$member]);
++        return $answer+['employee'=>(string)$member];
++    case 'grant_trial':
++        // Payment rows also store zero-price allowances. They do not enter revenue.
++        $plan = dashboardPlan($body['plan'] ?? null);
++        $quota = dashboardQuota($body['quota'] ?? null,1);
++        $expiry = dashboardExpiry($body['expires_at'] ?? null,true);
++        db("INSERT INTO payments(client_id,plan_code,amount,case_limit,duration_months,status,reference,paid_at,v7_start_at,expires_at)
++            VALUES(?,?,0,?,0,'PAID','V7_TRIAL',UTC_TIMESTAMP(),UTC_TIMESTAMP(),?)",[$company,$plan['code'],$quota,$expiry]);
++        return $answer+['payment'=>(string)$pdo->lastInsertId()];
++    case 'assign_plan':
++        $plan = dashboardPlan($body['plan'] ?? null);
++        $renew = dashboardBool($body['renewal'] ?? false);
++        if ((int)$plan['price']<=0 || (!$plan['v7_unlimited'] && (int)$plan['case_limit']<1)
++            || ($renew && ((int)$plan['duration_months']<1
++                || !db("SELECT 1 FROM payments WHERE client_id=? AND plan_code=? AND status='PAID' AND amount>0 LIMIT 1",
++                    [$company,$plan['code']])->fetchColumn()))) {
++            dashboardError('plan_unavailable',422);
++        }
++        $reference = dashboardText($body['reference'] ?? '',190,true);
++        if (db('SELECT 1 FROM payments WHERE client_id=? AND reference=? LIMIT 1',[$company,$reference])->fetchColumn()) {
++            dashboardError('payment_reference_used',409);
++        }
++        db('INSERT INTO payments(client_id,plan_code,amount,case_limit,duration_months,reference,v7_unlimited,v7_renewal)
++            VALUES(?,?,?,?,?,?,?,?)',[$company,$plan['code'],$plan['price'],$plan['case_limit'],
++                $plan['duration_months'],$reference,$plan['v7_unlimited'],$renew]);
++        return $answer+['payment'=>(string)$pdo->lastInsertId()];
++    case 'confirm_payment':
++        if (($body['received'] ?? null) !== true) {
++            dashboardError('payment_confirmation_required',422);
++        }
++        $payment = dashboardPayment($company,$body['payment'] ?? null);
++        if ($payment['status'] !== 'PENDING' || (int)$payment['amount']<=0) {
++            dashboardError('payment_not_pending',409);
++        }
++        confirmCasePayment($payment);
++        return $answer+['payment'=>(string)$payment['id']];
++    case 'update_allowance':
++        $payment = dashboardPayment($company,$body['payment'] ?? null);
++        if ($payment['status'] !== 'PAID') {
++            dashboardError('allowance_unavailable',422);
++        }
++        if ((bool)$payment['v7_unlimited'] && ($body['quota'] ?? null) !== null) {
++            dashboardError('invalid_quota',422);
++        }
++        $quota = (bool)$payment['v7_unlimited'] ? (int)$payment['case_limit']
++            : dashboardQuota($body['quota'] ?? null,(int)$payment['used_cases']);
++        $expiry = dashboardExpiry($body['expires_at'] ?? null,
++            (int)$payment['amount']===0 || (int)$payment['duration_months']>0);
++        if ($expiry !== null && $payment['v7_start_at'] !== null && $expiry <= $payment['v7_start_at']) {
++            dashboardError('invalid_expiry',422);
++        }
++        db('UPDATE payments SET case_limit=?,expires_at=? WHERE id=?',[$quota,$expiry,$payment['id']]);
++        audit('v7_allowance_changed','payment',(int)$payment['id'],['actor'=>$actor,
++            'previous_quota'=>(int)$payment['case_limit'],'quota'=>$quota,'previous_expiry'=>$payment['expires_at'],'expiry'=>$expiry]);
++        return $answer+['payment'=>(string)$payment['id']];
++    default:
++        dashboardError('unsupported_operation',405);
++    }
++}
++
++function dashboardApply(array $body, string $bot, array $owners, string $actor, string $digest): array {
++    $key = v7Reference($body['request_id'] ?? null, '/\A[a-f0-9]{32}\z/D');
++    db('INSERT INTO v7_admin_receipts(request_id,digest) VALUES(?,?) ON DUPLICATE KEY UPDATE request_id=request_id',
++       [$key,$digest]);
++    $saved = db('SELECT digest,response FROM v7_admin_receipts WHERE request_id=? FOR UPDATE',[$key])->fetch();
++    if (!hash_equals($saved['digest'],$digest)) {
++        dashboardError('request_conflict',409);
++    }
++    if ($saved['response'] !== null) {
++        return json_decode($saved['response'],true,8,JSON_THROW_ON_ERROR);
++    }
++    $result = dashboardMutation($body,$bot,$owners,$actor);
++    db('UPDATE v7_admin_receipts SET response=? WHERE request_id=?',[json_encode($result,JSON_THROW_ON_ERROR),$key]);
++    audit('v7_'.$body['action'],'client',(int)$result['company'],
++        ['actor'=>$actor,'request'=>$key,'payment'=>$result['payment'] ?? null,'employee'=>$result['employee'] ?? null]);
++    return $result;
++}
+diff --git a/app/views.php b/app/views.php
+index 26bc39a..e583d88 100644
+--- a/app/views.php
++++ b/app/views.php
+@@ -107,7 +107,9 @@ case 'payments':
+  echo '</table></div><div class="pagination">';if($n>1)echo '<a href="?page=payments&p='.($n-1).'">← Назад</a>';if($more)echo '<a href="?page=payments&p='.($n+1).'">Далее →</a>';echo '</div></section>';break;
+ case 'plans':
+  echo '<section class="panel"><h2>Первый кейс — бесплатно</h2><p>Один бесплатный диагностический кейс на карточку клиента. Лимиты списываются при создании кейса и не возвращаются при закрытии.</p><p class="muted">Тестовое внедрение даёт 3 заключения, Бизнес — 15 заключений на месяц, Сезон — 150 заключений на 12 месяцев. Продление учитывается новой оплатой.</p></section><div class="plan-grid">';
+- foreach(db("SELECT * FROM plans WHERE active=1 ORDER BY FIELD(code,'TEST','MONTH','SEASON')") as $p){echo '<section class="panel"><p class="eyebrow">'.e($p['code']).'</p><h2>'.e($p['name']).'</h2><strong class="price">'.money((int)$p['price']).'</strong><p>'.(int)$p['case_limit'].' заключений · '.((int)$p['duration_months']?(int)$p['duration_months'].' мес.':'без срока').'</p>';if(can('employees')){startForm('plan_update',['code'=>$p['code']]);field('Цена, копейки','price',(string)$p['price'],'number',true);field('Заключений','case_limit',(string)$p['case_limit'],'number',true);field('Месяцев (0 = без срока)','duration_months',(string)$p['duration_months'],'number',true);endForm();}echo '</section>';}echo '</div>';break;
++ foreach(db("SELECT * FROM plans ORDER BY active DESC,code") as $p){echo '<section class="panel"><p class="eyebrow">'.e($p['code']).((bool)$p['active']?'':' · отключён').'</p><h2>'.e($p['name']).'</h2><strong class="price">'.money((int)$p['price']).'</strong><p>'.((bool)$p['v7_unlimited']?'Без ограничения':(int)$p['case_limit'].' заключений').' · '.((int)$p['duration_months']?(int)$p['duration_months'].' мес.':'без срока').'</p>';if(can('employees')){startForm('plan_update',['code'=>$p['code']]);field('Цена, копейки','price',(string)$p['price'],'number',true);field('Заключений','case_limit',(string)$p['case_limit'],'number',true);field('Месяцев (0 = без срока)','duration_months',(string)$p['duration_months'],'number',true);
++ echo '<label>Доступность<select name="active">'.selectOptions(['0'=>'Скрыт','1'=>'Доступен'],(string)$p['active']).'</select></label>';
++ echo '<label>Квота<select name="v7_unlimited">'.selectOptions(['0'=>'По лимиту','1'=>'Безлимит'],(string)$p['v7_unlimited']).'</select></label>';endForm();}echo '</section>';}echo '</div>';break;
+ case 'users':
+  echo '<section class="panel"><h2>Новый сотрудник</h2>';startForm('user_create');field('Имя','name','','text',true);field('Email','email','','email',true);field('Пароль (от 12 символов)','password','','password',true);echo '<label>Роль<select name="role">'.selectOptions(['MANAGER'=>'Менеджер','ADMIN'=>'Администратор','OWNER'=>'Владелец']).'</select></label>';endForm('Создать сотрудника');echo '</section><section class="panel"><h2>Сотрудники</h2>';
+  foreach(db('SELECT id,name,email,role,active FROM users ORDER BY id') as $u){echo '<article class="comment"><strong>'.e($u['name']).'</strong><p>'.e($u['email']).'</p>';startForm('user_update',['id'=>$u['id']]);echo '<label>Роль<select name="role">'.selectOptions(['MANAGER'=>'Менеджер','ADMIN'=>'Администратор','OWNER'=>'Владелец'],$u['role']).'</select></label><label>Доступ<select name="active">'.selectOptions(['1'=>'Активен','0'=>'Отключён'],$u['active']).'</select></label>';field('Новый пароль (необязательно)','password','','password');endForm();echo '</article>';}echo '</section>';break;
+diff --git a/database/migrations/008_v7_dashboard.sql b/database/migrations/008_v7_dashboard.sql
+new file mode 100644
+index 0000000..24dc221
+--- /dev/null
++++ b/database/migrations/008_v7_dashboard.sql
+@@ -0,0 +1,18 @@
++-- Additive fields on the existing CRM registry. No commercial plan is activated here.
++ALTER TABLE plans ADD COLUMN v7_unlimited TINYINT NOT NULL DEFAULT 0;
++ALTER TABLE payments
++  ADD COLUMN v7_unlimited TINYINT NOT NULL DEFAULT 0,
++  ADD COLUMN v7_start_at DATETIME NULL,
++  ADD COLUMN v7_renewal TINYINT NOT NULL DEFAULT 0;
++ALTER TABLE v7_max_memberships
++  MODIFY max_user VARCHAR(20) CHARACTER SET ascii COLLATE ascii_bin NULL,
++  ADD COLUMN contact_name VARCHAR(160) NOT NULL DEFAULT '',
++  ADD COLUMN phone VARCHAR(80) NOT NULL DEFAULT '',
++  ADD COLUMN email VARCHAR(190) NOT NULL DEFAULT '',
++  ADD COLUMN technical TINYINT NOT NULL DEFAULT 0;
++
++CREATE TABLE v7_admin_receipts (
++    request_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
++    digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
++    response TEXT NULL
++) ENGINE=InnoDB;
+diff --git a/public/api/agroscan-admin-v1.php b/public/api/agroscan-admin-v1.php
+new file mode 100644
+index 0000000..3be12db
+--- /dev/null
++++ b/public/api/agroscan-admin-v1.php
+@@ -0,0 +1,62 @@
++<?php
++declare(strict_types=1);
++require dirname(__DIR__,2).'/app/bootstrap.php';
++require dirname(__DIR__,2).'/app/v7_dashboard.php';
++
++function dashboardReply(int $status, array $data): never {
++    http_response_code($status);
++    header('Content-Type: application/json; charset=utf-8');
++    header('Cache-Control: no-store');
++    exit(json_encode(['schema'=>V7_DASHBOARD]+$data,JSON_THROW_ON_ERROR));
++}
++
++$verify = $config['v7_dashboard_token_sha256'] ?? null;
++$owners = $config['v7_dashboard_owners'] ?? null;
++$bot = $config['v7_dashboard_bot'] ?? null;
++$runtimeVerifier = v7TokenVerifier($config);
++if (!is_string($verify) || !preg_match('/\A[a-f0-9]{64}\z/D',$verify)
++    || ($runtimeVerifier !== null && hash_equals($verify,$runtimeVerifier))
++    || !is_array($owners) || count($owners) !== 2 || count(array_unique(array_filter($owners,'is_string'))) !== 2
++    || !is_string($bot)) {
++    dashboardReply(404,['error'=>'unavailable']);
++}
++
++$header = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
++if (!is_string($header) || !preg_match('/\ABearer ([a-zA-Z0-9_-]{43,128})\z/D',$header,$parts)
++    || !hash_equals($verify,hash('sha256',$parts[1]))) {
++    dashboardReply(401,['error'=>'unauthenticated']);
++}
++if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
++    dashboardReply(405,['error'=>'unsupported_operation']);
++}
++if (strtolower(trim(explode(';',$_SERVER['CONTENT_TYPE'] ?? '',2)[0])) !== 'application/json') {
++    dashboardReply(415,['error'=>'json_required']);
++}
++$raw = file_get_contents('php://input',false,null,0,8193);
++if ($raw === false || strlen($raw)>8192) {
++    dashboardReply(413,['error'=>'too_large']);
++}
++try {
++    $body = json_decode($raw,true,10,JSON_THROW_ON_ERROR);
++    if (!is_array($body) || ($body['schema'] ?? null) !== V7_DASHBOARD
++        || !is_string($body['action'] ?? null) || ($body['bot'] ?? null) !== $bot
++        || !is_string($body['actor'] ?? null) || !array_key_exists($body['actor'],$owners)) {
++        dashboardError('access_denied',403);
++    }
++    $result = transaction(fn()=>in_array($body['action'],['directory','company','metrics'],true)
++        ? dashboardRead($body,$bot) : dashboardApply($body,$bot,$owners,$body['actor'],hash('sha256',$raw)));
++    dashboardReply(200,$result);
++} catch (DomainException $error) {
++    dashboardReply($error->getCode(),['error'=>$error->getMessage()]);
++} catch (JsonException) {
++    dashboardReply(400,['error'=>'invalid_json']);
++} catch (PDOException $error) {
++    if ($error->getCode() === '23000') {
++        dashboardReply(409,['error'=>'binding_conflict']);
++    }
++    error_log('AGROSCAN CRM: dashboard transaction failed');
++    dashboardReply(503,['error'=>'temporarily_unavailable']);
++} catch (Throwable) {
++    error_log('AGROSCAN CRM: dashboard request failed');
++    dashboardReply(503,['error'=>'temporarily_unavailable']);
++}

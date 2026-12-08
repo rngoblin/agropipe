@@ -175,7 +175,7 @@ class Receiver:
                     with self.store.db() as db:
                         if target:
                             commercial.require_binding(db, target, resolved, config["bot_id"], user)
-                    if crm_admission and not target and resolved.remaining == 0:
+                    if crm_admission and not target and not resolved.can_start:
                         raise Conflict("crm_quota_exhausted")
             except Conflict as exc:
                 if (crm_admission or self.adapter.dialogue) and str(exc) in (
@@ -248,7 +248,7 @@ class Receiver:
                     profile.require_membership(db, row["event_key"], crm)
                 if target:
                     commercial.require_binding(db, target, crm, profile.bot, recipient)
-                elif not crm.remaining:
+                elif not crm.can_start:
                     raise Conflict("crm_quota_exhausted")
                 transport = self.notice_transport(recipient)
                 if type(transport) is not MAXHTTPTransport or transport.recipient != recipient:

@@ -109,6 +109,11 @@ def _require_balance(config, policy, *, used, reserve=0):
     raise budget.FinancialHold("closed_e2e_provider_budget_unconfirmed")
 
 
+def priced_usage_micro(inputs, outputs, cached):
+    return ((inputs - cached) * INPUT_RATE + cached * CACHED_INPUT_RATE
+            + outputs * OUTPUT_RATE + 999_999) // 1_000_000
+
+
 def _billed_micro(db, policy):
     rows = db.execute(
         "SELECT s.status,s.actual_micro,s.input_tokens,s.output_tokens,s.provider_id,m.document "
@@ -134,10 +139,7 @@ def _billed_micro(db, policy):
             raise budget.FinancialHold("closed_e2e_usage_unconfirmed") from None
         ids.add(provider_id)
         # The full-rate settlement remains in the immutable local exposure ledger.
-        total += (
-            (input_tokens - cached) * INPUT_RATE + cached * CACHED_INPUT_RATE
-            + output_tokens * OUTPUT_RATE + 999_999
-        ) // 1_000_000
+        total += priced_usage_micro(input_tokens, output_tokens, cached)
     return total
 
 

@@ -415,6 +415,9 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
     if command == "measurement_help":
         return _result(texts.TEXT["measurement_help"])
     if command == "terms":
+        if entitlement.unlimited:
+            label = "terms_technical" if entitlement.plan == "TECHNICAL" else "terms_unlimited"
+            return _result(texts.TEXT[label])
         return _result(texts.text("terms", remaining=entitlement.remaining))
     if command in ("cases", "status", "next", "previous"):
         if command == "status" and len(active) <= 1:
@@ -576,7 +579,7 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
                 raise
             return _result(texts.TEXT["case_limit"], case=target)
     if not target:
-        if not entitlement.remaining:
+        if not entitlement.can_start:
             return _result(texts.TEXT["quota"])
         if _isolated(db):
             from .closed_e2e import limit_new_case

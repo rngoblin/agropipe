@@ -624,7 +624,9 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(status["workers"][0]["phase"], "idle")
         html = (Path(__file__).parents[2] / "agroscan_v7/dashboard.html").read_text()
         self.assertNotIn("innerHTML", html)
-        self.assertIn("textContent", html)
+        script = (Path(__file__).parents[2] / "agroscan_v7/dashboard.js").read_text()
+        self.assertNotIn("innerHTML", script)
+        self.assertIn("textContent", script)
 
     def test_compact_report_retains_caveat_and_deduplicates_observations(self):
         case, _ = self.rendered()

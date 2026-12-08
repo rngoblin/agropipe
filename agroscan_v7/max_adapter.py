@@ -433,7 +433,7 @@ class MAXAdapter:
                         commercial.require_binding(db, target, entitlement, self.scope, client)
                     intake.owned_case(db, target, client, commercial=entitlement is not None)
                 else:
-                    if entitlement and entitlement.remaining == 0:
+                    if entitlement and not entitlement.can_start:
                         raise Conflict("crm_quota_exhausted")
                     access.grant_for(self.store, db, client)
             except Conflict:

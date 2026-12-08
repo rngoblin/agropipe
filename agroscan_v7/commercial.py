@@ -122,9 +122,17 @@ class Entitlement:
     plan: str
     remaining: int
     expires: int | None
+    unlimited: bool = False
+
+    @property
+    def can_start(self):
+        return self.unlimited or self.remaining > 0
 
 
 class CRM:
+    path = CRM_PATH
+    schema = VERSION
+
     def __init__(self, transport):
         if type(transport) is not httpx.MockTransport:
             raise Conflict("commercial_live_transport_disabled")
@@ -137,7 +145,7 @@ class CRM:
 
     @classmethod
     def for_deployment(cls, token_file):
-        return cls._from_token(token_file, PRODUCTION_BASE)
+        return cls._from_token(token_file, PRODUCTION_ORIGIN + cls.path)
 
     @classmethod
     def _from_token(cls, token_file, endpoint, *, transport_options=None):
@@ -171,7 +179,7 @@ class CRM:
                 ) or "." not in host or not host.rsplit(".", 1)[-1][0].isalpha()
                     or allowed_origin != "https://" + host
                     or set(config) not in (required, required | isolated)
-                    or config["schema"] != VERSION or config["endpoint"] != allowed_origin + CRM_PATH):
+                    or config["schema"] != cls.schema or config["endpoint"] != allowed_origin + cls.path):
                 raise ValueError()
             if isolated <= config.keys():
                 if host in ("agroscan.pro", "www.agroscan.pro"):
@@ -197,6 +205,9 @@ class CRM:
             or (method == "PUT" and re.fullmatch(r"\?resource=case&key=[a-f0-9]{32}", path))
         ):
             raise Conflict("crm_operation_invalid")
+        return self._exchange(method, path, body, key=key)
+
+    def _exchange(self, method, path, body, *, key=None, reply_limit=32_768):
         headers = {"Accept-Encoding": "identity"}
         if key:
             headers["Idempotency-Key"] = key
@@ -208,27 +219,31 @@ class CRM:
                            if self.live else self._transport),
                 trust_env=False, follow_redirects=False, timeout=5,
             ) as client, client.stream(
-                method, (self._endpoint if self.live else BASE) + path,
-                json={"schema": VERSION, **body}, headers=headers,
+                method, (self._endpoint if self.live else BASE.removesuffix(CRM_PATH) + self.path) + path,
+                json={"schema": self.schema, **body}, headers=headers,
             ) as reply:
-                if reply.status_code == 422:
-                    raise Conflict("crm_quota_exhausted")
-                if reply.status_code == 409:
-                    raise Conflict("crm_sync_conflict")
+                if self.schema == VERSION:
+                    if reply.status_code == 422:
+                        raise Conflict("crm_quota_exhausted")
+                    if reply.status_code == 409:
+                        raise Conflict("crm_sync_conflict")
                 forbidden = reply.status_code == 403
                 rejected_photo = reply.status_code == 400 and method == "PUT" and "photo_assessment" in body
-                if not (forbidden or rejected_photo):
+                admin_error = self.schema != VERSION and reply.status_code in (400, 403, 404, 405, 409, 422)
+                if not (forbidden or rejected_photo or admin_error):
                     reply.raise_for_status()
                 if reply.headers.get("content-encoding", "identity") != "identity":
                     raise ValueError()
                 raw = bytearray()
                 for chunk in reply.iter_bytes():
-                    if len(raw) + len(chunk) > 32768:
+                    if len(raw) + len(chunk) > reply_limit:
                         raise ValueError()
                     raw.extend(chunk)
             data = json.loads(raw)
-            if type(data) is not dict or data.get("schema") != VERSION:
+            if type(data) is not dict or data.get("schema") != self.schema:
                 raise ValueError()
+            if admin_error:
+                raise Conflict("crm_admin_rejected")
             if rejected_photo:
                 if data.get("error") == "invalid_photo_assessment":
                     raise Conflict("crm_photo_contract_rejected")
@@ -252,12 +267,13 @@ class CRM:
             expires = data["expires_at"]
             if data["state"] != "ACTIVE" or (type(expires) is int and expires <= now):
                 raise Conflict("crm_access_denied")
-            if (expires is not None and type(expires) is not int
+            unlimited = data.get("unlimited", False)
+            if (type(unlimited) is not bool or expires is not None and type(expires) is not int
                     or type(data["remaining"]) is not int or data["remaining"] < 0):
                 raise ValueError()
             return Entitlement(
                 reference(data["company"]), reference(data["employee"]),
-                reference(data["plan"]), data["remaining"], expires,
+                reference(data["plan"]), data["remaining"], expires, unlimited,
             )
         except Conflict:
             raise
