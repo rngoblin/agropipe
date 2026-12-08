@@ -14,9 +14,6 @@ STAGE_FEATURES = {
     "bud_between_leaves": "reproductive_structure",
     "ray_flowers_open": "reproductive_structure",
 }
-# The retained V3.1 profiles cover tillering, not late-season canopy/root assessment.
-WHEAT_LATE = frozenset(("spike_half_emerged", "whole_spike_emerged"))
-
 
 # Literal frame descriptions when crop identity remains open. These are not
 # substituted crop profiles and carry no inferred agronomic condition.
@@ -39,13 +36,19 @@ def reference():
 def retain(data, crop, eligible_photos, stage):
     """Deduplicate evidence without attributing another crop's photo to this one."""
     rules = reference()["crops"].get(crop, FRAME_LIMITS)
-    if "morphology" not in data or not rules or (stage and stage["marker"] in WHEAT_LATE):
+    if "morphology" not in data or not rules:
         return ()
     evidence = {}
     for item in data.get("morphology", ()):
         if item["feature"] in rules and set(item["photos"]) <= eligible_photos:
             evidence.setdefault(item["feature"], set()).update(item["photos"])
-    if stage and (feature := STAGE_FEATURES.get(stage["marker"])) in rules:
+    if stage:
+        feature = STAGE_FEATURES.get(stage["marker"])
+        if feature is None and stage["code"][0] in "45678":
+            feature = "reproductive_structure"
+    else:
+        feature = None
+    if feature in rules:
         if set(stage["photos"]) <= eligible_photos:
             evidence.setdefault(feature, set()).update(stage["photos"])
     return tuple({"feature": key, "photos": sorted(refs)} for key, refs in sorted(evidence.items()))
@@ -63,7 +66,7 @@ def project(visual):
         rule = rules.get(feature)
         observed = {"label": book["features"][feature], "photos": item["photos"]}
         if rule is not None:
-            rows.append({**rule, **observed, "positive": feature != "adhesion"})
+            rows.append({**rule, **observed, "positive": feature in ("green", "shoots", "architecture", "cover", "roots", "reproductive_structure")})
         elif visual["crop"] == "UNKNOWN" and feature in FRAME_LIMITS:
             rows.append({**observed, "limitations": FRAME_LIMITS[feature], "positive": False})
     return tuple(rows)

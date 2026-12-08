@@ -80,6 +80,12 @@ def _evidence(db, case, terminal):
     if any(row[0] not in recovered for row in unprocessed) or any(row[0] not in recovered for row in unsettled):
         return None
     stamp = quality.digest(["agro.v7.restricted-report/v1", case, terminal, normalized, gate_result, latest])
+    if latest.get("measurements") and not gate_result.get("measured_results", {}).get("source_sha256"):
+        from . import max_measurements
+
+        measured = max_measurements.results(latest["measurements"], normalized, gate_result.get("photo_assessment"))
+        if measured:
+            gate_result = {**gate_result, "measured_results": measured}
     return normalized, gate_result, stamp
 
 

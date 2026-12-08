@@ -71,8 +71,12 @@ def assess(normalized, accepted, visual):
     for item in visual.get("morphology", ()):
         code = item["feature"]
         if code in allowed:
-            locus, label = FEATURE_TEXT[code]
-            add(locus, label, "", item["photos"], code)
+            if code in FEATURE_TEXT:
+                locus, label = FEATURE_TEXT[code]
+                add(locus, label, "", item["photos"], code)
+            else:
+                locus = "корень" if allowed[code]["dimension"] == "roots" else "растение_целиком"
+                add(locus, morphology.reference()["features"][code], "", item["photos"], None)
     for item in visual["findings"]:
         if item["organ"] not in LOCUS or item["pattern"] in ("insect", "webbing", "frass_like"):
             continue

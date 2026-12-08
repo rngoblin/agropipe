@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from . import morphology
+from . import morphology, report_differential
 from .contracts import InvalidEvidence
 from .intake import usable_photo
 
@@ -43,6 +43,10 @@ APPEARANCE_PATTERNS = {
     "powdery": ("spot",), "pustule_rows": ("pustules",),
     "pustules_scattered": ("pustules",), "galls_with_normal_kernels": ("gall_like",),
 }
+for name, (_, _, organs, patterns, caption) in report_differential.EVIDENCE.items():
+    APPEARANCES.setdefault(name, caption.rstrip("."))
+    APPEARANCE_PATTERNS[name] = tuple(patterns.split())
+
 LEAF_TIERS = {"lower": "нижний ярус", "middle": "средний ярус", "upper": "верхний ярус"}
 LOCATIONS = {"edge": "по краю", "between_veins": "между жилками", "veins": "вдоль жилок",
              "tip": "на верхушке", "base": "у основания", "underside": "на нижней стороне",
@@ -144,6 +148,7 @@ def validate(value, photos):
             trait = item["appearance"]
             _enum(trait, APPEARANCES, path + ".appearance")
             if (item["pattern"] not in APPEARANCE_PATTERNS[trait]
+                    or not report_differential.appearance_context(trait, item["organ"], item["pattern"])
                     or (trait == "galls_with_normal_kernels" and item["organ"] not in ("ear", "grain"))
                     or (trait == "root_brown" and item["organ"] != "root")
                     or (trait == "apex_dead" and item["organ"] not in ("stem", "growing_point"))
@@ -267,7 +272,7 @@ def same_crop_objects(visual):
 
 
 def reported_stage(normalized, crop):
-    value = normalized["context"]["growth_stage"].strip()
+    value = normalized["context"].get("growth_stage", "").strip()
     match = re.fullmatch(r"BBCH\s*([0-9]{2})", value, re.I)
     if not match or crop not in reference()["crops"]:
         return None

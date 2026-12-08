@@ -8,7 +8,7 @@ from io import BytesIO
 
 from PIL import Image, ImageFilter, ImageStat
 
-from . import access, agronomic_context, texts
+from . import access, agronomic_context, max_measurements, texts
 from .images import InvalidImage, normalize_images
 from .store import Conflict, canonical
 
@@ -32,6 +32,7 @@ MAX_DIALOGUE_REVISIONS = 32
 DIALOGUE_IDLE_SECONDS = 7 * 86400
 UNKNOWN_VALUES = frozenset(("", "unknown", "неизвестно", "не знаю", "не указано"))
 RESUMABLE_STATES = ("QUALITY_CLARIFY", "QUALITY_INPUT_RECEIVED", "QUALITY_PAUSED", "QUALITY_HOLD")
+MEASUREMENT_STATES = ("RECEIVED", "NORMALIZING", "OBSERVING", "REASONING", "VALIDATING", "RETRY_WAIT")
 DIAGNOSTIC_WORDS = re.compile(
     r"\b(?:пятн\w*|крап\w*|полос\w*|нал[её]т\w*|пустул\w*|ржав\w*|дыр\w*|"
     r"желт\w*|пожелт\w*|сух\w*|лист\w*|корн\w*|стебл\w*|гни\w*|увяда\w*|"
@@ -78,10 +79,15 @@ def parse(text):
             raise ValueError("intake_command")
     crop, context, description = "UNKNOWN", {}, []
     seen = set()
+    measurements = {}
     for index, line in enumerate(lines):
         key, sep, value = line.partition(":")
         key, value = key.strip().casefold(), value.strip()
-        if sep and key in {*FIELDS, "культура", "симптомы"}:
+        if sep and (key in max_measurements.LABELS or key == "учет уборки"):
+            label = max_measurements.ECONOMICS if key == "учет уборки" else key
+            kind, row, item = max_measurements.parse_line(label, value)
+            measurements = max_measurements.merge(measurements, {kind: {row: item}})
+        elif sep and key in {*FIELDS, "культура", "симптомы"}:
             guided = True
             if key in seen or len(value) > 1000:
                 raise ValueError("intake_field")
@@ -97,7 +103,8 @@ def parse(text):
         else:
             description.append(line)
     return guided, target, {"crop": crop, "text": "\n".join(description).strip(),
-                            "photos": [], "context": context}
+                            "photos": [], "context": context,
+                            **({"measurements": measurements} if measurements else {})}
 
 
 def usable_photo(photo):
@@ -250,7 +257,7 @@ def _photo_questions(db, case, cycle, validated, fields, options):
                        "differential": None if questions else options["differential"]}
 
 
-def owned_case(db, case, client, *, commercial=False):
+def owned_case(db, case, client, *, commercial=False, measurements_only=False):
     from .commercial import is_bound
 
     row = db.execute(
@@ -260,6 +267,8 @@ def owned_case(db, case, client, *, commercial=False):
     states = ("INTAKE_CLARIFY", "INTAKE_PAUSED", *RESUMABLE_STATES) if commercial else (
         "INTAKE_CLARIFY", "QUALITY_CLARIFY", "QUALITY_INPUT_RECEIVED",
     )
+    if commercial and measurements_only:
+        states = (*states, *MEASUREMENT_STATES)
     if not row or is_bound(db, case) != commercial:
         raise Conflict("intake_case_unavailable")
     if row["state"] not in states:
@@ -268,6 +277,13 @@ def owned_case(db, case, client, *, commercial=False):
         if not (commercial and row["state"] == "DELIVERY_ACCEPTED" and resumable(db, case)):
             raise Conflict("intake_case_unavailable")
     return row["state"]
+
+
+def measurement_only(payload):
+    return bool(payload.get("measurements")) and not (
+        payload["photos"] or payload["text"] or payload["context"] or payload.get("finalize")
+        or payload.get("voice_notes") or payload["crop"] != "UNKNOWN"
+    )
 
 
 def merge_payload(prior, payload):
@@ -296,6 +312,12 @@ def merge_payload(prior, payload):
         if len(notes_by_event) > MAX_DIALOGUE_REVISIONS:
             raise Conflict("intake_revision_limit")
         merged["voice_notes"] = list(notes_by_event.values())
+    try:
+        measurements = max_measurements.merge(prior.get("measurements", {}), payload.get("measurements", {}))
+    except ValueError as exc:
+        raise Conflict(str(exc)) from exc
+    if measurements:
+        merged["measurements"] = measurements
     if alternate := payload.get("alternate", prior.get("alternate")):
         merged["alternate"] = alternate
     if payload.get("finalize"):
@@ -473,7 +495,8 @@ def record(store, db, client, key, digest, payload, target, *, commercial=False,
     revision = 1
     case_state = None
     if target:
-        case_state = owned_case(db, target, client, commercial=commercial)
+        case_state = owned_case(db, target, client, commercial=commercial,
+                                measurements_only=collecting and measurement_only(payload))
         previous = db.execute(
             "SELECT revision,payload FROM intake_revisions WHERE case_id=? ORDER BY revision DESC LIMIT 1",
             (target,),
@@ -495,7 +518,7 @@ def record(store, db, client, key, digest, payload, target, *, commercial=False,
         payload = {**payload, "photos": merge_photos((), payload["photos"])}
         payload.pop("continue_without", None)
     issues = ascertain(payload, visual_first=conversational)
-    state = ("collecting" if collecting else "review_pending") if case_state in (
+    state = ("collecting" if collecting else "review_pending") if (collecting and target) or case_state in (
         *RESUMABLE_STATES, "DELIVERY_ACCEPTED",
     ) else (
         "clarify" if issues else "accepted"

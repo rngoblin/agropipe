@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 import hashlib
-from . import agronomic_context, measured_calculations, morphology, v31_adapter
+from . import agronomic_context, lifecycle_knowledge, max_measurements, morphology, v31_adapter
 from pathlib import Path
 from . import budget, knowledge_cards, phenology, quality, __version__
 from .contracts import observations, reasoning_v2, ACTION_TEXT, InvalidEvidence
@@ -23,7 +23,7 @@ def digest(value):
 def normalize(payload):
     required = {"crop", "text", "photos", "context"}
     if (not isinstance(payload, dict) or not required <= payload.keys()
-            or payload.keys() - required - {"unavailable", "voice_notes", "alternate", "finalize"}
+            or payload.keys() - required - {"unavailable", "voice_notes", "alternate", "finalize", "measurements"}
             or ("finalize" in payload and payload["finalize"] is not True)):
         raise InvalidEvidence("intake_fields")
     if payload["crop"] not in ("sunflower", "corn", "winter_wheat", "UNKNOWN"):
@@ -135,6 +135,16 @@ def inference_request(config, normalized, *, accepted=None, history=()):
                     "phase": standard["stage"]["value"],
                     "nutrition": [row["nutrient"] for row in standard["nutrition"] if row["level"]],
                     "limits": standard["outlook"]["limits"],
+                }
+            photo_stage = (data["photo_assessment"] or {}).get("stage")
+            if photo_stage:
+                code = photo_stage["code"]
+            else:
+                code = phenology.reported_stage(normalized, crop)
+            if note := lifecycle_knowledge.phase_note(crop, code):
+                data["growth_context"] = {
+                    "basis": "photo_corroborated" if photo_stage else "client_report",
+                    "physiology": note["physiology"], "nutrition": note["nutrition"],
                 }
             reproductive = phenology.reproductive_context(data["photo_assessment"], accepted)
             if reproductive:
@@ -277,6 +287,13 @@ class Pipeline:
                         "SELECT 1 FROM intake_revisions WHERE case_id=? LIMIT 1", (case,)
                     ).fetchone()
                     scope = budget.policy_for(db).scope
+                    max_bound = db.execute("SELECT 1 FROM commercial_cases WHERE case_id=?", (case,)).fetchone()
+                    if max_bound:
+                        from .intake import latest_input
+
+                        measurement_data = (latest_input(db, case) or {}).get("measurements", {})
+                    else:
+                        measurement_data = {}
                 enforce = deferred or bool(managed) or scope in budget.COMMERCIAL_SCOPES or (
                     gate["reason"] == "unverified_treatment_text"
                 )
@@ -285,7 +302,7 @@ class Pipeline:
                     from .closed_e2e import verify_billing
 
                     billing["provider_billing"] = verify_billing(self.store, self.provider.config)
-                measured = measured_calculations.load(case, normalized)
+                measured = max_measurements.report_values(case, normalized, measurement_data, visual)
                 self.store.complete(
                     lease,
                     {

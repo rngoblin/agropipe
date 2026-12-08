@@ -26,10 +26,11 @@ SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 GROUPS = {
     "corn": {
         "corn-smuts": (("ear", "grain", "husk"), ("gall_like",)),
-        "corn-ear-molds": (("ear", "grain"), ("necrosis", "discoloration")),
-        "corn-ear-and-stem-insects": (("ear", "stem", "husk"), ("insect", "tunnel", "frass_like")),
+        "corn-ear-molds": (("ear", "grain"), ("spot", "necrosis", "discoloration")),
+        "corn-ear-and-stem-insects": (("ear", "stem", "husk", "grain"), ("insect", "tunnel", "frass_like", "surface_loss")),
         "corn-early-root-insects": (("root",), ("insect", "tunnel")),
         "corn-silks-and-tassel-insects": (("tassel",), ("insect",)),
+        "corn-lodging": (("root", "stem"), ("deformation", "surface_loss")),
         "corn-leaf-marks": (("leaf",), ("spot", "pustules")),
     },
     "sunflower": {
@@ -37,22 +38,29 @@ GROUPS = {
         "sunflower-head-rot": (("head", "head_back"), ("spot", "necrosis")),
         "sunflower-stem-borers": (("stem",), ("insect", "tunnel", "frass_like")),
         "sunflower-stem-lesions": (("stem",), ("spot", "necrosis")),
-        "sunflower-emergence-insects": (("root",), ("insect", "tunnel")),
+        "sunflower-emergence-insects": (("root", "stem"), ("insect", "tunnel")),
         "sunflower-leaf-lesions": (("leaf",), ("spot", "pustules")),
-        "sunflower-leaf-loss": (("leaf",), ("holes", "surface_loss")),
+        "sunflower-leaf-loss": (("leaf",), ("holes", "surface_loss", "insect")),
     },
     "winter_wheat": {
         "wheat-rust-pustules": (("leaf", "stem", "spike"), ("pustules",)),
-        "wheat-leaf-marks": (("leaf",), ("spot",)),
+        "wheat-leaf-marks": (("leaf",), ("spot", "surface_loss")),
         "wheat-bleached-heads": (("spike",), ("discoloration",)),
         "wheat-spike-insects": (("spike",), ("insect",)),
         "wheat-stem-insects": (("stem",), ("insect", "tunnel", "frass_like")),
-        "wheat-grain-insect-feeding": (("grain",), ("insect", "surface_loss")),
+        "wheat-grain-insect-feeding": (("grain",), ("insect", "surface_loss", "spot")),
     },
 }
 
 
 def group_for(crop, finding):
+    from .report_differential import EVIDENCE, appearance_context
+
+    trait = finding.get("appearance")
+    if crop in FILES and (signal := EVIDENCE.get(trait)) and appearance_context(trait, finding["organ"], finding["pattern"]):
+        book, _ = catalog(crop)
+        if book and (group := next((c["group"] for c in book["cards"] if c["id"] == signal[0]), None)):
+            return group
     return next((name for name, (organs, patterns) in GROUPS.get(crop, {}).items()
                  if finding["organ"] in organs and finding["pattern"] in patterns), None)
 

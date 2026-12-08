@@ -13,7 +13,8 @@ from . import agro_math
 from .provider import strict_json
 from .store import canonical
 
-FLAG = "AGROSCAN_V7_MEASUREMENT_DIR"
+FLAG = "AGROSCAN_V7_MEASURED_EVIDENCE_DIR"
+LEGACY_FLAG = "AGROSCAN_V7_MEASUREMENT_DIR"
 SCHEMA = "agro.v7.measured-agronomy/v1"
 YIELD_FIELDS = {
     "winter_wheat": ("productive_stems_m2", "kernels_per_spike"),
@@ -128,7 +129,11 @@ def _checked_file(path, limit):
 
 
 def load(case, normalized):
-    if not (root := os.environ.get(FLAG)) or not re.fullmatch(r"[a-f0-9]{32}", case):
+    canonical_root, legacy_root = os.getenv(FLAG), os.getenv(LEGACY_FLAG)
+    if canonical_root and legacy_root and canonical_root != legacy_root:
+        return {}
+    root = canonical_root or legacy_root
+    if not root or not re.fullmatch(r"[a-f0-9]{32}", case):
         return {}
     # Deployment operators control the directory. MAX text and model outputs
     # cannot write records or change their expected digest.

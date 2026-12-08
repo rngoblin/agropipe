@@ -10,6 +10,33 @@
         "significance": "Положительный локальный признак развития",
         "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
       },
+      "corn_ear_kernel_set": {
+        "dimension": "vegetative",
+        "field_check": "Сравнить основание и вершину нескольких початков той же фазы",
+        "interpretation": "Расположение пустых и заполненных мест можно сравнить в пределах кадра",
+        "limitations": "По рисунку не устанавливают причину и долю потери по полю",
+        "relationship": "corn_ear_kernel_set",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+      },
+      "corn_nodal_roots": {
+        "dimension": "roots",
+        "field_check": "Отмыть основание стебля и сравнить целостность корней в двух зонах",
+        "interpretation": "Узловые корни участвуют в опоре и освоении почвы",
+        "limitations": "Объём корневой системы и глубина по кадру неизвестны",
+        "relationship": "corn_nodal_roots",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+      },
+      "corn_stem_nodes": {
+        "dimension": "vegetative",
+        "field_check": "Осмотреть целый стебель и измерить место перегиба от ближайшего узла",
+        "interpretation": "Узлы помогают локализовать механическое повреждение и оценивать удлинение",
+        "limitations": "По видимой части нельзя установить состояние всех междоузлий",
+        "relationship": "corn_stem_nodes",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+      },
       "cover": {
         "dimension": "stand",
         "field_check": "Сравнить края, понижения и центр; учесть растения и побеги",
@@ -92,6 +119,33 @@
         "relationship": "sunflower_root_collar",
         "significance": "Структурный признак укоренения, не измерение функции",
         "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-05/pp1727.pdf"
+      },
+      "sunflower_disc_zones": {
+        "dimension": "vegetative",
+        "field_check": "Сфотографировать диск целиком и крупно переход между зонами",
+        "interpretation": "Наружную, среднюю и центральную части сопоставляют отдельно при цветении и наливе",
+        "limitations": "Видимый сектор не представляет всю корзинку или посев",
+        "relationship": "sunflower_disc_zones",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://www.ndsu.edu/agriculture/extension/publications/sunflower-production-guide"
+      },
+      "sunflower_head_reverse": {
+        "dimension": "vegetative",
+        "field_check": "Сопоставить обе стороны одной корзинки и состояние семянок",
+        "interpretation": "Цвет и целостность тыльной стороны дополняют осмотр диска",
+        "limitations": "Окраска может меняться при повреждении и не измеряет спелость семянок",
+        "relationship": "sunflower_head_reverse",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://www.ndsu.edu/agriculture/extension/publications/sunflower-production-guide"
+      },
+      "sunflower_taproot": {
+        "dimension": "roots",
+        "field_check": "Сравнить глубину и форму выкопки в двух зонах, отметить границу уплотнения",
+        "interpretation": "Можно описать форму показанного участка главного корня",
+        "limitations": "Глубина и сопротивление подпочвы по выкопанному фрагменту не установлены",
+        "relationship": "sunflower_taproot",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://www.ndsu.edu/agriculture/extension/publications/sunflower-production-guide"
       }
     },
     "winter_wheat": {
@@ -148,17 +202,53 @@
         "relationship": "wheat_tillering",
         "significance": "Положительный локальный признак развития",
         "source": "https://ahdb.org.uk/knowledge-library/leaf-emergence-and-tillering-growth-stages-in-winter-wheat-gs1-gs2"
+      },
+      "wheat_crown": {
+        "dimension": "roots",
+        "field_check": "Сопоставить целостность основания и корней на выкопанных растениях",
+        "interpretation": "Узел кущения связывает побеги с узловыми корнями",
+        "limitations": "Положение узла и целостность тканей требуют масштаба и очищенного основания",
+        "relationship": "wheat_crown",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://ahdb.org.uk/knowledge-library/key-development-phases-and-growth-stages-in-wheat"
+      },
+      "wheat_flag_leaf": {
+        "dimension": "vegetative",
+        "field_check": "Проверить верхний ярус у растений той же фазы",
+        "interpretation": "Видимый язычок помогает установить развитие верхнего листа",
+        "limitations": "Площадь зелёной ткани всего полога по одному листу не рассчитана",
+        "relationship": "wheat_flag_leaf",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://ahdb.org.uk/knowledge-library/key-development-phases-and-growth-stages-in-wheat"
+      },
+      "wheat_grain_sample": {
+        "dimension": "vegetative",
+        "field_check": "Сравнить зерно из нескольких колосьев, обозначив зону отбора",
+        "interpretation": "Можно отдельно описать форму видимых зерновок",
+        "limitations": "Содержание воды и твёрдость берут из фактической пробы",
+        "relationship": "wheat_grain_sample",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://ahdb.org.uk/knowledge-library/key-development-phases-and-growth-stages-in-wheat"
       }
     }
   },
   "features": {
     "adhesion": "Почва остаётся на поверхности корней",
     "architecture": "Видны главный побег и развёрнутые листья",
+    "corn_ear_kernel_set": "Заполненные и пустые участки раскрытого початка",
+    "corn_nodal_roots": "Видимые корни, выходящие из стеблевого узла",
+    "corn_stem_nodes": "Различимые узлы главного стебля",
     "cover": "Сомкнутый покров на снятом участке",
     "green": "Зелёная листовая поверхность",
     "reproductive_structure": "Видны репродуктивные органы",
     "roots": "Видны корни и их разветвления",
-    "shoots": "Видимые боковые побеги от основания одного растения"
+    "shoots": "Видимые боковые побеги от основания одного растения",
+    "sunflower_disc_zones": "Различимые зоны диска корзинки",
+    "sunflower_head_reverse": "Видимая тыльная поверхность и обёртка корзинки",
+    "sunflower_taproot": "Главный корень и часть боковых ответвлений",
+    "wheat_crown": "Зона узла кущения",
+    "wheat_flag_leaf": "Флаговый лист с различимым язычком",
+    "wheat_grain_sample": "Зерновки на раскрытых колосках"
   },
   "profiles": {
     "corn": [

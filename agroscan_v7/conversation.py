@@ -20,6 +20,7 @@ CONTROLS = {
     "готово": "status", "отправил": "status", "отправила": "status",
     "новое обращение": "start_new", "дополнить обращение": "amend", "дальше": "next", "назад": "previous",
     "повторить проверку": "retry_technical",
+    "какие замеры нужны": "measurement_help",
     "спасибо": "thanks", "благодарю": "thanks", "ок": "thanks", "понятно": "thanks",
 }
 CROP_FORMS = {
@@ -282,7 +283,12 @@ def _feedback(db, session, result):
 def handle(store, db, *, bot, client, entitlement, key, digest, raw, payload, target=None,
            command=None, mixed_media=False, recovery_config=None):
     session = _session(db, bot, client, entitlement)
-    result = _handle(store, db, session, entitlement, key, digest, raw, payload, target, command, recovery_config)
+    try:
+        result = _handle(store, db, session, entitlement, key, digest, raw, payload, target, command, recovery_config)
+    except Conflict as exc:
+        if not str(exc).startswith("measurement_"):
+            raise
+        result = _result(texts.TEXT["measurement_conflict"])
     if (db.execute("SELECT 1 FROM sqlite_master WHERE name='closed_pilot_authority'").fetchone()
             and not db.execute("SELECT 1 FROM max_dialogue_replies WHERE recipient=? AND company=? "
                                "AND state IN ('API_ACK','UNKNOWN')", (client, entitlement.company)).fetchone()):
@@ -406,6 +412,8 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
     fresh = command == "start_new" or explicit == ["/case"]
     if command in ("welcome", "help", "thanks", "unsupported"):
         return _result(texts.TEXT[command])
+    if command == "measurement_help":
+        return _result(texts.TEXT["measurement_help"])
     if command == "terms":
         return _result(texts.text("terms", remaining=entitlement.remaining))
     if command in ("cases", "status", "next", "previous"):
@@ -450,7 +458,7 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
             target = next(iter(active))
     if payload is None or not (explicit == ["/case"] or payload["text"] or payload["photos"]
                                or payload["context"] or payload.get("voice_notes")
-                               or payload.get("finalize")
+                               or payload.get("finalize") or payload.get("measurements")
                                or payload["crop"] != "UNKNOWN"):
         return _result(texts.TEXT["unsupported"])
     if target:
@@ -460,6 +468,21 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
             return _result(texts.TEXT["case_unavailable"])
         if target not in active:
             return _result(texts.TEXT["case_unavailable"])
+    measurement_only = intake.measurement_only(payload)
+    if measurement_only and not target and not active:
+        return _result(texts.TEXT["measurement_case_required"])
+    if measurement_only and target and active[target]["state"] in (*EDITABLE, *intake.MEASUREMENT_STATES, "DELIVERY_ACCEPTED"):
+        try:
+            saved = intake.record(store, db, client, key, digest, payload, target,
+                                  commercial=True, conversational=True, collecting=True)
+        except Conflict as exc:
+            if str(exc).startswith("measurement_"):
+                return _result(texts.TEXT["measurement_conflict"], case=target)
+            if str(exc) != "intake_revision_limit":
+                raise
+            return _result(texts.TEXT["case_limit"], case=target)
+        session.update(selected=target, pending=None)
+        return _result(texts.TEXT["unchanged" if saved.get("unchanged") else "measurement_saved"], case=target)
     expected = session["asked"].split(":", 1)[1:] if (
         target and (session["asked"] or "").startswith(target + ":")
     ) else []
@@ -479,7 +502,7 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
         prompt = pending_prompt or {"fields": ["photos"]}
         missing_now = intake.quality_missing(db, target) if prompt.get("differential") or prompt.get("pest_group") else ()
         exhausted = _followup_materials(session, target, payload, prompt, missing=missing_now)
-    if explicit not in (["/case"], ["/supplement"]) and not isinstance(command, int):
+    if not measurement_only and explicit not in (["/case"], ["/supplement"]) and not isinstance(command, int):
         payload = freeform(payload, raw, expected)
     if target and payload["crop"] not in ("UNKNOWN", active[target]["crop"]) and active[target]["crop"] not in (None, "UNKNOWN") and explicit != ["/supplement"]:
         return _result(texts.TEXT["crop_changed"], case=target)

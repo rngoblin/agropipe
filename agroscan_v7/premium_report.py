@@ -4,7 +4,7 @@ from html import escape
 from pathlib import Path
 import re
 
-from . import agronomic_context, client_report, morphology, phenology, professional_assessment, quality, texts
+from . import agronomic_context, client_report, lifecycle_knowledge, morphology, phenology, professional_assessment, quality, texts
 from . import v31_adapter, v31_standard
 from .intake import REGION, UNKNOWN_VALUES, usable_photo
 
@@ -235,7 +235,8 @@ def _measurements(result):
     if "measured_yield_kg_ha" in measured:
         rows.append(f'Ориентир по полевым замерам — {measured["measured_yield_kg_ha"]:g} кг/га.')
     if "gdd_c_days" in measured:
-        rows.append(f'Накоплено {measured["gdd_c_days"]:g} градусо-дней по полному периоду замеров.')
+        base = f' при базовой температуре {measured["gdd_base_c"]:g} °C' if "gdd_base_c" in measured else ""
+        rows.append(f'Накоплено {measured["gdd_c_days"]:g} градусо-дней{base} по полному периоду замеров.')
     if "maturity_days" in measured:
         low, high = measured["maturity_days"]
         rows.append(f'Сценарий достижения температурного ориентира спелости — {low}–{high} дней при сохранении условий последней декады.')
@@ -243,7 +244,15 @@ def _measurements(result):
         rows.append(f'Выручка за вычетом учтённых прямых затрат — {measured["gross_margin_rub_ha"]:g} ₽/га.')
     if not rows:
         return ""
-    return '<section><h2>Расчёты по полевым данным</h2>' + _list(rows) + '</section>'
+    provenance = ""
+    if measured.get("origin") == "authenticated_client":
+        if measured.get("weather_scope") == "district":
+            rows.append("Температурный ряд относится к районной метеостанции.")
+        if samples := measured.get("yield_samples"):
+            rows.append(f"Число отдельных учётных площадок — {samples}.")
+        provenance = _list(("Числа рассчитаны по записям, переданным хозяйством. Проверены единицы, "
+                            "даты и полнота ряда. Истинность исходных замеров по снимкам не установлена.",))
+    return '<section><h2>Расчёты по полевым данным</h2>' + _list(rows) + provenance + '</section>'
 
 
 def render_body(normalized, result, date, *, restricted, archived_assessment=None):
@@ -296,8 +305,21 @@ def render_body(normalized, result, date, *, restricted, archived_assessment=Non
     )
     if restricted:
         summary += " " + texts.TEXT["report_restricted_use"]
-    if not (visual and visual["stage"]) and (code := phenology.reported_stage(normalized, normalized["crop"])):
-        stage = (*stage, f"Фаза со слов клиента — BBCH {code}.")
+    phase_source = visual["stage"] if visual else None
+    if phase_source:
+        lifecycle = lifecycle_knowledge.phase_note(visual["crop"], phase_source["code"])
+    else:
+        phase_crop = normalized["crop"]
+        phase_code = phenology.reported_stage(normalized, phase_crop)
+        if phase_code:
+            stage = (*stage, f"Фаза со слов клиента — BBCH {phase_code}.")
+        lifecycle = lifecycle_knowledge.phase_note(phase_crop, phase_code)
+    if lifecycle and not (visual and visual["crop"] not in ("UNKNOWN", normalized["crop"])
+                          and normalized["crop"] != "UNKNOWN"):
+        qualifier = "Для наблюдаемой фазы. " if phase_source else "Для фазы, указанной хозяйством. "
+        dimensions = (*dimensions, qualifier + lifecycle["physiology"])
+        specific_nutrition = (*specific_nutrition, lifecycle["nutrition"])
+        standard_sources = (*standard_sources, tuple(lifecycle["source"]))
     inputs = (*tuple(row for row in sections["report_inputs"] if row not in stage), *_field_context(normalized))
     compact = len(objects) <= 1 and len(relationships) <= 5
     observed_block = f'<h2>{texts.TEXT["report_signs"]}</h2>' + _list(visible)

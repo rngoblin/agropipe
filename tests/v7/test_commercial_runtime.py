@@ -1305,6 +1305,27 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual(self.messages[-1][1]["text"], texts.TEXT["unsupported"])
         self.assertEqual((self.crm.charges, self.models), (0, []))
 
+    def test_max_measurement_record_is_attached_without_creating_a_second_job_or_charge(self):
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", True)
+        self.deliveries_allowed()
+        self.web()
+        self.forward(self.message("sample-corn-intake", text="Кукуруза. Бурые пятна на нижнем листе.", photos=True))
+        self.until(lambda: self.query("SELECT COUNT(*) FROM cases")[0], lambda count: count == 1)
+        self.until(lambda: self.query("SELECT COUNT(*) FROM max_dialogue_replies WHERE state='API_ACK'")[0],
+                   lambda count: count == 1)
+        event = self.message("sample-corn-measurement", photos=False, text=(
+            "Замер урожайности: полевой журнал; 2026-10-10; площадка 1; 7; 14; 35; 300"
+        ))
+        self.forward(event)
+        self.forward(event)
+        self.until(lambda: self.query("SELECT COUNT(*) FROM max_dialogue_replies WHERE state='API_ACK'")[0],
+                   lambda count: count == 2)
+        revision = self.query("SELECT payload FROM intake_revisions ORDER BY revision DESC LIMIT 1")[0]
+        self.assertEqual(json.loads(revision)["measurements"]["yield"]["площадка 1"]["values"], [7, 14, 35, 300])
+        self.assertEqual((self.crm.charges, self.models), (0, []))
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
+        self.assertIn(texts.TEXT["measurement_saved"], self.messages[-1][1]["text"])
+
     def test_dialogue_case_choice_is_scoped_and_materials_wait_for_the_choice(self):
         self.use_crm_roster()
         lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", True)

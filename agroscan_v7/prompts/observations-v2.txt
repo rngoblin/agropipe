@@ -22,3 +22,5 @@ Inspect heads, spikes, ears, stems and exposed roots when visible. Record an ins
 Use confidence medium or high for a supported observation and abstain otherwise. Reserve missing_evidence for diagnostic evidence gaps beyond stage estimation or missing field history. Provide at least one visible observation or explain why no observation can be made.
 
 Optional appearance on a finding is one exact code from visual_vocabulary.appearance. Choose it only when the cited photos show the distinguishing detail (for example a dry tip, interveinal yellowing, or a visibly raised pustule); omit it when indistinct. Never use a nutrient name, cause or measurement as appearance.
+
+Choose an appearance code only for that same organ and photographed object when the entire described visible criterion is present. Do not copy criteria from candidate diagnoses. For natural senescence, require the entire plant to be shown; a locally dried or diseased organ is insufficient. Report on crop morphology and visible evidence separately from any causal hypothesis.
