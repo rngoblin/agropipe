@@ -48,7 +48,7 @@ class Management(commercial.CRM):
 
 def _cost_fields():
     return {"confirmed_micro": 0, "reported_unreconciled_micro": 0, "reserved_micro": 0,
-            "unknown_micro": 0, "confirmed_calls": 0, "unreconciled_calls": 0}
+            "unknown_micro": 0, "confirmed_calls": 0, "unreconciled_calls": 0, "voided_calls": 0}
 
 
 def _provider_cost(row):
@@ -76,7 +76,7 @@ def financial_view(store, *, balance=None, company=None, case=None):
     with store.db() as db:
         policy = budget.policy_for(db)
         rows = [dict(row) for row in db.execute(
-            "SELECT j.case_id,b.company,c.scope,c.pricing_version,c.reserved_micro,s.status,s.actual_micro,"
+            "SELECT j.id AS job_id,j.case_id,b.company,c.scope,c.pricing_version,c.reserved_micro,s.status,s.actual_micro,"
             "s.provider_id,s.input_tokens,s.output_tokens,m.document,d.job_id AS dispatched "
             "FROM provider_calls c JOIN jobs j ON j.id=c.job_id "
             "LEFT JOIN commercial_cases b ON b.case_id=j.case_id "
@@ -85,6 +85,11 @@ def financial_view(store, *, balance=None, company=None, case=None):
             "WHERE c.provider='proxyapi' AND c.model='qwen/qwen4-max' AND c.currency='RUB'"
         )]
         finished = {r[0] for r in db.execute("SELECT id FROM cases WHERE state IN ('DELIVERY_ACCEPTED','SENT')")}
+        voided = set()
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='unsubmitted_proofs'").fetchone():
+            from .unsubmitted import voided_jobs
+
+            voided = voided_jobs(db)
     prices = [_provider_cost(row) if row["dispatched"] and row["status"] == "REPORTED" else None for row in rows]
     verified = (
         balance is not None and policy.scope in budget.ISOLATED_SCOPES
@@ -103,6 +108,8 @@ def financial_view(store, *, balance=None, company=None, case=None):
         elif row["status"] == "REPORTED":
             change = {"reported_unreconciled_micro": price if price is not None else row["actual_micro"] or 0,
                       "unreconciled_calls": 1}
+        elif row["status"] == "UNKNOWN" and row["job_id"] in voided and not row["dispatched"]:
+            change = {"voided_calls": 1}
         elif row["status"] is None:
             change = {"reserved_micro": row["reserved_micro"]}
         else:

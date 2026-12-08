@@ -10,7 +10,7 @@ from .provider import LIVE_ENDPOINT, LIVE_MODEL, LIVE_PROVIDER, QwenConfig, stri
 from .store import Conflict, Store
 
 
-def load_profile(path):
+def load_profile(path, *, recovery_config=None):
     profile = strict_json(private_read(path, 8192))
     required = {"schema", "database", "public_origin", "bot", "crm_origin", "crm_profile",
                 "management_profile", "accounts"}
@@ -37,7 +37,9 @@ def load_profile(path):
 
     runtime = commercial.CRM.from_profile(profile["crm_profile"], allowed_origin=profile["crm_origin"])
     management = dashboard_crm.Management.from_profile(profile["management_profile"], allowed_origin=profile["crm_origin"])
-    qwen = load_qwen(profile["qwen_profile"]) if "qwen_profile" in profile else None
+    if "qwen_profile" in profile and recovery_config is not None:
+        raise ValueError("duplicate_dashboard_qwen_profile")
+    qwen = load_qwen(profile["qwen_profile"]) if "qwen_profile" in profile else recovery_config
     return dashboard.create_app(store, None, accounts, management=management, runtime_crm=runtime,
                                 bot=profile["bot"], public_origin=profile["public_origin"], recovery_config=qwen)
 

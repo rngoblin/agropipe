@@ -136,7 +136,7 @@ def prepare(store, release, bot, subject):
 def serve(release, bot, subject):
     import uvicorn
 
-    qwen()
+    config = qwen()
     os.environ.update({
         "AGROSCAN_ACCESS_MODE": "open_beta", "AGROSCAN_V7_BRIDGE_SECRET": private_text(STATE / "bridge-secret"),
         "AGROSCAN_V7_MAX_BOT_TOKEN": credential("max"), "AGROSCAN_V7_MAX_USER_ID": subject,
@@ -147,6 +147,11 @@ def serve(release, bot, subject):
                             voice_config=str(STATE / "voice.json"),
                             commercial_config=str(STATE / "commercial.json"), closed_pilot=True,
                             technical_profile=STATE / "technical-recipient"))
+    dashboard_profile = STATE / "dashboard.json"
+    if dashboard_profile.exists():
+        from agroscan_v7.dashboard_server import load_profile
+
+        app.mount("/dashboard-v7", load_profile(dashboard_profile, recovery_config=config))
     uvicorn.run(app, host="127.0.0.1", port=8077, access_log=False)
 
 

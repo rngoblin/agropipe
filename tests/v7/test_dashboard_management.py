@@ -1,11 +1,13 @@
 from contextlib import contextmanager
 import json
 import sqlite3
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import httpx
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from agroscan_v7 import commercial, dashboard, dashboard_crm, lifecycle
@@ -55,6 +57,16 @@ class DashboardManagementTests(unittest.TestCase):
         self.assertIn("script-src 'self';", response.headers["content-security-policy"])
         self.assertIn("max-age=", response.headers["strict-transport-security"])
 
+        parent = FastAPI()
+        parent.mount("/dashboard-v7", app)
+        mounted = TestClient(parent, base_url="https://dash.test")
+        self.assertIn('src="dashboard.js"', mounted.get("/dashboard-v7/").text)
+        self.assertEqual(mounted.get("/dashboard-v7/dashboard.js").status_code, 200)
+        self.assertEqual(mounted.get("/dashboard-v7/api/clients").status_code, 401)
+        self.assertEqual(mounted.post("/dashboard-v7/api/clients", json={"action": "directory"},
+                                      headers={"Authorization": "Bearer " + 32 * "a",
+                                               "Origin": "https://bad.test"}).status_code, 403)
+
     def test_unknown_reserved_and_unreconciled_are_not_confirmed_or_subtracted(self):
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
@@ -101,6 +113,16 @@ class DashboardManagementTests(unittest.TestCase):
             self.assertEqual(denied["totals"]["reported_unreconciled_micro"], 6075)
             self.assertEqual(denied["totals"]["confirmed_micro"], 0)
             self.assertEqual(set(denied["by_case"]), {"case-a"})
+            db.execute("CREATE TABLE unsubmitted_proofs(job_id TEXT)")
+            db.execute("INSERT INTO unsubmitted_proofs VALUES('b')")
+            proof_module = SimpleNamespace(voided_jobs=lambda connection: {
+                row[0] for row in connection.execute("SELECT job_id FROM unsubmitted_proofs")
+            })
+            with patch.dict(sys.modules, {"agroscan_v7.unsubmitted": proof_module}):
+                voided = dashboard_crm.financial_view(store, company="2")
+            self.assertEqual(voided["totals"]["voided_calls"], 1)
+            self.assertEqual(voided["totals"]["unknown_micro"], 0)
+            self.assertEqual(voided["totals"]["reserved_micro"], 20_000)
 
 
 if __name__ == "__main__":

@@ -36,9 +36,11 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
     @app.middleware("http")
     async def secure(request, call_next):
         # No ambient cookie authentication: custom bearer header on every API call.
-        if public_origin and str(request.base_url).rstrip("/") != public_origin:
+        request_origin = f"{request.url.scheme}://{request.url.netloc}"
+        if public_origin and request_origin != public_origin:
             return Response("HTTPS origin required", 403, headers={"Cache-Control": "no-store"})
-        if request.url.path not in ("/", "/dashboard.js", "/webhook"):
+        path = request.scope["path"].removeprefix(request.scope.get("root_path", ""))
+        if path not in ("/", "/dashboard.js", "/webhook"):
             scheme, _, token = request.headers.get("authorization", "").partition(" ")
             if scheme.lower() != "bearer" or not token:
                 return Response("Unauthorized", 401)
@@ -57,7 +59,7 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
             request.state.actor = actor
             if request.method != "GET":
                 origin = request.headers.get("origin")
-                if origin and origin != str(request.base_url).rstrip("/"):
+                if origin and origin != request_origin:
                     return Response("Forbidden origin", 403)
                 if (
                     request.headers.get("content-type", "").split(";")[0]

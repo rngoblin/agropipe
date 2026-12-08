@@ -20,7 +20,7 @@ const date = v => v == null ? '—' : new Intl.DateTimeFormat('ru-RU', {dateStyl
 let plans = [];
 
 async function api(path, body, blob = false) {
-  const response = await fetch(path, {
+  const response = await fetch(path.slice(1), {
     method: body ? 'POST' : 'GET',
     headers: {Authorization: 'Bearer ' + key, ...(body ? {'Content-Type': 'application/json'} : {})},
     body: body ? JSON.stringify(body) : undefined,
