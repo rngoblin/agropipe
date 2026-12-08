@@ -1,8 +1,8 @@
 'use strict';
 
-let key = '', urls = [], managed = false, admin = false, nextClient = null;
-let accountName = '';
 const $ = id => document.getElementById(id);
+const tabs = {overview: 'Обзор', clients: 'Клиенты', access: 'Доступы', plans: 'Тарифы',
+  cases: 'Обращения', payments: 'Оплаты', finance: 'Финансы', system: 'Состояние системы', settings: 'Настройки'};
 const states = {
   RECEIVED: 'Принято', NORMALIZING: 'Обработка фотографий', OBSERVING: 'Извлечение наблюдений',
   REASONING: 'Агрономический анализ', VALIDATING: 'Проверка', RENDERING: 'Подготовка PDF',
@@ -11,13 +11,37 @@ const states = {
   QUALITY_HOLD: 'Заключение ограничено', QUALITY_PAUSED: 'Ожидает продолжения',
   BLOCKED: 'Заблокировано', FAILED: 'Ошибка', REJECTED: 'Отклонено', RETRY_WAIT: 'Повтор в очереди',
   UNKNOWN_DELIVERY_OUTCOME: 'Отправка требует сверки', UNKNOWN_PROVIDER_OUTCOME: 'Результат API требует сверки',
+  READY: 'В очереди', RUNNING: 'В работе', DONE: 'Готово', WAITING_INPUT: 'Ожидает материалы',
+  UNKNOWN: 'Требует сверки', API_ACCEPTED: 'Доставку подтвердил MAX', SENDING: 'Отправляется',
 };
-const labels = {PENDING: 'Ожидает оплаты', PAID: 'Подтверждена', CANCELLED: 'Отменена'};
-const amount = n => new Intl.NumberFormat('ru-RU', {style: 'currency', currency: 'RUB', maximumFractionDigits: 2}).format(n);
-const date = v => v == null ? '—' : new Intl.DateTimeFormat('ru-RU', {dateStyle: 'medium', timeStyle: 'short'}).format(
-  typeof v === 'number' ? v * 1000 : new Date(String(v).replace(' ', 'T') + 'Z')
-);
-let plans = [];
+const payments = {PENDING: 'Ожидает оплаты', PAID: 'Подтверждена', CANCELLED: 'Отменена'};
+const tariffActions = {v7_assign_plan: 'Назначен тариф', v7_confirm_payment: 'Оплата подтверждена',
+  v7_update_allowance: 'Изменены квота или срок', v7_grant_trial: 'Добавлена бесплатная квота'};
+const neutral = '—';
+const pageSize = 12;
+const money = new Intl.NumberFormat('ru-RU', {style: 'currency', currency: 'RUB', maximumFractionDigits: 2});
+const integer = new Intl.NumberFormat('ru-RU');
+const stamp = new Intl.DateTimeFormat('ru-RU', {dateStyle: 'medium', timeStyle: 'short'});
+const amount = n => money.format(n);
+const micro = n => n == null ? neutral : amount(n / 1e6);
+const number = n => n == null ? neutral : integer.format(n);
+const date = value => {
+  if (value == null || value === '') return neutral;
+  const parsed = new Date(Number.isFinite(value) ? value * 1000 : String(value).replace(' ', 'T') + (/Z$|[+-]\d\d:\d\d$/.test(value) ? '' : 'Z'));
+  return Number.isNaN(parsed.getTime()) ? neutral : stamp.format(parsed);
+};
+const endTimestamp = value => value ? Math.floor(Date.parse(value + 'T23:59:59Z') / 1000) : null;
+const yes = value => Number(value) === 1;
+const stateLabel = state => states[state] || 'Состояние не определено';
+const enabledLabel = value => value == null ? 'Не настроен' : yes(value) ? 'Открыт' : 'Отозван';
+const planName = code => plans.find(p => p.code === code)?.name || (code === 'FIRST_FREE' ? 'Первое обращение' : code) || neutral;
+const companyName = c => c.company || c.name;
+const shortCase = id => '№ ' + id.slice(0, 8).toUpperCase();
+const offset = {clients: 0, cases: 0};
+const companyReads = new Map();
+let key = '', accountName = '', managed = false, admin = false;
+let currentPage = 'overview', companyCard = null, currentCase = null, caseRequest = 0, urls = [];
+let snapshot = null, companies = null, plans = [], finance = null, botHealth = null;
 
 async function api(path, body, blob = false) {
   const response = await fetch(path.slice(1), {
@@ -49,15 +73,16 @@ function safe(callback) {
   };
 }
 
-function add(tag, text, parent) {
+function add(tag, text, parent, css) {
   const element = document.createElement(tag);
-  if (text !== null) element.textContent = text;
+  if (text !== null && text !== undefined) element.textContent = text;
+  if (css) element.className = css;
   parent.append(element);
   return element;
 }
 
-function button(label, fn, parent) {
-  const b = add('button', label, parent);
+function button(label, fn, parent, css) {
+  const b = add('button', label, parent, css);
   b.type = 'button';
   b.onclick = safe(fn);
   return b;
@@ -67,7 +92,7 @@ function field(form, label, name, type, value = '', required = false, max = null
   const input = add('input', null, add('label', label, form));
   input.name = name;
   input.type = type;
-  input.value = value;
+  input.value = value ?? '';
   input.required = required;
   if (max !== null) input.maxLength = max;
   if (type === 'number') {input.min = '0'; input.max = '10000'; input.step = '1';}
@@ -75,7 +100,7 @@ function field(form, label, name, type, value = '', required = false, max = null
 }
 
 function formAction(form, label, callback) {
-  const submit = add('button', label, form);
+  const submit = form.querySelector('button[type="submit"]') || add('button', label, form);
   submit.type = 'submit';
   form.onsubmit = safe(async event => {
     event.preventDefault();
@@ -92,21 +117,26 @@ function choices(parent, label, list) {
   const select = add('select', null, add('label', label, parent));
   select.name = 'plan';
   select.required = true;
-  for (const p of list) {
-    const option = add('option', p.name + ' · ' + amount(p.price / 100) +
-       (Number(p.v7_unlimited) ? ' · безлимит' : ' · ' + p.case_limit + ' обр.'), select);
-    option.value = p.code;
-  }
+  fillPlans(select, list);
   return select;
 }
 
-function endTimestamp(value) {
-  return value ? Math.floor(Date.parse(value + 'T23:59:59Z') / 1000) : null;
+function fillPlans(select, list, withPrice = true) {
+  const selected = select.value;
+  select.replaceChildren();
+  for (const p of list) {
+    const option = add('option', withPrice ? p.name + ' · ' + amount(p.price / 100) : p.name, select);
+    option.value = p.code;
+  }
+  if (list.some(p => p.code === selected)) select.value = selected;
 }
 
-function table(parent, headers, rows) {
-  const t = add('table', null, add('div', null, parent));
-  t.parentElement.className = 'scroll';
+function table(parent, headers, rows, emptyText = 'Записей пока нет.') {
+  if (!rows.length) {
+    add('p', emptyText, parent, 'empty');
+    return;
+  }
+  const t = add('table', null, add('div', null, parent, 'scroll'));
   const head = add('tr', null, add('thead', null, t));
   for (const header of headers) add('th', header, head).scope = 'col';
   const body = add('tbody', null, t);
@@ -117,6 +147,49 @@ function table(parent, headers, rows) {
       if (typeof item === 'function') item(td);
     }
   }
+}
+
+function pill(parent, label, tone = '') {
+  return add('span', label, parent, ('pill ' + tone).trim());
+}
+function casePill(parent, state) {
+  const tone = ['SENT', 'API_ACCEPTED', 'DELIVERY_ACCEPTED', 'DONE'].includes(state) ? 'good' :
+    ['FAILED', 'BLOCKED', 'REJECTED'].includes(state) ? 'bad' :
+      /UNKNOWN|WAITING|QUALITY_|HOLD/.test(state || '') ? 'warn' : '';
+  return pill(parent, stateLabel(state), tone);
+}
+function stat(parent, label, value, note = '', style = '') {
+  const card = add('article', null, parent, ('stat ' + style).trim());
+  add('p', label, card, 'stat-label');
+  add('strong', value, card, 'stat-value');
+  if (note) add('small', note, card);
+}
+function information(parent, rows) {
+  for (const [label, value] of rows) {
+    const row = add('div', null, parent, 'info-row');
+    add('span', label, row, 'muted');
+    add('strong', value, row, 'numeric');
+  }
+}
+function sectionTitle(parent, label) { return add('h3', label, parent, 'section-label'); }
+
+function pageRows(name, rows, container, render) {
+  const last = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
+  offset[name] = Math.min(offset[name], last);
+  const start = offset[name] * pageSize;
+  render(rows.slice(start, start + pageSize));
+  container.replaceChildren();
+  if (!rows.length) return;
+  const update = step => {
+    offset[name] += step;
+    if (name === 'cases') renderCaseList();
+    else renderDirectory();
+  };
+  if (last > 0) {
+    button('Назад', () => update(-1), container).disabled = !offset[name];
+    button('Далее', () => update(1), container).disabled = offset[name] >= last;
+  }
+  add('span', number(start + 1) + '–' + number(Math.min(rows.length, start + pageSize)) + ' из ' + number(rows.length), container);
 }
 
 async function crm(action, data = {}, write = false) {
@@ -133,291 +206,790 @@ async function crm(action, data = {}, write = false) {
   return reply;
 }
 
-async function showCompanies(after) {
-  const data = await crm('directory', after ? {after} : {});
-  plans = data.plans;
-  $('company-list').replaceChildren();
-  for (const c of data.companies) {
-    button((c.company || c.name) + (Number(c.enabled) ? '' : ' · доступ выключен'),
-           () => showCompany(String(c.id)), $('company-list'));
-  }
-  if (!data.companies.length) add('p', 'Компаний на этой странице нет.', $('company-list'));
-  nextClient = data.next;
-  $('client-next').hidden = !nextClient;
+function allowed(page) {
+  const item = document.querySelector('[data-tab="' + page + '"]');
+  return item && !item.hidden;
 }
 
-async function showCompany(company, before = null) {
-  const data = await crm('company', {company, ...(before ? {before} : {})});
-  const root = $('company-view');
-  root.replaceChildren();
-  root.className = 'panel';
-  const c = data.company;
-  add('h3', c.company || c.name, root);
-  add('p', c.enabled ? 'Доступ компании открыт.' : 'Доступ компании отключён.', root);
-  const e = data.entitlement;
-  const entitlement = 'Текущий источник: ' + (plans.find(p => p.code === e.plan)?.name || e.plan || '—') +
-    '. Использовано: ' + e.used + '. Остаток: ' + (e.unlimited ? 'без ограничения' : e.remaining) +
-    '. Действует до: ' + date(e.expires_at) + '.';
-  add('p', entitlement, root);
-  button(c.enabled ? 'Отозвать доступ компании' : 'Восстановить доступ компании', async () => {
-    await crm('company_access', {company, enabled: !c.enabled}, true);
-    await showCompany(company);
-  }, root);
-  const edit = add('details', null, root);
-  add('summary', 'Изменить компанию и основной контакт', edit);
-  const contacts = add('form', null, edit);
-  field(contacts, 'Компания', 'company_name', 'text', c.company, true, 190);
-  field(contacts, 'Контактное лицо', 'name', 'text', c.name, true, 160);
-  field(contacts, 'Телефон', 'phone', 'tel', c.phone, false, 80);
-  field(contacts, 'Email', 'email', 'email', c.email, false, 190);
-  formAction(contacts, 'Сохранить контакт', async values => {
-    await crm('update_company', {company, ...values}, true); await showCompany(company);
-  });
+function navigate(page, resetScroll = true) {
+  if (!Object.hasOwn(tabs, page) || !allowed(page)) page = 'overview';
+  const changed = currentPage !== page;
+  currentPage = page;
+  if (location.hash !== '#' + page) history.pushState(null, '', '#' + page);
+  document.title = tabs[page] + ' · АГРОСКАН V7';
+  $('route-name').textContent = tabs[page];
+  for (const link of document.querySelectorAll('[data-tab]')) {
+    if (link.dataset.tab === page) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  document.querySelectorAll('[data-page]').forEach(section => { section.hidden = section.dataset.page !== page; });
+  if (changed && resetScroll) window.scrollTo(0, 0);
+  if (page === 'access' && managed && !$('access-details').hasChildNodes()) return showSelectedCompany('access');
+  if (page === 'payments' && !$('payment-details').hasChildNodes()) return showSelectedCompany('payments');
+}
 
-  add('h3', 'Сотрудники и MAX', root);
+async function showCompanies() {
+  const collected = [];
+  const cursors = new Set();
+  let after = null;
+  do {
+    const data = await crm('directory', after ? {after} : {});
+    collected.push(...data.companies);
+    plans = data.plans;
+    after = data.next;
+    if (after && cursors.has(after)) throw Error('CRM вернула повтор страницы. Обновите каталог.');
+    cursors.add(after);
+  } while (after);
+  companies = collected;
+  renderDirectory();
+  syncCompanySelects();
+  renderPlans();
+  if (finance) renderFinance();
+  renderOverview();
+}
+
+function renderDirectory() {
+  const root = $('company-list');
+  root.replaceChildren();
+  if (companies === null) {
+    add('p', 'Список пока не загружен.', root, 'empty');
+    return;
+  }
+  const query = $('company-search').value.trim().toLocaleLowerCase('ru');
+  const filter = $('company-filter').value;
+  const rows = companies.filter(c => {
+    const matchesText = !query || [c.company, c.name].some(v => String(v ?? '').toLocaleLowerCase('ru').includes(query));
+    const status = c.enabled == null ? 'unset' : yes(c.enabled) ? 'enabled' : 'blocked';
+    return matchesText && (filter === 'all' || filter === status);
+  });
+  pageRows('clients', rows, $('company-pages'), page => table(root,
+    ['Компания', 'Контактное лицо', 'Доступ', ''], page.map(c => [
+      td => add('strong', companyName(c), td),
+      c.name || neutral,
+      td => pill(td, enabledLabel(c.enabled), c.enabled == null ? '' : yes(c.enabled) ? 'good' : 'warn'),
+      td => button('Открыть карточку', () => showCompany(String(c.id), true), td, 'link'),
+    ]), 'По этому поиску компаний нет.'));
+}
+
+function syncCompanySelects(preferred = '') {
+  for (const id of ['access-company', 'manage-access-company', 'payment-company']) {
+    const select = $(id);
+    const previous = select.value;
+    select.replaceChildren();
+    for (const c of companies || []) add('option', companyName(c), select).value = String(c.id);
+    select.value = [preferred, previous].find(id => [...select.options].some(option => option.value === id)) ||
+      select.options[0]?.value || '';
+  }
+  configureAccess();
+}
+
+function configureAccess() {
+  const type = $('access-kind').value;
+  const trial = type === 'trial', paid = type === 'paid';
+  const offers = plans.filter(p => yes(p.active) && (!paid || Number(p.price) > 0));
+  const sel = $('access-plan');
+  fillPlans(sel, trial || paid ? offers : [], paid);
+  $('access-plan-label').firstChild.textContent = trial ? 'Тариф для бесплатной квоты' : 'Тариф';
+  $('access-plan-label').hidden = !(trial || paid);
+  $('access-quota-label').hidden = !(trial || paid);
+  $('access-expiry-label').hidden = !trial;
+  $('access-ref-label').hidden = !paid;
+  sel.required = trial || paid;
+  sel.disabled = !(trial || paid);
+  const quota = $('access-quota');
+  quota.required = trial;
+  quota.disabled = !trial;
+  $('access-expiry').required = trial;
+  $('access-expiry').disabled = !trial;
+  $('access-ref').required = paid;
+  $('access-ref').disabled = !paid;
+  if (paid) {
+    const plan = plans.find(p => p.code === sel.value);
+    quota.value = plan && !yes(plan.v7_unlimited) ? plan.case_limit : '';
+  } else if (trial && !Number(quota.value)) quota.value = 1;
+  $('access-hint').textContent = trial ? 'Лимит и срок бесплатного доступа сохраняются в CRM. Допуск в закрытый пилот регулируется отдельно.' :
+    paid ? 'Квота и срок определяются выбранным тарифом. Оплату можно подтвердить в разделе «Оплаты».' :
+      type === 'technical' ? 'Технический доступ доступен только подтверждённым владельцам.' : 'Сотрудник использует доступ и остаток обращений компании.';
+  return Boolean($('access-company').value) && (!(trial || paid) || offers.length > 0);
+}
+
+function renderPlans() {
+  const root = $('plan-list');
+  root.replaceChildren();
+  table(root, ['Тариф', 'Стоимость', 'Обращения', 'Период', 'Состояние'], plans.map(p => [
+    td => add('strong', p.name, td), amount(p.price / 100),
+    yes(p.v7_unlimited) ? 'Без ограничения' : number(p.case_limit),
+    Number(p.duration_months) ? number(p.duration_months) + ' мес.' : 'По квоте',
+    td => pill(td, yes(p.active) ? 'Действует' : 'Неактивен', yes(p.active) ? 'good' : ''),
+  ]), 'Тарифы CRM пока не загружены.');
+}
+
+async function readCompany(company, before = null) {
+  return crm('company', {company, ...(before ? {before} : {})});
+}
+
+function contactFields(form, c) {
+  field(form, 'Компания', 'company_name', 'text', c.company, true, 190);
+  field(form, 'Контактное лицо', 'name', 'text', c.name, true, 160);
+  field(form, 'Телефон', 'phone', 'tel', c.phone, false, 80);
+  field(form, 'Эл. почта', 'email', 'email', c.email, false, 190);
+}
+
+function fold(root, title) {
+  const panel = add('details', null, root);
+  add('summary', title, panel);
+  return panel;
+}
+
+async function showCompany(company, focus = false, before = null) {
+  const root = $('company-view');
+  companyCard = company;
+  const data = await readCompany(company, before);
+  if (companyCard !== company) return;
+  await navigate('clients', !focus);
+  root.hidden = false;
+  root.replaceChildren();
+  const c = data.company;
+  const heading = add('div', null, root, 'panel-title');
+  const label = add('div', null, heading);
+  add('h2', companyName(c), label);
+  add('p', [c.name, c.phone, c.email].filter(Boolean).join(' · '), label, 'muted');
+  const shortcuts = add('div', null, heading, 'actions');
+  button('Доступы', () => openCompanySection('access', company), shortcuts);
+  button('Оплаты', () => openCompanySection('payments', company), shortcuts);
+  button('Закрыть', () => {companyCard = null; root.hidden = true;}, shortcuts, 'quiet');
+
+  renderEntitlement(root, data);
+  const edit = add('form', null, fold(root, 'Изменить компанию и основной контакт'), 'form-grid');
+  contactFields(edit, c);
+  formAction(edit, 'Сохранить контакт', async values => {
+    await crm('update_company', {company, ...values}, true);
+    await showCompanies();
+    await showCompany(company);
+  });
+  renderMembers(root, data, () => showCompany(company));
+  renderPaymentPanel(root, data, () => showCompany(company), next => showCompany(company, false, next));
+  sectionTitle(root, 'История изменений тарифов и квот');
+  renderTariffHistory(root, data.tariff_history);
+  sectionTitle(root, 'Обращения компании');
+  renderCases(root, data.cases, false);
+  add('p', costLine(data.finance?.totals), root, 'hint block-gap');
+  if (focus) root.scrollIntoView({block: 'start'});
+}
+
+function renderEntitlement(root, data) {
+  const e = data.entitlement;
+  const active = yes(data.company.enabled);
+  const values = add('div', null, root, 'detail-grid');
+  stat(values, 'Доступ компании', active ? 'Открыт' : 'Отозван', planName(e.plan), 'compact');
+  stat(values, 'Остаток', e.unlimited ? 'Без ограничения' : number(e.remaining), 'Использовано ' + number(e.used), 'compact');
+  stat(values, 'Действует до', date(e.expires_at), '', 'compact');
+}
+
+function renderMembers(root, data, reload) {
+  const company = String(data.company.id);
+  const active = yes(data.company.enabled);
+  const heading = add('div', null, root, 'panel-title block-gap');
+  add('h3', 'Сотрудники и MAX', heading);
+  button(active ? 'Отозвать доступ компании' : 'Восстановить доступ компании', async () => {
+    if (active && !confirm('Отозвать доступ для всей компании?')) return;
+    await crm('company_access', {company, enabled: !active}, true);
+    await showCompanies();
+    await reload();
+  }, heading, active ? 'danger' : '');
+
   function employee(parent, record) {
-    const form = add('form', null, parent);
-    field(form, 'Имя', 'name', 'text', record?.contact_name ?? '', true, 160);
-    field(form, 'Телефон', 'phone', 'tel', record?.phone ?? '', false, 80);
-    field(form, 'Email', 'email', 'email', record?.email ?? '', false, 190);
-    const max = field(form, 'MAX ID', 'max_user', 'text', record?.max_user ?? '', false, 20);
+    const form = add('form', null, parent, 'form-grid');
+    field(form, 'Имя', 'name', 'text', record?.contact_name, true, 160);
+    const max = field(form, 'MAX ID', 'max_user', 'text', record?.max_user, false, 20);
     max.pattern = '[1-9][0-9]{0,19}';
     max.inputMode = 'numeric';
     max.readOnly = Boolean(record?.max_user);
+    field(form, 'Телефон', 'phone', 'tel', record?.phone, false, 80);
+    field(form, 'Эл. почта', 'email', 'email', record?.email, false, 190);
     const tech = field(form, 'Технический доступ владельца', 'technical', 'checkbox');
-    tech.checked = Boolean(Number(record?.technical || 0));
+    tech.checked = yes(record?.technical);
     formAction(form, record ? 'Сохранить сотрудника' : 'Добавить сотрудника', async values => {
       await crm('employee', {company, ...(record ? {employee: String(record.id)} : {}),
         ...values, max_user: values.max_user || null, technical: tech.checked}, true);
-      await showCompany(company);
+      await reload();
     });
   }
-  for (const member of data.members) {
-    const item = add('article', null, root);
-    add('strong', member.contact_name || 'Сотрудник CRM', item);
-    add('small', (member.max_user ? 'MAX ' + member.max_user : 'MAX не привязан') +
-        (Number(member.technical) ? ' · владелец' : '') + (Number(member.active) ? '' : ' · доступ отозван'), item);
-    button(Number(member.active) ? 'Отозвать' : 'Восстановить', async () => {
-      await crm('employee_access', {company, employee: String(member.id), enabled: !Number(member.active)}, true);
-      await showCompany(company);
-    }, item);
-    const details = add('details', null, item);
-    add('summary', 'Редактировать', details);
-    employee(details, member);
-  }
-  const addEmployee = add('details', null, root);
-  add('summary', 'Добавить контакт или сотрудника', addEmployee);
-  employee(addEmployee);
 
-  add('h3', 'Тариф и оплаты', root);
-  const active = plans.filter(p => Number(p.active));
-  const paid = active.filter(p => Number(p.price) > 0);
-  if (active.length) {
-    const trialSection = add('details', null, root);
-    add('summary', 'Выдать бесплатные обращения', trialSection);
-    const trial = add('form', null, trialSection);
-    choices(trial, 'Тариф CRM для записи линии', active);
-    field(trial, 'Количество обращений', 'quota', 'number', '1', true).min = '1';
-    field(trial, 'Действует по, UTC', 'expiry', 'date', '', true);
-    formAction(trial, 'Выдать бесплатно', async v => {
-      await crm('grant_trial', {company, plan: v.plan, quota: Number(v.quota), expires_at: endTimestamp(v.expiry)}, true);
-      await showCompany(company);
-    });
-  }
+  table(root, ['Сотрудник', 'MAX ID', 'Доступ', 'Управление'], data.members.map(member => [
+    td => {
+      add('strong', member.contact_name || 'Сотрудник CRM', td);
+      if (yes(member.technical)) add('small', 'Технический доступ владельца', td);
+    },
+    member.max_user || 'Не привязан',
+    td => pill(td, yes(member.active) ? 'Открыт' : 'Отозван', yes(member.active) ? 'good' : 'warn'),
+    td => {
+      button(yes(member.active) ? 'Отозвать' : 'Восстановить', async () => {
+        if (yes(member.active) && !confirm('Отозвать доступ этого сотрудника?')) return;
+        await crm('employee_access', {company, employee: String(member.id), enabled: !yes(member.active)}, true);
+        await reload();
+      }, td, 'link');
+      employee(fold(td, 'Редактировать'), member);
+    },
+  ]), 'Сотрудников ещё нет.');
+  employee(fold(root, 'Добавить контакт или сотрудника'));
+}
+
+function grantForm(root, company, reload) {
+  const active = plans.filter(p => yes(p.active));
+  if (!active.length) return;
+  const trial = add('form', null, fold(root, 'Выдать бесплатные обращения'), 'form-grid');
+  choices(trial, 'Тариф CRM для бесплатной квоты', active);
+  field(trial, 'Количество обращений', 'quota', 'number', '1', true).min = '1';
+  field(trial, 'Действует по, UTC', 'expiry', 'date', '', true);
+  formAction(trial, 'Выдать бесплатно', async v => {
+    await crm('grant_trial', {company, plan: v.plan, quota: Number(v.quota), expires_at: endTimestamp(v.expiry)}, true);
+    await reload();
+  });
+}
+
+function renderPaymentPanel(root, data, reload, page, title = true) {
+  const company = String(data.company.id);
+  if (title) sectionTitle(root, 'Оплаты, тариф и квота');
+  grantForm(root, company, reload);
+  const paid = plans.filter(p => yes(p.active) && Number(p.price) > 0);
   if (paid.length) {
-    const plansSection = add('details', null, root);
-    add('summary', 'Назначить тариф или продлить подписку', plansSection);
-    const assign = add('form', null, plansSection);
+    const assign = add('form', null, fold(root, 'Назначить тариф или продлить подписку'), 'form-grid');
     choices(assign, 'Платный тариф', paid);
     field(assign, 'Номер счёта или ссылка учёта', 'reference', 'text', '', true, 190);
     const renewal = field(assign, 'Продлить ранее оплаченный период', 'renewal', 'checkbox');
     formAction(assign, 'Создать ожидающую оплату', async v => {
       await crm('assign_plan', {company, plan: v.plan, reference: v.reference, renewal: renewal.checked}, true);
-      await showCompany(company);
+      await reload();
     });
   }
-  table(root, ['Тариф / основание', 'Сумма и статус', 'Период (местное время)', 'Квота', 'Действия'], data.payments.map(p => [
-    p.plan_name + (p.reference ? ' · ' + p.reference : ''),
-    amount(p.amount / 100) + ' · ' + (labels[p.status] || p.status),
-    date(p.period_start) + ' — ' + date(p.expires_at),
-    Number(p.v7_unlimited) ? 'Без ограничения' : p.used_cases + ' / ' + p.case_limit,
+  const ledger = add('div', null, root, 'block-gap');
+  table(ledger, ['Тариф / основание', 'Сумма и статус', 'Период', 'Квота', 'Действия'], data.payments.map(p => [
+    td => {add('strong', p.plan_name, td); if (p.reference) add('small', p.reference === 'V7_TRIAL' ? 'Пробный доступ' : p.reference, td);},
+    td => {add('strong', amount(p.amount / 100), td, 'numeric'); add('div', null, td, 'payment-status');
+      pill(td.lastElementChild, payments[p.status] || 'Статус не определён', p.status === 'PAID' ? 'good' : p.status === 'PENDING' ? 'warn' : '');},
+    td => {add('span', date(p.period_start), td); add('small', 'До ' + date(p.expires_at), td);},
+    yes(p.v7_unlimited) ? 'Без ограничения' : number(p.used_cases) + ' / ' + number(p.case_limit),
     td => {
       if (p.status === 'PENDING') {
-        const form = add('form', null, td);
+        const form = add('form', null, fold(td, 'Подтверждение'), 'form-grid');
         field(form, 'Оплата действительно получена', 'received', 'checkbox').required = true;
         formAction(form, 'Подтвердить оплату', async () => {
           await crm('confirm_payment', {company, payment: String(p.id), received: true}, true);
-          await showCompany(company);
+          await reload();
         });
       }
       if (p.status === 'PAID') {
-        const details = add('details', null, td);
-        add('summary', 'Квота и срок', details);
-        const form = add('form', null, details);
-        if (!Number(p.v7_unlimited)) field(form, 'Общий лимит', 'quota', 'number', p.case_limit, true).min = p.used_cases;
-        field(form, 'Действует по, UTC', 'expiry', 'date', p.expires_at?.slice(0, 10) || '');
+        const form = add('form', null, fold(td, 'Квота и срок'), 'form-grid');
+        const expiry = p.expires_at?.slice(0, 10) || '';
+        if (!yes(p.v7_unlimited)) field(form, 'Общий лимит', 'quota', 'number', p.case_limit, true).min = p.used_cases;
+        field(form, 'Действует по, UTC', 'expiry', 'date', expiry);
         formAction(form, 'Сохранить', async v => {
-          const until = v.expiry === p.expires_at?.slice(0, 10)
+          const until = v.expiry === expiry && expiry
             ? Date.parse(p.expires_at.replace(' ', 'T') + 'Z') / 1000 : endTimestamp(v.expiry);
           await crm('update_allowance', {company, payment: String(p.id), quota: v.quota === undefined ? null : Number(v.quota), expires_at: until}, true);
-          await showCompany(company);
+          await reload();
         });
       }
     },
-  ]));
-  if (data.payment_next) button('Ранние платежи', () => showCompany(company, data.payment_next), root);
-  if (data.tariff_history?.length) {
-    const history = add('details', null, root);
-    add('summary', 'История изменений тарифов и квот', history);
-    const titles = {v7_assign_plan: 'Назначен тариф', v7_confirm_payment: 'Оплата подтверждена',
-                    v7_update_allowance: 'Изменены квота или срок', v7_grant_trial: 'Добавлена бесплатная квота'};
-    table(history, ['Дата', 'Действие', 'Владелец'], data.tariff_history.map(row =>
-      [date(row.created_at), titles[row.action] || row.action, JSON.parse(row.details).actor || '—']));
-  }
-
-  add('h3', 'Обращения V7 компании', root);
-  for (const item of data.cases) {
-    button(new Date(item.created * 1000).toLocaleDateString('ru-RU') + ' · ' + (states[item.state] || item.state),
-           () => show(item.id, true), root);
-  }
-  if (!data.cases.length) add('p', 'У компании ещё нет обращений V7.', root);
-  add('p', costLine(data.finance.totals), root);
+  ]), 'В этой компании ещё нет оплат и начислений.');
+  if (data.payment_next) button('Ранние платежи', () => page(data.payment_next), root);
 }
 
-function costLine(totals) {
-  const value = micro => amount((micro || 0) / 1e6);
-  return 'Подтверждено: ' + value(totals.confirmed_micro) +
-    ' · По ответам провайдера без сверки: ' + value(totals.reported_unreconciled_micro) +
-    ' · Резерв: ' + value(totals.reserved_micro) + ' · UNKNOWN: ' + value(totals.unknown_micro);
+function renderTariffHistory(root, rows = []) {
+  const actor = row => {
+    try { return JSON.parse(row.details)?.actor || neutral; }
+    catch { return neutral; }
+  };
+  table(root, ['Дата', 'Действие', 'Владелец'], rows.map(row =>
+    [date(row.created_at), tariffActions[row.action] || 'Изменение тарифа', actor(row)]), 'История изменения тарифов пока пуста.');
+}
+
+async function openCompanySection(area, company) {
+  $(area === 'access' ? 'manage-access-company' : 'payment-company').value = company;
+  companyReads.set(area, null);
+  const root = $(area === 'access' ? 'access-details' : 'payment-details');
+  root.replaceChildren();
+  if (currentPage === area) await showSelectedCompany(area);
+  else await navigate(area);
+}
+
+async function showSelectedCompany(area, before = null) {
+  const access = area === 'access';
+  const company = $(access ? 'manage-access-company' : 'payment-company').value;
+  const root = $(access ? 'access-details' : 'payment-details');
+  const request = {};
+  companyReads.set(area, request);
+  root.replaceChildren();
+  if (!company) {
+    add('p', 'Выберите компанию из CRM.', root, 'empty');
+    return;
+  }
+  add('p', 'Загружаем карточку…', root, 'muted');
+  let data;
+  try {
+    data = await readCompany(company, before);
+  } catch (error) {
+    if (companyReads.get(area) !== request) return;
+    root.replaceChildren();
+    add('p', 'Не удалось загрузить компанию.', root, 'empty');
+    throw error;
+  }
+  if (companyReads.get(area) !== request) return;
+  const reload = () => showSelectedCompany(area);
+  root.replaceChildren();
+  renderEntitlement(root, data);
+  if (access) {
+    renderMembers(root, data, reload);
+    button('Оплаты, квоты и продления', () => openCompanySection('payments', company), root);
+  } else {
+    renderPaymentPanel(root, data, reload, next => showSelectedCompany(area, next), false);
+    sectionTitle(root, 'История изменений');
+    renderTariffHistory(root, data.tariff_history);
+  }
+}
+
+async function createAccess(v) {
+  if (!configureAccess()) throw Error('Выберите компанию и действующий тариф.');
+  const company = v.company, tech = v.kind === 'technical';
+  const data = await readCompany(company);
+  if (!yes(data.company.enabled)) throw Error('Сначала восстановите доступ компании в карточке.');
+  const member = data.members.find(m => m.max_user && String(m.max_user) === v.max_user);
+  if (member && !yes(member.active)) throw Error('У сотрудника уже есть привязка. Восстановите доступ в таблице сотрудников.');
+  const patch = {company, name: v.name, max_user: v.max_user, technical: tech || yes(member?.technical),
+    ...(member ? {employee: String(member.id), email: member.email || '', phone: member.phone || ''} : {})};
+  if (!member || v.name !== member.contact_name || tech && !yes(member.technical)) {
+    await crm('employee', patch, true);
+  }
+  try {
+    if (v.kind === 'trial') {
+      await crm('grant_trial', {company, plan: v.plan, quota: Number(v.quota), expires_at: endTimestamp(v.expiry)}, true);
+    } else if (v.kind === 'paid') {
+      await crm('assign_plan', {company, plan: v.plan, reference: v.reference, renewal: false}, true);
+    }
+  } catch (error) {
+    $('saved').textContent = 'Привязка MAX сохранена. Начисление не подтверждено.';
+    throw error;
+  }
+  $('saved').textContent = v.kind === 'paid' ? 'Привязка MAX сохранена. Оплата ожидает подтверждения.' : 'Доступ сохранён в CRM.';
+  $('access-form').reset();
+  $('access-company').value = company;
+  $('manage-access-company').value = company;
+  configureAccess();
+  await showSelectedCompany('access');
+}
+
+function costLine(f) {
+  if (!f) return 'Расходы пока недоступны.';
+  return 'Подтверждено ' + micro(f.confirmed_micro) + ' · Без сверки ' + micro(f.reported_unreconciled_micro) +
+    ' · Резерв ' + micro(f.reserved_micro) + ' · Неопределённые операции ' + micro(f.unknown_micro);
 }
 
 async function showFinance() {
-  const data = await crm('metrics');
+  finance = await crm('metrics');
+  renderFinance();
+  renderOverview();
+}
+
+function renderFinance() {
   const box = $('finance');
-  box.hidden = false;
   box.replaceChildren();
-  const m = data.metrics, f = data.finance;
-  add('h3', 'Коммерческие показатели V7', box);
-  add('p', 'Подтверждённая выручка: ' + amount(m.revenue_kopeks / 100), box);
-  add('p', 'Платные компании: ' + m.paid_companies + '. Только бесплатный доступ: ' + m.free_companies +
-      '. Действующие подписки: ' + m.active_subscriptions + '.', box);
-  add('p', 'Переход с теста на оплату: ' + m.converted_companies + ' из ' + m.trial_companies, box);
-  add('p', costLine(f.totals), box);
-  const value = micro => micro == null ? 'нет подтверждённых данных' : amount(micro / 1e6);
-  add('p', 'Остаток ключа ProxyAPI: ' + value(f.provider_remaining_micro), box);
-  add('p', 'Средняя подтверждённая стоимость доставленного обращения: ' + value(f.confirmed_average_micro), box);
-  add('p', 'Выручка за вычетом подтверждённых расходов AI: ' + value(f.revenue_minus_ai_micro), box);
-  table(box, ['Компания CRM', 'Расходы AI'], Object.entries(f.by_company).map(([id, costs]) => [
-    td => id === 'unbound' ? add('span', 'Без привязки', td) : button('Открыть компанию ' + id, () => showCompany(id), td),
-    costLine(costs),
-  ]));
+  if (!finance) {
+    add('p', 'Сводка CRM пока не загружена.', box, 'empty');
+    return;
+  }
+  const m = finance.metrics, f = finance.finance, costs = f.totals;
+  const tiles = add('div', null, box, 'stat-grid');
+  stat(tiles, 'Подтверждённая выручка', amount(m.revenue_kopeks / 100), 'Оплаты по данным CRM');
+  stat(tiles, 'Подтверждённые расходы AI', micro(costs.confirmed_micro), 'По сверенным вызовам');
+  stat(tiles, 'Выручка за вычетом AI', micro(f.revenue_minus_ai_micro), 'По сверенным данным');
+  stat(tiles, 'Остаток бюджета', micro(f.provider_remaining_micro), 'Лимит ключа ProxyAPI', 'accent');
+
+  const split = add('div', null, box, 'split block-gap');
+  const budget = add('section', null, split, 'panel');
+  add('h2', 'Расходы и резервы', budget);
+  const spend = add('div', null, budget, 'info-list block-gap');
+  information(spend, [
+    ['Расходы по ответам провайдера без сверки', micro(costs.reported_unreconciled_micro)],
+    ['Открытый резерв', micro(costs.reserved_micro)],
+    ['Сумма по неопределённым операциям', micro(costs.unknown_micro)],
+    ['Средняя себестоимость AI на доставленное обращение', micro(f.confirmed_average_micro)],
+  ]);
+  const funnel = add('section', null, split, 'panel');
+  add('h2', 'Клиенты CRM', funnel);
+  information(add('div', null, funnel, 'info-list block-gap'), [
+    ['Платные компании', number(m.paid_companies)],
+    ['Компании только с бесплатными обращениями', number(m.free_companies)],
+    ['Действующие подписки', number(m.active_subscriptions)],
+    ['Перешли с бесплатного доступа на оплату', number(m.converted_companies) + ' из ' + number(m.trial_companies)],
+  ]);
+  const businesses = add('section', null, box, 'panel block-gap');
+  add('h2', 'Расходы по компаниям', add('div', null, businesses, 'panel-title'));
+  table(businesses, ['Компания', 'Подтверждено', 'Без сверки', 'Резерв', 'Неопределённые'], Object.entries(f.by_company).map(([id, cost]) => [
+    td => id === 'unbound' ? add('span', 'Без привязки', td) : button(
+      companyName(companies?.find(c => String(c.id) === id) || {name: 'Компания № ' + id}),
+      () => showCompany(id, true), td, 'link'),
+    micro(cost.confirmed_micro), micro(cost.reported_unreconciled_micro), micro(cost.reserved_micro), micro(cost.unknown_micro),
+  ]), 'Расходов по компаниям пока нет.');
+}
+
+function renderOverview() {
+  if (!snapshot) return;
+  const target = $('overview-metrics');
+  target.replaceChildren();
+  const m = finance?.metrics;
+  const f = finance?.finance;
+  stat(target, 'Активные клиенты', number(companies?.filter(c => yes(c.enabled)).length));
+  stat(target, 'Бесплатные компании', number(m?.free_companies));
+  stat(target, 'Платные компании', number(m?.paid_companies));
+  stat(target, 'Обращения V7', number(snapshot.cases.length));
+  stat(target, 'Активные подписки', number(m?.active_subscriptions));
+  stat(target, 'Выручка', m ? amount(m.revenue_kopeks / 100) : neutral, 'Подтверждённые оплаты');
+  stat(target, 'Расходы AI', micro(f?.totals.confirmed_micro), 'Сверенные списания');
+  stat(target, 'Остаток бюджета', micro(f?.provider_remaining_micro), 'По данным ProxyAPI', 'accent');
+  const status = $('bot-status');
+  status.textContent = botHealth?.label || 'Проверяется';
+  status.className = 'pill ' + (botHealth?.tone || '');
+  const ready = snapshot.queue.filter(row => row.state === 'READY').reduce((n, row) => n + row.count, 0);
+  const running = snapshot.queue.filter(row => row.state === 'RUNNING').reduce((n, row) => n + row.count, 0);
+  $('queue-brief').textContent = 'В очереди ' + number(ready) + ' · В работе ' + number(running);
+  $('as-of').textContent = 'Обновлено в ' + new Intl.DateTimeFormat('ru-RU', {timeStyle: 'short'}).format(new Date());
+  $('recent-cases').replaceChildren();
+  renderCases($('recent-cases'), snapshot.cases.slice(0, 5), false);
+
+  const activity = $('case-activity');
+  activity.replaceChildren();
+  const stages = [
+    ['Доставлены', row => ['SENT', 'DELIVERY_ACCEPTED'].includes(row.state), ''],
+    ['Ждут материалов', row => ['QUALITY_CLARIFY', 'QUALITY_PAUSED'].includes(row.state), 'warn'],
+    ['Требуют проверки', row => /HOLD|FAILED|UNKNOWN|BLOCKED|REJECTED/.test(row.state), 'warn'],
+  ];
+  const summarized = stages.map(([label, matches, tone]) => ({label, count: snapshot.cases.filter(matches).length, tone}));
+  summarized.push({label: 'Прочие', count: snapshot.cases.length - summarized.reduce((n, row) => n + row.count, 0)});
+  if (!snapshot.cases.length) {
+    add('p', 'Обращений пока нет.', activity, 'empty');
+    return;
+  }
+  for (const {label, count, tone} of summarized) {
+    const row = add('div', null, activity, 'activity-line');
+    add('span', label, row);
+    const track = add('div', null, row, 'track');
+    track.setAttribute('aria-hidden', 'true');
+    add('span', null, track, tone).style.width = (100 * count / snapshot.cases.length) + '%';
+    add('strong', number(count), row, 'numeric');
+  }
+}
+
+async function checkBot() {
+  try {
+    const response = await fetch('../health', {cache: 'no-store', signal: AbortSignal.timeout(4500)});
+    if (response.status === 404) botHealth = {label: 'Нет данных', tone: ''};
+    else if (response.ok && (await response.json()).status === 'ok') botHealth = {label: 'Доступна', tone: 'good'};
+    else botHealth = {label: 'Требует проверки', tone: 'warn'};
+  } catch {
+    botHealth = {label: 'Нет ответа', tone: 'warn'};
+  }
+  renderOverview();
+  renderSystem();
+}
+
+function renderCases(root, items, updated = true) {
+  const headers = updated ? ['Номер', 'Статус', 'Создано', 'Обновлено'] : ['Номер', 'Статус', 'Создано'];
+  table(root, headers, items.map(c => [
+    td => {
+      const link = button(shortCase(c.id), () => show(c.id, true), td, 'link');
+      link.title = c.id;
+    },
+    td => casePill(td, c.state),
+    date(c.created), ...(updated ? [date(c.updated)] : []),
+  ]), 'Обращений по этим условиям нет.');
+}
+
+function renderCaseList() {
+  const root = $('cases');
+  root.replaceChildren();
+  const stage = $('case-filter').value;
+  const query = $('case-search').value.trim().toLowerCase().replace(/^№\s*/, '');
+  const rows = (snapshot?.cases || []).filter(c => (!stage || stage === c.state) && (!query || c.id.toLowerCase().includes(query)));
+  pageRows('cases', rows, $('case-pages'), items => renderCases(root, items));
+}
+
+function resetImages() {
+  urls.forEach(URL.revokeObjectURL);
+  urls = [];
+  $('photos').replaceChildren();
+  $('archive-photos').replaceChildren();
+  $('pdf').removeAttribute('src');
+  $('pdf-preview').hidden = true;
+  $('pdf-preview').open = false;
+  $('pdf-link').removeAttribute('href');
+  $('pdf-link').hidden = true;
+}
+
+async function show(id, focus = false) {
+  const request = ++caseRequest;
+  await navigate('cases', !focus);
+  const panel = $('case-view');
+  panel.hidden = false;
+  resetImages();
+  $('case-facts').replaceChildren();
+  $('actions').replaceChildren();
+  $('technical-case').textContent = 'Загружаем диагностику обращения…';
+  $('raw-case').hidden = true;
+  $('case-title').textContent = 'Обращение ' + shortCase(id);
+  $('detail').textContent = 'Загружаем материалы…';
+  if (focus) panel.scrollIntoView({block: 'start'});
+  let c;
+  try {
+    c = await api('/api/cases/' + id);
+  } catch (error) {
+    if (request === caseRequest) $('detail').textContent = 'Не удалось загрузить обращение.';
+    throw error;
+  }
+  if (request !== caseRequest) return;
+  currentCase = id;
+  const delivery = c.deliveries.at(-1);
+  stat($('case-facts'), 'Статус', stateLabel(c.state), '', 'compact');
+  stat($('case-facts'), 'Доставка', delivery ? (delivery.receipt ? 'Подтверждена' : stateLabel(delivery.state)) : 'Ожидает отправки', '', 'compact');
+  stat($('case-facts'), 'Сверенные расходы AI', micro(c.finance?.confirmed_micro), c.crm?.charged ? 'Квота учтена' : '', 'compact');
+
+  const detail = $('detail');
+  detail.replaceChildren();
+  const sections = [
+    ['Наблюдения', c.evidence?.observations?.observations?.map(x => x.text)],
+    ['Диагностические гипотезы', c.evidence?.assessment?.hypotheses?.map(x => x.label)],
+    ['Следующие шаги', c.evidence?.recommendations?.map(x => x.text)],
+  ];
+  renderEvidence(sections, detail);
+  if (!detail.hasChildNodes()) add('p', 'Диагностические материалы пока не готовы.', detail, 'muted');
+
+  async function displayPhoto(photo, parent, index) {
+    const frame = add('figure', null, parent);
+    frame.hidden = true;
+    const image = add('img', null, frame);
+    image.alt = 'Фотография обращения ' + index;
+    add('figcaption', 'Фотография ' + index, frame);
+    try {
+      const blob = await api('/api/cases/' + id + '/photos/' + photo.id, null, true);
+      if (request !== caseRequest) return;
+      const url = URL.createObjectURL(blob);
+      urls.push(url);
+      image.src = url;
+      frame.hidden = false;
+    } finally {
+      if (frame.hidden) frame.remove();
+    }
+  }
+  const snapshots = c.photos || c.evidence?.photos || [];
+  const archive = snapshots.filter(item => item.archived);
+  if (archive.length) {
+    const photos = fold($('archive-photos'), 'Архив материалов · ' + archive.length);
+    const list = add('div', null, photos, 'actions');
+    const gallery = add('div', null, photos, 'photo-grid');
+    archive.forEach((photo, i) => button('Снимок ' + (i + 1), async event => {
+      const b = event.currentTarget;
+      b.disabled = true;
+      try {
+        await displayPhoto(photo, gallery, i + 1);
+        b.hidden = true;
+      } finally {
+        b.disabled = false;
+      }
+    }, list));
+  }
+  const report = c.reports.at(-1);
+  renderCaseTools(c, id, report);
+  const current = snapshots.filter(item => !item.archived);
+  const tasks = current.map((photo, i) => displayPhoto(photo, $('photos'), i + 1));
+  if (report) tasks.push((async () => {
+    const blob = await api('/api/reports/' + report.id, null, true);
+    if (request !== caseRequest) return;
+    const url = URL.createObjectURL(blob);
+    urls.push(url);
+    $('pdf').src = url;
+    $('pdf-link').href = url;
+    $('pdf-link').hidden = false;
+    $('pdf-preview').hidden = false;
+  })());
+  await Promise.all(tasks);
+  if (focus && request === caseRequest && currentPage === 'cases') panel.scrollIntoView({block: 'start'});
+}
+
+function renderEvidence(sections, root) {
+  for (const [label, items] of sections) {
+    if (!items?.length) continue;
+    sectionTitle(root, label);
+    const list = add('ul', null, root);
+    for (const item of items) add('li', item, list);
+  }
+}
+
+function renderCaseTools(c, id, report) {
+  $('raw-case').hidden = false;
+  $('rawdetail').textContent = JSON.stringify(c, null, 2);
+  const reason = c.evidence?.quality_gate?.reason;
+  $('technical-case').textContent = shortCase(id) + ' · ' + stateLabel(c.state) +
+    (c.crm?.error ? ' · Ошибка CRM ' + c.crm.error : '') + (reason ? ' · Решение проверки ' + reason : '');
+  const actions = $('actions');
+  if (!managed) {
+    if (report && c.state === 'AWAITING_APPROVAL') for (const [code, label] of [['approve', 'Одобрить'], ['reject', 'Отклонить']]) {
+      button(label, () => command({command: code, report_id: report.id}, id), actions);
+    }
+    if (c.state === 'REJECTED') button('Новая редакция', () => command({command: 'revise', case_id: id}, id), actions);
+    if (['BLOCKED', 'FAILED'].includes(c.state)) button('Безопасный повтор', () => command({command: 'retry', case_id: id}, id), actions);
+    c.deliveries.filter(d => d.state === 'UNKNOWN').forEach(d =>
+      button('Сверить подтверждение', () => command({command: 'reconcile', outbox_id: d.id}, id), actions));
+  }
+  if (managed && c.technical_recovery && admin) button('Восстановить подтверждённый сбой', () => {
+    if (confirm('Продолжить то же обращение? Разрешённый запрос учитывается в финансовом лимите.')) {
+      return command({command: 'technical_retry', case_id: id}, id);
+    }
+  }, actions);
+}
+
+function renderSystem() {
+  if (!snapshot) return;
+  const root = $('system-metrics');
+  root.replaceChildren();
+  stat(root, 'Служба бота', botHealth?.label || 'Проверяется', '', 'compact');
+  stat(root, 'База данных', snapshot.database === 'ok' ? 'Исправна' : 'Требует проверки', '', 'compact');
+  stat(root, 'Вычисления', snapshot.holds.inference_hold ? 'Приостановлены' : 'По допуску', '', 'compact');
+  stat(root, 'Отправка', snapshot.holds.delivery_hold ? 'Приостановлена' : 'По допуску', '', 'compact');
+  $('rawstatus').textContent = JSON.stringify({...snapshot, cases: undefined}, null, 2);
+  $('system-queue').replaceChildren();
+  table($('system-queue'), ['Этап', 'Состояние', 'Количество'], snapshot.queue.map(row => [
+    stateLabel(row.stage), td => casePill(td, row.state), number(row.count),
+  ]), 'Заданий пока нет.');
+  const errors = $('system-errors');
+  errors.replaceChildren();
+  if (snapshot.commercial) information(errors, [
+    ['Ожидает синхронизации с CRM', number(snapshot.commercial.crm_pending)],
+    ['Ошибки синхронизации', number(snapshot.commercial.crm_errors.reduce((n, row) => n + row.count, 0))],
+  ]);
+  if (snapshot.workers?.length) {
+    const labels = {idle: 'Ожидает задания', running: 'Работает', stopped: 'Остановлен', error: 'Ошибка', starting: 'Запускается'};
+    information(errors, snapshot.workers.map(w => ['Исполнитель ' + w.name, labels[w.phase] || 'Состояние в журнале']));
+  }
+}
+
+function renderSettings() {
+  const identity = $('settings-account');
+  identity.replaceChildren();
+  information(identity, [['Учётная запись', accountName], ['Роль', admin ? 'Администратор' : 'Оператор']]);
+  const connections = $('settings-connections');
+  connections.replaceChildren();
+  information(connections, [['Версия панели', snapshot.version], ['Клиентские операции', managed ? 'CRM' : 'Автономный режим'],
+    ['Вход', 'Ключ доступа на текущий сеанс']]);
+}
+
+function applyStatus(s) {
+  snapshot = s;
+  managed = s.managed;
+  admin = s.account.role === 'admin';
+  accountName = s.account.name;
+  $('account').textContent = admin ? 'Администратор' : 'Оператор';
+  $('account').title = accountName;
+  $('avatar').textContent = accountName.charAt(0).toUpperCase();
+  document.querySelectorAll('[data-admin]').forEach(item => {item.hidden = !admin;});
+  document.querySelectorAll('[data-crm]').forEach(item => {item.hidden = !managed || !admin;});
+  $('crm-access').hidden = !managed || !admin;
+  $('legacy-access').hidden = managed || !admin;
+  document.querySelectorAll('[data-hold]').forEach(item => {
+    item.hidden = !admin || managed && item.dataset.hold.endsWith('false');
+  });
+  const selected = $('case-filter').value;
+  $('case-filter').replaceChildren();
+  add('option', 'Все состояния', $('case-filter')).value = '';
+  for (const state of [...new Set(s.cases.map(c => c.state))]) add('option', stateLabel(state), $('case-filter')).value = state;
+  $('case-filter').value = [...$('case-filter').options].some(o => o.value === selected) ? selected : '';
+  renderCaseList();
+  renderOverview();
+  renderSystem();
+  renderSettings();
+}
+
+async function refresh(initial = false) {
+  applyStatus(await api('/api/status'));
+  if (initial) {
+    $('sign-in').hidden = true;
+    $('shell').hidden = false;
+  }
+  const result = await Promise.allSettled(managed && admin ? [showCompanies(), showFinance(), checkBot()] : [checkBot()]);
+  await navigate(location.hash.slice(1) || 'overview', initial);
+  if (!initial && ['access', 'payments'].includes(currentPage) && managed && admin) {
+    await showSelectedCompany(currentPage);
+  }
+  const failure = result.find(item => item.status === 'rejected');
+  if (failure) throw failure.reason;
 }
 
 async function command(data, caseId) {
   await api('/api/command', data);
   await refresh();
-  if (caseId) await show(caseId);
+  if (caseId) {
+    await show(caseId);
+    await navigate('system');
+  }
+  $('saved').textContent = 'Действие выполнено.';
 }
 
-async function refresh() {
-  const s = await api('/api/status');
-  managed = s.managed;
-  admin = s.account.role === 'admin';
-  accountName = s.account.name;
-  $('account').textContent = 'Учётная запись: ' + s.account.name + (admin ? ' · администратор' : ' · оператор');
-  $('clients').hidden = !managed || !admin;
-  $('legacy-access').hidden = managed || !admin;
-  $('client-source').textContent = 'Карточки, тарифы, лимиты и платежи хранятся в действующей CRM.';
-  $('rawstatus').textContent = JSON.stringify({...s, cases: undefined}, null, 2);
-  $('status').textContent = [
-    'Версия: ' + s.version,
-    'База данных: ' + s.database,
-    'Заданий в очереди: ' + s.queue.filter(x => x.state === 'READY').reduce((a, x) => a + x.count, 0),
-    'Вычисления: ' + (s.holds.inference_hold ? 'приостановлены' : 'проверяются по допуску'),
-    'Отправка: ' + (s.holds.delivery_hold ? 'приостановлена' : 'проверяется по допуску'),
-  ].join('\n');
-  document.querySelectorAll('[data-hold]').forEach(b => {
-    b.hidden = !admin || managed && b.dataset.hold.endsWith('false');
-  });
-  $('cases').replaceChildren();
-  s.cases.forEach(c => button(c.id + ' · ' + (states[c.state] || c.state), () => show(c.id), $('cases')));
-}
-
-async function show(id, focus = false) {
-  urls.forEach(URL.revokeObjectURL); urls = [];
-  const c = await api('/api/cases/' + id);
-  $('rawdetail').textContent = JSON.stringify(c, null, 2);
-  $('detail').textContent = [
-    'Статус: ' + (states[c.state] || c.state), ...(c.crm?.error ? ['CRM: ' + c.crm.error] : []),
-    ...(c.finance ? [costLine(c.finance)] : []),
-    ...(c.evidence?.quality_gate ? ['Решение проверки: ' + c.evidence.quality_gate.reason] : []),
-    ...(c.deliveries || []).map(d => 'Отправка: ' + (states[d.state] || d.state) + (d.receipt ? ' · квитанция есть' : '')),
-    ...(c.evidence ? ['Наблюдения:', ...c.evidence.observations.observations.map(x => '• ' + x.text),
-         'Гипотезы:', ...c.evidence.assessment.hypotheses.map(x => '• ' + x.label),
-         'Следующие шаги:', ...c.evidence.recommendations.map(x => '• ' + x.text)] :
-         ['Последние события:', ...c.history.slice(-5).map(x => x.event)]),
-  ].join('\n');
-  $('photos').replaceChildren(); $('actions').replaceChildren();
-  $('pdf').removeAttribute('src'); $('pdf-link').hidden = true;
-  async function displayPhoto(photo, parent) {
-    const url = URL.createObjectURL(await api('/api/cases/' + id + '/photos/' + photo.id, null, true));
-    urls.push(url);
-    const el = add('img', null, parent);
-    el.src = url; el.alt = photo.id;
-  }
-  const snapshots = c.photos || c.evidence?.photos || [];
-  for (const photo of snapshots.filter(item => !item.archived)) await displayPhoto(photo, $('photos'));
-  const archive = snapshots.filter(item => item.archived);
-  if (archive.length) {
-    const details = add('details', null, $('photos'));
-    add('summary', 'Снимки в истории обращения (' + archive.length + ')', details);
-    for (const [i, photo] of archive.entries()) {
-      const row = add('div', null, details);
-      const b = button('Открыть архивный снимок ' + (i + 1), async () => {
-        await displayPhoto(photo, row); b.hidden = true;
-      }, row);
-    }
-  }
-  const report = c.reports.at(-1);
-  if (report) {
-    const url = URL.createObjectURL(await api('/api/reports/' + report.id, null, true));
-    urls.push(url); $('pdf').src = url; $('pdf-link').href = url; $('pdf-link').hidden = false;
-    if (!managed && c.state === 'AWAITING_APPROVAL') for (const action of ['approve', 'reject']) {
-      button(action === 'approve' ? 'Одобрить' : 'Отклонить', () => command({command: action, report_id: report.id}, id), $('actions'));
-    }
-  }
-  if (c.state === 'REJECTED' && !managed) button('Новая редакция', () => command({command: 'revise', case_id: id}, id), $('actions'));
-  if (!managed && ['BLOCKED', 'FAILED'].includes(c.state)) button('Безопасный повтор', () => command({command: 'retry', case_id: id}, id), $('actions'));
-  if (managed && c.technical_recovery && admin) button('Восстановить подтверждённый сбой', () => {
-    if (confirm('Продолжить то же обращение? Разрешённый запрос Qwen учитывается в финансовом лимите.')) {
-      return command({command: 'technical_retry', case_id: id}, id);
-    }
-  }, $('actions'));
-  if (!managed) c.deliveries.filter(d => d.state === 'UNKNOWN').forEach(d =>
-    button('Сверить подтверждение', () => command({command: 'reconcile', outbox_id: d.id}, id), $('actions')));
-  if (focus) $('detail').scrollIntoView();
-}
-
-$('refresh').onclick = safe(async () => {
-  key = $('token').value || key;
+$('login').onsubmit = async event => {
+  event.preventDefault();
+  const button = $('login').querySelector('button');
+  button.disabled = true;
+  $('login-error').textContent = '';
+  key = $('token').value;
   $('token').value = '';
-  await refresh();
-  if (managed && admin) await showCompanies();
+  try {
+    await refresh(true);
+  } catch (error) {
+    if ($('shell').hidden) {
+      key = '';
+      $('login-error').textContent = error.message;
+      $('token').focus();
+    } else $('error').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+$('refresh').onclick = safe(() => refresh());
+$('logout').onclick = () => {key = ''; location.reload();};
+document.querySelectorAll('[data-tab]').forEach(link => {
+  link.onclick = safe(event => {event.preventDefault(); return navigate(link.dataset.tab);});
 });
-$('logout').onclick = () => location.reload();
-$('clients-reload').onclick = safe(() => showCompanies());
-$('client-next').onclick = safe(() => showCompanies(nextClient));
+window.addEventListener('hashchange', safe(() => {if (snapshot) return navigate(location.hash.slice(1));}));
+$('to-system').onclick = safe(() => navigate('system'));
+$('to-cases').onclick = safe(() => navigate('cases'));
+$('open-create-company').onclick = () => {
+  $('company-create').hidden = false;
+  $('create-company').querySelector('input').focus();
+};
+$('close-create-company').onclick = () => {$('company-create').hidden = true;};
+$('clients-reload').onclick = safe(showCompanies);
+$('plans-reload').onclick = safe(showCompanies);
 $('finance-reload').onclick = safe(showFinance);
-$('audit-reload').onclick = safe(async () => {
-  $('audit').hidden = false;
-  $('audit').textContent = (await api('/api/audit')).map(x => date(x.occurred) + ' · ' + x.actor + ' · ' + x.action)
-    .join('\n');
+$('company-search').oninput = $('company-filter').onchange = () => {offset.clients = 0; renderDirectory();};
+$('case-search').oninput = $('case-filter').onchange = () => {offset.cases = 0; renderCaseList();};
+$('access-kind').onchange = $('access-plan').onchange = configureAccess;
+$('manage-access-company').onchange = safe(() => showSelectedCompany('access'));
+$('payment-company').onchange = safe(() => showSelectedCompany('payments'));
+$('case-tools').onclick = safe(async () => {
+  await navigate('system');
+  if (currentCase) $('case-technical').scrollIntoView({block: 'start'});
 });
+formAction($('access-form'), 'Создать доступ', createAccess);
 formAction($('create-company'), 'Создать компанию', async data => {
   const reply = await crm('create_company', data, true);
   $('create-company').reset();
+  $('company-create').hidden = true;
   await showCompanies();
-  await showCompany(reply.company);
+  await showCompany(reply.company, true);
+});
+$('audit-reload').onclick = safe(async () => {
+  const rows = await api('/api/audit');
+  $('audit').replaceChildren();
+  table($('audit'), ['Дата', 'Оператор', 'Действие'], rows.map(x => [date(x.occurred), x.actor, x.action]),
+    'В журнале ещё нет административных действий.');
 });
 document.querySelectorAll('[data-hold]').forEach(b => b.onclick = safe(() => {
   const [kind, value] = b.dataset.hold.split(',');
@@ -428,7 +1000,14 @@ $('issue').onclick = safe(async () => {
   const r = await api('/api/command', {command: 'issue', client: $('client').value, quota: Number($('quota').value),
       expires: Date.now() / 1000 + Number($('days').value) * 86400});
   $('once').textContent = 'Показывается один раз: ' + r.token + ' · ID ' + r.id;
-  setTimeout(() => $('once').textContent = '', 60000);
+  setTimeout(() => {$('once').textContent = '';}, 60000);
 });
-$('grants').onclick = safe(async () => {$('access').textContent = JSON.stringify(await api('/api/access'), null, 2);});
+$('grants').onclick = safe(async () => {
+  const records = await api('/api/access');
+  $('access').replaceChildren();
+  table($('access'), ['ID доступа', 'MAX ID', 'Срок', 'Квота', 'Статус'], records.map(r => [
+    r.id, r.identity, date(r.expires), number(r.quota),
+    td => pill(td, r.revoked ? 'Отозван' : r.activated ? 'Активирован' : 'Ожидает активации', r.revoked ? 'warn' : ''),
+  ]));
+});
 $('revoke').onclick = safe(() => command({command: 'revoke', grant_id: $('grant').value}));
