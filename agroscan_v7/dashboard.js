@@ -307,7 +307,7 @@ function configureAccess() {
     const plan = plans.find(p => p.code === sel.value);
     quota.value = plan && !yes(plan.v7_unlimited) ? plan.case_limit : '';
   } else if (trial && !Number(quota.value)) quota.value = 1;
-  $('access-hint').textContent = trial ? 'Лимит и срок бесплатного доступа сохраняются в CRM. Допуск в закрытый пилот регулируется отдельно.' :
+  $('access-hint').textContent = trial ? 'Квота и срок бесплатного доступа сохраняются в CRM. Доступ в MAX определяется настройками подключения.' :
     paid ? 'Квота и срок определяются выбранным тарифом. Оплату можно подтвердить в разделе «Оплаты».' :
       type === 'technical' ? 'Технический доступ доступен только подтверждённым владельцам.' : 'Сотрудник использует доступ и остаток обращений компании.';
   return Boolean($('access-company').value) && (!(trial || paid) || offers.length > 0);
@@ -608,6 +608,9 @@ function renderFinance() {
   const split = add('div', null, box, 'split block-gap');
   const budget = add('section', null, split, 'panel');
   add('h2', 'Расходы и резервы', budget);
+  if (f.proof_verification_failed) {
+    add('p', 'Часть операций требует сверки. Их суммы сохранены в неопределённых расходах.', budget, 'hint');
+  }
   const spend = add('div', null, budget, 'info-list block-gap');
   information(spend, [
     ['Расходы по ответам провайдера без сверки', micro(costs.reported_unreconciled_micro)],

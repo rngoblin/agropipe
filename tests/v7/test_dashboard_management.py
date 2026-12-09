@@ -1,7 +1,8 @@
 from contextlib import contextmanager
 import json
+from pathlib import Path
 import sqlite3
-import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -10,7 +11,7 @@ import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from agroscan_v7 import commercial, dashboard, dashboard_crm, lifecycle
+from agroscan_v7 import commercial, dashboard, dashboard_crm, lifecycle, unsubmitted_evidence
 from agroscan_v7.store import Conflict
 
 
@@ -68,27 +69,30 @@ class DashboardManagementTests(unittest.TestCase):
                                                "Origin": "https://bad.test"}).status_code, 403)
 
     def test_unknown_reserved_and_unreconciled_are_not_confirmed_or_subtracted(self):
-        db = sqlite3.connect(":memory:")
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        db = sqlite3.connect(Path(folder.name) / "finance.sqlite")
         self.addCleanup(db.close)
         db.row_factory = sqlite3.Row
         db.executescript("""
             CREATE TABLE cases(id TEXT,state TEXT);
-            CREATE TABLE jobs(id TEXT,case_id TEXT);
+            CREATE TABLE jobs(id TEXT,case_id TEXT,stage TEXT,cycle INT,tracked_dispatch INT);
             CREATE TABLE commercial_cases(case_id TEXT,company TEXT);
-            CREATE TABLE provider_calls(job_id TEXT,provider TEXT,model TEXT,currency TEXT,scope TEXT,
+            CREATE TABLE provider_calls(job_id TEXT,attempt_id TEXT,provider TEXT,model TEXT,currency TEXT,scope TEXT,
                                         pricing_version TEXT,reserved_micro INT);
             CREATE TABLE dispatch_receipts(job_id TEXT);
             CREATE TABLE provider_metadata(job_id TEXT,document TEXT);
             CREATE TABLE call_settlements(job_id TEXT,status TEXT,actual_micro INT,provider_id TEXT,
-                                         input_tokens INT,output_tokens INT);
+                                         input_tokens INT,output_tokens INT,category TEXT);
             INSERT INTO cases VALUES('case-a','DELIVERY_ACCEPTED'),('case-b','QUALITY_HOLD'),('case-c','RECEIVED');
-            INSERT INTO jobs VALUES('a','case-a'),('b','case-b'),('c','case-c');
+            INSERT INTO jobs VALUES('a','case-a','OBSERVING',0,1),('b','case-b','REASONING',0,1),
+                                   ('c','case-c','OBSERVING',0,1);
             INSERT INTO commercial_cases VALUES('case-a','1'),('case-b','2'),('case-c','2');
-            INSERT INTO provider_calls SELECT id,'proxyapi','qwen/qwen4-max','RUB','closed_pilot',
+            INSERT INTO provider_calls SELECT id,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','proxyapi','qwen/qwen4-max','RUB','closed_pilot',
                 'proxyapi-qwen4-max-rub',20000 FROM jobs;
             INSERT INTO dispatch_receipts VALUES('a');
-            INSERT INTO call_settlements VALUES('a','REPORTED',7500,'proof-a',10,5);
-            INSERT INTO call_settlements VALUES('b','UNKNOWN',NULL,NULL,NULL,NULL);
+            INSERT INTO call_settlements VALUES('a','REPORTED',7500,'proof-a',10,5,'success');
+            INSERT INTO call_settlements VALUES('b','UNKNOWN',NULL,NULL,NULL,NULL,'worker_interrupted');
         """)
         db.execute("INSERT INTO provider_metadata VALUES('a',?)", (json.dumps({
             "request_id": "proof-a", "reported_model": "qwen/qwen4-max",
@@ -113,16 +117,21 @@ class DashboardManagementTests(unittest.TestCase):
             self.assertEqual(denied["totals"]["reported_unreconciled_micro"], 6075)
             self.assertEqual(denied["totals"]["confirmed_micro"], 0)
             self.assertEqual(set(denied["by_case"]), {"case-a"})
-            db.execute("CREATE TABLE unsubmitted_proofs(job_id TEXT)")
-            db.execute("INSERT INTO unsubmitted_proofs VALUES('b')")
-            proof_module = SimpleNamespace(voided_jobs=lambda connection: {
-                row[0] for row in connection.execute("SELECT job_id FROM unsubmitted_proofs")
-            })
-            with patch.dict(sys.modules, {"agroscan_v7.unsubmitted": proof_module}):
-                voided = dashboard_crm.financial_view(store, company="2")
+            db.execute("CREATE TABLE unsubmitted_proofs(job_id TEXT,proof_sha256 TEXT)")
+            digest = unsubmitted_evidence.proof_digest(db, "b")
+            db.execute("INSERT INTO unsubmitted_proofs VALUES('b',?)", (digest,))
+            voided = dashboard_crm.financial_view(store, company="2")
             self.assertEqual(voided["totals"]["voided_calls"], 1)
             self.assertEqual(voided["totals"]["unknown_micro"], 0)
             self.assertEqual(voided["totals"]["reserved_micro"], 20_000)
+            self.assertFalse(voided["proof_verification_failed"])
+            receipt = Path(folder.name) / "response-diagnostics" / ("b" * 32 + ".receipt.json")
+            receipt.parent.mkdir()
+            receipt.write_text("{}")
+            disputed = dashboard_crm.financial_view(store, company="2")
+            self.assertTrue(disputed["proof_verification_failed"])
+            self.assertEqual(disputed["totals"]["voided_calls"], 0)
+            self.assertEqual(disputed["totals"]["unknown_micro"], 20_000)
 
 
 if __name__ == "__main__":

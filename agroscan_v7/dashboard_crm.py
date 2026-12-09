@@ -2,8 +2,9 @@
 
 import json
 import re
+import sqlite3
 
-from . import access, budget, closed_e2e, closed_pilot, commercial, proxyapi_balance
+from . import access, budget, closed_e2e, closed_pilot, commercial, proxyapi_balance, unsubmitted_evidence
 from .closed_e2e import INPUT_RATE, OUTPUT_RATE, priced_usage_micro
 from .store import Conflict
 
@@ -85,11 +86,12 @@ def financial_view(store, *, balance=None, company=None, case=None):
             "WHERE c.provider='proxyapi' AND c.model='qwen/qwen4-max' AND c.currency='RUB'"
         )]
         finished = {r[0] for r in db.execute("SELECT id FROM cases WHERE state IN ('DELIVERY_ACCEPTED','SENT')")}
-        voided = set()
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='unsubmitted_proofs'").fetchone():
-            from .unsubmitted import voided_jobs
-
-            voided = voided_jobs(db)
+        try:
+            voided = unsubmitted_evidence.voided_jobs(db)
+            proof_error = False
+        except (Conflict, OSError, sqlite3.DatabaseError):
+            voided = set()
+            proof_error = True
     prices = [_provider_cost(row) if row["dispatched"] and row["status"] == "REPORTED" else None for row in rows]
     verified = (
         balance is not None and policy.scope in budget.ISOLATED_SCOPES
@@ -119,13 +121,14 @@ def financial_view(store, *, balance=None, company=None, case=None):
             for field, amount in change.items():
                 target[field] += amount
     delivered = finished & cases.keys()
-    exact = bool(verified and not any(totals[key] for key in
+    exact = bool(verified and not proof_error and not any(totals[key] for key in
                  ("unreconciled_calls", "reserved_micro", "unknown_micro")) and not (
                      company is None and "unbound" in companies
                  ))
     average = sum(cases[k]["confirmed_micro"] for k in delivered) // len(delivered) if delivered and exact else None
     return {"currency": "RUB", "totals": totals, "by_company": companies, "by_case": cases,
             "confirmed_average_micro": average, "fully_reconciled": exact,
+            "proof_verification_failed": proof_error,
             "provider_remaining_micro": balance.get("remaining_micro") if balance else None}
 
 

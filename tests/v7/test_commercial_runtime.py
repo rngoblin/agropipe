@@ -893,6 +893,11 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertNotEqual(self.store.checkpoint(case, "VALIDATING")["quality_gate"]["status"], "PASS")
         self.assertTrue(self.query("SELECT pdf FROM reports")[0].startswith(b"%PDF-"))
 
+        self.forward(self.message("repeat-pdf-request-after-delivery", text="Получить заключение", photos=False))
+        self.until(lambda: [body.get("text", "") for _, body in self.messages],
+                   lambda replies: texts.TEXT["ready_restricted_pdf"] in replies)
+        self.assertEqual((self.crm.charges, len(self.models), len(self.uploads)), (1, 4, 1))
+
         self.forward(self.message("select-amendment", text="Дополнить обращение", photos=False))
         more = self.message("amend-finalized", text="Края пятен бурые. Получить заключение.", photos=False)
         self.forward(more)

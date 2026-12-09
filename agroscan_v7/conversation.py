@@ -632,6 +632,8 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
     if target in amendments:
         proposed = intake.merge_case_payload(db, target, payload)
         if not intake.new_evidence(intake.analysis_input(db, target), proposed):
+            if payload.get("finalize"):
+                return _result(texts.TEXT["ready_restricted_pdf"], case=target, kind=navigation.CASE)
             return _result(texts.TEXT["unchanged"], case=target)
         if payload.get("finalize"):
             store._audit(db, target, "CLIENT_REQUESTED_FINALIZATION", key)
