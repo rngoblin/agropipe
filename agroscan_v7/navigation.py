@@ -14,8 +14,8 @@ MAIN_BUTTONS = (
 CASE_BUTTONS = (
     "Дополнить обращение", "Получить заключение", "Отменить обращение", "Главное меню",
 )
-PUBLIC_TARIFFS = "https://agroscan.pro/#prices"
-PUBLIC_CONTACT = "https://agroscan.pro/#form"
+PUBLIC_TARIFFS = "https://agroscan.pro/#pricing"
+PUBLIC_CONTACT = "https://agroscan.pro/#contact"
 
 
 def _message_rows(labels):

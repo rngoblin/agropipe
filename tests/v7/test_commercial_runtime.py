@@ -1395,8 +1395,8 @@ class CommercialRuntimeTests(unittest.TestCase):
 
         self.assertIn("пока нет обращений", send("Мои обращения")["text"])
         self.assertIn("Доступно обращений:", send("Мой доступ")["text"])
-        for label, url in (("Тарифы", "https://agroscan.pro/#prices"),
-                           ("Связаться с поддержкой", "https://agroscan.pro/#form")):
+        for label, url in (("Тарифы", "https://agroscan.pro/#pricing"),
+                           ("Связаться с поддержкой", "https://agroscan.pro/#contact")):
             button = send(label)["attachments"][0]["payload"]["buttons"][0][0]
             self.assertEqual((button["type"], button["url"]), ("link", url))
         self.assertEqual(send("Как пользоваться")["text"], texts.TEXT["help"])
@@ -1593,7 +1593,10 @@ class CommercialRuntimeTests(unittest.TestCase):
         row = self.until(lambda: self.query("SELECT id,state FROM cases"),
                          lambda row: row and row["state"] == "UNKNOWN_DELIVERY_OUTCOME")
         self.assertEqual((len(self.uploads), self.crm.charges), (1, 1))
-        self.assertEqual([body for _, body in self.messages], [{"text": texts.TEXT["queue"]}])
+        self.assertEqual(len(self.messages), 1)
+        body = self.messages[0][1]
+        self.assertEqual(body["text"], texts.TEXT["queue"])
+        self.assertEqual([attachment["type"] for attachment in body["attachments"]], ["inline_keyboard"])
         self.assertNotIn("report", self.crm.records[row["id"]])
         self.assertEqual(self.query("SELECT state FROM outbox")[0], "UNKNOWN")
 
