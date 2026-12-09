@@ -13,13 +13,8 @@ FAIL, если в PDF есть «Основная диагностическая
 не говорит «Диагноз не установлен» или печатает процент ведущей версии, или
 если первая версия неустановленного объекта выделена рамкой как ведущая.
 
-buguruslan_corn: 60/15/15/10 – диагноз установлен. Контроль с обратной
-стороны: карточка «Основная диагностическая версия» обязана остаться, иначе
-«починить» можно было бы, просто удалив карточку.
-
-Порог – тот же, что в CHECK_REASONING.py и _lead_established(): ведущая
-не ниже 50, разрыв V1/V2 не меньше 15 п.п. и тяжелее «не определено»; строка
-«не определено» в ведущую и разрыв не входит.
+buguruslan_corn: 60/15/15/10 remains an unconfirmed legacy hypothesis.
+R09.1: probability separation does not establish a cause.
 """
 import importlib.util
 import json
@@ -69,17 +64,6 @@ def _render(template_render, tmp: Path, fixture: str) -> tuple[str, str]:
     return _normalize(pdf_text), html
 
 
-def _established(versions: list) -> bool:
-    """CLAUDE.md, правило 4: ведущая и разрыв – без строки «не определено»,
-    её вес должен быть меньше веса ведущей."""
-    real = [v for v in versions if not v["name"].strip().lower().startswith("не определ")]
-    if not real:
-        return False
-    und = sum(v["p"] for v in versions if v["name"].strip().lower().startswith("не определ"))
-    gap = real[0]["p"] - real[1]["p"] if len(real) > 1 else 100
-    return real[0]["p"] >= 50 and gap >= 15 and und < real[0]["p"]
-
-
 def _primary_card(html: str) -> str:
     match = re.search(r'class="summary-card primary">(.*?)</td>', html, re.S)
     return match.group(1) if match else ""
@@ -104,10 +88,7 @@ def check_not_established(template_render, tmp: Path) -> list[str]:
         if "lead-pct" in card:
             bad.append(f"{label}: карточка печатает процент ведущей версии")
 
-    # порог считается здесь заново, не через render.py: иначе поломка общей
-    # функции сломала бы и ожидание, и проверка бы её не заметила
-    data = json.loads((FIXTURES / f"{label}.json").read_text(encoding="utf-8"))
-    expected = sum(_established(o["versions"]) for o in data["objects"])
+    expected = 0  # No confirmation field exists in the diagnostic contract.
     highlighted = html.count('class="version lead"')
     if highlighted != expected:
         bad.append(f"{label}: рамкой ведущей выделено {highlighted} верс., "
@@ -117,9 +98,9 @@ def check_not_established(template_render, tmp: Path) -> list[str]:
 
 def check_established(template_render, tmp: Path) -> list[str]:
     label = "buguruslan_corn"
-    text, _ = _render(template_render, tmp, label)
-    if PRIMARY_LABEL not in text:
-        return [f"{label}: диагноз установлен (60/15), но в PDF нет «Основная диагностическая версия»"]
+    text, html = _render(template_render, tmp, label)
+    if NOT_ESTABLISHED not in text or 'class="version lead"' in html:
+        return [f"{label}: legacy hypothesis weights promoted to a confirmed cause"]
     return []
 
 

@@ -1,0 +1,2173 @@
+{
+  "schema": "agro.v7.knowledge-cards/v1",
+  "revision": "2026-12-07.professional",
+  "crop": "sunflower",
+  "status": "scientific_validation_required",
+  "sources": {
+    "ndsu-pp1727": {
+      "publisher": "NDSU Extension",
+      "title": "Sunflower Disease Diagnostic Series",
+      "version": "PP1727, reviewed January 2023",
+      "url": "https://www.ndsu.edu/agriculture/extension/publications/sunflower-disease-diagnostic-series"
+    },
+    "ndsu-e824": {
+      "publisher": "NDSU Extension",
+      "title": "Sunflower Beetle",
+      "version": "E-824 (Revised), March 2000",
+      "url": "https://library.ndsu.edu/ir/bitstream/10365/4799/1/e824.pdf#page=3"
+    },
+    "unl-ec3028": {
+      "publisher": "University of Nebraska–Lincoln Extension",
+      "title": "Abiotic Diseases of Sunflower in Nebraska",
+      "version": "EC3028, 2018",
+      "url": "https://extensionpubs.unl.edu/publication/ec3028/2018/pdf/view/ec3028-2018.pdf"
+    },
+    "eppo-plasha": {
+      "publisher": "EPPO",
+      "title": "Plasmopara halstedii",
+      "version": "PM 7/85 (2), 2014, Bulletin 44(3), 350–359",
+      "url": "https://gd.eppo.int/download/standard/209/pm7-085-2-en.pdf"
+    },
+    "vniimk-insects": {
+      "publisher": "ФГБНУ ФНЦ ВНИИМК",
+      "title": "Меры борьбы с вредителями и болезнями подсолнечника на фазе всходов",
+      "version": "22.04.2022",
+      "url": "https://vniimk.ru/news/mery-borby-s-vreditelyami-i-boleznyami-podsolnechnika-na-faze-vskhodov/"
+    },
+    "vniimk-oilseed": {
+      "publisher": "ФГБНУ ВНИИМК",
+      "title": "Инновационные технологии возделывания масличных культур",
+      "version": "Краснодар, 2017, под ред. В. М. Лукомца",
+      "url": "https://vniimk.ru/upload/medialibrary/826/4lwar29cmzn7ivw8w5jk2dx2zrzi7x65/%D0%98%D0%BD%D0%BD%D0%BE%D0%B2%D0%B0%D1%86%D0%B8%D0%BE%D0%BD%D0%BD%D1%8B%D0%B5%20%D1%82%D0%B5%D1%85%D0%BD%D0%BE%D0%BB%D0%BE%D0%B3%D0%B8%D0%B8%20%D0%B2%D0%BE%D0%B7%D0%B4%D0%B5%D0%BB%D1%8B%D0%B2%D0%B0%D0%BD%D0%B8%D1%8F%20%D0%BC%D0%B0%D1%81%D0%BB%D0%B8%D1%87%D0%BD%D1%8B%D1%85%20%D0%BA%D1%83%D0%BB%D1%8C%D1%82%D1%83%D1%80.pdf#page=36"
+    },
+    "vniimk-rhizopus": {
+      "publisher": "ФГБНУ ФНЦ ВНИИМК",
+      "title": "Болезни подсолнечника: сухая гниль корзинок",
+      "version": "02.07.2026",
+      "url": "https://vniimk.ru/news/bolezni-podsolnechnika-sukhaya-gnil-korzinok/"
+    },
+    "jki-bbch": {
+      "publisher": "Julius Kühn-Institut",
+      "title": "Growth stages of mono- and dicotyledonous plants: BBCH Monograph",
+      "version": "U. Meier (ed.), digital edition 2018, DOI 10.5073/20180906-074619",
+      "url": "https://doi.org/10.5073/20180906-074619"
+    },
+    "mathew-2015": {
+      "publisher": "Phytopathology / American Phytopathological Society",
+      "title": "Phomopsis Stem Canker: A Reemerging Threat to Sunflower (Helianthus annuus) in the United States",
+      "version": "Mathew et al., 2015, 105(7), 990–997",
+      "url": "https://apsjournals.apsnet.org/doi/10.1094/PHYTO-11-14-0336-FI"
+    },
+    "rosselhoscenter-2023-lmr": {
+      "publisher": "ФГБУ «Россельхозцентр», Воронежская область",
+      "title": "Ложная мучнистая роса подсолнечника",
+      "version": "Сигнализационное сообщение № 43 от 10.07.2023",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/tsentralnyy-okrug/voronezhskaya-oblast/signalizatsionnoe-soobshchenie-43-ot-10-07-2023-g-lozhnaya-muchnistaya-rosa-podsolnechnika/"
+    },
+    "eppo-heliar": {
+      "publisher": "EPPO",
+      "title": "Helicoverpa armigera: datasheet",
+      "version": "HELIAR, веб-издание, 07.12.2026",
+      "url": "https://gd.eppo.int/taxon/HELIAR/datasheet"
+    },
+    "semerenko-2023": {
+      "publisher": "С. А. Семеренко, ВНИИМК",
+      "title": "Борьба с вредителями подсолнечника",
+      "version": "Научное сопровождение и производство растениеводства, № 2 (20), 2023",
+      "url": "https://vniimk.ru/news/borba-s-vreditelyami-podsolnechnika-shag-na-puti-k-bogatomu-urozhayu/"
+    },
+    "vniimk-guide-2011": {
+      "publisher": "ВНИИМК",
+      "title": "Подсолнечник",
+      "version": "Научное издание, 2011",
+      "url": "https://www.vniimk.ru/upload/b9e09831fcf567d8b74e8d3833913f4d.pdf#page=41"
+    },
+    "vniimk-stem-2019": {
+      "publisher": "ВНИИМК",
+      "title": "Материалы X Всероссийской конференции молодых учёных и специалистов",
+      "version": "2019, ВНИИМК",
+      "url": "https://vniimk.ru/upload/documents/kurilov_zelensky_kremneva_sadkovsky.pdf"
+    },
+    "vrn-sunflower": {
+      "publisher": "ВРНИКЦ",
+      "title": "Основные вредные организмы в посевах подсолнечника",
+      "version": "Веб-издание, 07.12.2026",
+      "url": "https://vrnikc.ru/news/osnovnye-vrednye-organizmy-v-posevah-podsolnechnika-i-mery-borby-s-nimi/"
+    },
+    "vniimk-emergence": {
+      "publisher": "ВНИИМК",
+      "title": "Меры борьбы с вредителями и болезнями подсолнечника на фазе всходов",
+      "version": "Веб-издание, проверено 07.12.2026",
+      "url": "https://vniimk.ru/news/mery-borby-s-vreditelyami-i-boleznyami-podsolnechnika-na-faze-vskhodov/"
+    }
+  },
+  "cards": [
+    {
+      "id": "sunflower-rust",
+      "label": "Ржавчина подсолнечника",
+      "kind": "disease",
+      "group": "sunflower-leaf-lesions",
+      "organs": [
+        {
+          "text": "Листья. Пустулы также возможны на черешках, стеблях и листочках обёртки.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rust / Symptoms and Figures 2–3"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "При урединиальной стадии коричневые выпуклые пустулы дают споровой порошок. Вокруг отдельных пустул возможен жёлтый ободок.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rust / Symptoms and Figures 2–3"
+            }
+          ]
+        },
+        {
+          "text": "К созреванию возможны твёрдые тёмные пустулы, поэтому отсутствие порошка само по себе не исключает ржавчину.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rust / Symptoms and Figures 2–3"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "Повторное увлажнение листьев росой, туманом или дождём способствует развитию.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rust / Factors favoring development"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-septoria",
+          "distinguish": {
+            "text": "Отдельные выпуклые пылящие пустулы больше поддерживают ржавчину. Тёмные точки в центре плоского отмершего пятна больше поддерживают септориоз.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Rust / Symptoms and Figures 2–3"
+              },
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Septoria leaf blight / Symptoms and Figure 3"
+              }
+            ]
+          }
+        },
+        {
+          "id": "sunflower-alternaria",
+          "distinguish": {
+            "text": "Угловатые плоские пятна между крупными жилками и их слияние отличаются от отдельных выпуклых пустул.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Rust / Symptoms and Figures 2–3"
+              },
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Alternaria leaf blight / Symptoms and Figures 1–3"
+              }
+            ]
+          }
+        },
+        {
+          "id": "sunflower-downy-mildew",
+          "distinguish": {
+            "text": "Сравните отдельные ржаво-бурые пустулы с белым спороношением на нижней стороне под светлеющей тканью. Влажность и чёткость съёмки влияют на видимость.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Rust / Symptoms and Figures 1–3"
+              },
+              {
+                "source": "eppo-plasha",
+                "locator": "Detection, pp. 350–351, Figs. 1–3 and local leaf infections"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Хлороз или коричневые точки на нерезком снимке недостаточны. Стадию культуры определяют отдельно, поскольку спороношение меняется в течение сезона.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rust / Symptoms and Figures 2–3"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-septoria",
+          "field": "photos",
+          "text": "Снимите коричневые точки крупным планом, чтобы было видно, выступают ли они над листом или находятся внутри пятна.",
+          "without_photo": "Осмотрите коричневые точки вблизи. Они выпуклые и пылят или находятся внутри плоского пятна?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rust / Symptoms and Figures 2–3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Septoria leaf blight / Symptoms and Figure 3"
+            }
+          ]
+        },
+        {
+          "against": "sunflower-alternaria",
+          "field": "photos",
+          "text": "Снимите коричневые точки сбоку при рассеянном свете и покажите край листа, чтобы отличить выпуклые точки от плоских пятен.",
+          "without_photo": "Точки заметно выступают над листом или тёмные участки плоские, угловатые и идут вдоль края?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rust / Symptoms and Figures 2–3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Symptoms and Figures 1–3"
+            }
+          ]
+        },
+        {
+          "against": "sunflower-downy-mildew",
+          "field": "photos",
+          "text": "Снимите обе стороны одного участка листа, чтобы сопоставить выпуклые точки и возможный налёт снизу.",
+          "without_photo": "Где видны изменения: отдельные ржавые бугорки или светлое пятно сверху и белый налёт прямо под ним?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rust / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "eppo-plasha",
+              "locator": "Detection, pp. 350–351, Figs. 1–3 and local leaf infections"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "inspect_leaf_underside"
+      ]
+    },
+    {
+      "id": "sunflower-septoria",
+      "label": "Септориоз подсолнечника",
+      "kind": "disease",
+      "group": "sunflower-leaf-lesions",
+      "organs": [
+        {
+          "text": "Листья. Признаки могут распространяться с нижних листьев выше.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Septoria leaf blight / Symptoms and Figure 3"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "На зрелых пятнах ищут округлый контур, тёмную кайму, светлый центр и мелкие чёрные пикниды внутри пятна.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Septoria leaf blight / Symptoms and Figure 3"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Быстрое проявление после окончания цветения, BBCH 69, совместимо с гипотезой. Пятна бывают и на более ранних фазах.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Septoria leaf blight / Factors favoring development"
+            },
+            {
+              "source": "jki-bbch",
+              "locator": "Phenological growth stages of sunflower / principal growth stages 6 and 7"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Прохладная дождливая погода и длительное увлажнение листьев около и после цветения благоприятствуют развитию.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Septoria leaf blight / Factors favoring development"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-rust",
+          "distinguish": {
+            "text": "Различайте чёрные точки внутри светлого центра пятна и отдельные коричневые пылящие пустулы.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Septoria leaf blight / Symptoms and Figure 3"
+              },
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Rust / Symptoms and Figures 2–3"
+              }
+            ]
+          }
+        },
+        {
+          "id": "sunflower-alternaria",
+          "distinguish": {
+            "text": "Крупные округлые пятна с центральными пикнидами больше поддерживают септориоз, чем мелкие угловатые очаги по краю листа.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Septoria leaf blight / Important facts"
+              },
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Alternaria leaf blight / Symptoms and Figures 1–3"
+              }
+            ]
+          }
+        },
+        {
+          "id": "sunflower-downy-mildew",
+          "distinguish": {
+            "text": "При локальных хлоротичных пятнах важны их отношение к жилкам и состояние обратной стороны листа. Чёрные пикниды в некрозе поддерживают септориоз, соответствующий пятну белый пушок снизу поддерживает ложную мучнистую росу.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Septoria leaf blight / Symptoms and Figure 3"
+              },
+              {
+                "source": "eppo-plasha",
+                "locator": "Detection, pp. 350–351, Figs. 1–3"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Без чёткого вида центра развитых пятен нельзя отличить пикниды от загрязнений или уверенно исключить сходные пятнистости.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Septoria leaf blight / Symptoms and Figure 3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Septoria leaf blight / Important facts"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-alternaria",
+          "field": "photos",
+          "text": "Снимите самое крупное пятно сверху. Нужен резкий кадр центра и края пятна.",
+          "without_photo": "Осмотрите крупное пятно. В его светлом центре видны чёрные точки или небольшие угловатые пятна сливаются у края листа?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Septoria leaf blight / Symptoms and Figure 3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Symptoms and Figures 1–3"
+            }
+          ]
+        },
+        {
+          "against": "sunflower-rust",
+          "field": "photos",
+          "text": "Покажите на крупном снимке, где находятся тёмные точки: внутри плоского пятна или над поверхностью листа.",
+          "without_photo": "Точки выступают и пылят или сидят внутри плоского пятна со светлой серединой?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Septoria leaf blight / Symptoms and Figure 3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rust / Symptoms and Figures 2–3"
+            }
+          ]
+        },
+        {
+          "against": "sunflower-downy-mildew",
+          "field": "photos",
+          "text": "Снимите одно и то же пятно с двух сторон листа. Нужен резкий кадр середины пятна и поверхности под ним.",
+          "without_photo": "Внутри пятна сверху видны чёрные точки или прямо под пятном снизу есть белый налёт?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Septoria leaf blight / Symptoms and Figure 3"
+            },
+            {
+              "source": "eppo-plasha",
+              "locator": "Detection, pp. 350–351, Figs. 1–3"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "sunflower-alternaria",
+      "label": "Альтернариозная пятнистость подсолнечника",
+      "kind": "disease",
+      "group": "sunflower-leaf-lesions",
+      "organs": [
+        {
+          "text": "В этой карточке оценивают листья и стебель. У других форм также могут поражаться семядоли и корзинка.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "vniimk-oilseed",
+              "locator": "Подсолнечник / Альтернариоз, с. 36–37, рис. 14"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "На листьях возможны мелкие тёмные угловатые пятна, особенно между крупными жилками, у края и на кончике листа. Пятна могут сливаться.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Symptoms and Figures 1–3"
+            }
+          ]
+        },
+        {
+          "text": "На стебле могут быть тёмные узкие вытянутые пятна.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "vniimk-oilseed",
+              "locator": "Подсолнечник / Альтернариоз, с. 36–37, рис. 14"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Цветение и развитие плодов, основные стадии BBCH 6 и 7, служат контекстом повышенной восприимчивости. Более ранние проявления возможны.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Important facts"
+            },
+            {
+              "source": "vniimk-oilseed",
+              "locator": "Подсолнечник / Альтернариоз, с. 36–37, рис. 14"
+            },
+            {
+              "source": "jki-bbch",
+              "locator": "Phenological growth stages of sunflower / principal growth stages 6 and 7"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Тёплая влажная погода, дожди и роса способствуют развитию.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Factors favoring development and Important facts"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-septoria",
+          "distinguish": {
+            "text": "Округлый очаг с тёмными пикнидами внутри светлого центра больше поддерживает септориоз. Мелкие угловатые пятна у края листа и между жилками совместимы с альтернариозной пятнистостью.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Septoria leaf blight / Important facts"
+              },
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Septoria leaf blight / Symptoms and Figure 3"
+              },
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Alternaria leaf blight / Symptoms and Figures 1–3"
+              }
+            ]
+          }
+        },
+        {
+          "id": "sunflower-rust",
+          "distinguish": {
+            "text": "Проверьте рельеф. Плоские угловатые пятна отличаются от выпуклых пылящих пустул.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Alternaria leaf blight / Symptoms and Figures 1–3"
+              },
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Rust / Symptoms and Figures 2–3"
+              }
+            ]
+          }
+        },
+        {
+          "id": "sunflower-downy-mildew",
+          "distinguish": {
+            "text": "Угловатая форма сама по себе общая. При осмотре полезно различать тёмный некроз около края или кончика и светлую ткань с беловатым спороношением снизу.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Alternaria leaf blight / Symptoms and Figures 1–4"
+              },
+              {
+                "source": "eppo-plasha",
+                "locator": "Detection, pp. 350–351, Figs. 1–3 and local leaf infections"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Форма пятна и жёлтая кайма могут совпадать у разных пятнистостей. По этим признакам в одиночку не определяют вид возбудителя.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Important facts"
+            },
+            {
+              "source": "vniimk-oilseed",
+              "locator": "Подсолнечник / Альтернариоз, с. 36–37, рис. 14"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-septoria",
+          "field": "photos",
+          "text": "Снимите лист целиком и несколько отдельных пятен вблизи. Нужны край листа, жилки и центр развитого пятна.",
+          "without_photo": "Где больше пятен: между жилками и у края листа или на пластинке есть отдельные округлые пятна с чёрными точками в светлом центре?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Septoria leaf blight / Symptoms and Figure 3"
+            }
+          ]
+        },
+        {
+          "against": "sunflower-rust",
+          "field": "photos",
+          "text": "Снимите край листа с пятнами крупно и немного сбоку, чтобы было видно, плоские они или выпуклые.",
+          "without_photo": "У края листа пятна плоские и сливаются или видны отдельные выпуклые коричневые точки, которые пылят?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rust / Symptoms and Figures 2–3"
+            }
+          ]
+        },
+        {
+          "against": "sunflower-downy-mildew",
+          "field": "photos",
+          "text": "Пришлите чёткие кадры пятна сверху и снизу с видимым краем листа.",
+          "without_photo": "Опишите обе стороны: ткань у края тёмная и сухая или сверху светлая и под тем же пятном снизу есть беловатый налёт?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Symptoms and Figures 1–4"
+            },
+            {
+              "source": "eppo-plasha",
+              "locator": "Detection, pp. 350–351, Figs. 1–3 and local leaf infections"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "sunflower-downy-mildew",
+      "label": "Ложная мучнистая роса подсолнечника",
+      "kind": "disease",
+      "group": "sunflower-leaf-lesions",
+      "organs": [
+        {
+          "text": "При визуальном осмотре прежде всего оценивают обе стороны листа, общий рост и положение корзинки, если она сформировалась.",
+          "refs": [
+            {
+              "source": "eppo-plasha",
+              "locator": "Detection, pp. 350–351, Figs. 1–3"
+            },
+            {
+              "source": "rosselhoscenter-2023-lmr",
+              "locator": "Описание симптомов второй и третьей форм"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Светление ткани может идти вдоль жилок. При влажной погоде снизу под светлыми участками бывает беловатое спороношение. При системном поражении возможны укороченные междоузлия.",
+          "refs": [
+            {
+              "source": "eppo-plasha",
+              "locator": "Detection, pp. 350–351, Figs. 1–3"
+            }
+          ]
+        },
+        {
+          "text": "При локальной форме возможны отдельные угловатые светлые пятна, ограниченные жилками.",
+          "refs": [
+            {
+              "source": "eppo-plasha",
+              "locator": "Detection, p. 351, paragraph on local leaf infections"
+            },
+            {
+              "source": "rosselhoscenter-2023-lmr",
+              "locator": "Описание симптомов второй и третьей форм"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Системные симптомы возможны уже на семядолях, BBCH 09–10. Эта фаза описывает растение, а не подтверждает заболевание.",
+          "refs": [
+            {
+              "source": "eppo-plasha",
+              "locator": "Detection, p. 351, Figs. 4–5"
+            },
+            {
+              "source": "jki-bbch",
+              "locator": "Phenological growth stages of sunflower / codes 09, 10 and 12"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Переувлажнение при прохладных почвах вскоре после посева способствует ранней инфекции. Влажность помогает проявиться спороношению снизу.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Downy mildew / Factors favoring development"
+            },
+            {
+              "source": "eppo-plasha",
+              "locator": "Detection, pp. 350–351, Figs. 1–3"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-septoria",
+          "distinguish": {
+            "text": "Белый налёт под соответствующим участком хлороза и задержка роста поддерживают системную форму. Светлый отмерший центр с отдельными чёрными пикнидами поддерживает септориоз.",
+            "refs": [
+              {
+                "source": "eppo-plasha",
+                "locator": "Detection, pp. 350–351, Figs. 1–3"
+              },
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Septoria leaf blight / Symptoms and Figure 3"
+              }
+            ]
+          }
+        },
+        {
+          "id": "sunflower-rust",
+          "distinguish": {
+            "text": "Сравните отдельные ржаво-бурые пустулы с белым спороношением на нижней стороне под светлеющей тканью. Влажность и чёткость съёмки влияют на видимость.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Rust / Symptoms and Figures 1–3"
+              },
+              {
+                "source": "eppo-plasha",
+                "locator": "Detection, pp. 350–351, Figs. 1–3 and local leaf infections"
+              }
+            ]
+          }
+        },
+        {
+          "id": "sunflower-alternaria",
+          "distinguish": {
+            "text": "Угловатая форма сама по себе общая. При осмотре полезно различать тёмный некроз около края или кончика и светлую ткань с беловатым спороношением снизу.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Alternaria leaf blight / Symptoms and Figures 1–4"
+              },
+              {
+                "source": "eppo-plasha",
+                "locator": "Detection, pp. 350–351, Figs. 1–3 and local leaf infections"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Хлороз без вида обратной стороны листа может напоминать фитотоксичность. Отсутствие налёта на одном сухом снимке не исключает болезнь и не определяет расу возбудителя.",
+          "refs": [
+            {
+              "source": "eppo-plasha",
+              "locator": "Detection and Identification, pp. 350–352"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-septoria",
+          "field": "photos",
+          "text": "Снимите тот же светлый участок листа сверху и снизу. Если можете, покажите на общем кадре это растение рядом с соседним.",
+          "without_photo": "Посмотрите под светлым пятном: там есть беловатый пушок? Отстаёт ли это растение в росте от соседнего?",
+          "refs": [
+            {
+              "source": "eppo-plasha",
+              "locator": "Detection, pp. 350–351, Figs. 1–3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Septoria leaf blight / Symptoms and Figure 3"
+            }
+          ]
+        },
+        {
+          "against": "sunflower-rust",
+          "field": "photos",
+          "text": "Снимите обе стороны одного участка листа, чтобы сопоставить выпуклые точки и возможный налёт снизу.",
+          "without_photo": "Где видны изменения: отдельные ржавые бугорки или светлое пятно сверху и белый налёт прямо под ним?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rust / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "eppo-plasha",
+              "locator": "Detection, pp. 350–351, Figs. 1–3 and local leaf infections"
+            }
+          ]
+        },
+        {
+          "against": "sunflower-alternaria",
+          "field": "photos",
+          "text": "Пришлите чёткие кадры пятна сверху и снизу с видимым краем листа.",
+          "without_photo": "Опишите обе стороны: ткань у края тёмная и сухая или сверху светлая и под тем же пятном снизу есть беловатый налёт?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Alternaria leaf blight / Symptoms and Figures 1–4"
+            },
+            {
+              "source": "eppo-plasha",
+              "locator": "Detection, pp. 350–351, Figs. 1–3 and local leaf infections"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "inspect_leaf_underside",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "sunflower-beetle",
+      "label": "Объедание листьев подсолнечника насекомыми",
+      "kind": "pest",
+      "group": "sunflower-leaf-loss",
+      "organs": [
+        {
+          "text": "Семядоли и молодые листья. Для некоторых видов поражается преимущественно край пластинки.",
+          "refs": [
+            {
+              "source": "vniimk-insects",
+              "locator": "Раздел о свекловичном долгоносике, абзац о повреждении всходов"
+            },
+            {
+              "source": "ndsu-e824",
+              "locator": "Crop Damage, printed p. 3"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Выемки по краю совместимы с питанием отдельных жуков. У североамериканского листоеда из E-824 личинки могут выедать участки по всей пластинке.",
+          "refs": [
+            {
+              "source": "vniimk-insects",
+              "locator": "Раздел о свекловичном долгоносике, абзац о повреждении всходов"
+            },
+            {
+              "source": "ndsu-e824",
+              "locator": "Crop Damage, printed p. 3"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "На стадии всходов и в начале раскрытия листьев, например BBCH 09, 10 и 12, проверяют семядоли и первую пару настоящих листьев на свежие повреждения.",
+          "refs": [
+            {
+              "source": "vniimk-insects",
+              "locator": "Раздел о свекловичном долгоносике, абзац о повреждении всходов"
+            },
+            {
+              "source": "jki-bbch",
+              "locator": "Phenological growth stages of sunflower / codes 09, 10 and 12"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Период появления повреждений зависит от того, когда вредитель активен, а состав видов зависит от местности и погоды.",
+          "refs": [
+            {
+              "source": "vniimk-insects",
+              "locator": "Вводные абзацы о составе вредителей подсолнечника в России"
+            },
+            {
+              "source": "ndsu-e824",
+              "locator": "Crop Damage, printed p. 3"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-hail",
+          "distinguish": {
+            "text": "Насекомое, замеченное за питанием на свежем повреждении, помогает отделить объедание от массовых разрывов листа и ран стебля после града.",
+            "refs": [
+              {
+                "source": "vniimk-insects",
+                "locator": "Раздел о свекловичном долгоносике, абзац о повреждении всходов"
+              },
+              {
+                "source": "ndsu-e824",
+                "locator": "Crop Damage, printed p. 3"
+              },
+              {
+                "source": "unl-ec3028",
+                "locator": "Hail Damage / Figures 1–8, pp. 1–3"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Форма отверстия не определяет вид вредителя. Признаки питания листоеда из E-824 не доказывают, что этот североамериканский вид встречается в месте обращения.",
+          "refs": [
+            {
+              "source": "vniimk-insects",
+              "locator": "Раздел о свекловичном долгоносике, абзац о повреждении всходов"
+            },
+            {
+              "source": "ndsu-e824",
+              "locator": "Crop Damage, printed p. 3"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-hail",
+          "field": "photos",
+          "text": "Снимите свежие повреждения по краю листа. Если рядом есть насекомое, покажите его отдельно крупным планом.",
+          "without_photo": "Замечали ли вы жуков или личинок, которые питались у свежих выемок, либо разрывы появились одновременно после града?",
+          "refs": [
+            {
+              "source": "vniimk-insects",
+              "locator": "Раздел о свекловичном долгоносике, абзац о повреждении всходов"
+            },
+            {
+              "source": "ndsu-e824",
+              "locator": "Crop Damage, printed p. 3"
+            },
+            {
+              "source": "unl-ec3028",
+              "locator": "Hail Damage / Figures 1–8, pp. 1–3"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "inspect_leaf_underside",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "sunflower-hail",
+      "label": "Градовое повреждение подсолнечника",
+      "kind": "abiotic",
+      "group": "sunflower-leaf-loss",
+      "organs": [
+        {
+          "text": "Листья, стебли и корзинки. Возможны повреждения точки роста.",
+          "refs": [
+            {
+              "source": "unl-ec3028",
+              "locator": "Hail Damage / Figures 1–8, pp. 1–3"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Листья могут быть разорваны или сбиты, а на стеблях и корзинках остаются раны от ударов. Выраженность меняется по участку.",
+          "refs": [
+            {
+              "source": "unl-ec3028",
+              "locator": "Hail Damage / Figures 1–8, pp. 1–3"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "Время начала повреждений и наблюдение града на участке дают независимый контекст для проверки этой причины.",
+          "refs": [
+            {
+              "source": "unl-ec3028",
+              "locator": "Hail Damage / Figures 1–8, pp. 1–3"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-beetle",
+          "distinguish": {
+            "text": "Сопоставьте разрывы и травмы нескольких органов на соседних растениях с датой града. Жуки или личинки, замеченные за питанием, поддерживают другую причину.",
+            "refs": [
+              {
+                "source": "unl-ec3028",
+                "locator": "Hail Damage / Figures 1–8, pp. 1–3"
+              },
+              {
+                "source": "ndsu-e824",
+                "locator": "Crop Damage, printed p. 3"
+              },
+              {
+                "source": "vniimk-insects",
+                "locator": "Раздел о свекловичном долгоносике, абзац о повреждении всходов"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Единственный кадр оборванного листа не устанавливает причину или потери урожая. Повреждение не позволяет установить BBCH. Позднее на ранах могут появляться признаки вторичного поражения.",
+          "refs": [
+            {
+              "source": "unl-ec3028",
+              "locator": "Hail Damage / Figures 1–8, pp. 1–3"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-beetle",
+          "field": "photos",
+          "text": "Покажите рядом повреждения на листьях и на стеблях нескольких соседних растений.",
+          "without_photo": "После града одновременно появились разрывы на листьях и следы ударов на стеблях у нескольких соседних растений?",
+          "refs": [
+            {
+              "source": "unl-ec3028",
+              "locator": "Hail Damage / Figures 1–8, pp. 1–3"
+            },
+            {
+              "source": "ndsu-e824",
+              "locator": "Crop Damage, printed p. 3"
+            }
+          ]
+        },
+        {
+          "against": "sunflower-beetle",
+          "field": "weather",
+          "text": "Когда впервые заметили повреждения? Был ли непосредственно перед этим град на участке?",
+          "refs": [
+            {
+              "source": "unl-ec3028",
+              "locator": "Hail Damage / Figures 1–8, pp. 1–3"
+            },
+            {
+              "source": "ndsu-e824",
+              "locator": "Crop Damage, printed p. 3"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "sunflower-phoma",
+      "label": "Фомоз подсолнечника",
+      "kind": "disease",
+      "group": "sunflower-stem-lesions",
+      "organs": [
+        {
+          "text": "Стебель, особенно рядом с основанием черешка. Описано распространение инфекции с листа в стебель.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phoma black stem / Symptoms and Figure 3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phoma black stem / Important facts"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Неглубокие чёрные пятна могут располагаться вокруг мест прикрепления нескольких черешков на одном стебле.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phoma black stem / Symptoms and Figure 3"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "Частые дожди и наличие поблизости растительных остатков подсолнечника создают благоприятный контекст.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phoma black stem / Factors favoring development"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-phomopsis",
+          "distinguish": {
+            "text": "Короткое поверхностное чёрное пятно у черешка больше поддерживает фомоз. Длинное бурое пятно и потеря прочности стебля больше поддерживают фомопсис.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Phoma black stem / Symptoms and Figure 3"
+              },
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Phomopsis stem canker / Symptoms and Figures 1–3"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Цвет сам по себе недостаточен. Фомоз и фомопсис могут встречаться на одном стебле. По пятну фазу растения не устанавливают.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phoma black stem / Symptoms and Figure 3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phomopsis stem canker / Symptoms and Figures 1–3"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-phomopsis",
+          "field": "photos",
+          "text": "Снимите стебель сбоку так, чтобы были видны всё пятно, места прикрепления черешков и соседние междоузлия.",
+          "without_photo": "Пятно короткое и чёрное или бурое и тянется вдоль стебля через междоузлия?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phoma black stem / Symptoms and Figure 3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phomopsis stem canker / Symptoms and Figures 1–3"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "sunflower-phomopsis",
+      "label": "Фомопсис подсолнечника",
+      "kind": "disease",
+      "group": "sunflower-stem-lesions",
+      "organs": [
+        {
+          "text": "Нижние листья, черешки и стебель при стеблевой форме.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phomopsis stem canker / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "vniimk-oilseed",
+              "locator": "Подсолнечник / Фомопсис, с. 36, рис. 13"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Некроз может идти с листа через черешок. На стебле вокруг места его прикрепления формируется длинный бурый участок. Стебель может ослабевать, становиться полым и ломаться.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phomopsis stem canker / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "vniimk-oilseed",
+              "locator": "Подсолнечник / Фомопсис, с. 36, рис. 13"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "Дождливая погода и поражённые остатки подсолнечника поддерживают эту гипотезу только как полевой контекст.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phomopsis stem canker / Factors favoring development"
+            },
+            {
+              "source": "vniimk-oilseed",
+              "locator": "Подсолнечник / Фомопсис, с. 36, рис. 13"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-phoma",
+          "distinguish": {
+            "text": "Локальное поверхностное чёрное пятно больше поддерживает фомоз. Длинный бурый некроз вокруг черешка и ослабление стебля совместимы с фомопсисом.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Phomopsis stem canker / Symptoms and Figures 1–3"
+              },
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Phoma black stem / Symptoms and Figure 3"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Внешние признаки не определяют вид гриба. Для различения фомоза, фомопсиса и других стеблевых поражений могут потребоваться осмотр и лабораторное подтверждение. Признаки не кодируют фазу BBCH.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phomopsis stem canker / Important facts"
+            },
+            {
+              "source": "mathew-2015",
+              "locator": "Abstract and Materials and Methods / Phylogenetic analysis"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-phoma",
+          "field": "photos",
+          "text": "Покажите одним кадром повреждённый лист, его черешок и бурый участок стебля, если они сохранились.",
+          "without_photo": "Участок на стебле начинается у черешка и тянется вдоль стебля или ограничен небольшим тёмным пятном?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phomopsis stem canker / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "vniimk-oilseed",
+              "locator": "Подсолнечник / Фомопсис, с. 36, рис. 13"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Phoma black stem / Symptoms and Figure 3"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "sunflower-sclerotinia-head-rot",
+      "label": "Белая гниль корзинки подсолнечника",
+      "kind": "disease",
+      "group": "sunflower-head-rot",
+      "organs": [
+        {
+          "text": "Корзинка. Первый заметный очаг часто расположен на тыльной стороне, а мицелий и склероции могут находиться внутри.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Sclerotinia head rot / Symptoms and Figures 2–4"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Мягкий бурый участок с тыльной стороны со временем светлеет. Белый мицелий и твёрдые чёрные склероции поддерживают гипотезу.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Sclerotinia head rot / Symptoms and Figures 2–4"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Период цветения, основная стадия BBCH 6, и условия сразу после него полезны для полевой истории.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Sclerotinia head rot / Factors favoring development"
+            },
+            {
+              "source": "jki-bbch",
+              "locator": "Phenological growth stages of sunflower / principal growth stages 6 and 7"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Увлажнение почвы до цветения и длительное увлажнение растений во время или после цветения благоприятствуют развитию.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Sclerotinia head rot / Factors favoring development"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-rhizopus-head-rot",
+          "distinguish": {
+            "text": "Белый мицелий с твёрдыми чёрными склероциями поддерживает белую гниль. Тонкие сероватые нити в области предшествующей раны и мелкие тёмные структуры совместимы с сухой гнилью.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Sclerotinia head rot / Symptoms and Figures 2–4"
+              },
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Rhizopus head rot / Symptoms and Figures 1–3"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Бурое пятно снаружи корзинки встречается при разных гнилях. Без вида характерных структур диагноз по фотографии не подтверждают.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Sclerotinia head rot / Symptoms and Figures 2–4"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Sclerotinia head rot / Important facts"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rhizopus head rot / Symptoms and Figures 1–3"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-rhizopus-head-rot",
+          "field": "photos",
+          "text": "Покажите тыльную сторону корзинки и крупно белый налёт или тёмные образования, если они видны.",
+          "without_photo": "Что видно в уже открытой ткани: белый налёт с твёрдыми тёмными комочками или тонкие сероватые нити?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Sclerotinia head rot / Symptoms and Figures 2–4"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rhizopus head rot / Symptoms and Figures 1–3"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "sunflower-rhizopus-head-rot",
+      "label": "Сухая гниль корзинки подсолнечника",
+      "kind": "disease",
+      "group": "sunflower-head-rot",
+      "organs": [
+        {
+          "text": "Корзинка, включая ткань вокруг повреждения и пространство между семенами.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rhizopus head rot / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "vniimk-rhizopus",
+              "locator": "Абзацы о признаках поражённой корзинки и роли механических повреждений"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "После механической травмы может появиться тёмный очаг, который сначала размягчается, потом подсыхает и темнеет. В ткани иногда видны сероватые нити и мелкие тёмные структуры.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rhizopus head rot / Symptoms and Figures 1–3"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "Предшествующие раны после града, птиц или насекомых и тёплая влажная погода помогают объяснить развитие; сами по себе они диагноз не устанавливают.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rhizopus head rot / Factors favoring development and Important facts"
+            },
+            {
+              "source": "vniimk-rhizopus",
+              "locator": "Абзацы о признаках поражённой корзинки и роли механических повреждений"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-sclerotinia-head-rot",
+          "distinguish": {
+            "text": "Тонкие сероватые нити после ранения совместимы с сухой гнилью. Белый мицелий с твёрдыми чёрными склероциями больше поддерживает белую гниль.",
+            "refs": [
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Rhizopus head rot / Symptoms and Figures 1–3"
+              },
+              {
+                "source": "ndsu-pp1727",
+                "locator": "Sclerotinia head rot / Symptoms and Figures 2–4"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Размягчение или сухая ткань на одном ракурсе не различают гнили. Состояние очага меняется по мере развития болезни и не определяет точную фазу BBCH.",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rhizopus head rot / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rhizopus head rot / Important facts"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Sclerotinia head rot / Symptoms and Figures 2–4"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-sclerotinia-head-rot",
+          "field": "photos",
+          "text": "Снимите участок вокруг раны крупно и покажите, какого цвета видимый налёт.",
+          "without_photo": "Видели ли вы ранку до потемнения? Сейчас на участке тонкие сероватые нити или белый налёт с твёрдыми чёрными комочками?",
+          "refs": [
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Rhizopus head rot / Symptoms and Figures 1–3"
+            },
+            {
+              "source": "ndsu-pp1727",
+              "locator": "Sclerotinia head rot / Symptoms and Figures 2–4"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "sunflower-head-moth",
+      "label": "Подсолнечниковая огнёвка",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Корзинка, обёртка и семянки.",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Цветение и развитие семянок. Характер питания меняется с возрастом личинки.",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Огнёвка отмечена в обследованных посевах Воронежской области. Для другого района нужна проверка местных данных.",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Младшие личинки питаются частями цветков. Старшие могут проникать в семянки и донце. Сопутствующие нити и частицы на корзинке требуют осмотра.",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            },
+            {
+              "source": "vniimk-guide-2011",
+              "locator": "Раздел «Подсолнечниковая огнёвка»"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Нити и утрата цветков встречаются при разных повреждениях. Нужна морфология личинки и привязка повреждения к месту питания.",
+          "refs": [
+            {
+              "source": "vniimk-guide-2011",
+              "locator": "Раздел «Подсолнечниковая огнёвка»"
+            },
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "sunflower-head-insects",
+      "alternatives": [
+        {
+          "id": "sunflower-head-bollworm",
+          "distinguish": {
+            "text": "Сопоставьте направление повреждения в диске и донце с морфологией личинки. Полосы или нити в одиночку вид не определяют.",
+            "refs": [
+              {
+                "source": "vrn-sunflower",
+                "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+              },
+              {
+                "source": "vniimk-guide-2011",
+                "locator": "Раздел «Подсолнечниковая огнёвка»"
+              },
+              {
+                "source": "eppo-heliar",
+                "locator": "Detection and identification, Morphology, Larva"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-head-bollworm",
+          "field": "photos",
+          "text": "Если личинка подвижна, снимите её сбоку рядом с линейкой и покажите место, где она находится на корзинке.",
+          "without_photo": "Какова длина личинки и где свежие следы: среди цветков, в семянках или в толще корзинки?",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            },
+            {
+              "source": "vniimk-guide-2011",
+              "locator": "Раздел «Подсолнечниковая огнёвка»"
+            },
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sunflower-head-bollworm",
+      "label": "Хлопковая совка на подсолнечнике",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Корзинка и семянки.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях корзинки, наблюдения хлопковой совки в Краснодарском крае"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Период от бутонизации до созревания по наблюдениям ВНИИМК.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях корзинки, наблюдения хлопковой совки в Краснодарском крае"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Сведения ВНИИМК относятся к Краснодарскому краю. В Воронежской области вид также отмечен при обследованиях.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях корзинки, наблюдения хлопковой совки в Краснодарском крае"
+            },
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "У части возрастов заметны продольные линии и тёмные основания щетинок. Окраска и проявление полос меняются с возрастом.",
+          "refs": [
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        },
+        {
+          "text": "В обследованиях личинок отмечали в корзинках. Повреждение семянок само по себе вид не определяет.",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            },
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях корзинки, наблюдения хлопковой совки в Краснодарском крае"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Сходные гусеницы требуют осмотра, а некоторые виды комплекса различаются только специальными методами.",
+          "refs": [
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "sunflower-head-insects",
+      "alternatives": [
+        {
+          "id": "sunflower-head-moth",
+          "distinguish": {
+            "text": "Сопоставьте направление повреждения в диске и донце с морфологией личинки. Полосы или нити в одиночку вид не определяют.",
+            "refs": [
+              {
+                "source": "vrn-sunflower",
+                "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+              },
+              {
+                "source": "vniimk-guide-2011",
+                "locator": "Раздел «Подсолнечниковая огнёвка»"
+              },
+              {
+                "source": "eppo-heliar",
+                "locator": "Detection and identification, Morphology, Larva"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-head-moth",
+          "field": "photos",
+          "text": "Если личинка подвижна, снимите её сбоку рядом с линейкой и покажите место, где она находится на корзинке.",
+          "without_photo": "Какова длина личинки и где свежие следы: среди цветков, в семянках или в толще корзинки?",
+          "refs": [
+            {
+              "source": "vrn-sunflower",
+              "locator": "Результаты обследований подсолнечника, абзацы об огнёвке и совке"
+            },
+            {
+              "source": "vniimk-guide-2011",
+              "locator": "Раздел «Подсолнечниковая огнёвка»"
+            },
+            {
+              "source": "eppo-heliar",
+              "locator": "Detection and identification, Morphology, Larva"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sunflower-stem-longhorn",
+      "label": "Подсолнечниковый усач",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Сердцевина и нижняя часть стебля.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Осенью личинка может находиться у основания стебля.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "ВНИИМК описывает разную частоту встречаемости стеблевых вредителей по регионам. Для поля нужны местные наблюдения.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Личинка может прокладывать продольный ход по сердцевине к основанию стебля. Побег иногда ломается.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Один перелом без осмотра сердцевины неспецифичен. Форма хода помогает выбрать место осмотра.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            },
+            {
+              "source": "vniimk-stem-2019",
+              "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "sunflower-stem-borers",
+      "alternatives": [
+        {
+          "id": "sunflower-stem-mordellid",
+          "distinguish": {
+            "text": "Отметьте, тянется ли один ход к основанию или есть несколько узких извилистых ходов. Для определения вида нужна личинка или взрослая особь.",
+            "refs": [
+              {
+                "source": "semerenko-2023",
+                "locator": "Раздел о вредителях стебля"
+              },
+              {
+                "source": "vniimk-stem-2019",
+                "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-stem-mordellid",
+          "field": "photos",
+          "text": "Снимите продольный срез уже сломанного стебля, включая основание. При наличии личинки добавьте крупный кадр.",
+          "without_photo": "В изломе виден один ход к основанию или несколько узких ходов с поворотами? Есть ли личинки?",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            },
+            {
+              "source": "vniimk-stem-2019",
+              "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sunflower-stem-mordellid",
+      "label": "Шипоноски в стебле подсолнечника",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Сердцевина, в том числе нижняя часть стебля.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Остатки стеблей могут содержать зимующие личинки.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Данные ВНИИМК о встречаемости относятся к обследованным районам. В изломе вид личинки требует подтверждения.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Описаны узкие извилистые ходы личинок в сердцевине. Следы могут различаться по количеству и направлению.",
+          "refs": [
+            {
+              "source": "vniimk-stem-2019",
+              "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+            },
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Ломкость стебля и положение личинки в нижней части сами по себе не различают двух стеблевых вредителей.",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            },
+            {
+              "source": "vniimk-stem-2019",
+              "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "sunflower-stem-borers",
+      "alternatives": [
+        {
+          "id": "sunflower-stem-longhorn",
+          "distinguish": {
+            "text": "Отметьте, тянется ли один ход к основанию или есть несколько узких извилистых ходов. Для определения вида нужна личинка или взрослая особь.",
+            "refs": [
+              {
+                "source": "semerenko-2023",
+                "locator": "Раздел о вредителях стебля"
+              },
+              {
+                "source": "vniimk-stem-2019",
+                "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-stem-longhorn",
+          "field": "photos",
+          "text": "Снимите продольный срез уже сломанного стебля, включая основание. При наличии личинки добавьте крупный кадр.",
+          "without_photo": "В изломе виден один ход к основанию или несколько узких ходов с поворотами? Есть ли личинки?",
+          "refs": [
+            {
+              "source": "semerenko-2023",
+              "locator": "Раздел о вредителях стебля"
+            },
+            {
+              "source": "vniimk-stem-2019",
+              "locator": "Работа Курилова и соавторов, абзац о ходах шипоноски в сердцевине"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sunflower-wireworms",
+      "label": "Проволочники на всходах подсолнечника",
+      "kind": "pest",
+      "group": "sunflower-emergence-insects",
+      "organs": [
+        {
+          "text": "Проросток, корень и подземная часть стебля.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Прорастание и всходы.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "В России отмечены разные виды щелкунов. По расположению подземного повреждения вид не определяют.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Искать ходы или отверстия в семени и подземной части. Личинка щелкуна вытянутая, с плотными покровами.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Одиночный след без различимого насекомого требует полевой проверки.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            },
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-cutworms",
+          "distinguish": {
+            "text": "Различайте явный подрез побега на уровне почвы и отверстие или ход в подземной ткани. Проверьте форму личинки и привязку к растению.",
+            "refs": [
+              {
+                "source": "vniimk-emergence",
+                "locator": "Раздел «Щелкуны»"
+              },
+              {
+                "source": "vniimk-emergence",
+                "locator": "Раздел «Озимая совка»"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-cutworms",
+          "field": "photos",
+          "text": "Снимите основание подрезанного побега, корни и, если найдёте, личинку рядом с масштабом.",
+          "without_photo": "Стебель подрезан у земли или видно отверстие в его подземной части? Опишите форму личинки.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            },
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sunflower-cutworms",
+      "label": "Подгрызающие совки на всходах подсолнечника",
+      "kind": "pest",
+      "group": "sunflower-emergence-insects",
+      "organs": [
+        {
+          "text": "Основание стебля молодого растения.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Всходы и ранний рост.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Местные обследования нужны для определения численности и вида подгрызающих совок.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Подрезание побега у поверхности почвы и нахождение гусеницы рядом дают основание осмотреть зону изреживания.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Одиночный след без различимого насекомого требует полевой проверки.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            },
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "alternatives": [
+        {
+          "id": "sunflower-wireworms",
+          "distinguish": {
+            "text": "Различайте явный подрез побега на уровне почвы и отверстие или ход в подземной ткани. Проверьте форму личинки и привязку к растению.",
+            "refs": [
+              {
+                "source": "vniimk-emergence",
+                "locator": "Раздел «Щелкуны»"
+              },
+              {
+                "source": "vniimk-emergence",
+                "locator": "Раздел «Озимая совка»"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "sunflower-wireworms",
+          "field": "photos",
+          "text": "Снимите основание подрезанного побега, корни и, если найдёте, личинку рядом с масштабом.",
+          "without_photo": "Стебель подрезан у земли или видно отверстие в его подземной части? Опишите форму личинки.",
+          "refs": [
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Щелкуны»"
+            },
+            {
+              "source": "vniimk-emergence",
+              "locator": "Раздел «Озимая совка»"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "schema": "agro.v7.canary-execution-status/v1",
+  "date": "2026-11-20",
+  "timezone": "Asia/Yekaterinburg",
+  "source_baseline": "5e2a28a",
+  "decision": "STOPPED_UNKNOWN_PROVIDER_OUTCOME",
+  "case_id": "51599d8b05ab495085aa426aa0f39451",
+  "provider": "proxyapi",
+  "model": "qwen/qwen4-max",
+  "currency": "RUB",
+  "owner_authorization_received": true,
+  "owner_reported_provider_restrictions": true,
+  "provider_restrictions_machine_verified": false,
+  "local_authority_installed": true,
+  "paid_dispatches": 1,
+  "authorized_maximum_dispatches": 2,
+  "authorized_case_micro": 70000000,
+  "usage_derived_total_micro": null,
+  "new_reserved_micro": 30930600,
+  "prior_unresolved_exposure_micro": 10000000,
+  "combined_allocation_ceiling_micro": 80000000,
+  "case_state": "UNKNOWN_PROVIDER_OUTCOME",
+  "delivery_hold": true,
+  "financial_gate_closed": true,
+  "client_messages": 0,
+  "live_pdf": null,
+  "stages": {
+    "OBSERVING": {
+      "status": "UNKNOWN",
+      "planned_allowance_micro": 30930600,
+      "input_tokens": null,
+      "output_tokens": null,
+      "reasoning_tokens": null,
+      "attempt_id": "257dd84c2463497997807769bb545f12",
+      "request_id": null,
+      "elapsed_seconds": null,
+      "structured_result": null
+    },
+    "REASONING": {
+      "status": "NOT_DISPATCHED",
+      "planned_allowance_micro": 30930600,
+      "input_tokens": null,
+      "output_tokens": null,
+      "reasoning_tokens": null,
+      "attempt_id": null,
+      "request_id": null,
+      "elapsed_seconds": null,
+      "structured_result": null
+    }
+  },
+  "blockers": [
+    "observing_response_not_received",
+    "unknown_exposure_retained",
+    "no_additional_dispatch_authorized"
+  ],
+  "provider_key_budget_status": "OWNER_REPORTED",
+  "provider_hard_spend_cap_status": "NOT_VERIFIED",
+  "external_overspend_risk_accepted": true,
+  "authorization_basis": "local_limit_with_accepted_external_risk",
+  "owner_supplied_dashboard": {
+    "request_id": "5067973d-d528-4cc2-9f8e-6a711b411fb9",
+    "input_tokens": 6722,
+    "output_tokens": 1024,
+    "charge_micro": 2938200,
+    "reconciliation_status": "NOT_RECONCILED",
+    "source": "owner screenshots; no original response envelope"
+  }
+}

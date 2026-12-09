@@ -457,6 +457,7 @@ def atomic_update_json(
     default: Any,
     payload_validator: PayloadValidator | None = None,
     pretty: bool = True,
+    skip_unchanged: bool = False,
     mode: int = 0o600,
     fault_hook: FaultHook | None = None,
 ) -> Any:
@@ -479,6 +480,9 @@ def atomic_update_json(
             if not isinstance(updated, Mapping):
                 raise AtomicValidationError(f"validated JSON payload must be an object: {path}")
             validated = payload_validator(updated, str(path))
+        # Compare against original bytes: callbacks may mutate nested objects.
+        if skip_unchanged and expected is not None and validated == json.loads(raw):
+            return validated
         content = pretty_json_bytes(validated) if pretty else canonical_json_bytes(validated)
 
         def validate_json(candidate: Path) -> None:

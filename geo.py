@@ -69,9 +69,10 @@ from outbound import _clean_value, parse_intake_md
 import regions as regions_mod
 from survey_timing import GeoSurveyTimingV1, parse_intake_survey_date
 from state_atomicity import atomic_update_json, atomic_write_json
+from runtime_paths import configured_path
 
 HERE = Path(__file__).resolve().parent
-CACHE_PATH = HERE / "geo_cache.json"
+CACHE_PATH = configured_path("AGROPIPE_GEO_CACHE_PATH", HERE / "geo_cache.json")
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 GPS_IFD_TAG = 0x8825
 

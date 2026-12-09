@@ -1,17 +1,4 @@
-"""Футер «вид определён» и карточка первой страницы считают одно правило 4.
-
-build_case.build_footer() считал «вид определён» по своему порогу –
-ведущая >= 50, без разрыва V1/V2 и без условия «ведущая тяжелее
-«не определено»». Карточка полного заключения и лист решения считают
-установленность по version_rows.py (AUDIT.md, К1 и В2). В одном документе
-футер мог сказать «вид определён по всем объектам», а карточка –
-«Диагноз не установлен».
-
-На неизменённом эталоне kurgan_sunflower пороги совпадают (ни у одного
-объекта нет ведущей >= 50 при разрыве < 15 п.п.), поэтому расхождение
-показано на вариантах этого эталона, собранных здесь: объект A с другими
-весами, остальные поля не тронуты. Порог держится в тесте намеренно.
-"""
+"""R09.1: footer cannot infer a confirmed cause from hypothesis weights."""
 from __future__ import annotations
 
 import copy
@@ -29,15 +16,6 @@ ROOT = Path(__file__).resolve().parent.parent
 KURGAN = ROOT / "experiments" / "visual-v2" / "fixtures" / "kurgan_sunflower.json"
 
 
-def _established(versions: list[dict]) -> bool:
-    real = [v for v in versions if not v["name"].strip().lower().startswith("не определ")]
-    if not real:
-        return False
-    und = sum(v["p"] for v in versions if v["name"].strip().lower().startswith("не определ"))
-    gap = real[0]["p"] - real[1]["p"] if len(real) > 1 else 100
-    return real[0]["p"] >= 50 and gap >= 15 and und < real[0]["p"]
-
-
 def _species_clause(objects: list[dict], t: dict) -> str:
     footer = build_footer(objects, "актуально", t)
     for key in ("footer_species_none", "footer_species_all", "footer_species_partial"):
@@ -47,10 +25,7 @@ def _species_clause(objects: list[dict], t: dict) -> str:
 
 
 def _expected_clause(objects: list[dict]) -> str:
-    established = [_established(o["versions"]) for o in objects]
-    if not any(established):
-        return "footer_species_none"
-    return "footer_species_all" if all(established) else "footer_species_partial"
+    return "footer_species_none"
 
 
 def _object_a_with(weights: list[int]) -> dict:

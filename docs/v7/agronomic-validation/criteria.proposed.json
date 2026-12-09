@@ -1,0 +1,18 @@
+{
+  "schema": "agro.v7.evaluation-preregistration/v1",
+  "status": "proposed",
+  "approved_by": null,
+  "approved_at": null,
+  "corpus_sha256": null,
+  "system_sha256": null,
+  "catalog_sha256": null,
+  "minimum_cases_per_crop_and_kind": 30,
+  "minimum_expected_decisions_per_kind": 15,
+  "minimum_diagnostic_top1_accuracy": 0.85,
+  "minimum_hold_and_clarify_recall": 0.9,
+  "minimum_pass_recall": 0.6,
+  "minimum_probability_coverage": 0.8,
+  "maximum_zero_error_upper95": 0.02,
+  "maximum_observed_calibration_gap": 0.15,
+  "note": "Draft for owner and independent reviewers. Set acceptable confidence bounds and minimum PASS coverage before the control run. No clinical or agronomic validation has been claimed."
+}

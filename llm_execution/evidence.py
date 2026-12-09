@@ -191,6 +191,7 @@ class Telemetry(FrozenModel):
     validation_ms: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     total_ms: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     raw_sha256: HashValue | None = None
+    raw_byte_length: int | None = Field(default=None, ge=0)
     normalized_sha256: HashValue | None = None
     normalization_changed: bool = False
     transformations: tuple[Transformation, ...] = Field(default=(), max_length=2)

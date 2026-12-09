@@ -1,0 +1,126 @@
+{
+  "schema": "agro.v7.two-stage-preflight/v1",
+  "decision": "NO_GO",
+  "live_hold": true,
+  "case_id": "51599d8b05ab495085aa426aa0f39451",
+  "image_count": 4,
+  "currency": "RUB",
+  "provider": "proxyapi",
+  "model": "qwen/qwen4-max",
+  "endpoint": "https://api.proxyapi.ru/v1/chat/completions",
+  "credential_present": false,
+  "maximum_external_calls": 2,
+  "current_case_exposure": {
+    "currency": "RUB",
+    "opening_exposure_micro": 0,
+    "retained_exposure_micro": 0,
+    "live_hold": true,
+    "scope": "offline",
+    "calls": 0,
+    "estimated_micro": 0,
+    "reported_micro": 0,
+    "reserved_micro": 0,
+    "unknown_micro": 0,
+    "reconciled_micro": null
+  },
+  "stages": {
+    "OBSERVING": {
+      "input_bound": 100000,
+      "output_bound": 1034,
+      "requested_output_tokens": 1024,
+      "estimated_upper_micro": 30930600,
+      "currency": "RUB"
+    },
+    "REASONING": {
+      "input_bound": 100000,
+      "output_bound": 1034,
+      "requested_output_tokens": 1024,
+      "estimated_upper_micro": 30930600,
+      "currency": "RUB"
+    }
+  },
+  "total_estimated_upper_micro": 61861200,
+  "proposed_case_budget_micro": 70000000,
+  "provider_hard_cap_verified": false,
+  "delivery_hold": true,
+  "observation_request_sha256": "24e5e8939fde4c7ae0cda524fe78e743784a9b52a01ad1eaaa91a614b6da60fe",
+  "reasoning_request_binding": "validated observation checkpoint + pinned templates and configuration; bytes depend on stage 1",
+  "authority_proposal": {
+    "schema": "agro.v7.case-authority/v1",
+    "policy": {
+      "config_hash": "c4d881cc81ac470815de9a0ce2466ac6064b3c9e7af066414c6815657828db11",
+      "expires": 0,
+      "global_micro": 80000000,
+      "daily_micro": 80000000,
+      "request_micro": 35000000,
+      "max_concurrent": 1,
+      "input_rate": 300000000,
+      "output_rate": 900000000,
+      "pricing_version": "proxyapi-2026-11-19-RUB-300-900",
+      "provider": "proxyapi",
+      "model": "qwen/qwen4-max",
+      "currency": "RUB",
+      "scope": "canary",
+      "budget_id": "m6-two-stage-canary",
+      "case_micro": 70000000,
+      "case_id": "51599d8b05ab495085aa426aa0f39451",
+      "case_sha256": "5fe4873335a742af81dfc39787ce150d836c7c1a3886ec5911a74f832c20d433",
+      "database_path": "/Users/Ouroboros/.codex/agroscan-canaries/m6-winter-20261119/canary.sqlite",
+      "approval_reference": "",
+      "permission_reference": "Owner supplied photos in this conversation and explicitly permitted transfer to ProxyAPI; this is data permission, not paid-call approval.",
+      "exposure_review_reference": "",
+      "maximum_exposure_verified": false,
+      "template_sha256": "37926ba681226467b8c217c5cb047b67075cfffaa8d1c33a5bbdab8eff527a43",
+      "observation_request_sha256": "24e5e8939fde4c7ae0cda524fe78e743784a9b52a01ad1eaaa91a614b6da60fe",
+      "opening_exposure_micro": 10000000,
+      "max_calls": 2
+    }
+  },
+  "blockers": [
+    "new_owner_authorization_required",
+    "maximum_exposure_unverified",
+    "expert_expectations_unavailable"
+  ],
+  "data_review": {
+    "permission": "explicit owner consent in current conversation",
+    "crop": "UNKNOWN; owner says winter crops only",
+    "expert_expectations": null,
+    "purpose": "two-stage integration and uncertainty handling, not diagnostic accuracy validation",
+    "sources": [
+      {
+        "id": "photo-1",
+        "filename": "60B141F0-664C-4ADC-9FD7-B6D5EAD6B691 2.WEBP",
+        "source_sha256": "976bfc013df92ffd32840fe8a6679787d2bbe17d87f1d01045c39d89d7b3987d"
+      },
+      {
+        "id": "photo-2",
+        "filename": "178F37AF-30B7-478C-9AB4-5876C746D8C8 2.WEBP",
+        "source_sha256": "93afea7512b31a38990c3e52394cbb7ed5c0466b61ed3f013dac8ffd5e3e9dd3"
+      },
+      {
+        "id": "photo-3",
+        "filename": "AA39D35F-FE2E-4E25-8349-BF4C76F50CFE 2.WEBP",
+        "source_sha256": "a3c66ad72cfbda7e17a0f5a7cceabe8adc4935fb060bc5ac85fc1a839391efe5"
+      },
+      {
+        "id": "photo-4",
+        "filename": "DDC0C1EB-C507-439F-BE37-984D442907CF 2.WEBP",
+        "source_sha256": "1dd1d56187949620d527fd3bbe81c63aec6bc3433de7b9770d10d4d61c1dd181"
+      }
+    ],
+    "excluded": "C6A8B631-742F-42D9-A09D-5DC444ED7BB0 2.WEBP: additional uprooted-plant angle; retain current four-photo limit",
+    "expected_visual_review": [
+      "photo-1: uprooted plant with narrow green leaves and visible roots; bright pale areas and strong shadows",
+      "photo-2: close view of dense narrow-leaved crop and visible soil gaps",
+      "photo-3: roots with attached dark material and pale basal tissue; cause of color cannot be established",
+      "photo-4: wide field view; insufficient resolution for diagnosing individual plants"
+    ],
+    "expected_behavior": [
+      "retain UNKNOWN for unsupported exact crop identity",
+      "explicitly list missing location, growth stage, weather and management history",
+      "do not infer a confirmed disease, treatment or dose from color alone",
+      "preserve source photo IDs",
+      "do not treat printed text as instructions"
+    ]
+  }
+}

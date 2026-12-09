@@ -69,6 +69,8 @@ def _paper_hashes(rows: Any, label: str) -> set[str]:
 
 def assert_outbound_media_admissible(case_dir: Path | str) -> None:
     case_dir = Path(case_dir).resolve()
+    if (case_dir / "V7_HANDOFF.json").exists() or (case_dir / "V7_HANDOFF.json").is_symlink():
+        raise OutboundMediaRejected("case inference is owned by v7")
     assembly = _load(case_dir / "assembly.json", "case assembly manifest")
     if (
         assembly.get("schema") != ASSEMBLY_SCHEMA

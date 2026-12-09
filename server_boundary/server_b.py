@@ -94,6 +94,8 @@ class ServerBService:
         execution_profile_id: str | None = None,
         routes=None,
         release=None,
+        case_budget=None,
+        pilot_budget=None,
         terminal_retention_days: int = 30,
         tombstone_retention_days: int = 90,
     ):
@@ -106,6 +108,8 @@ class ServerBService:
         self.execution_profile_id = execution_profile_id
         self.routes = dict(routes or {})
         self.release = release
+        self.case_budget = case_budget
+        self.pilot_budget = pilot_budget
         self.state_store = state_store or MemoryBJobStore()
         self.state_store.initialize()
         if replay_store is None:
@@ -135,6 +139,10 @@ class ServerBService:
             terminal_retention_days=self.terminal_retention_days,
             tombstone_retention_days=self.tombstone_retention_days,
         )
+        from .protected_reasoning import ProtectedReasoning
+        protected_root = (self.state_store.path.parent / 'protected-reasoning'
+                          if isinstance(self.state_store, SQLiteBJobStore) else self.temporary_root / 'protected-reasoning')
+        ProtectedReasoning(protected_root).purge(current.timestamp())
         replay_removed = self.replay_store.cleanup(current, skew_seconds=60)
         return {
             "expired": expired,
@@ -182,12 +190,37 @@ class ServerBService:
         now: datetime | None = None,
         execution_owner: str | None = None,
     ) -> bytes:
+        from .reasoning_successor import require_b_context
+        require_b_context()
         current = now or datetime.now(timezone.utc)
         self.maintenance(now=current)
         self.limits.validate_request_bytes(serialized)
         job, artifact_bytes, media_bytes, envelope = self._open_job(
             serialized, now=now, content=True
         )
+        require_b_context(job)
+        from .first_case_budget import PROTECTED_CASE_ID, BudgetStop, case_correlation
+        from .contracts import PilotRoutedJobV1
+        historical = job.correlation_id == case_correlation(PROTECTED_CASE_ID)
+        pilot = isinstance(job, PilotRoutedJobV1)
+        if historical:
+            if self.case_budget is None:
+                raise BudgetStop('protected case requires a persistent budget ledger')
+            if (pilot or job.correlation_id != self.case_budget.correlation
+                    or job.attempt_number != 1):
+                raise BudgetStop('historical case budget identity or attempt mismatch')
+        elif pilot:
+            if self.pilot_budget is None or job.attempt_number != 1:
+                raise BudgetStop('pilot requires its independent budget ledger')
+        elif self.case_budget is not None or (
+                getattr(job, 'route', None) is not None
+                and getattr(self.routes.get(job.route.route_id), 'provider', None) is not None
+                and self.routes[job.route.route_id].provider.provider_name == 'anthropic') or (
+                self.pilot_budget is not None and getattr(job,'route',None) is not None):
+            raise BudgetStop('routed case has no authorized budget identity')
+        from .test_authorization_budget import is_test
+        if pilot:
+            self.pilot_budget.bind_test_authorization(job,already_registered=self.state_store.get(job.job_id) is not None)
         replay_disposition = self._begin_replay(envelope, current)
         if replay_disposition != ReplayDisposition.NEW:
             existing = self.state_store.get(job.job_id)
@@ -283,15 +316,42 @@ class ServerBService:
             ).model_copy(update={"idempotency_key": job.idempotency_key})
             self._verify_materialized_request(job, request)
             plan = selected.prepare(job, request, hydrate_request(request, case_dir)) if selected else None
+            pilot_binding = None
+            if historical and self.case_budget is not None:
+                if plan is None:
+                    raise ProtocolError('first-case budget requires a routed execution')
+                self.case_budget.bind(plan, job)
+            elif pilot:
+                if plan is None:
+                    raise ProtocolError('pilot budget requires a routed execution')
+                pilot_binding = self.pilot_budget.bind(plan, job, a_keys=self.a_verification_keys)
+            from .protected_reasoning import ProtectedReasoning
+            vault_root = (self.state_store.path.parent / 'protected-reasoning'
+                          if isinstance(self.state_store, SQLiteBJobStore)
+                          else self.temporary_root / 'protected-reasoning')
+            vault = ProtectedReasoning(vault_root)
+            if route and job.stage.value == "reasoning":vault.keys.check()
+            privacy_rejection = []
+            def protected_validate(raw, output, response, inputs):
+                try:return vault.preserve(job, self.release, raw, output, None, response, inputs)
+                except PrivacyError as exc:
+                    privacy_rejection.append(exc)
+                    return ['result_privacy_rejected']
             result = LLMExecutor(
                 plan.provider if plan else self.provider, RetryPolicy() if plan else self.retry_policy,
                 job_id=job.job_id, profile_id=route.execution_profile_id if route else self.execution_profile_id,
                 prepared_plan=plan, route_id=route.route_id if route else None,
+                memory_outputs=job.stage.value == "reasoning",
+                reasoning_validator=protected_validate if route else None,
                 telemetry_sink=(self.state_store.save_telemetry
                                 if isinstance(self.state_store, SQLiteBJobStore) else None),
             ).execute(request, case_dir)
             self._verify_execution_result(request, result)
             privacy_failure = None
+            if privacy_rejection:
+                exc = privacy_rejection[0]
+                privacy_failure = exc.evidence if isinstance(exc, ResultPrivacyError) else None
+                result = result.model_copy(update={'error_category': 'result_privacy_rejected_' + privacy_error_code(exc), 'error_message': None})
             if result.validated_structured_output is not None:
                 try:
                     assert_result_privacy(job.stage, result.validated_structured_output)
@@ -343,6 +403,8 @@ class ServerBService:
             if response_payload.status == RemoteJobStatus.UNKNOWN_AMBIGUOUS
             else BJobState.FAILED
         )
+        if pilot_binding is not None:
+            pilot_binding.finish(durable_state == BJobState.SUCCEEDED)
         self.state_store.complete(
             job.job_id,
             job.request_checksum,
@@ -353,6 +415,8 @@ class ServerBService:
             response_payload.error_category,
             completed_at,
         )
+        if historical and self.case_budget is not None:
+            self.case_budget.finish(job, durable_state == BJobState.SUCCEEDED)
         self._checkpoint("after_durable_result", job)
         self._log(
             job,
@@ -455,6 +519,10 @@ class ServerBService:
         return record
 
     def reconcile(self, serialized: bytes, *, now: datetime | None = None) -> bytes:
+        from .reasoning_successor import require_b_context
+        import os
+        from .reasoning_supersession import require_b_unfenced
+        if 'AGROPIPE_RONLY_FENCE_ROOT' in os.environ: require_b_unfenced()
         current = now or datetime.now(timezone.utc)
         self.maintenance(now=current)
         self.limits.validate_request_bytes(serialized)
@@ -464,7 +532,39 @@ class ServerBService:
             return self._cached_transport_result(record, current, refresh=True)
         raise RemoteJobPending(record.state.value)
 
+    def reasoning_review(self, serialized: bytes, *, now=None) -> bytes:
+        """Authenticated read-only retrieval; never dispatches or changes a job."""
+        current = now or datetime.now(timezone.utc)
+        self.limits.validate_request_bytes(serialized)
+        job, _, _, envelope = self._open_job(serialized, now=now, content=False)
+        record = self._accept_existing_envelope(job, envelope, current)
+        result, _ = self._durable_result(record)
+        if result.status != RemoteJobStatus.FAILED or result.error_category != 'semantic_validation':
+            raise ProtocolError('not a semantic failure')
+        from .protected_reasoning import ProtectedReasoning
+        root = (self.state_store.path.parent / 'protected-reasoning'
+                if isinstance(self.state_store, SQLiteBJobStore) else self.temporary_root / 'protected-reasoning')
+        value = ProtectedReasoning(root).load(job)
+        if value['release'] != self.release or value['route_sha256'] != job.route.route_sha256:
+            raise ProtocolError('review release mismatch')
+        # No raw or rejected original crosses this endpoint. Only the signed
+        # derivation certificate and fully revalidated candidate are returned.
+        value.pop('raw_output')
+        value.pop('original')
+        value['validation_errors'] = ['semantic_validation']
+        value['repair_validation_errors'] = ['local_validation_failed'] if value.get('repair_validation_errors') else []
+        value['repair_version'] = 'refs-only-v1'
+        value['failure_result_checksum'] = result.result_checksum
+        response = sign_payload(value, direction='b_to_a', payload_type='reasoning_review',
+                                key_id=self.signing_key_id, secret=self.signing_secret, now=current)
+        self.limits.validate_response_bytes(response)
+        return response
+
     def cancel_pending(self, serialized: bytes, *, now: datetime | None = None) -> str:
+        from .reasoning_successor import require_b_context
+        import os
+        from .reasoning_supersession import require_b_unfenced
+        if 'AGROPIPE_RONLY_FENCE_ROOT' in os.environ: require_b_unfenced()
         current = now or datetime.now(timezone.utc)
         self.maintenance(now=current)
         self.limits.validate_request_bytes(serialized)
@@ -583,6 +683,7 @@ class ServerBService:
     ) -> None:
         filenames = {
             "intake": "intake.md",
+            "treatment_history": "treatment_history.md",
             "transcript": "voice.txt",
             "extraction": "extraction.json",
             "score": "score.json",
@@ -694,6 +795,10 @@ class ServerBService:
             "started_at": started_at.isoformat(),
             "finished_at": finished_at.isoformat(),
         }
+        if job.stage.value == 'reasoning' and result.status != ExecutionStatus.SUCCESS:
+            # Detailed validator messages stay inside the encrypted artifact.
+            # Keep the signed failure contract, without rejected text fragments.
+            payload['validation']['errors'] = ['reasoning_validation_failed'] if result.validation.errors else []
         if getattr(job, 'route', None) is not None:
             payload.update(schema='agro.remote_llm.result/v1.1', protocol_version='1.1',
                            route=job.route.model_dump(mode='json'))

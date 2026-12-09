@@ -81,7 +81,23 @@ def test_existing_reasoning_fixtures(stem, hermetic_env):
     cropcalc = FIXTURES / f"cropcalc_{stem}.json"
     if cropcalc.is_file():
         args.append(str(cropcalc))
-    run_check(args, hermetic_env)
+    if stem == "nut_saratov":
+        # Immutable legacy example remains structurally readable, but its active
+        # prescriptions/thresholds must no longer pass the R09 admission policy.
+        result = subprocess.run([sys.executable, *args], cwd=REPO_ROOT,
+                                env=hermetic_env, capture_output=True, text=True)
+        assert result.returncode == 1
+        assert "R09 protection[0].limit" in result.stdout
+        assert "R09 survey[0].threshold" in result.stdout
+        assert all(line.startswith("FAIL  R09 ") or "справочник культуры" in line
+                   for line in result.stdout.splitlines())
+    else:
+        result = subprocess.run([sys.executable, *args], cwd=REPO_ROOT,
+                                env=hermetic_env, capture_output=True, text=True)
+        assert result.returncode == 1
+        assert result.stdout.splitlines() == [
+            "FAIL  R09 harvest_readiness.ready: нет актуальных согласованных признаков спелости или приложенного источника"
+        ]
 
 
 @pytest.mark.fast

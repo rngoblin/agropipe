@@ -69,11 +69,12 @@ from state_atomicity import (
     sha256_bytes,
     sha256_file,
 )
+from runtime_paths import configured_path
 
 HERE = Path(__file__).parent
 API = "https://platform-api2.max.ru"
 
-CASES_DIR = HERE / "cases"
+CASES_DIR = configured_path("AGROPIPE_CASES_DIR", HERE / "cases")
 
 # TASK_polish_queue.md, блок B: настройки, которые меняются без правки кода –
 # пороги брошенного черновика (B4) и список полей, которые B3 переспрашивает
@@ -150,7 +151,7 @@ HOUSEKEEPING_INTERVAL = 1200    # секунд, реже основного ци
 # задача всё равно продолжит работать в том же процессе и заметит остывшую
 # отметку). heartbeat_stale_hours – тот же ключ читает и dashboard/config.py,
 # показывая свежесть в разделе здоровья – одно число, не два расходящихся.
-HEARTBEAT_PATH = HERE / "heartbeat.txt"
+HEARTBEAT_PATH = configured_path("AGROPIPE_HEARTBEAT_PATH", HERE / "heartbeat.txt")
 HEARTBEAT_INTERVAL = 3600           # секунд – "раз в час" из задачи, буквально
 HEARTBEAT_WATCHDOG_INTERVAL = 600   # секунд между проверками свежести
 HEARTBEAT_STALE_HOURS = _BOT_CONFIG.get("heartbeat_stale_hours", 2)
@@ -360,6 +361,15 @@ async def notify_owner(api: MaxAPI, text: str, log=None, buttons=None):
     она её и ставит."""
     log = log or (lambda kind, payload: None)
     if not OWNER_USER_ID:
+        return
+    import autonomous
+    if autonomous.enabled():
+        import dashboard.config as config
+        root=Path(os.environ.get('AGROPIPE_STATE_DIR',config.STATE_DIR))/'owner-notifications'
+        try:
+            await autonomous.notice(api,root,'operational',int(OWNER_USER_ID),
+                text='AGROSCAN: требуется внимание к обработке или доставке. Материалы сохранены; автоматический повтор неопределённой отправки запрещён.')
+        except Exception:log('notify_error',{'category':'durable_notification_unavailable'})
         return
     try:
         now = time.monotonic()
@@ -866,6 +876,8 @@ def recent_case_dir(user_id) -> Path | None:
     if (datetime.now() - assembled_at).total_seconds() > LAST_CASE_WINDOW_MINUTES * 60:
         return None
     case_dir = CASES_DIR / data["case_id"]
+    if (case_dir / "V7_HANDOFF.json").exists():
+        return None  # New material must not mutate the transferred snapshot.
     return case_dir if case_dir.is_dir() else None
 
 
@@ -1404,6 +1416,10 @@ def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: in
     seeding_rate = _field_value(fields, "норма высева")
     harvest_target = _field_value(fields, "цель уборки")
     counts = _field_value(fields, "подсчёты")
+    # R10-V5: вносимые удобрения, обработка семян и цель обследования.
+    fertilizers = _field_value(fields, "удобрения")
+    seed_treatment = _field_value(fields, "обработка семян")
+    survey_purpose = _field_value(fields, "цель обследования")
     lines = [
         f"съёмка:        {survey_date}" if survey_date else "съёмка:        не заявлена",
         f"обращение:     {datetime.now().strftime('%d.%m.%Y')}",
@@ -1417,6 +1433,9 @@ def _render_intake_md(meta: dict, exif_present: bool, photos_n: int, voice_n: in
         f"площадь:       {area}" if area else "площадь:       не заявлена",
         f"дата сева:     {sowing_date}" if sowing_date else "дата сева:     не заявлена",
         f"предшественник: {predecessor}" if predecessor else "предшественник: не заявлен",
+        f"удобрения:     {fertilizers}" if fertilizers else "удобрения:     не заявлены",
+        f"обработка семян: {seed_treatment}" if seed_treatment else "обработка семян: не заявлена",
+        f"цель обследования: {survey_purpose}" if survey_purpose else "цель обследования: не заявлена",
         f"обработки сезона: {treatments}" if treatments else "обработки сезона: не заявлены",
         f"норма высева:  {seeding_rate}" if seeding_rate else "норма высева:  не заявлена",
         f"цель уборки:   {harvest_target}" if harvest_target else "цель уборки:   не заявлена",
@@ -1463,6 +1482,8 @@ def _assert_media_ready_for_commit(
     voice: int,
 ) -> dict:
     try:
+        if os.environ.get('AGROPIPE_V63_INTAKE') == '1' and not 4 <= photos <= 6:
+            raise ValueError('V6.3 requires 4–6 photographs; draft preserved')
         report = media_retention.validate_media_invariants(
             case_dir,
             expected_photos=photos,
@@ -1592,7 +1613,11 @@ def _finish_assembly_recovery(user_id, case_dir: Path, payload: dict) -> tuple[s
         "committed_at": payload.get("committed_at") or datetime.now().isoformat(),
         "media_invariants": media_invariants,
     }
-    atomic_write_json(case_dir / "assembly.json", committed)
+    if payload.get('status') != 'committed':
+        atomic_write_json(case_dir / "assembly.json", committed)
+    import client_access
+    if client_access.requires_client_admission(user_id):
+        client_access.reserve_case(case_dir)
     atomic_write_json(_assembly_index_path(payload["assembly_id"]), committed, expected_sha256=None)
     atomic_write_json(_assembly_user_path(user_id), committed)
     draft = draft_dir(user_id)
@@ -1612,6 +1637,8 @@ async def assemble_case(
     *,
     fault_hook=None,
 ) -> tuple[str, str]:
+    from pipeline_timing import now as timing_now, record as timing_record
+    timing_started = timing_now()
     log = log or (lambda kind, payload: None)
     d = draft_dir(user_id)
 
@@ -1625,6 +1652,13 @@ async def assemble_case(
                 return _finish_assembly_recovery(user_id, case_dir, payload)
         raise FileNotFoundError(f"draft is missing for user {user_id}")
 
+    import client_access
+    if client_access.requires_client_admission(user_id) and not client_access.store().can_start(user_id):
+        # Existing committed assembly can be recovered even when all quota is held.
+        existing = _find_assembled_case(_assembly_identity(user_id, meta, d))
+        if existing is not None:
+            return _finish_assembly_recovery(user_id, *existing)
+        raise client_access.AccessDenied('access_unavailable_or_quota_exhausted')
     assembly_id = _assembly_identity(user_id, meta, d)
     existing = _find_assembled_case(assembly_id)
     if existing is not None:
@@ -1752,6 +1786,8 @@ async def assemble_case(
     atomic_write_json(case_dir / "assembly.json", committed)
     atomic_write_json(_assembly_index_path(assembly_id), committed, expected_sha256=None)
     atomic_write_json(_assembly_user_path(user_id), committed)
+    if client_access.requires_client_admission(user_id):
+        client_access.reserve_case(case_dir)
 
     if fault_hook is not None:
         fault_hook("after_mapping", _assembly_index_path(assembly_id))
@@ -1764,12 +1800,22 @@ async def assemble_case(
     finalize_intake_session(user_id, case_id)
     if fault_hook is not None:
         fault_hook("after_last_case", _last_case_marker_path(user_id))
+    timing_record(case_dir, "assembly", "SUCCEEDED", started_at=timing_started, ended_at=timing_now())
+    # Session start is a local wall time recorded by this same host.
+    try:
+        session = _load_intake_session(user_id) or {}
+        intake_start = session.get("started_at")
+        if intake_start:
+            intake_start = datetime.fromisoformat(intake_start).astimezone().isoformat()
+    except (OSError, ValueError, CorruptStateError):
+        intake_start = None
+    timing_record(case_dir, "max_intake", "SUCCEEDED", started_at=intake_start, ended_at=timing_started)
     log("case_assembled", {"case_id": case_id, "user_id": user_id,
                             "photos": photos_n, "voice": voice_n, "comment": comment_present})
 
     # Для собственного owner TEST обычный callback в bot.py уже подтверждает
     # приём. Отдельная служебная нотификация нужна только о чужом ingress.
-    if api is not None and str(user_id) != str(OWNER_USER_ID):
+    if api is not None and str(user_id) != str(OWNER_USER_ID) and not __import__('autonomous').enabled():
         atomic_write_text(case_dir / "NOTIFIED_ASSEMBLED", datetime.now().isoformat())
         await notify_owner(
             api,
@@ -1837,6 +1883,7 @@ def _bump_attempts(case_dir: Path, stage: str, error: BaseException | str) -> in
             raise TypeError("delivery_attempts.json.count должен быть integer")
         return {
             "count": current.get("count", 0) + 1,
+            "retry_at": time.time()+min(300,5*2**current.get('count',0)),
             "stage": stage,
             "last_at": datetime.now().isoformat(),
             "last_error": safe_error,
@@ -2151,7 +2198,7 @@ def _is_attachment_not_ready(exc: httpx.HTTPStatusError) -> bool:
         return False
 
 
-async def _send_file_when_ready(api: MaxAPI, user_id, token: str, text: str, log):
+async def _send_file_when_ready(api: MaxAPI, user_id, token: str, text: str, log, before_send=None):
     """Повторяет send_file, пока MAX не закончит асинхронную обработку
     вложения. Токен не перезапрашивается – он уже валиден, ждём готовности
     самого файла на стороне платформы. Эти внутренние повторы не считаются
@@ -2169,6 +2216,7 @@ async def _send_file_when_ready(api: MaxAPI, user_id, token: str, text: str, log
             await asyncio.sleep(delay)
             waited += delay
         try:
+            if before_send: before_send()
             resp = await api.send_file(user_id, token, text=text)
             if attempt:
                 log("attachment_ready_after_wait",
@@ -2392,7 +2440,8 @@ def _heartbeat_age_hours() -> float | None:
     return (time.time() - HEARTBEAT_PATH.stat().st_mtime) / 3600
 
 
-_HEARTBEAT_STALE_MARKER = HERE / ".heartbeat_stale_notified"
+_HEARTBEAT_STALE_MARKER = configured_path(
+    "AGROPIPE_HEARTBEAT_STALE_MARKER", HERE / ".heartbeat_stale_notified")
 
 
 async def _heartbeat_watchdog_once(api: MaxAPI, log) -> None:
@@ -2450,7 +2499,14 @@ async def _deliver_once(api: MaxAPI, log):
     for case_dir in sorted(p for p in CASES_DIR.iterdir() if p.is_dir()):
         if case_dir.name.startswith(("_", ".")):
             continue
-        if not (case_dir / "APPROVED").is_file() or (case_dir / "SENT").is_file():
+        if (case_dir / "SENT").is_file():
+            try:
+                import client_access
+                client_access.settle_case(case_dir)
+            except Exception as exc:
+                log('access_settlement_pending', {'case_id':case_dir.name, 'category':type(exc).__name__})
+            continue
+        if not (case_dir / "APPROVED").is_file():
             continue
         if (case_dir / "STUCK").is_file():
             continue
@@ -2466,6 +2522,11 @@ async def _deliver_once(api: MaxAPI, log):
 
         try:
             approval = load_workflow_marker(case_dir / "APPROVED", "approved")
+            import client_access
+            import autonomous
+            from v6.runtime_gate import read as read_quality
+            if client_access.is_client_case(case_dir) and approval.get('approval_method') == 'automatic-v63' and not autonomous.permitted(case_dir,read_quality(case_dir) or {}):
+                raise AtomicWriteConflict('automatic approval is not valid for client delivery')
             metadata = load_operator_metadata(case_dir / "operator_metadata.json")
             if approval.get("delivery_mode") != "operator_hold":
                 raise AtomicWriteConflict(
@@ -2615,6 +2676,14 @@ async def _deliver_once(api: MaxAPI, log):
             })
             continue
 
+        import autonomous
+        if autonomous.enabled() and _attempts_path(case_dir).is_file():
+            count=_read_attempts(case_dir)
+            if count>=MAX_DELIVERY_ATTEMPTS:
+                await _give_up_if_exhausted(case_dir,count,api,log)
+                continue
+            attempt_state=json.loads(_attempts_path(case_dir).read_bytes())
+            if attempt_state.get('retry_at',0)>time.time():continue
         last = _last_attempt.get(case_dir.name)
         if last is not None and (time.monotonic() - last) < RETRY_BACKOFF:
             continue
@@ -2674,9 +2743,14 @@ async def _deliver_once(api: MaxAPI, log):
             continue
 
         try:
+            def require_current_access():
+                if client_access.is_client_case(case_dir) and not client_access.admitted(case_dir):
+                    raise AtomicWriteConflict('client access revoked before MAX delivery')
             resp = await _send_file_when_ready(
-                api, user_id, token, text="Готовое агрономическое заключение по вашему обращению.", log=log)
+                api, user_id, token, text="Готовое агрономическое заключение по вашему обращению.", log=log, before_send=require_current_access)
             mid = resp.get("message", {}).get("body", {}).get("mid")
+            if autonomous.enabled() and (type(mid) not in (str,int) or not str(mid)):
+                raise RuntimeError('MAX delivery acknowledgement lacks message identity')
             try:
                 with recovery_snapshot_lock(CASES_DIR.parent, exclusive=False):
                     write_sent(case_dir, sending, mid)
@@ -2751,8 +2825,16 @@ async def _deliver_once(api: MaxAPI, log):
             # доставки остальных кейсов. Ошибка бэкапа не должна выглядеть
             # как ошибка доставки – документ уже ушёл клиенту к этому месту.
             try:
-                await asyncio.to_thread(backup_cases.run_once)
+                from pipeline_timing import now as timing_now, record as timing_record
+                backup_started = timing_now()
+                timing_record(case_dir, "post_delivery_backup", "RUNNING", started_at=backup_started)
+                backup_result = await asyncio.to_thread(backup_cases.run_once)
+                backup_ok = isinstance(backup_result, tuple) and backup_result[0] == 0
+                timing_record(case_dir, "post_delivery_backup", "SUCCEEDED" if backup_ok else "FAILED",
+                              started_at=backup_started, ended_at=timing_now(),
+                              category=None if backup_ok else "backup_failed")
             except Exception:
+                timing_record(case_dir, "post_delivery_backup", "FAILED", started_at=backup_started, ended_at=timing_now(), category="backup_failed")
                 log("backup_after_sent_error", {"case_id": case_dir.name, "trace": traceback.format_exc()})
         except Exception as e:
             if _definitely_not_sent(e):

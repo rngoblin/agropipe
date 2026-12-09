@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Сборка заключения: case.json + два шаблона -> два PDF.
+"""Сборка клиентского A4 отчёта из case.json.
 
-    python render.py case.json [output_dir]
+    python render.py case.json [output_dir] [--with-legacy]
 
-Собирает пару файлов рядом (по умолчанию – в папке case.json):
-полное заключение `<культура>_<регион>_<дата>_zakluchenie.pdf` и лист решения
-`<...>_list.pdf` на одну страницу. Второго прохода модели для листа нет –
-тот же case.json, другая вёрстка (template/list.html.j2). Лист не выпускается
-без полного, поэтому render.py всегда делает оба за один вызов.
+По умолчанию публикует только одностраничный клиентский PDF. Полное
+заключение и лист решения доступны через явный --with-legacy; они используют
+тот же case.json, без дополнительного вызова модели.
 
 Лимит страниц мягкий: цель 6, ориентир SOFT_CEIL_V2=6 для v2 (SOFT_CEIL_V1=5
 для v1, без изменений – BRIEF_v3_2_clean_service_text.md ограничен v2, см.
@@ -44,6 +42,7 @@ SOFT_CEIL_V1 на v1 за счёт шагов 3/5, на v2 выйдут на с�
 выше).
 """
 import copy
+import hashlib
 import json
 import os
 import re
@@ -56,9 +55,9 @@ from urllib.parse import unquote, urlparse
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from PIL import Image
-from weasyprint import HTML
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from template.pdf_worker import render_html
 from i18n.loader import load_lang  # noqa: E402
 from template.artifacts import clean_case  # noqa: E402
 from template.case_schema import Case  # noqa: E402
@@ -75,6 +74,9 @@ from state_atomicity import (  # noqa: E402
     case_operation_lock,
 )
 from version_rows import lead_established  # noqa: E402
+from artifact_contracts import load_extraction, load_score  # noqa: E402
+from diagnostic_presentation import diagnostic_status, diagnostic_footer  # noqa: E402
+from report_view import ReportDataError, build_report_view  # noqa: E402
 
 HERE = Path(__file__).parent
 TARGET_PAGES = 6    # к чему стремимся – поднято с 3 после блока D (TASK_v3_1_close_executor_deploy.md),
@@ -294,11 +296,35 @@ def _colophon_footer(footer: str) -> str:
     return (rest[:1].lower() + rest[1:]) if rest else rest
 
 
-def _canonical_report_view(data: dict, t: dict) -> dict:
+def _presentation_context(data: dict, case_path: str, t: dict):
+    """Optional validated evidence; legacy/missing artifacts fail conservatively.
+
+    Adapt only a copy used for rendering, including archived footer text and v1.
+    The persisted case and the accepted REASONING remain untouched.
+    """
+    case_dir = Path(case_path).resolve().parent
+    artifacts = []
+    for name, loader in (("extraction.json", load_extraction), ("score.json", load_score)):
+        try:
+            artifacts.append(loader(case_dir / name))
+        except (OSError, ValueError):
+            artifacts.append(None)
+    status = diagnostic_status(data, *artifacts)
+    data = dict(data)
+    verdict = dict(data.get("verdict", {}))
+    label = t[status.label_key]
+    original = verdict.get("diagnosis", "")
+    verdict["diagnosis"] = original if original.startswith(label) else f"{label}. {original}"
+    data["verdict"] = verdict
+    data["footer"] = diagnostic_footer(status, verdict.get("applicability", {}).get("level", ""), t)
+    return data, status
+
+
+def _canonical_report_view(data: dict, t: dict, status=None) -> dict:
     """Build presentation-only values for the canonical v2 report.
 
-    The view is derived exclusively from validated ``case.json`` data and
-    localization constants.  It must not add diagnostic facts or mutate the
+    The view uses validated ``case.json``, optional validated evidence status,
+    and localization constants.  It must not add diagnostic facts or mutate the
     authoritative case payload.
     """
     objects = data.get("objects") or []
@@ -307,9 +333,8 @@ def _canonical_report_view(data: dict, t: dict) -> dict:
         "name": data.get("verdict", {}).get("diagnosis") or t["diagnosis"],
         "p": None,
     }
-    # AUDIT.md, К1. None – объектов нет, карточка ведёт себя как раньше
-    # (verdict.diagnosis без процента); False – ведущая не выделяется.
-    established = _lead_established(versions) if versions else None
+    status = status or diagnostic_status(data)
+    established = status.established
 
     window = (data.get("verdict", {}).get("window") or "").strip()
     deadline_title, separator, deadline_reason = window.partition(".")
@@ -377,8 +402,9 @@ def _canonical_report_view(data: dict, t: dict) -> dict:
     return {
         "lead": lead,
         "established": established,
+        "diagnostic_label": t[status.label_key],
         "lead_note": (objects[0].get("note") or "").strip() if objects else "",
-        "objects_established": [_lead_established(o.get("versions", [])) for o in objects],
+        "objects_established": [status.established for o in objects],
         "alternatives": versions[1:],
         "confidence_band_short": confidence_band.split(".", 1)[0],
         "confidence_note": confidence_note,
@@ -409,6 +435,7 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
     base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
     t = load_lang(lang)
     base_data = _with_constant_executor(base_data, t, case_path)
+    base_data, diagnostic = _presentation_context(base_data, case_path, t)
     # BRIEF_v3_2_clean_service_text.md: весь бриф скопирован на v2 –
     # "Песочница и zakluchenie_v1.html.j2 не трогаются" означает не только
     # файл шаблона, но и его вывод (приёмка требует байт-в-байт прежний
@@ -420,7 +447,7 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
         base_data["page_footer"] = _page_footer_line(base_data)
         base_data["colophon_footer"] = _colophon_footer(base_data.get("footer", ""))
         base_data["technology"] = _collapse_technology(base_data.get("technology", []))
-        base_data["view"] = _canonical_report_view(base_data, t)
+        base_data["view"] = _canonical_report_view(base_data, t, diagnostic)
 
     # Общее правило (AUDIT3_adversarial.md, п.8.2): ни одно значение не выводится
     # сырым. None не должен утекать в вёрстку ни строкой "None" (test_02, реальный
@@ -454,7 +481,7 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
             **overrides,
         }
         html = template.render(**data)
-        doc = HTML(string=html, base_url=str(HERE)).render()
+        doc = render_html(html, HERE)
         return html, doc
 
     overrides: dict = {}
@@ -553,6 +580,8 @@ def render(case_path: str, out_pdf: str, lang: str = "ru") -> int:
 
 # ---------------------------------------------------------------- лист решения
 
+CLIENT_REPORT_SUFFIX = "otchet"   # <слаг>_otchet.pdf – то, что получает клиент
+
 LIST_BASE_FONT_PT = 9.2
 LIST_MIN_FONT_PT = 7.6   # ниже уже нечитаемо на телефоне – не занижать в обход правила
 
@@ -588,14 +617,13 @@ def _check_src_values(case_label: str, objects: list) -> None:
 
 
 def _lead_established(versions: list) -> bool:
-    """Правило 4 CLAUDE.md для листа решения (_object_summary) и полного
-    заключения (_canonical_report_view), AUDIT.md К1 и В2. Расчёт – в
-    version_rows.py, общем с CHECK_REASONING.py и нормализатором."""
+    """Compatibility adapter: hypothesis weights cannot confirm a cause."""
     return lead_established(versions)
 
 
-def _object_summary(objects: list) -> list:
-    """Ведущая версия на объект + пометка «не установлен» (_lead_established)."""
+def _object_summary(objects: list, status=None) -> list:
+    """Leading hypotheses with the shared conservative confirmation status."""
+    status = status or diagnostic_status({"objects": objects})
     out = []
     for o in objects:
         vs = o.get("versions", [])
@@ -605,7 +633,7 @@ def _object_summary(objects: list) -> list:
             continue
         lead = vs[0]
         out.append({"label": o.get("label", ""), "name": lead.get("name", ""),
-                    "p": lead.get("p", 0), "established": _lead_established(vs),
+                    "p": lead.get("p", 0), "established": status.established,
                     "src": lead.get("src")})
     return out
 
@@ -655,6 +683,7 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
     # так же напрямую, как раньше это делал render(); блок B1 правил только
     # render(), сюда не дотянулся. Та же подстановка константы.
     base_data = _with_constant_executor(base_data, t, case_path)
+    base_data, diagnostic = _presentation_context(base_data, case_path, t)
     # см. render() выше – тот же слой чистки, тот же вход (case.json), та же
     # гварда: TEMPLATE_VERSION=v1 обязан остаться прежним вывод целиком,
     # включая лист решения (list.html.j2 не версийный сам по себе, но
@@ -678,7 +707,7 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
             "crop": _lookup(crop_rows, "Культура") or _lookup(crop_rows, "Crop") or t["crop_not_identified"],
             "phase": _lookup(crop_rows, "Фаза") or _lookup(crop_rows, "Growth stage"),
         },
-        "objects_summary": _object_summary(base_data.get("objects", [])),
+        "objects_summary": _object_summary(base_data.get("objects", []), diagnostic),
         # action_main – полное предложение verdict.action; survey_items – голые
         # именные группы из survey[].what (дословно, без пересказа – то же, что
         # в полном заключении). Раньше шли одним <ul>, и предложение обрывалось
@@ -694,7 +723,7 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
 
     def attempt(font_pt: float):
         html = template.render(**{**context, "base_font_pt": font_pt})
-        doc = HTML(string=html, base_url=str(HERE)).render()
+        doc = render_html(html, HERE)
         return html, doc
 
     font = LIST_BASE_FONT_PT
@@ -713,6 +742,106 @@ def render_list(case_path: str, out_pdf: str, full_pages: int, lang: str = "ru")
     else:
         note = f" (кегль {font}pt)" if font < LIST_BASE_FONT_PT else ""
         print(f"OK: 1 стр.{note} -> {out_pdf}")
+    return pages
+
+
+# ------------------------------------------- одностраничный клиентский отчёт
+
+REPORT_BASE_FONT_PT = 10.2
+REPORT_MIN_FONT_PT = 8.6   # ниже клиент читать не станет – не занижать ради страницы
+REPORT_PHOTO_BASE_MM = 56.3
+REPORT_PHOTO_MIN_MM = 38.0
+REPORT_PHOTO_STEP_MM = 3.0
+
+
+def render_report(case_path: str, out_pdf: str, lang: str = "ru") -> int:
+    """Клиентский отчёт: ровно одна страница A4 или явный отказ.
+
+    R10-H4B. Содержание даёт `report_view.build_report_view` – дословные строки
+    кейса и локализованные константы, без новых диагностических утверждений.
+    Если страница не собирается при минимальном кегле и минимальной высоте
+    кадра, рендер падает: усекать наблюдения и ограничения ради объёма нельзя
+    (CLAUDE.md, правило 10), а молча отдать клиенту две страницы – тем более.
+    """
+    base_data = json.loads(Path(case_path).read_text(encoding="utf-8"))
+    _validate_case(base_data, case_path)
+    history = base_data.get("owner_treatment_history")
+    if history:
+        root = Path(case_path).resolve().parent
+        intake_path = root / "intake.md"
+        projection_path = root / "treatment_history.md"
+        if (intake_path.is_symlink() or projection_path.is_symlink()
+                or not intake_path.is_file() or not projection_path.is_file()
+                or history.get("provenance") != "owner-provided"
+                or history.get("intake_sha256") != "sha256:" + hashlib.sha256(intake_path.read_bytes()).hexdigest()
+                or history.get("projection_sha256") != "sha256:" + hashlib.sha256(projection_path.read_bytes()).hexdigest()):
+            raise ReportDataError("owner treatment source and case projection differ")
+    # V3 is bound to accepted sources and the existing build manifest.
+    # Legacy artifacts retain their existing rendering; no silent downgrade.
+    from agronomy.pipeline import read_for_render
+    import client_access
+    from showcase_runtime import record as showcase_record
+    case_dir = Path(case_path).resolve().parent
+    showcase = not client_access.is_client_case(case_dir) and showcase_record(case_dir) is not None
+    import closed_beta
+    beta = closed_beta.enabled() and client_access.is_client_case(case_dir)
+    assessment_input = read_for_render(case_dir,allow_unmapped=showcase or beta)
+    if assessment_input is None and client_access.is_client_case(case_dir):
+        raise ReportDataError('client publication requires verified V3 assessment')
+    if assessment_input is not None:
+        if lang != "ru":
+            raise ReportDataError("assessment V3 currently requires Russian")
+        from agronomy.render import render_assessment
+        assessment, extraction, reasoning, photos = assessment_input
+        html, doc = render_assessment(assessment, extraction, reasoning, photos=photos,automatic=not showcase,allow_unmapped=beta)
+        _publish_rendered(html, doc, out_pdf)
+        return 1
+    _check_src_values(case_path, base_data.get("objects", []))
+    base_data = _with_print_photos(base_data, Path(case_path).resolve().parent)
+    t = load_lang(lang)
+    base_data = _with_constant_executor(base_data, t, case_path)
+    # статус и консервативный футер берём тем же общим адаптером, что полное
+    # заключение и лист; сам verdict.diagnosis остаётся исходным – префикс
+    # статуса на этой странице стоит отдельным заголовком
+    adapted, diagnostic = _presentation_context(base_data, case_path, t)
+    view = build_report_view(base_data, diagnostic, adapted.get("footer", ""), t)
+
+    env = Environment(loader=FileSystemLoader(HERE), autoescape=True,
+                      undefined=StrictUndefined,
+                      finalize=lambda v: "–" if v is None else v)
+    template = env.get_template("report.html.j2")
+    context = {"t": t, "meta": base_data.get("meta", {}), "view": view,
+               "report_lang": "ru" if lang == "ru" else "en"}
+
+    def attempt(font_pt: float, photo_mm: float):
+        html = template.render(**context, base_font_pt=font_pt, photo_h_mm=photo_mm)
+        doc = render_html(html, HERE)
+        return html, doc
+
+    font, photo_mm = REPORT_BASE_FONT_PT, REPORT_PHOTO_BASE_MM
+    html, doc = attempt(font, photo_mm)
+    pages = len(doc.pages)
+    # сначала ужимается кадр: читаемость текста дороже размера фотографии
+    while pages > 1 and photo_mm > REPORT_PHOTO_MIN_MM:
+        photo_mm = round(photo_mm - REPORT_PHOTO_STEP_MM, 1)
+        html, doc = attempt(font, photo_mm)
+        pages = len(doc.pages)
+    while pages > 1 and font > REPORT_MIN_FONT_PT:
+        font = round(font - FONT_STEP, 1)
+        html, doc = attempt(font, photo_mm)
+        pages = len(doc.pages)
+
+    if pages != 1:
+        raise ReportDataError(
+            f"клиентский отчёт {pages} стр. при кегле {font}pt и кадре {photo_mm}мм – "
+            f"сокращать формулировки в reasoning.json, усекать наблюдения и "
+            f"ограничения ради одной страницы нельзя"
+        )
+
+    _publish_rendered(html, doc, out_pdf)
+    note = "" if font == REPORT_BASE_FONT_PT and photo_mm == REPORT_PHOTO_BASE_MM else \
+        f" (кегль {font}pt, кадр {photo_mm}мм)"
+    print(f"OK: клиентский отчёт 1 стр.{note} -> {out_pdf}")
     return pages
 
 
@@ -747,7 +876,7 @@ def render_screening(data: dict, out_pdf: str, lang: str = "ru") -> int:
 
     def attempt(font_pt: float):
         html = template.render(**{**data, "t": t, "base_font_pt": font_pt})
-        doc = HTML(string=html, base_url=str(HERE)).render()
+        doc = render_html(html, HERE)
         return html, doc
 
     font = SCREENING_BASE_FONT_PT
@@ -769,7 +898,7 @@ def render_screening(data: dict, out_pdf: str, lang: str = "ru") -> int:
     return pages
 
 
-def render_publication(src: str, out_dir: Path) -> tuple[int, int]:
+def render_publication(src: str, out_dir: Path, *, include_legacy: bool = False) -> tuple[int, int]:
     out_dir.mkdir(parents=True, exist_ok=True)
     case_data = json.loads(Path(src).read_text(encoding="utf-8"))
     slug = case_slug(case_data)
@@ -777,42 +906,78 @@ def render_publication(src: str, out_dir: Path) -> tuple[int, int]:
     case_dir = case_path.parent
     publish_case = out_dir.resolve() == case_dir
     if not publish_case:
-        zakl_pdf = out_dir / f"{slug}_zakluchenie.pdf"
-        list_pdf = out_dir / f"{slug}_list.pdf"
-        full_pages = render(src, str(zakl_pdf))
-        return full_pages, render_list(src, str(list_pdf), full_pages)
+        report_pdf = out_dir / f"{slug}_{CLIENT_REPORT_SUFFIX}.pdf"
+        full_pages = list_pages = 0
+        if include_legacy:
+            zakl_pdf = out_dir / f"{slug}_zakluchenie.pdf"
+            list_pdf = out_dir / f"{slug}_list.pdf"
+            full_pages = render(src, str(zakl_pdf))
+            list_pages = render_list(src, str(list_pdf), full_pages)
+        render_report(src, str(report_pdf))
+        return full_pages, list_pages
 
     with case_operation_lock(case_dir):
+        if (case_dir / "REASONING_MANUAL_REVIEW.json").exists():
+            raise ValueError("manual review blocks publication")
         begin_case_mutation(case_dir, "render_publication")
         staging = case_dir / f".render_{uuid.uuid4().hex}"
         staging.mkdir(mode=0o700)
-        zakl_pdf = staging / f"{slug}_zakluchenie.pdf"
-        list_pdf = staging / f"{slug}_list.pdf"
+        report_pdf = staging / f"{slug}_{CLIENT_REPORT_SUFFIX}.pdf"
         try:
-            full_pages = render(src, str(zakl_pdf))
-            list_pages = render_list(src, str(list_pdf), full_pages)
+            full_pages = list_pages = 0
+            artifacts = []
+            if include_legacy:
+                zakl_pdf = staging / f"{slug}_zakluchenie.pdf"
+                list_pdf = staging / f"{slug}_list.pdf"
+                full_pages = render(src, str(zakl_pdf))
+                list_pages = render_list(src, str(list_pdf), full_pages)
+                artifacts.extend([
+                    ("zakluchenie_pdf", zakl_pdf),
+                    ("zakluchenie_html", zakl_pdf.with_suffix(".html")),
+                    ("list_pdf", list_pdf),
+                    ("list_html", list_pdf.with_suffix(".html")),
+                ])
+            # R10-H4B: клиентский артефакт публикации – одностраничный отчёт.
+            # Он рендерится последним и падает сам, если страница не собралась;
+            # манифест в этом случае не пишется вовсе (требование 8 задачи).
+            render_report(src, str(report_pdf))
             if list_pages <= 1:
                 _write_publication_manifest_locked(
                     case_dir,
                     case_path,
                     [
-                        ("zakluchenie_pdf", zakl_pdf),
-                        ("zakluchenie_html", zakl_pdf.with_suffix(".html")),
-                        ("list_pdf", list_pdf),
-                        ("list_html", list_pdf.with_suffix(".html")),
+                        ("report_pdf", report_pdf),
+                        ("report_html", report_pdf.with_suffix(".html")),
+                        *artifacts,
                     ],
                 )
                 finish_case_mutation(case_dir)
                 _clear_analysis_started(case_dir)
             return full_pages, list_pages
+        except Exception as exc:
+            from agronomy.standard import AssessmentStop
+            if isinstance(exc, AssessmentStop):
+                from state_atomicity import atomic_write_json
+                atomic_write_json(case_dir / 'RENDER_MANUAL_REVIEW.json', {
+                    'schema': 'agro.render-review/v1',
+                    'reason': 'a4_overflow' if 'exceeds one A4' in str(exc) else 'assessment_review_required',
+                    'action': 'Review source-bound assessment and layout; no provider retry.',
+                }, expected_sha256=None)
+                finish_case_mutation(case_dir)
+            raise
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
 
 if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "case_sample.json"
-    out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(src).parent
-    full_pages, list_pages = render_publication(src, out_dir)
+    args = [value for value in sys.argv[2:] if value != "--with-legacy"]
+    if len(args) > 1:
+        sys.exit("usage: render.py case.json [output_dir] [--with-legacy]")
+    out_dir = Path(args[0]) if args else Path(src).parent
+    full_pages, list_pages = render_publication(
+        src, out_dir, include_legacy="--with-legacy" in sys.argv[2:]
+    )
     # у полного заключения потолок мягкий (см. render выше), у листа – жёсткий:
     # перелив листа даже при минимальном кегле означает, что формулировки не
     # сократили, и это должно останавливать пайплайн, а не проходить молча

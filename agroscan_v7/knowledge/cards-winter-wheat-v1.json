@@ -1,0 +1,2446 @@
+{
+  "schema": "agro.v7.knowledge-cards/v1",
+  "revision": "2026-12-07.professional",
+  "crop": "winter_wheat",
+  "status": "scientific_validation_required",
+  "sources": {
+    "cimmyt-wheat-2012": {
+      "publisher": "CIMMYT",
+      "title": "Wheat Diseases and Pests: A Guide for Field Identification",
+      "version": "Duveiller et al., 2nd edition, 2012",
+      "url": "https://repository.cimmyt.org/server/api/core/bitstreams/60c2d78f-c921-45a5-b368-962b902ff60d/content"
+    },
+    "ksu-rust": {
+      "publisher": "Kansas State University Extension",
+      "title": "Identifying Rust Diseases of Wheat and Barley",
+      "version": "MF2919, January 2010",
+      "url": "https://www.plantpath.k-state.edu/extension/wheat-and-forages/documents/rust-diseases-of-wheat.pdf"
+    },
+    "unl-rust": {
+      "publisher": "University of Nebraska–Lincoln Extension",
+      "title": "Rust Diseases of Wheat",
+      "version": "NebGuide G2180, 2012",
+      "url": "https://extensionpubs.unl.edu/publication/g2180/2012/html/view"
+    },
+    "uga-c960": {
+      "publisher": "University of Georgia Cooperative Extension",
+      "title": "Stripe Rust (Yellow Rust) of Wheat",
+      "version": "Circular 960, full review 7 August 2026",
+      "url": "https://fieldreport.caes.uga.edu/publications/C960/stripe-rust-yellow-rust-of-wheat/"
+    },
+    "ndsu-clb": {
+      "publisher": "NDSU Extension",
+      "title": "Cereal Leaf Beetle Oulema melanopus (L.) (Coleoptera: Chrysomelidae)",
+      "version": "E1230, revised March 2022",
+      "url": "https://www.ndsu.edu/agriculture/extension/publications/cereal-leaf-beetle-oulema-melanopus-l-coleoptera-chrysomelidae"
+    },
+    "ksu-c646": {
+      "publisher": "Kansas State University Agricultural Experiment Station and Cooperative Extension Service",
+      "title": "Spring Freeze Injury to Kansas Wheat",
+      "version": "Circular C646",
+      "url": "https://www.sunflower.k-state.edu/agronomy/docs/c646_Whole_Wheat_Freeze_Publication.pdf"
+    },
+    "bbch-cereals": {
+      "publisher": "Federal Biological Research Centre for Agriculture and Forestry",
+      "title": "BBCH Monograph: Growth stages of mono- and dicotyledonous plants",
+      "version": "Uwe Meier (ed.), 2nd edition, 2001",
+      "url": "https://www.openagrar.de/servlets/MCRFileNodeServlet/openagrar_derivate_00010428/BBCH-Skala_en.pdf#page=15"
+    },
+    "rsc-septoria-28": {
+      "publisher": "ФГБУ «Россельхозцентр», Республика Башкортостан",
+      "title": "Септориоз на озимых зерновых культурах",
+      "version": "Сигнализационное сообщение № 28 от 24.05.2024",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/privolzhskiy/respublika-bashkortostan/signalizatsionnoe-soobshchenie-28-ot-24-05-2024-g-septorioz-na-ozimykh-zernovykh-kulturakh/"
+    },
+    "rsc-fhb-15": {
+      "publisher": "ФГБУ «Россельхозцентр», Красноярский край",
+      "title": "Фузариоз на зерновых",
+      "version": "Сигнализационное сообщение № 15 от 15.07.2026",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/sibirskiy/krasnoyarskiy-kray/cignalizatsionnoe-soobshchenie-15-ot-15-iyulya-2026-g-fuzarioz-na-zernovykh/"
+    },
+    "cowger-2010-fhb": {
+      "publisher": "American Phytopathological Society, Phytopathology",
+      "title": "Plump Kernels with High Deoxynivalenol Linked to Late Gibberella zeae Infection and Marginal Disease Conditions in Winter Wheat",
+      "version": "Cowger and Arellano, 100(7), pp. 719–728, 2010, DOI 10.1094/PHYTO-100-7-0719",
+      "url": "https://www.apsnet.org/publications/phytopathology/2010/July/Pages/100_7_719.aspx"
+    },
+    "eppo-puccsi": {
+      "publisher": "EPPO Global Database",
+      "title": "Puccinia striiformis f. sp. tritici (PUCCSI)",
+      "version": "EPPO code PUCCSI, accessed 2026-12-05",
+      "url": "https://gd.eppo.int/taxon/PUCCSI"
+    },
+    "eppo-puccrt": {
+      "publisher": "EPPO Global Database",
+      "title": "Puccinia triticina (PUCCRT)",
+      "version": "EPPO code PUCCRT, accessed 2026-12-05",
+      "url": "https://gd.eppo.int/taxon/PUCCRT"
+    },
+    "eppo-septtr": {
+      "publisher": "EPPO Global Database",
+      "title": "Zymoseptoria tritici (SEPTTR)",
+      "version": "EPPO code SEPTTR, accessed 2026-12-05",
+      "url": "https://gd.eppo.int/taxon/SEPTTR"
+    },
+    "eppo-pyrntr": {
+      "publisher": "EPPO Global Database",
+      "title": "Pyrenophora tritici-repentis (PYRNTR)",
+      "version": "EPPO code PYRNTR, accessed 2026-12-05",
+      "url": "https://gd.eppo.int/taxon/PYRNTR"
+    },
+    "eppo-erysgt": {
+      "publisher": "EPPO Global Database",
+      "title": "Blumeria graminis f. sp. tritici (ERYSGT)",
+      "version": "EPPO code ERYSGT, accessed 2026-12-05",
+      "url": "https://gd.eppo.int/taxon/ERYSGT"
+    },
+    "eppo-lemame": {
+      "publisher": "EPPO Global Database",
+      "title": "Oulema melanopus (LEMAME)",
+      "version": "EPPO code LEMAME, accessed 2026-12-05",
+      "url": "https://gd.eppo.int/taxon/LEMAME"
+    },
+    "eppo-gaeugt": {
+      "publisher": "EPPO Global Database",
+      "title": "Gaeumannomyces tritici (GAEUGT)",
+      "version": "EPPO code GAEUGT, accessed 2026-12-05",
+      "url": "https://gd.eppo.int/taxon/GAEUGT"
+    },
+    "rsc-leaf-rust-28": {
+      "publisher": "ФГБУ «Россельхозцентр», Нижегородская область",
+      "title": "Бурая листовая ржавчина на озимых зерновых культурах",
+      "version": "Сигнализационное сообщение № 28 от 08.07.2026",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/privolzhskiy/nizhegorodskaya-oblast/buraya-listovaya-rzhavchina-na-ozimykh-zernovykh-kulturakh/"
+    },
+    "rsc-take-all-23": {
+      "publisher": "ФГБУ «Россельхозцентр», Краснодарский край",
+      "title": "Офиоболезная и ризоктониозная гнили на посевах озимых колосовых культур",
+      "version": "Информационный листок № 23 от 21.05.2026",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/yuzhnyy/krasnodarskiy-kray/informatsionnyy-listok-23-ot-21-05-2026-g-ofioboleznaya-i-rizoktonioznaya-gnili-na-posevakh-ozimykh-/"
+    },
+    "rsc-kem-2023": {
+      "publisher": "Кемеровский филиал Россельхозцентра",
+      "title": "Обзор за 2022 год и прогноз на 2023 год",
+      "version": "2023, раздел «Хлебный пилильщик»",
+      "url": "https://rosselhoscenter.ru/upload/iblock/169/uk70rxqc2nlhr987ppfbz3hb85z9qyut/%D0%91%D0%A0%D0%9E%D0%A8%D0%AE%D0%A0%D0%90%202023.pdf#page=50"
+    },
+    "rsc-kem-flies": {
+      "publisher": "Кемеровский филиал Россельхозцентра",
+      "title": "Информация о внутристеблевых мухах",
+      "version": "Листок №7, 09.06.2025",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/sibirskiy/kemerovskaya-oblast/informatsionnyy-listok-7-ot-9-06-2025-g-informatsiya-o-vnutristeblevykh-mukhakh/"
+    },
+    "rsc-tyva-cereal": {
+      "publisher": "Тывинский филиал Россельхозцентра",
+      "title": "Вредители зерновых культур",
+      "version": "Веб-издание, 07.12.2026",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/sibirskiy/respublika-tyva/vrediteli-zernovykh-kultur-borba-s-nimi/"
+    },
+    "rsc-tyva-thrips": {
+      "publisher": "Тывинский филиал Россельхозцентра",
+      "title": "Пшеничный трипс",
+      "version": "Сообщение №15, 08.07.2026",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/sibirskiy/respublika-tyva/signalizatsionnoe-soobshchenie-15-ot-08-07-2026-g-nablyudaetsya-vredonosnost-pshenichnogo-tripsa/"
+    },
+    "rsc-vor-aphid": {
+      "publisher": "Воронежский филиал Россельхозцентра",
+      "title": "Злаковые тли",
+      "version": "Сообщение №13, 14.05.2026",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/tsentralnyy-okrug/voronezhskaya-oblast/signalizatsionnoe-soobshchenie-13-ot-14-05-2026-g-zlakovye-tli/"
+    },
+    "rsc-vor-grain-bugs": {
+      "publisher": "Воронежский филиал Россельхозцентра",
+      "title": "О повреждении зерна пшеницы клопами",
+      "version": "Веб-издание, проверено 07.12.2026",
+      "url": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/tsentralnyy-okrug/voronezhskaya-oblast/povrezhdenie-zerna-pshenitsy-klopami/"
+    }
+  },
+  "cards": [
+    {
+      "id": "wheat-stripe-rust",
+      "label": "Жёлтая ржавчина озимой пшеницы",
+      "kind": "disease",
+      "group": "wheat-rust-pustules",
+      "organs": [
+        {
+          "text": "Листовые пластинки; возможны пустулы на влагалищах и чешуйках колоса.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Stripe Rust (Yellow Rust), Symptoms and Development, printed p. 6 / PDF p. 14, figs. 4–5"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "На развитых листьях мелкие жёлтые или жёлто-оранжевые пустулы образуют продольные ряды.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Stripe Rust (Yellow Rust), Symptoms and Development, printed p. 6 / PDF p. 14, figs. 4–5"
+            },
+            {
+              "source": "uga-c960",
+              "locator": "Symptoms and Field Monitoring, figs. 2–4"
+            }
+          ]
+        },
+        {
+          "text": "Перед образованием пустул возможны жёлтые штрихи; на листьях всходов ряды могут отсутствовать.",
+          "refs": [
+            {
+              "source": "uga-c960",
+              "locator": "Symptoms and Field Monitoring, figs. 2–4"
+            },
+            {
+              "source": "unl-rust",
+              "locator": "Stripe Rust; leaf symptoms in seedlings and older plants; mixed infections, figs. 4 and 8"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "Прохладная погода и увлажнение листьев дождём либо росой поддерживают гипотезу.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Stripe Rust (Yellow Rust), Symptoms and Development, printed p. 6 / PDF p. 14, figs. 4–5"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-leaf-rust",
+          "distinguish": {
+            "text": "Ряды пустул на развитом листе поддерживают жёлтую ржавчину; разрозненные округлые пустулы чаще соответствуют бурой.",
+            "refs": [
+              {
+                "source": "ksu-rust",
+                "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+              },
+              {
+                "source": "unl-rust",
+                "locator": "Stripe Rust; leaf symptoms in seedlings and older plants; mixed infections, figs. 4 and 8"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-stem-rust",
+          "distinguish": {
+            "text": "Вытянутые ржаво-красные пустулы с заметными разрывами покровной ткани на стебле поддерживают стеблевую ржавчину.",
+            "refs": [
+              {
+                "source": "ksu-rust",
+                "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Жёлтые полосы без различимых пустул, ранняя стадия и смешанная инфекция требуют дополнительных материалов. Фазу BBCH определяют отдельно по строению растения.",
+          "refs": [
+            {
+              "source": "uga-c960",
+              "locator": "Symptoms and Field Monitoring, figs. 2–4"
+            },
+            {
+              "source": "unl-rust",
+              "locator": "Stripe Rust; leaf symptoms in seedlings and older plants; mixed infections, figs. 4 and 8"
+            },
+            {
+              "source": "bbch-cereals",
+              "locator": "Cereals, Phenological growth stages and BBCH-identification keys, PDF pp. 15–16"
+            }
+          ]
+        },
+        {
+          "text": "Возбудитель, которому соответствует карточка, — Puccinia striiformis f. sp. tritici.",
+          "refs": [
+            {
+              "source": "eppo-puccsi",
+              "locator": "Overview, Basic information / Preferred name"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-leaf-rust",
+          "field": "photos",
+          "text": "Пришлите чёткое фото поражённого листа целиком и крупный план налёта. Важно, выстроены ли выпуклые точки вдоль жилок.",
+          "without_photo": "Посмотрите на развитый лист и опишите: есть ряды выпуклых точек вдоль жилок или отдельные точки разбросаны по пластинке?",
+          "refs": [
+            {
+              "source": "ksu-rust",
+              "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+            },
+            {
+              "source": "unl-rust",
+              "locator": "Stripe Rust; leaf symptoms in seedlings and older plants; mixed infections, figs. 4 and 8"
+            }
+          ]
+        },
+        {
+          "against": "wheat-stem-rust",
+          "field": "photos",
+          "text": "Пришлите крупный план настоящего стебля и листового влагалища. Видны ли там вытянутые точки с разорванными краями?",
+          "without_photo": "Осмотрите стебель под листовым влагалищем. Есть ли там вытянутые выпуклости с надорванными краями?",
+          "refs": [
+            {
+              "source": "ksu-rust",
+              "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "inspect_leaf_underside"
+      ]
+    },
+    {
+      "id": "wheat-leaf-rust",
+      "label": "Бурая листовая ржавчина озимой пшеницы",
+      "kind": "disease",
+      "group": "wheat-rust-pustules",
+      "organs": [
+        {
+          "text": "Преимущественно листовые пластинки, возможны пустулы на влагалищах.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Leaf Rust (Brown Rust), Symptoms and Development, printed p. 2 / PDF p. 10"
+            },
+            {
+              "source": "ksu-rust",
+              "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Мелкие округлые или немного овальные оранжево-бурые пустулы рассеяны по листу; чаще видны на верхней стороне.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Leaf Rust (Brown Rust), Symptoms and Development, printed p. 2 / PDF p. 10"
+            },
+            {
+              "source": "ksu-rust",
+              "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+            },
+            {
+              "source": "rsc-leaf-rust-28",
+              "locator": "Абзацы о развитии на посевах озимой пшеницы и порошащих пустулах на листьях и влагалищах"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "Дождь или роса и умеренная температура благоприятствуют развитию, но погодный фон с другими ржавчинами перекрывается.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Leaf Rust (Brown Rust), Symptoms and Development, printed p. 2 / PDF p. 10"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Stripe Rust (Yellow Rust), Symptoms and Development, printed p. 6 / PDF p. 14, figs. 4–5"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Stem Rust (Black Rust), Symptoms and Development, printed p. 4 / PDF p. 12, fig. 3"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-stripe-rust",
+          "distinguish": {
+            "text": "На развитых листьях ряды жёлтых пустул поддерживают жёлтую ржавчину. У всходов отсутствие рядов оставляет обе версии.",
+            "refs": [
+              {
+                "source": "ksu-rust",
+                "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+              },
+              {
+                "source": "unl-rust",
+                "locator": "Stripe Rust; leaf symptoms in seedlings and older plants; mixed infections, figs. 4 and 8"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-stem-rust",
+          "distinguish": {
+            "text": "Более крупные вытянутые пустулы с надрывом тканей на настоящем стебле сильнее поддерживают стеблевую ржавчину.",
+            "refs": [
+              {
+                "source": "ksu-rust",
+                "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Только оттенок и хлороз не позволяют различить виды ржавчины. Размер и окраска зависят и от сорта; фазу BBCH определяют отдельно.",
+          "refs": [
+            {
+              "source": "ksu-rust",
+              "locator": "Variety-dependent symptom variation, PDF p. 4, fig. 3"
+            },
+            {
+              "source": "bbch-cereals",
+              "locator": "Cereals, Phenological growth stages and BBCH-identification keys, PDF pp. 15–16"
+            }
+          ]
+        },
+        {
+          "text": "Карточка относится к Puccinia triticina. Диагноз вида требует достаточных признаков или очной проверки.",
+          "refs": [
+            {
+              "source": "eppo-puccrt",
+              "locator": "Overview, Basic information / Preferred name"
+            },
+            {
+              "source": "ksu-rust",
+              "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-stripe-rust",
+          "field": "photos",
+          "text": "Пришлите чёткое фото поражённого листа целиком и крупный план налёта. Важно, выстроены ли выпуклые точки вдоль жилок.",
+          "without_photo": "Посмотрите на развитый лист и опишите: есть ряды выпуклых точек вдоль жилок или отдельные точки разбросаны по пластинке?",
+          "refs": [
+            {
+              "source": "ksu-rust",
+              "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+            },
+            {
+              "source": "unl-rust",
+              "locator": "Stripe Rust; leaf symptoms in seedlings and older plants; mixed infections, figs. 4 and 8"
+            }
+          ]
+        },
+        {
+          "against": "wheat-stem-rust",
+          "field": "photos",
+          "text": "Пришлите крупный план настоящего стебля и листового влагалища. Видны ли там вытянутые точки с разорванными краями?",
+          "without_photo": "Осмотрите стебель под листовым влагалищем. Есть ли там вытянутые выпуклости с надорванными краями?",
+          "refs": [
+            {
+              "source": "ksu-rust",
+              "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "inspect_leaf_underside"
+      ]
+    },
+    {
+      "id": "wheat-stem-rust",
+      "label": "Стеблевая ржавчина озимой пшеницы",
+      "kind": "disease",
+      "group": "wheat-rust-pustules",
+      "organs": [
+        {
+          "text": "Настоящий стебель, влагалища, обе поверхности листа, реже колос.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Stem Rust (Black Rust), Symptoms and Development, printed p. 4 / PDF p. 12, fig. 3"
+            },
+            {
+              "source": "ksu-rust",
+              "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Пустулы обычно овальные или вытянутые, ржаво-красные; края покровной ткани могут быть заметно разорваны.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Stem Rust (Black Rust), Symptoms and Development, printed p. 4 / PDF p. 12, fig. 3"
+            },
+            {
+              "source": "ksu-rust",
+              "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "Умеренно тёплая погода и свободная влага на растении благоприятствуют развитию.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Stem Rust (Black Rust), Symptoms and Development, printed p. 4 / PDF p. 12, fig. 3"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-leaf-rust",
+          "distinguish": {
+            "text": "Мелкие округлые пустулы преимущественно на листовой пластинке поддерживают бурую ржавчину.",
+            "refs": [
+              {
+                "source": "ksu-rust",
+                "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-stripe-rust",
+          "distinguish": {
+            "text": "Продольные ряды мелких жёлтых пустул на развитом листе сильнее поддерживают жёлтую ржавчину.",
+            "refs": [
+              {
+                "source": "ksu-rust",
+                "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Фото одной стороны листа без стебля не исключает бурую ржавчину. Тёмная окраска зрелых пустул не определяет BBCH и не устанавливает расу возбудителя.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Stem Rust (Black Rust), Symptoms and Development, printed p. 4 / PDF p. 12, fig. 3"
+            },
+            {
+              "source": "ksu-rust",
+              "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+            },
+            {
+              "source": "ksu-rust",
+              "locator": "Variety-dependent symptom variation, PDF p. 4, fig. 3"
+            },
+            {
+              "source": "bbch-cereals",
+              "locator": "Cereals, Phenological growth stages and BBCH-identification keys, PDF pp. 15–16"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-leaf-rust",
+          "field": "photos",
+          "text": "Пришлите крупный план настоящего стебля и листового влагалища. Видны ли там вытянутые точки с разорванными краями?",
+          "without_photo": "Осмотрите стебель под листовым влагалищем. Есть ли там вытянутые выпуклости с надорванными краями?",
+          "refs": [
+            {
+              "source": "ksu-rust",
+              "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+            }
+          ]
+        },
+        {
+          "against": "wheat-stripe-rust",
+          "field": "photos",
+          "text": "Пришлите чёткое фото поражённого листа целиком и крупный план налёта. Важно, выстроены ли выпуклые точки вдоль жилок.",
+          "without_photo": "Посмотрите на развитый лист и опишите: есть ряды выпуклых точек вдоль жилок или отдельные точки разбросаны по пластинке?",
+          "refs": [
+            {
+              "source": "ksu-rust",
+              "locator": "Stem rust; Leaf rust; Stripe rust; Identification of Rust Diseases, PDF pp. 2–3, fig. 2"
+            },
+            {
+              "source": "unl-rust",
+              "locator": "Stripe Rust; leaf symptoms in seedlings and older plants; mixed infections, figs. 4 and 8"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "consult_agronomist"
+      ]
+    },
+    {
+      "id": "wheat-septoria",
+      "label": "Септориоз листьев озимой пшеницы (Zymoseptoria tritici)",
+      "kind": "disease",
+      "group": "wheat-leaf-marks",
+      "organs": [
+        {
+          "text": "Листья; первые пятна часто заметны в нижнем ярусе.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Development, printed p. 20 / PDF p. 28"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Вытянутые очаги с бледной отмершей тканью, иногда ограниченные жилками. Внутри зрелых пятен возможны несколько мелких чёрных пикнид.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+            },
+            {
+              "source": "rsc-septoria-28",
+              "locator": "Абзацы о пятнах с пикнидами, прогрессировании снизу вверх и фазах"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "Длительное увлажнение листьев и осадки могут сопровождать развитие; по одной погоде возбудителя не определяют.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Development, printed p. 20 / PDF p. 28"
+            },
+            {
+              "source": "rsc-septoria-28",
+              "locator": "Абзацы о пятнах с пикнидами, прогрессировании снизу вверх и фазах"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-tan-spot",
+          "distinguish": {
+            "text": "Несколько чёрных пикнид в бледной ткани поддерживают септориоз; овальное пятно с жёлтой каймой и одиночным тёмным центром поддерживает пиренофороз.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+              },
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Tan Spot (Yellow Spot), Symptoms and Development, printed pp. 24–25 / PDF pp. 32–33, fig. 24"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-powdery-mildew",
+          "distinguish": {
+            "text": "Белый или серый рыхлый налёт на поверхности поддерживает мучнистую росу; чёрные точки оценивают вместе с основой, на которой они лежат.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+              },
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-leaf-beetle",
+          "distinguish": {
+            "text": "При септориозном пятне ищите чёрные пикниды внутри отмершей ткани. При объедании пьявицей по ходу жилок остаются полупрозрачные дорожки повреждённой поверхности.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Septoria Diseases, Symptoms, pp. 18–19, Figs. 17–18"
+              },
+              {
+                "source": "ndsu-clb",
+                "locator": "Description and Damage, Figs. 3–6"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "На ранних и слившихся пятнах различия менее надёжны. Zymoseptoria tritici — один из возбудителей пятнистостей септориозного типа; для определения вида может потребоваться микроскопия.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+            },
+            {
+              "source": "eppo-septtr",
+              "locator": "Overview, Basic information / Preferred name"
+            }
+          ]
+        },
+        {
+          "text": "По форме пятна стадию BBCH не определяют.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+            },
+            {
+              "source": "bbch-cereals",
+              "locator": "Cereals, Phenological growth stages and BBCH-identification keys, PDF pp. 15–16"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-tan-spot",
+          "field": "photos",
+          "text": "Пришлите крупный план нескольких отдельных пятен. Важно различить их края и увидеть, есть ли внутри несколько мелких чёрных точек.",
+          "without_photo": "Посмотрите через лупу и опишите края пятен: есть ли несколько мелких чёрных точек в светлом центре или заметен один тёмный центр с жёлтой каймой?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Tan Spot (Yellow Spot), Symptoms and Development, printed pp. 24–25 / PDF pp. 32–33, fig. 24"
+            }
+          ]
+        },
+        {
+          "against": "wheat-powdery-mildew",
+          "field": "symptoms",
+          "text": "Белёсый материал выглядит как рыхлый налёт поверх листа или это изменение цвета самой ткани внутри пятна?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+            }
+          ]
+        },
+        {
+          "against": "wheat-leaf-beetle",
+          "field": "photos",
+          "text": "Снимите зрелое пятно вблизи и тот же лист на просвет, чтобы проверить структуру ткани и точки внутри пятна.",
+          "without_photo": "На просвет видны полупрозрачные дорожки или в сухом пятне заметны мелкие чёрные точки? Если различимы оба признака, опишите где каждый находится.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, pp. 18–19, Figs. 17–18"
+            },
+            {
+              "source": "ndsu-clb",
+              "locator": "Description and Damage, Figs. 3–6"
+            }
+          ]
+        },
+        {
+          "against": "wheat-powdery-mildew",
+          "field": "photos",
+          "text": "Снимите пятно при боковом свете, чтобы различить чёрные точки в ткани и возможный приподнятый налёт.",
+          "without_photo": "Чёрные точки находятся в сухой ткани или смешаны с белым либо серым рыхлым налётом?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, pp. 18–19, Figs. 17–18"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms, pp. 16–17, Figs. 15–16"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "wheat-tan-spot",
+      "label": "Пиренофороз озимой пшеницы (жёлтая пятнистость)",
+      "kind": "disease",
+      "group": "wheat-leaf-marks",
+      "organs": [
+        {
+          "text": "Листовые пластинки, часто сначала в нижнем ярусе; возможно продвижение к верхним листьям и влагалищам.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Tan Spot (Yellow Spot), Symptoms and Development, printed pp. 24–25 / PDF pp. 32–33, fig. 24"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Мелкие буроватые пятна расширяются до овальных или линзовидных, часто с жёлтой каймой и тёмным центром.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Tan Spot (Yellow Spot), Symptoms and Development, printed pp. 24–25 / PDF pp. 32–33, fig. 24"
+            }
+          ]
+        }
+      ],
+      "bbch": [],
+      "conditions": [
+        {
+          "text": "Длительная роса или дождь и поражённые растительные остатки поддерживают гипотезу.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Tan Spot (Yellow Spot), Symptoms and Development, printed pp. 24–25 / PDF pp. 32–33, fig. 24"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-septoria",
+          "distinguish": {
+            "text": "Несколько отчётливых чёрных пикнид в светлой отмершей ткани поддерживают септориоз. У пиренофороза возможен одиночный тёмный центр с жёлтой каймой.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+              },
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Tan Spot (Yellow Spot), Symptoms and Development, printed pp. 24–25 / PDF pp. 32–33, fig. 24"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-powdery-mildew",
+          "distinguish": {
+            "text": "У жёлтой пятнистости ищите изменение самой ткани, тёмный центр и возможную кайму. У мучнистой росы важны поверхностные белые или серые колонии. Старый налёт может быть невзрачным.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Tan Spot (Yellow Spot), Symptoms, pp. 24–25, Fig. 24"
+              },
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Powdery Mildew, Symptoms, pp. 16–17, Figs. 15–16"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-leaf-beetle",
+          "distinguish": {
+            "text": "Линзовидные некрозы с тёмным центром отличаются от продольных полупрозрачных дорожек соскабливания ткани. Признаки могут встречаться на одном листе одновременно.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Tan Spot (Yellow Spot), Symptoms, pp. 24–25, Fig. 24"
+              },
+              {
+                "source": "ndsu-clb",
+                "locator": "Description and Damage, Figs. 3–6"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Жёлтый ореол и потемнение неспецифичны. Слившиеся пятна без различимых краёв требуют повторного осмотра. Этими признаками фазу BBCH не определяют.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Tan Spot (Yellow Spot), Symptoms and Development, printed pp. 24–25 / PDF pp. 32–33, fig. 24"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+            },
+            {
+              "source": "bbch-cereals",
+              "locator": "Cereals, Phenological growth stages and BBCH-identification keys, PDF pp. 15–16"
+            }
+          ]
+        },
+        {
+          "text": "Эта карточка относится к Pyrenophora tritici-repentis.",
+          "refs": [
+            {
+              "source": "eppo-pyrntr",
+              "locator": "Overview, Basic information / Preferred name"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-septoria",
+          "field": "photos",
+          "text": "Пришлите крупный план нескольких отдельных пятен. Важно различить их края и увидеть, есть ли внутри несколько мелких чёрных точек.",
+          "without_photo": "Посмотрите через лупу и опишите края пятен: есть ли несколько мелких чёрных точек в светлом центре или заметен один тёмный центр с жёлтой каймой?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Tan Spot (Yellow Spot), Symptoms and Development, printed pp. 24–25 / PDF pp. 32–33, fig. 24"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+            }
+          ]
+        },
+        {
+          "against": "wheat-powdery-mildew",
+          "field": "photos",
+          "text": "Покажите пятно крупно и слегка сбоку, чтобы было видно, лежит ли налёт на поверхности листа.",
+          "without_photo": "Видны белые или серые рыхлые участки на поверхности либо бурые пятна в самой ткани со светлой каймой?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Tan Spot (Yellow Spot), Symptoms, pp. 24–25, Fig. 24"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms, pp. 16–17, Figs. 15–16"
+            }
+          ]
+        },
+        {
+          "against": "wheat-leaf-beetle",
+          "field": "photos",
+          "text": "Покажите весь повреждённый лист и один участок на просвет, чтобы сравнить форму пятен и дорожек.",
+          "without_photo": "Повреждение выглядит как овальное бурое пятно с центром или как длинная прозрачная полоска между жилками?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Tan Spot (Yellow Spot), Symptoms, pp. 24–25, Fig. 24"
+            },
+            {
+              "source": "ndsu-clb",
+              "locator": "Description and Damage, Figs. 3–6"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy"
+      ]
+    },
+    {
+      "id": "wheat-powdery-mildew",
+      "label": "Мучнистая роса озимой пшеницы",
+      "kind": "disease",
+      "group": "wheat-leaf-marks",
+      "organs": [
+        {
+          "text": "Листья, особенно нижние, и влагалища; иногда колос.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Белые или бледно-серые рыхлые колонии лежат на поверхности листа. Старый налёт может сереть; в нём иногда видны мелкие чёрные структуры.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Колонии могут быть заметны до колошения. Точный BBCH устанавливают по развитию побега.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+            },
+            {
+              "source": "bbch-cereals",
+              "locator": "Cereals, Phenological growth stages and BBCH-identification keys, PDF pp. 15–16"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Прохладные, облачные и влажные условия могут сопровождать развитие.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-leaf-beetle",
+          "distinguish": {
+            "text": "Рыхлый материал на поверхности поддерживает мучнистую росу; просвечивающие межжилковые дорожки со снятой тканью поддерживают питание личинок.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+              },
+              {
+                "source": "ndsu-clb",
+                "locator": "Description and Damage, figs. 3–6"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-septoria",
+          "distinguish": {
+            "text": "Для мучнистой росы важен поверхностный налёт. Чёрные точки внутри бледного некротического пятна поддерживают септориоз.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+              },
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-tan-spot",
+          "distinguish": {
+            "text": "У жёлтой пятнистости ищите изменение самой ткани, тёмный центр и возможную кайму. У мучнистой росы важны поверхностные белые или серые колонии. Старый налёт может быть невзрачным.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Tan Spot (Yellow Spot), Symptoms, pp. 24–25, Fig. 24"
+              },
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Powdery Mildew, Symptoms, pp. 16–17, Figs. 15–16"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "По одному белёсому участку в расфокусе нельзя оценить структуру налёта. Карточка относится к Blumeria graminis f. sp. tritici.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+            },
+            {
+              "source": "eppo-erysgt",
+              "locator": "Overview, Basic information / Preferred name"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-leaf-beetle",
+          "field": "photos",
+          "text": "Пришлите крупный план белёсого участка на листе. Важно увидеть, есть ли налёт на поверхности или ткань листа просвечивает.",
+          "without_photo": "Посмотрите на участок сбоку и на просвет. Там белый рыхлый налёт на поверхности или прозрачная дорожка в самой ткани?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+            },
+            {
+              "source": "ndsu-clb",
+              "locator": "Description and Damage, figs. 3–6"
+            }
+          ]
+        },
+        {
+          "against": "wheat-septoria",
+          "field": "symptoms",
+          "text": "Белёсый материал выглядит как рыхлый налёт поверх листа или это изменение цвета самой ткани внутри пятна?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+            }
+          ]
+        },
+        {
+          "against": "wheat-tan-spot",
+          "field": "photos",
+          "text": "Покажите пятно крупно и слегка сбоку, чтобы было видно, лежит ли налёт на поверхности листа.",
+          "without_photo": "Видны белые или серые рыхлые участки на поверхности либо бурые пятна в самой ткани со светлой каймой?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Tan Spot (Yellow Spot), Symptoms, pp. 24–25, Fig. 24"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms, pp. 16–17, Figs. 15–16"
+            }
+          ]
+        },
+        {
+          "against": "wheat-septoria",
+          "field": "photos",
+          "text": "Снимите пятно при боковом свете, чтобы различить чёрные точки в ткани и возможный приподнятый налёт.",
+          "without_photo": "Чёрные точки находятся в сухой ткани или смешаны с белым либо серым рыхлым налётом?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, pp. 18–19, Figs. 17–18"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms, pp. 16–17, Figs. 15–16"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "inspect_leaf_underside"
+      ]
+    },
+    {
+      "id": "wheat-leaf-beetle",
+      "label": "Повреждение злаковой пьявицей",
+      "kind": "pest",
+      "group": "wheat-leaf-marks",
+      "organs": [
+        {
+          "text": "Листовые пластинки между жилками; осматривают прежде всего верхнюю поверхность.",
+          "refs": [
+            {
+              "source": "ndsu-clb",
+              "locator": "Description and Damage, figs. 3–6"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Продольные полупрозрачные дорожки остаются после соскабливания зелёной ткани. Рядом могут находиться личинки с тёмным слизистым покровом.",
+          "refs": [
+            {
+              "source": "ndsu-clb",
+              "locator": "Description and Damage, figs. 3–6"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Проверка листьев особенно уместна при набухании влагалища флагового листа (BBCH 41–49). Следы питания сами по себе фазу не определяют.",
+          "refs": [
+            {
+              "source": "ndsu-clb",
+              "locator": "Life Cycle; Damage; Economic Threshold, larval feeding at boot development"
+            },
+            {
+              "source": "bbch-cereals",
+              "locator": "Cereals, Phenological growth stages and BBCH-identification keys, PDF pp. 15–16"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Весенний осмотр помогает обнаружить питание взрослых жуков. Календарные сроки из североамериканского источника для другого региона требуют проверки.",
+          "refs": [
+            {
+              "source": "ndsu-clb",
+              "locator": "Life Cycle; Damage; Economic Threshold, larval feeding at boot development"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-powdery-mildew",
+          "distinguish": {
+            "text": "Проверьте, где находится белёсый рисунок: продольная прозрачная часть ткани характерна для питания личинок, поверхностный рыхлый слой — для мучнистой росы.",
+            "refs": [
+              {
+                "source": "ndsu-clb",
+                "locator": "Description and Damage, figs. 3–6"
+              },
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-septoria",
+          "distinguish": {
+            "text": "Просвечивающая дорожка со снятой тканью и личинка поддерживают повреждение насекомым. Вытянутое отмершее пятно с несколькими чёрными пикнидами поддерживает септориоз.",
+            "refs": [
+              {
+                "source": "ndsu-clb",
+                "locator": "Description and Damage, figs. 3–6"
+              },
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-tan-spot",
+          "distinguish": {
+            "text": "Линзовидные некрозы с тёмным центром отличаются от продольных полупрозрачных дорожек соскабливания ткани. Признаки могут встречаться на одном листе одновременно.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Tan Spot (Yellow Spot), Symptoms, pp. 24–25, Fig. 24"
+              },
+              {
+                "source": "ndsu-clb",
+                "locator": "Description and Damage, Figs. 3–6"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Белёсый вид поля бывает при других причинах, в том числе при заморозке. Следы питания без насекомого позволяют только предположить группу вредителей; карточка описывает признаки, известные для Oulema melanopus.",
+          "refs": [
+            {
+              "source": "ndsu-clb",
+              "locator": "Description and Damage, figs. 3–6"
+            },
+            {
+              "source": "ksu-c646",
+              "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+            },
+            {
+              "source": "eppo-lemame",
+              "locator": "Overview, Basic information / Preferred name"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-powdery-mildew",
+          "field": "photos",
+          "text": "Пришлите крупный план белёсого участка на листе. Важно увидеть, есть ли налёт на поверхности или ткань листа просвечивает.",
+          "without_photo": "Посмотрите на участок сбоку и на просвет. Там белый рыхлый налёт на поверхности или прозрачная дорожка в самой ткани?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Powdery Mildew, Symptoms and Development, printed pp. 16–17 / PDF pp. 24–25, figs. 15–16"
+            },
+            {
+              "source": "ndsu-clb",
+              "locator": "Description and Damage, figs. 3–6"
+            }
+          ]
+        },
+        {
+          "against": "wheat-septoria",
+          "field": "symptoms",
+          "text": "Есть ли рядом с полосами тёмные слизистые личинки? Сама полоска просвечивает, если посмотреть на лист против света?",
+          "refs": [
+            {
+              "source": "ndsu-clb",
+              "locator": "Description and Damage, figs. 3–6"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, printed pp. 18–19 / PDF pp. 26–27, figs. 17–18"
+            }
+          ]
+        },
+        {
+          "against": "wheat-septoria",
+          "field": "photos",
+          "text": "Снимите зрелое пятно вблизи и тот же лист на просвет, чтобы проверить структуру ткани и точки внутри пятна.",
+          "without_photo": "На просвет видны полупрозрачные дорожки или в сухом пятне заметны мелкие чёрные точки? Если различимы оба признака, опишите где каждый находится.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Septoria Diseases, Symptoms, pp. 18–19, Figs. 17–18"
+            },
+            {
+              "source": "ndsu-clb",
+              "locator": "Description and Damage, Figs. 3–6"
+            }
+          ]
+        },
+        {
+          "against": "wheat-tan-spot",
+          "field": "photos",
+          "text": "Покажите весь повреждённый лист и один участок на просвет, чтобы сравнить форму пятен и дорожек.",
+          "without_photo": "Повреждение выглядит как овальное бурое пятно с центром или как длинная прозрачная полоска между жилками?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Tan Spot (Yellow Spot), Symptoms, pp. 24–25, Fig. 24"
+            },
+            {
+              "source": "ndsu-clb",
+              "locator": "Description and Damage, Figs. 3–6"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "inspect_leaf_underside"
+      ]
+    },
+    {
+      "id": "wheat-fusarium-head-blight",
+      "label": "Фузариоз колоса озимой пшеницы",
+      "kind": "disease",
+      "group": "wheat-bleached-heads",
+      "organs": [
+        {
+          "text": "Колоски, колосковые чешуйки и зерно.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Fusarium Head Blight (Scab), Symptoms and Development, printed pp. 30–31 / PDF pp. 38–39, figs. 30–32"
+            },
+            {
+              "source": "rsc-fhb-15",
+              "locator": "Первый абзац после даты: светлые колосья и окрашенный налёт, наблюдение в молочной спелости"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Колоски преждевременно светлеют. На чешуйках иногда различим розоватый или оранжево-красный налёт; заражённое зерно может быть щуплым.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Fusarium Head Blight (Scab), Symptoms and Development, printed pp. 30–31 / PDF pp. 38–39, figs. 30–32"
+            },
+            {
+              "source": "rsc-fhb-15",
+              "locator": "Первый абзац после даты: светлые колосья и окрашенный налёт, наблюдение в молочной спелости"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Риск заражения оценивают с учётом цветения (BBCH 61–69). Симптомы могут проявиться при наливе, включая молочную спелость (BBCH 73–77). Фазу подтверждают по развитию колоса и зерна.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Fusarium Head Blight (Scab), Symptoms and Development, printed pp. 30–31 / PDF pp. 38–39, figs. 30–32"
+            },
+            {
+              "source": "rsc-fhb-15",
+              "locator": "Первый абзац после даты: светлые колосья и окрашенный налёт, наблюдение в молочной спелости"
+            },
+            {
+              "source": "bbch-cereals",
+              "locator": "Cereals, Phenological growth stages and BBCH-identification keys, PDF pp. 15–16"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Влажная тёплая погода во время и после колошения способствует развитию. Осадки сами по себе недостаточны для диагноза.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Fusarium Head Blight (Scab), Symptoms and Development, printed pp. 30–31 / PDF pp. 38–39, figs. 30–32"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-freeze",
+          "distinguish": {
+            "text": "Розоватый налёт на чешуйках поддерживает фузариоз; синхронное побеление остей после похолодания повышает вероятность заморозка.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Fusarium Head Blight (Scab), Symptoms and Development, printed pp. 30–31 / PDF pp. 38–39, figs. 30–32"
+              },
+              {
+                "source": "rsc-fhb-15",
+                "locator": "Первый абзац после даты: светлые колосья и окрашенный налёт, наблюдение в молочной спелости"
+              },
+              {
+                "source": "ksu-c646",
+                "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-take-all",
+          "distinguish": {
+            "text": "Почерневшие корни и основание стебля вместе с полностью белым колосом поддерживают версию корневого поражения. Осматривают оба органа.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Fusarium Head Blight (Scab), Symptoms and Development, printed pp. 30–31 / PDF pp. 38–39, figs. 30–32"
+              },
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Отсутствие заметного налёта не исключает фузариоз. По снимку нельзя определить вид Fusarium, содержание микотоксинов или пригодность зерна; для этого нужна лаборатория.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Fusarium Head Blight (Scab), Symptoms and Development, printed pp. 30–31 / PDF pp. 38–39, figs. 30–32"
+            },
+            {
+              "source": "cowger-2010-fhb",
+              "locator": "Abstract, field experiment results on late infection and DON in visually plump kernels"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-freeze",
+          "field": "photos",
+          "text": "Пришлите крупный план колоса со всех сторон. Важно увидеть, какие колоски побелели и есть ли цветной налёт на чешуйках.",
+          "without_photo": "Опишите колос: побелели отдельные колоски рядом с зелёными или весь колос вместе с остями? Есть ли на чешуйках розоватый налёт?",
+          "refs": [
+            {
+              "source": "rsc-fhb-15",
+              "locator": "Первый абзац после даты: светлые колосья и окрашенный налёт, наблюдение в молочной спелости"
+            },
+            {
+              "source": "ksu-c646",
+              "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+            }
+          ]
+        },
+        {
+          "against": "wheat-take-all",
+          "field": "photos",
+          "text": "Пришлите фото корней и основания стебля растения с белым колосом рядом со здоровым. Важно увидеть, где начинается потемнение.",
+          "without_photo": "Сравните корни и основание стебля растений с белыми и зелёными колосьями. Есть ли у первых блестящие чёрные участки на корнях или у основания?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Fusarium Head Blight (Scab), Symptoms and Development, printed pp. 30–31 / PDF pp. 38–39, figs. 30–32"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "consult_agronomist"
+      ]
+    },
+    {
+      "id": "wheat-freeze",
+      "label": "Весеннее повреждение озимой пшеницы заморозком",
+      "kind": "abiotic",
+      "group": "wheat-bleached-heads",
+      "organs": [
+        {
+          "text": "Листья, точка роста, нижняя часть стебля, ости и колос. Затронутые органы зависят от фазы.",
+          "refs": [
+            {
+              "source": "ksu-c646",
+              "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "При выходе в трубку возможна гибель точки роста. При колошении и цветении возможно побеление остей или целых колосьев.",
+          "refs": [
+            {
+              "source": "ksu-c646",
+              "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Повреждение точки роста проверяют при выходе в трубку (BBCH 30–39). При BBCH 51–59 и 61–69 оценивают колос и ости. Номер фазы устанавливают по развитию побега и колоса.",
+          "refs": [
+            {
+              "source": "ksu-c646",
+              "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+            },
+            {
+              "source": "bbch-cereals",
+              "locator": "Cereals, Phenological growth stages and BBCH-identification keys, PDF pp. 15–16"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Низкая температура должна совпасть с уязвимой фазой. В понижениях холодный воздух может задерживаться; важны местная температура и длительность.",
+          "refs": [
+            {
+              "source": "ksu-c646",
+              "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-fusarium-head-blight",
+          "distinguish": {
+            "text": "После похолодания синхронно выбеленные ости и колосья поддерживают заморозок. Розовый налёт на чешуйках направляет проверку в сторону фузариоза.",
+            "refs": [
+              {
+                "source": "ksu-c646",
+                "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+              },
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Fusarium Head Blight (Scab), Symptoms and Development, printed pp. 30–31 / PDF pp. 38–39, figs. 30–32"
+              },
+              {
+                "source": "rsc-fhb-15",
+                "locator": "Первый абзац после даты: светлые колосья и окрашенный налёт, наблюдение в молочной спелости"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-take-all",
+          "distinguish": {
+            "text": "У растений с белыми колосьями проверьте корни и основание стебля. Их блестящее почернение характерно для офиоболёзной корневой гнили.",
+            "refs": [
+              {
+                "source": "ksu-c646",
+                "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+              },
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "По общей окраске поля без осмотра растений, фазы и времени заморозка причину установить нельзя. Температурные пороги из таблицы приведены для условий источника.",
+          "refs": [
+            {
+              "source": "ksu-c646",
+              "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-fusarium-head-blight",
+          "field": "weather",
+          "text": "Когда появились белёсые участки? Было ли незадолго до этого ночное похолодание и какая минимальная температура была на поле?",
+          "refs": [
+            {
+              "source": "ksu-c646",
+              "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Fusarium Head Blight (Scab), Symptoms and Development, printed pp. 30–31 / PDF pp. 38–39, figs. 30–32"
+            }
+          ]
+        },
+        {
+          "against": "wheat-take-all",
+          "field": "photos",
+          "text": "Пришлите фото корней и основания стебля растения с белым колосом рядом со здоровым. Важно увидеть, где начинается потемнение.",
+          "without_photo": "Сравните корни и основание стебля растений с белыми и зелёными колосьями. Есть ли у первых блестящие чёрные участки на корнях или у основания?",
+          "refs": [
+            {
+              "source": "ksu-c646",
+              "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "consult_agronomist"
+      ]
+    },
+    {
+      "id": "wheat-take-all",
+      "label": "Офиоболёзная корневая гниль озимой пшеницы",
+      "kind": "disease",
+      "group": "wheat-bleached-heads",
+      "organs": [
+        {
+          "text": "Корни и основание стебля; при сильном поражении белеют стебли и колосья.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Корни и нижняя часть стебля могут иметь блестящие чёрные участки. При сильном поражении растения отстают в росте, а колосья преждевременно белеют.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+            },
+            {
+              "source": "rsc-take-all-23",
+              "locator": "Абзац о чёрном налёте на прикорневой части и корнях и белоколосости"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Колосья сравнивают после их выхода (BBCH 51–59 и позднее). Корни и основание стебля проверяют и раньше; фазу определяют по развитию, отдельно от симптомов.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+            },
+            {
+              "source": "bbch-cereals",
+              "locator": "Cereals, Phenological growth stages and BBCH-identification keys, PDF pp. 15–16"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "В источнике описаны поражение в течение вегетации, связь с прохладной почвой и повторным выращиванием злаков. Это сведения для проверки, без диагностического порога.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-fusarium-head-blight",
+          "distinguish": {
+            "text": "Блестящие чёрные участки на корнях и основании поддерживают офиоболёз; розовый налёт на чешуйках поддерживает фузариоз колоса.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+              },
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Fusarium Head Blight (Scab), Symptoms and Development, printed pp. 30–31 / PDF pp. 38–39, figs. 30–32"
+              }
+            ]
+          }
+        },
+        {
+          "id": "wheat-freeze",
+          "distinguish": {
+            "text": "Побеление после подтверждённого заморозка может быть сходным. Сопоставьте время похолодания и наличие характерного почернения корней.",
+            "refs": [
+              {
+                "source": "cimmyt-wheat-2012",
+                "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+              },
+              {
+                "source": "ksu-c646",
+                "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+              }
+            ]
+          }
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Белый колос без снимка корней и основания стебля — недостаточный признак. Вид Gaeumannomyces tritici при сомнении подтверждают лабораторно.",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+            },
+            {
+              "source": "eppo-gaeugt",
+              "locator": "Overview, Basic information / Preferred name"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-fusarium-head-blight",
+          "field": "photos",
+          "text": "Пришлите фото корней и основания стебля растения с белым колосом рядом со здоровым. Важно увидеть, где начинается потемнение.",
+          "without_photo": "Сравните корни и основание стебля растений с белыми и зелёными колосьями. Есть ли у первых блестящие чёрные участки на корнях или у основания?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+            },
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Fusarium Head Blight (Scab), Symptoms and Development, printed pp. 30–31 / PDF pp. 38–39, figs. 30–32"
+            }
+          ]
+        },
+        {
+          "against": "wheat-freeze",
+          "field": "weather",
+          "text": "Когда появились белёсые участки? Было ли незадолго до этого ночное похолодание и какая минимальная температура была на поле?",
+          "refs": [
+            {
+              "source": "cimmyt-wheat-2012",
+              "locator": "Take-All, Symptoms and Development, printed pp. 38–39 / PDF pp. 46–47, figs. 39–40"
+            },
+            {
+              "source": "ksu-c646",
+              "locator": "When and Where Spring Freeze Injury Occurs; Symptoms of Freeze Injury; Table 1, figs. 4–5"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "capture_whole_plant",
+        "compare_affected_healthy",
+        "consult_agronomist"
+      ]
+    },
+    {
+      "id": "wheat-spike-thrips",
+      "label": "Пшеничный трипс",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Колосковые чешуйки, цветочные плёнки и зерновки.",
+          "refs": [
+            {
+              "source": "rsc-tyva-thrips",
+              "locator": "Личинки под колосовыми чешуйками и питание на цветочных плёнках"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Колошение и формирование зерна.",
+          "refs": [
+            {
+              "source": "rsc-tyva-thrips",
+              "locator": "Личинки под колосовыми чешуйками и питание на цветочных плёнках"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Подробности морфологии и локализации приведены по обследованиям в Тыве. Для целевого поля сроки и численность уточняются отдельно.",
+          "refs": [
+            {
+              "source": "rsc-tyva-thrips",
+              "locator": "Личинки под колосовыми чешуйками и питание на цветочных плёнках"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Под чешуйками ищут мелких подвижных красных личинок. Повреждение цветочных плёнок само по себе вида не определяет.",
+          "refs": [
+            {
+              "source": "rsc-tyva-thrips",
+              "locator": "Личинки под колосовыми чешуйками и питание на цветочных плёнках"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "По общему виду колоса без осмотра чешуек нельзя оценить причину повреждения зерновок.",
+          "refs": [
+            {
+              "source": "rsc-tyva-thrips",
+              "locator": "Личинки под колосовыми чешуйками и питание на цветочных плёнках"
+            },
+            {
+              "source": "rsc-vor-aphid",
+              "locator": "Колонии злаковых тлей на листьях, стеблях и колосьях озимых"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "wheat-spike-insects",
+      "alternatives": [
+        {
+          "id": "wheat-spike-aphids",
+          "distinguish": {
+            "text": "Сопоставьте наружные колонии со скрытыми под чешуйками мелкими подвижными личинками. Обе группы могут встречаться одновременно.",
+            "refs": [
+              {
+                "source": "rsc-tyva-thrips",
+                "locator": "Личинки под колосовыми чешуйками и питание на цветочных плёнках"
+              },
+              {
+                "source": "rsc-vor-aphid",
+                "locator": "Колонии злаковых тлей на листьях, стеблях и колосьях озимых"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-spike-aphids",
+          "field": "photos",
+          "text": "Снимите наружную сторону двух колосков и, если возможно при осмотре, пространство за одной чешуйкой.",
+          "without_photo": "Насекомые сидят группами снаружи колоса или отдельные мелкие особи видны за чешуйками?",
+          "refs": [
+            {
+              "source": "rsc-tyva-thrips",
+              "locator": "Личинки под колосовыми чешуйками и питание на цветочных плёнках"
+            },
+            {
+              "source": "rsc-vor-aphid",
+              "locator": "Колонии злаковых тлей на листьях, стеблях и колосьях озимых"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wheat-spike-aphids",
+      "label": "Злаковые тли на колосе",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Листья, стебли и колосья.",
+          "refs": [
+            {
+              "source": "rsc-vor-aphid",
+              "locator": "Колонии злаковых тлей на листьях, стеблях и колосьях озимых"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Колонии могут появляться на колосьях по мере развития озимого растения.",
+          "refs": [
+            {
+              "source": "rsc-vor-aphid",
+              "locator": "Колонии злаковых тлей на листьях, стеблях и колосьях озимых"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Колонии нескольких видов наблюдались на озимых в Воронежской области. Признак группы не указывает, какой вид присутствует на конкретном поле.",
+          "refs": [
+            {
+              "source": "rsc-vor-aphid",
+              "locator": "Колонии злаковых тлей на листьях, стеблях и колосьях озимых"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Характерны заметные скопления сосущих особей на поверхности органов. Сравните колос и верхние листья.",
+          "refs": [
+            {
+              "source": "rsc-vor-aphid",
+              "locator": "Колонии злаковых тлей на листьях, стеблях и колосьях озимых"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Изменение цвета колоса без различимых насекомых не идентифицирует тлю.",
+          "refs": [
+            {
+              "source": "rsc-vor-aphid",
+              "locator": "Колонии злаковых тлей на листьях, стеблях и колосьях озимых"
+            },
+            {
+              "source": "rsc-tyva-thrips",
+              "locator": "Личинки под колосовыми чешуйками и питание на цветочных плёнках"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "wheat-spike-insects",
+      "alternatives": [
+        {
+          "id": "wheat-spike-thrips",
+          "distinguish": {
+            "text": "Сопоставьте наружные колонии со скрытыми под чешуйками мелкими подвижными личинками. Обе группы могут встречаться одновременно.",
+            "refs": [
+              {
+                "source": "rsc-tyva-thrips",
+                "locator": "Личинки под колосовыми чешуйками и питание на цветочных плёнках"
+              },
+              {
+                "source": "rsc-vor-aphid",
+                "locator": "Колонии злаковых тлей на листьях, стеблях и колосьях озимых"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-spike-thrips",
+          "field": "photos",
+          "text": "Снимите наружную сторону двух колосков и, если возможно при осмотре, пространство за одной чешуйкой.",
+          "without_photo": "Насекомые сидят группами снаружи колоса или отдельные мелкие особи видны за чешуйками?",
+          "refs": [
+            {
+              "source": "rsc-tyva-thrips",
+              "locator": "Личинки под колосовыми чешуйками и питание на цветочных плёнках"
+            },
+            {
+              "source": "rsc-vor-aphid",
+              "locator": "Колонии злаковых тлей на листьях, стеблях и колосьях озимых"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wheat-stem-sawfly",
+      "label": "Хлебные пилильщики",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Колосоносный стебель, к созреванию также его нижняя часть.",
+          "refs": [
+            {
+              "source": "rsc-kem-2023",
+              "locator": "Раздел «Хлебный пилильщик», положение личинки к восковой спелости"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Личинку к восковой спелости ищут ближе к основанию.",
+          "refs": [
+            {
+              "source": "rsc-kem-2023",
+              "locator": "Раздел «Хлебный пилильщик», положение личинки к восковой спелости"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Описание поведения опирается на филиалы в Тыве и Кемеровской области. Присутствие на поле устанавливают осмотром.",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац о хлебных пилильщиках"
+            },
+            {
+              "source": "rsc-kem-2023",
+              "locator": "Раздел «Хлебный пилильщик», положение личинки к восковой спелости"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Ищите личинку в полом колосоносном стебле и проследите ход к основанию. Взрослые особи описаны как продолговатые и тёмные.",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац о хлебных пилильщиках"
+            },
+            {
+              "source": "rsc-kem-2023",
+              "locator": "Раздел «Хлебный пилильщик», положение личинки к восковой спелости"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Один сломанный стебель не различает пилильщика, других насекомых и механические причины.",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац о хлебных пилильщиках"
+            },
+            {
+              "source": "rsc-kem-flies",
+              "locator": "Наиболее вредоносные виды, раздел «Озимая муха» и раннее повреждение побегов"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "wheat-stem-insects",
+      "alternatives": [
+        {
+          "id": "wheat-winter-fly",
+          "distinguish": {
+            "text": "Различайте повреждённый молодой центральный побег и ход внутри колосоносного стебля ближе к созреванию.",
+            "refs": [
+              {
+                "source": "rsc-tyva-cereal",
+                "locator": "Абзац о хлебных пилильщиках"
+              },
+              {
+                "source": "rsc-kem-2023",
+                "locator": "Раздел «Хлебный пилильщик», положение личинки к восковой спелости"
+              },
+              {
+                "source": "rsc-kem-flies",
+                "locator": "Наиболее вредоносные виды, раздел «Озимая муха» и раннее повреждение побегов"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-winter-fly",
+          "field": "photos",
+          "text": "Снимите основание повреждённого побега и продольный срез уже надломленного стебля. Если есть личинка, покажите оба конца.",
+          "without_photo": "Вянет центральный молодой побег или ломается уже колосоносный стебель? На какой высоте начинается ход?",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац о хлебных пилильщиках"
+            },
+            {
+              "source": "rsc-kem-2023",
+              "locator": "Раздел «Хлебный пилильщик», положение личинки к восковой спелости"
+            },
+            {
+              "source": "rsc-kem-flies",
+              "locator": "Наиболее вредоносные виды, раздел «Озимая муха» и раннее повреждение побегов"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wheat-winter-fly",
+      "label": "Повреждение побегов озимой мухой",
+      "kind": "pest",
+      "organs": [
+        {
+          "text": "Основание стебля и узел кущения.",
+          "refs": [
+            {
+              "source": "rsc-kem-flies",
+              "locator": "Наиболее вредоносные виды, раздел «Озимая муха» и раннее повреждение побегов"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "В начале развития проверяют молодые побеги и их центральную часть.",
+          "refs": [
+            {
+              "source": "rsc-kem-flies",
+              "locator": "Наиболее вредоносные виды, раздел «Озимая муха» и раннее повреждение побегов"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Признаки приведены по региональному листку Кемеровского филиала. Они требуют проверки для поля и конкурирующих внутристеблевых мух.",
+          "refs": [
+            {
+              "source": "rsc-kem-flies",
+              "locator": "Наиболее вредоносные виды, раздел «Озимая муха» и раннее повреждение побегов"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Описаны желтеющий центральный побег, входное отверстие у основания и светлая почти цилиндрическая личинка. Форму заднего конца проверяют при хорошем увеличении.",
+          "refs": [
+            {
+              "source": "rsc-kem-flies",
+              "locator": "Наиболее вредоносные виды, раздел «Озимая муха» и раннее повреждение побегов"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Пожелтение и небольшое отверстие неспецифичны. По одному общему снимку вид не устанавливается.",
+          "refs": [
+            {
+              "source": "rsc-kem-flies",
+              "locator": "Наиболее вредоносные виды, раздел «Озимая муха» и раннее повреждение побегов"
+            },
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац о хлебных пилильщиках"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "group": "wheat-stem-insects",
+      "alternatives": [
+        {
+          "id": "wheat-stem-sawfly",
+          "distinguish": {
+            "text": "Различайте повреждённый молодой центральный побег и ход внутри колосоносного стебля ближе к созреванию.",
+            "refs": [
+              {
+                "source": "rsc-tyva-cereal",
+                "locator": "Абзац о хлебных пилильщиках"
+              },
+              {
+                "source": "rsc-kem-2023",
+                "locator": "Раздел «Хлебный пилильщик», положение личинки к восковой спелости"
+              },
+              {
+                "source": "rsc-kem-flies",
+                "locator": "Наиболее вредоносные виды, раздел «Озимая муха» и раннее повреждение побегов"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-stem-sawfly",
+          "field": "photos",
+          "text": "Снимите основание повреждённого побега и продольный срез уже надломленного стебля. Если есть личинка, покажите оба конца.",
+          "without_photo": "Вянет центральный молодой побег или ломается уже колосоносный стебель? На какой высоте начинается ход?",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац о хлебных пилильщиках"
+            },
+            {
+              "source": "rsc-kem-2023",
+              "locator": "Раздел «Хлебный пилильщик», положение личинки к восковой спелости"
+            },
+            {
+              "source": "rsc-kem-flies",
+              "locator": "Наиболее вредоносные виды, раздел «Озимая муха» и раннее повреждение побегов"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wheat-grain-sunn-pest",
+      "label": "Повреждение зерна клопами, включая вредную черепашку",
+      "kind": "pest",
+      "group": "wheat-grain-insect-feeding",
+      "organs": [
+        {
+          "text": "Поверхность зерновок и ткань под повреждением.",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Формирование и налив зерна.",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Воронежский филиал описывает разную частоту повреждений в разных зонах. Определение вида требует отдельной проверки.",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Искать локальный прокол с изменением окраски ткани. Внешне сходное повреждение может принадлежать разным видам.",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Одиночный след без различимого насекомого требует полевой проверки.",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            },
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-grain-chafer",
+          "distinguish": {
+            "text": "Сопоставьте точечный след на целой зерновке и механическую утрату ткани или зерновок. Ищите насекомое на том же колосе.",
+            "refs": [
+              {
+                "source": "rsc-vor-grain-bugs",
+                "locator": "Дифференциация повреждённых зерновок"
+              },
+              {
+                "source": "rsc-tyva-cereal",
+                "locator": "Абзац «Жук-кузька хлебный»"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-grain-chafer",
+          "field": "photos",
+          "text": "Покажите повреждённые зерновки, целый колос и найденное насекомое отдельно.",
+          "without_photo": "Зерно остаётся целым с точечным следом или часть зерна объедена, а некоторые зерновки отсутствуют?",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            },
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wheat-grain-chafer",
+      "label": "Хлебные жуки на колосе",
+      "kind": "pest",
+      "group": "wheat-grain-insect-feeding",
+      "organs": [
+        {
+          "text": "Зёрна в колосках.",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ],
+      "bbch": [
+        {
+          "text": "Осмотр ближе к уборке, при доступном зерне.",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "text": "Источник из Тывы описывает несколько хлебных жуков. Наблюдения на яровой пшенице не доказывают присутствие в озимом посеве.",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ],
+      "symptoms": [
+        {
+          "text": "Взрослые жуки могут объедать мягкие зёрна и выбивать более твёрдые из колоска. Осмотреть оставшиеся зёрна и рядом стоящие колосья.",
+          "refs": [
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        {
+          "text": "Одиночный след без различимого насекомого требует полевой проверки.",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            },
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ],
+      "allowed_actions": [
+        "compare_affected_healthy",
+        "capture_whole_plant"
+      ],
+      "alternatives": [
+        {
+          "id": "wheat-grain-sunn-pest",
+          "distinguish": {
+            "text": "Сопоставьте точечный след на целой зерновке и механическую утрату ткани или зерновок. Ищите насекомое на том же колосе.",
+            "refs": [
+              {
+                "source": "rsc-vor-grain-bugs",
+                "locator": "Дифференциация повреждённых зерновок"
+              },
+              {
+                "source": "rsc-tyva-cereal",
+                "locator": "Абзац «Жук-кузька хлебный»"
+              }
+            ]
+          }
+        }
+      ],
+      "questions": [
+        {
+          "against": "wheat-grain-sunn-pest",
+          "field": "photos",
+          "text": "Покажите повреждённые зерновки, целый колос и найденное насекомое отдельно.",
+          "without_photo": "Зерно остаётся целым с точечным следом или часть зерна объедена, а некоторые зерновки отсутствуют?",
+          "refs": [
+            {
+              "source": "rsc-vor-grain-bugs",
+              "locator": "Дифференциация повреждённых зерновок"
+            },
+            {
+              "source": "rsc-tyva-cereal",
+              "locator": "Абзац «Жук-кузька хлебный»"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

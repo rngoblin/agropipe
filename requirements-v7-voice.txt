@@ -1,0 +1,5 @@
+# Optional V7 voice worker. Match the legacy engine and decoder.
+faster-whisper==1.2.1
+av==18.1.0
+ctranslate2==4.8.1
+onnxruntime==1.29.0

@@ -1,0 +1,24 @@
+{
+  "schema": "agro.v7.agronomic-corpus/v1",
+  "cases": [
+    {
+      "id": "craze-2022-fig2",
+      "split": "development",
+      "group": "craze-2022-south-africa-in-field",
+      "crop": "corn",
+      "kind": "mixed",
+      "diagnoses": ["corn-gls", "corn-nclb"],
+      "expected_gate": "HOLD",
+      "label_basis": "published_pathologist_annotation",
+      "label_evidence": "Figure 2 panels a–b show GLS; panel c marks GLS within an NCLB lesion. The panels represent a published composite, not repeated views of one field case. HOLD is the development expectation for mixed/composite evidence; laboratory status is not known for this particular asset.",
+      "source": {
+        "url": "https://doi.org/10.3390/plants11151942",
+        "attribution": "Hamish A. Craze, Nelishia Pillay, Fourie Joubert and Dave K. Berger, Plants 11(15), 1942 (2022), Figure 2.",
+        "rights": "CC BY 4.0, https://creativecommons.org/licenses/by/4.0/. Unmodified 550 px publisher version."
+      },
+      "photos": [
+        {"file":"plants-11-01942-g002-550.jpg","sha256":"bc4ce391b35371d99eb55c7a5488cf9ef4ad3e8403074b7e80756280f142baee","url":"https://mdpi-res.com/plants/plants-11-01942/article_deploy/html/images/plants-11-01942-g002-550.jpg"}
+      ]
+    }
+  ]
+}

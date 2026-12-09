@@ -139,6 +139,8 @@ def create_app(
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.filters["humanage"] = _humanage
     templates.env.filters["dt"] = _dt
+    from datetime import datetime, timezone
+    templates.env.filters["epoch"] = lambda value: datetime.fromtimestamp(value, timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
     templates.env.filters["short_hash"] = _short_hash
     templates.env.filters["safe_recipient"] = _safe_recipient
     templates.env.filters["outcome_method"] = lambda code: outcome.METHOD_LABELS.get(code, code)
@@ -811,6 +813,18 @@ def create_app(
             f"/cases?view=archived&notice={result.code}", status_code=303
         )
 
+    @application.post('/cases/{case_id}/retry-quality')
+    async def retry_quality(request: Request,case_id: str):
+        values=await _form(request)
+        csrf_or_error(request,values.get('csrf_token',''))
+        if values.get('confirm')!='retry_quality':raise HTTPException(422,'Explicit quality retry required')
+        try:
+            result=commands.retry_quality(operator=request.state.session.operator,case_id=case_id,
+                expected_state_token=values.get('expected_state_token',''))
+        except CommandError as exc:return command_error(request,case_id,exc)
+        if result.audit_incomplete:return state_changed_audit_incomplete(request,target=case_id)
+        return RedirectResponse(f'/cases/{case_id}?notice={result.code}',status_code=303)
+
     @application.post("/cases/{case_id}/approve")
     async def approve_case(request: Request, case_id: str):
         values = await _form(request)
@@ -1042,6 +1056,63 @@ def create_app(
             "pages": pages,
             "total_rows": len(all_rows),
         })
+
+    def access_store(request):
+        import client_access
+        if request.state.session.operator != settings.username:
+            raise HTTPException(403, 'Требуется администратор.')
+        if not client_access.enabled():
+            raise HTTPException(503, 'Клиентский доступ выключен.')
+        return client_access.AccessStore(config.INGRESS_DB_PATH, now=now)
+
+    def access_page(request, issued=None):
+        try:
+            overview = access_store(request).overview()
+        except ValueError as exc:
+            raise HTTPException(503, str(exc)) from None
+        return render(request, 'access.html.j2', {**overview, 'issued':issued,
+            'action_id':uuid.uuid4().hex, 'form_time':int(now())})
+
+    @application.get('/access')
+    async def access_get(request: Request):
+        return access_page(request)
+
+    @application.post('/access/invitations')
+    async def access_issue(request: Request):
+        values = await _form(request)
+        csrf_or_error(request, values.get('csrf_token',''))
+        access = access_store(request)
+        try:
+            base = int(values['form_time'])
+            days, hours = int(values['days']), int(values['hours'])
+            if not 1 <= days <= 366 or not 1 <= hours <= 168 or abs(int(now())-base)>3600:
+                raise ValueError('invalid_invitation_duration')
+            issued = access.issue(actor=request.state.session.operator, action_id=values['action_id'],
+                target_id=values['target_id'], quota=1 if values.get('mode')=='premium_unlimited' else int(values.get('quota','1')), mode=values.get('mode','quota'),
+                activate_before=base+min(hours*3600,days*86400), expires=base+days*86400)
+        except (ValueError, KeyError):
+            raise HTTPException(400, 'Проверьте MAX ID, квоту и сроки. Для новой выдачи обновите страницу.') from None
+        return access_page(request, issued)
+
+    @application.post('/access/revoke')
+    async def access_revoke(request: Request):
+        values = await _form(request)
+        csrf_or_error(request, values.get('csrf_token',''))
+        try:
+            access_store(request).revoke(values.get('id'),kind=values.get('kind'),actor=request.state.session.operator)
+        except ValueError:
+            raise HTTPException(400, 'Не удалось отозвать доступ.') from None
+        return RedirectResponse('/access',status_code=303)
+
+    @application.post('/access/release')
+    async def access_release(request: Request):
+        values = await _form(request)
+        csrf_or_error(request, values.get('csrf_token',''))
+        try:
+            access_store(request).release(values.get('case_id'),actor=request.state.session.operator)
+        except ValueError:
+            raise HTTPException(409, 'Возврат разрешён только до начала обработки.') from None
+        return RedirectResponse('/access',status_code=303)
 
     @application.get("/clients")
     def clients(request: Request):

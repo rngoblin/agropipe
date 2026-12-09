@@ -1,0 +1,8 @@
+# Offline v7 pipeline and operator console; no provider SDK.
+httpx==0.28.1
+pillow==12.3.0
+# Isolated report and operator interface; no legacy runtime imports.
+weasyprint==69.0
+pypdf==6.16.2
+fastapi==0.141.1
+uvicorn==0.52.4

@@ -379,10 +379,12 @@ def test_scoped_owner_clearance_satisfies_lifecycle_only_for_owner_bound_test(
     decision = case / "decision.pdf"
     conclusion.write_bytes(b"%PDF-1.4\nconclusion\n")
     decision.write_bytes(b"%PDF-1.4\ndecision\n")
+    report = case / "report.pdf"
+    report.write_bytes(b"%PDF-1.4\nreport\n")
     case_state.write_publication_manifest(
         case,
         case / "case.json",
-        [("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
+        [("report_pdf", report), ("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
     )
 
     owner_lifecycle = derive_case_lifecycle(case)
@@ -441,7 +443,7 @@ def test_production_shaped_mock_pipeline_reaches_exact_pdf_publication(tmp_path)
 
 @pytest.mark.integration
 def test_autonomous_owner_workflow_mock_replay_reaches_dashboard_delivery_sent(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, reasoning_keys
 ):
     case = p1_1_acceptance._extraction_case(tmp_path / "cases")
     intake_text = (case / "intake.md").read_text(encoding="utf-8")
@@ -575,7 +577,7 @@ def test_autonomous_owner_workflow_mock_replay_reaches_dashboard_delivery_sent(
 
 @pytest.mark.integration
 def test_max_shaped_intake_runs_autonomously_to_ready_and_mocked_sent(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, reasoning_keys
 ):
     cases = tmp_path / "cases"
     cases.mkdir()
@@ -609,6 +611,13 @@ def test_max_shaped_intake_runs_autonomously_to_ready_and_mocked_sent(
     signing = owner_test_e2e.load_signing_material(hmac_file)
     b_key_id, b_secret = next(iter(signing.b_keys.items()))
     provider = MockLLMProvider()
+    # The resolved intake date can make the material non-current. The happy
+    # path must return a safe limited report, not unconditional harvest readiness.
+    original_fixture = provider._fixture
+    limited = json.loads((Path(__file__).resolve().parents[1] /
+                          "fixtures/r09/reasoning_corn_limited.json").read_text())
+    monkeypatch.setattr(provider, "_fixture", lambda request:
+                        limited if request.stage.value == "reasoning" else original_fixture(request))
     b_service_instance = ServerBService(
         a_verification_keys={signing.key_id: signing.secret},
         signing_key_id=b_key_id,

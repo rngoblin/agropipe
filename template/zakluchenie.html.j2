@@ -126,6 +126,11 @@ table.data .basis{font-size:7.4pt;color:var(--ink-2)}
 .source-grid .farm{width:35%;padding-right:5mm}
 .source-grid .crop{width:65%}
 .missing-fields{font-size:7.45pt;color:var(--ink-2);margin-top:1.5mm}
+.owner-treatment{margin-top:2mm;padding:1.5mm 2mm;border-left:1pt solid var(--line-dark);background:var(--wash)}
+.owner-treatment .label{font-size:7.4pt;font-weight:600}
+.owner-treatment p{font-size:6.8pt;margin:.5mm 0 1mm}
+.owner-treatment-items{column-count:2;column-gap:5mm;font-size:7.1pt}
+.owner-treatment-items li{break-inside:avoid;margin-bottom:.5mm}
 
 .observed-grid{display:table;width:100%;table-layout:fixed}
 .observed-col{display:table-cell;width:50%;vertical-align:top;padding-right:5mm}
@@ -262,7 +267,7 @@ ul.clean li:before{content:"";position:absolute;left:0;top:.48em;width:1.4mm;bor
     <td class="summary-card primary">
       {% if view.established is sameas false %}
       <div class="label">{{ t.diagnosis }}</div>
-      <div class="lead-name">{{ t.canonical_diagnosis_not_established }}</div>
+      <div class="lead-name">{{ view.diagnostic_label }}</div>
       {% if view.lead_note %}<div class="alternatives">{{ view.lead_note }}</div>{% endif %}
       {% else %}
       <div class="label">{{ t.canonical_primary_version }}</div>
@@ -332,6 +337,13 @@ ul.clean li:before{content:"";position:absolute;left:0;top:.48em;width:1.4mm;bor
         </table>
       </div>
     </div>
+    {% if owner_treatment_history is defined and owner_treatment_history %}
+    <div class="owner-treatment">
+      <div class="label">{{ t.owner_seed_treatment_label }}</div>
+      <p class="small muted">{{ t.owner_seed_treatment_provenance }}</p>
+      <ul class="clean owner-treatment-items">{% for item in owner_treatment_history['items'] %}<li>{{ item.param }} — {{ item.value }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
   </section>
 
   <section class="section">

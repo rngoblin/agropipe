@@ -31,7 +31,7 @@ pytestmark = pytest.mark.fast
 
 
 def _reasoning() -> dict:
-    return json.loads((ROOT / "fixtures/reasoning_nut_saratov.json").read_text())
+    return json.loads((ROOT / "fixtures/r09/reasoning_nut_limited.json").read_text())
 
 
 def _nut_reasoning_case(tmp_path: Path) -> Path:
@@ -39,7 +39,7 @@ def _nut_reasoning_case(tmp_path: Path) -> Path:
     case_dir.mkdir()
     sources = {
         ROOT / "fixtures/extraction_nut_saratov.json": case_dir / "extraction.json",
-        ROOT / "fixtures/score_nut_saratov.json": case_dir / "score.json",
+        ROOT / "fixtures/r09/score_nut_saratov.json": case_dir / "score.json",
         ROOT / "fixtures/eval/inputs/cropcalc_not_applicable.json": case_dir / "cropcalc.json",
     }
     for source, target in sources.items():

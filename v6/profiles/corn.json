@@ -1,0 +1,54 @@
+{
+  "schema": "agro.morphology-reference/v1.0",
+  "crop": "corn",
+  "relationships": [
+    {
+      "id": "corn_v_stage", "crop": "corn", "stages": ["vegetative", "tasseling", "silking"],
+      "indicator": "Visible leaf collars, stalk and internode development",
+      "mechanism": "Corn vegetative V stages are counted by visible leaf collars; stalk and ear structures develop as the plant matures.",
+      "positive": "Visible collars support staging of the photographed plant.",
+      "abnormality": "Uneven development requires a representative field count.",
+      "alternatives": ["Uneven emergence", "Hybrid differences", "Local stress"],
+      "limitations": "A partially hidden collar cannot be counted; one plant is not a field-stage estimate.",
+      "verification": "Expose leaf collars on representative plants across the field and count only visible collars.",
+      "management": "Use verified stage before timing any stage-dependent field action.",
+      "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+    },
+    {
+      "id": "corn_nodal_roots", "crop": "corn", "stages": ["vegetative", "tasseling", "silking"],
+      "indicator": "Seminal, nodal or brace-root development and plant anchorage",
+      "mechanism": "Nodal roots become the major corn root system; above-ground brace roots can add support.",
+      "positive": "Visible nodal or brace roots are local structural observations.",
+      "abnormality": "Poor nodal-root establishment can contribute to leaning or root lodging.",
+      "alternatives": ["Dry or compacted surface soil", "Mechanical disturbance", "Disease", "Wind"],
+      "limitations": "Visible brace roots alone do not measure anchorage, uptake or the full root system.",
+      "verification": "Excavate affected and unaffected plants, inspect nodal roots and soil structure, and compare lodging distribution.",
+      "management": "Address a confirmed root-zone constraint; do not infer a nutrient dose from root appearance.",
+      "source": "https://blog-crop-news.extension.umn.edu/2021/06/early-season-drought-effects-on-corn.html"
+    },
+    {
+      "id": "corn_leaf_nutrition", "crop": "corn", "stages": ["vegetative", "tasseling", "silking", "grain_fill"],
+      "indicator": "Leaf colour patterns and position of symptoms on corn plants",
+      "mechanism": "Nutrient mobility, water supply and root function can influence where leaf symptoms appear.",
+      "positive": "Retained green leaf area on sampled plants is a local development indicator.",
+      "abnormality": "N, P, K or Zn patterns are hypotheses, not diagnoses from a single image.",
+      "alternatives": ["Water stress", "Cold or wet soil", "Root restriction", "Disease or injury"],
+      "limitations": "Colour alone does not measure nutrient supply; no fixed dose can be inferred.",
+      "verification": "Map symptom pattern by leaf age and field position; compare soil and tissue tests with unaffected plants.",
+      "management": "Set nutrient plans only after stage, field history and analytical evidence are reviewed.",
+      "source": "https://blog-crop-news.extension.umn.edu/2021/06/scouting-for-nutrient-deficiencies-in.html"
+    },
+    {
+      "id": "corn_reproduction", "crop": "corn", "stages": ["tasseling", "silking", "grain_fill"],
+      "indicator": "Tassel, silk and ear development",
+      "mechanism": "Pollination and subsequent grain filling follow the vegetative phase.",
+      "positive": "Visible structures help establish local reproductive stage.",
+      "abnormality": "Poor kernel set can have multiple causes and requires ear sampling.",
+      "alternatives": ["Timing of pollen and silk", "Water or heat stress", "Pest injury"],
+      "limitations": "One ear or photograph cannot establish field-wide kernel set or yield.",
+      "verification": "Record tasseling and silk timing and sample ears from representative field areas.",
+      "management": "Prioritize field verification before attributing reproductive loss to one cause.",
+      "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+    }
+  ]
+}

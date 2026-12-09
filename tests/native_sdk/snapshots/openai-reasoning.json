@@ -42,6 +42,86 @@
         "strict": true,
         "schema": {
           "$defs": {
+            "AgronomicRecommendation": {
+              "additionalProperties": false,
+              "description": "Строка домена питания или управления посевом (R10-H5-B).\n\nДомены разделены физически: защита живёт в `protection` со своими\nправилами R09, диагностика – в `survey`, здесь только питание и\nуправление посевом.\n\n`ACTIONABLE` в перечне намеренно отсутствует. Безусловное назначение\nтребует проверенных знаний по культуре, фазе, сроку и условиям, а\nраздела питания в справочниках пока нет вовсе (`refbook/*.yaml`).\nВыдавать его из памяти модели запрещено, поэтому статуса, которым это\nможно было бы сделать, в контракте нет. Он появится вместе с проверенным\nпрофилем культуры, отдельным пакетом.",
+              "properties": {
+                "domain": {
+                  "enum": [
+                    "питание",
+                    "управление_посевом"
+                  ],
+                  "title": "Domain",
+                  "type": "string"
+                },
+                "objective": {
+                  "title": "Objective",
+                  "type": "string"
+                },
+                "action": {
+                  "title": "Action",
+                  "type": "string"
+                },
+                "evidence_refs": {
+                  "items": {
+                    "$ref": "#/$defs/ObservationRef"
+                  },
+                  "title": "Evidence Refs",
+                  "type": "array"
+                },
+                "timing": {
+                  "title": "Timing",
+                  "type": "string"
+                },
+                "prerequisites": {
+                  "title": "Prerequisites",
+                  "type": "string"
+                },
+                "limitations": {
+                  "title": "Limitations",
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "CONDITIONAL",
+                    "INVESTIGATE",
+                    "NOT_RECOMMENDED",
+                    "INSUFFICIENT_EVIDENCE"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                },
+                "src": {
+                  "enum": [
+                    "refbook",
+                    "memory"
+                  ],
+                  "title": "Src",
+                  "type": "string"
+                },
+                "knowledge_refs": {
+                  "items": {
+                    "$ref": "#/$defs/KnowledgeRef"
+                  },
+                  "title": "Knowledge Refs",
+                  "type": "array"
+                }
+              },
+              "required": [
+                "domain",
+                "objective",
+                "action",
+                "evidence_refs",
+                "timing",
+                "prerequisites",
+                "limitations",
+                "status",
+                "src",
+                "knowledge_refs"
+              ],
+              "title": "AgronomicRecommendation",
+              "type": "object"
+            },
             "ConsistencyCheck": {
               "additionalProperties": false,
               "properties": {
@@ -199,6 +279,13 @@
                   },
                   "title": "Refs",
                   "type": "array"
+                },
+                "knowledge_refs": {
+                  "items": {
+                    "$ref": "#/$defs/KnowledgeRef"
+                  },
+                  "title": "Knowledge Refs",
+                  "type": "array"
                 }
               },
               "required": [
@@ -210,9 +297,32 @@
                 "distinguish",
                 "hold_reason",
                 "src",
-                "refs"
+                "refs",
+                "knowledge_refs"
               ],
               "title": "Hypothesis",
+              "type": "object"
+            },
+            "KnowledgeRef": {
+              "additionalProperties": false,
+              "description": "Ссылка утверждения второго прохода на конкретную запись знания.",
+              "properties": {
+                "knowledge_set": {
+                  "pattern": "^refbook:[a-z][a-z0-9_]{1,31}$",
+                  "title": "Knowledge Set",
+                  "type": "string"
+                },
+                "item_id": {
+                  "pattern": "^[a-z][a-z0-9-]{2,63}$",
+                  "title": "Item Id",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "knowledge_set",
+                "item_id"
+              ],
+              "title": "KnowledgeRef",
               "type": "object"
             },
             "NotDamage": {
@@ -232,6 +342,160 @@
                 "text"
               ],
               "title": "NotDamage",
+              "type": "object"
+            },
+            "ObservationRef": {
+              "enum": [
+                "obs_01",
+                "obs_02",
+                "obs_03",
+                "obs_04",
+                "obs_05",
+                "obs_06",
+                "obs_07",
+                "obs_08",
+                "obs_09",
+                "obs_10",
+                "obs_11",
+                "obs_12",
+                "obs_13",
+                "obs_14",
+                "obs_15",
+                "obs_16",
+                "obs_17",
+                "obs_18",
+                "obs_19",
+                "obs_20",
+                "obs_21",
+                "obs_22",
+                "obs_23",
+                "obs_24",
+                "obs_25",
+                "obs_26",
+                "obs_27",
+                "obs_28",
+                "obs_29",
+                "obs_30",
+                "obs_31",
+                "obs_32",
+                "obs_33",
+                "obs_34",
+                "obs_35",
+                "obs_36",
+                "obs_37",
+                "obs_38",
+                "obs_39",
+                "obs_40",
+                "obs_41",
+                "obs_42",
+                "obs_43",
+                "obs_44",
+                "obs_45",
+                "obs_46",
+                "obs_47",
+                "obs_48",
+                "obs_49",
+                "obs_50",
+                "obs_51",
+                "obs_52",
+                "obs_53",
+                "obs_54",
+                "obs_55",
+                "obs_56",
+                "obs_57",
+                "obs_58",
+                "obs_59",
+                "obs_60",
+                "obs_61",
+                "obs_62",
+                "obs_63",
+                "obs_64",
+                "obs_65",
+                "obs_66",
+                "obs_67",
+                "obs_68",
+                "obs_69",
+                "obs_70",
+                "obs_71",
+                "obs_72",
+                "obs_73",
+                "obs_74",
+                "obs_75",
+                "obs_76",
+                "obs_77",
+                "obs_78",
+                "obs_79",
+                "obs_80",
+                "obs_81",
+                "obs_82",
+                "obs_83",
+                "obs_84",
+                "obs_85",
+                "obs_86",
+                "obs_87",
+                "obs_88",
+                "obs_89",
+                "obs_90",
+                "obs_91",
+                "obs_92",
+                "obs_93",
+                "obs_94",
+                "obs_95",
+                "obs_96",
+                "obs_97",
+                "obs_98",
+                "obs_99"
+              ],
+              "type": "string"
+            },
+            "PlantHealthComponent": {
+              "additionalProperties": false,
+              "description": "Состояние одного компонента растения – вопрос 2 продукта (R10-H5-B).\n\nПеречень компонентов закрыт, статусы закрыты. `CONFIRMED_PROBLEM` в списке\nнамеренно отсутствует: решение владельца B1 – подтверждённые диагнозы не\nвводятся, пока в контракте нет привязанного к источнику подтверждения\nпричины (то же основание, что держит `established = false` в R09.1).\nСтатус, которого нет в схеме, модель не может выдать ни при каком промпте.\n\nЧислового индекса здоровья нет и не предусмотрено: качественное наблюдение\nне превращается в балл без проверенной методики.",
+              "properties": {
+                "component": {
+                  "enum": [
+                    "лист",
+                    "корневая_система",
+                    "рост_и_развитие",
+                    "выровненность_посева",
+                    "фитосанитарное_состояние"
+                  ],
+                  "title": "Component",
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "NO_DEVIATION_OBSERVED",
+                    "DEVIATION_OBSERVED",
+                    "NOT_ASSESSED"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                },
+                "refs": {
+                  "items": {
+                    "$ref": "#/$defs/ObservationRef"
+                  },
+                  "title": "Refs",
+                  "type": "array"
+                },
+                "uncertainty": {
+                  "title": "Uncertainty",
+                  "type": "string"
+                },
+                "missing": {
+                  "title": "Missing",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "component",
+                "status",
+                "refs",
+                "uncertainty",
+                "missing"
+              ],
+              "title": "PlantHealthComponent",
               "type": "object"
             },
             "ProtectionRecommendation": {
@@ -801,6 +1065,27 @@
                   "type": "null"
                 }
               ]
+            },
+            "plant_health": {
+              "items": {
+                "$ref": "#/$defs/PlantHealthComponent"
+              },
+              "title": "Plant Health",
+              "type": "array"
+            },
+            "nutrition": {
+              "items": {
+                "$ref": "#/$defs/AgronomicRecommendation"
+              },
+              "title": "Nutrition",
+              "type": "array"
+            },
+            "agronomy": {
+              "items": {
+                "$ref": "#/$defs/AgronomicRecommendation"
+              },
+              "title": "Agronomy",
+              "type": "array"
             }
           },
           "required": [
@@ -823,7 +1108,10 @@
             "quality_protocol",
             "yield_potential",
             "vegetation",
-            "harvest_readiness"
+            "harvest_readiness",
+            "plant_health",
+            "nutrition",
+            "agronomy"
           ],
           "title": "ReasoningV2",
           "type": "object"

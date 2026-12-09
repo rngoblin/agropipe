@@ -1,0 +1,67 @@
+AGROSCAN: two new owner-only showcase cases (offline candidate)
+
+Production baseline: 5f47ff89dae12aebd7de60856e4df844882e919d.
+The owner declined reuse of the three visually reviewed photographs and explicitly
+instructed NOT to activate automatic admission for different photographs yet.
+This candidate does not grant production authority by being installed.
+
+Scope and evidence
+- Same pilot ledger, immutable test_authorizations/test_authorization_cases/jobs.
+- Explicit migration widens the authorization CHECK to permit 24,000,000 micro-USD.
+  No monetary rows or historical grants are rewritten; six immutable triggers remain.
+- One nonrenewable two-case grant. Earlier case 2026-11-17_001 is excluded.
+  Snapshot ALL existing A case IDs before enrollment; A additionally checks assembly
+  time after approval, exact owner HMAC commitment and exact release.
+- $12 full reservation before extraction; $24 grant; $300 cumulative global cap.
+  Two calls only, no automatic paid recovery. Unknown outcome retains reservation.
+- Approved standard rate assumptions: 1M maximum input + 16k/48k output gives
+  $5.40 + $6.20 = $11.60 per complete case. This is conditional on the approved
+  standard tariff assumptions, not an independently guaranteed invoice charge.
+- Exact Anthropic workspace header and official API base URL must match at runtime.
+- Snapshot a freshly verified API balance >= $24. Policy enrollment must be within
+  15 minutes of verification; fixed window <= 2 hours, never silently renewed.
+- Visual privacy clearance is an explicit list of reviewed sanitized image hashes.
+  Unknown photos STOP before dispatch; EXIF removal alone is not visual clearance.
+  No policy/grant may be created with fabricated media review or balance evidence.
+
+Runtime
+- Existing owner workflow, existing signed A/B job protocol and native delivery spool.
+- B atomically binds one slot after signature/privacy validation and before new job
+  persistence. Duplicate signed jobs reuse the immutable binding, never a new slot.
+- Only one unfinished claimed case; outstanding/unknown cost blocks further claims.
+- A stores an immutable execution binding; interrupted attempts require operator
+  recovery, not another paid dispatch. Voice input is excluded (no auxiliary charges).
+- Renderer may describe insufficient evidence only for unmapped observations.
+  Contradictions, unverified numerical claims and other critical blockers remain STOP.
+- Auto-approval records an explicit automatic-showcase method and policy identity;
+  signed source/financial reconciliation, recipient binding and one A4 are mandatory.
+- Delivery revalidates evidence/recipient and uses existing duplicate-send protection.
+
+Deployment continuation (NOT performed)
+1. Review the actual new photos and preserve exact normalized media hashes.
+2. Fresh read-only production checks: A/B releases, signed route, 17 jobs including
+   the two completed stages of 001, spent $6.906240, reserved 0, UNKNOWN 0, SENT 001.
+   Reconcile any legitimate intervening transactions rather than overwriting them.
+3. Snapshot/verify A case and service configuration backups and B SQLite backups.
+4. Package exact committed source with deploy/server-b/release_tool.py. Keep original
+   archives immutable. Derive compatible A/B manifests; unchanged HMAC/mTLS profiles.
+5. Install pair with AGROPIPE_SHOWCASE_ENABLED=0 and ordinary financial HOLD intact.
+   Run the explicit metadata migration only on B8444; verify old rows/foreign keys.
+6. Verify -> switch -> verify under deployment HOLD; health/release/dashboard and
+   no ordinary paid admission. No changes to B8443, R08, networking or certificates.
+7. Only after privacy and owner activation authorization, prepare one exact scope
+   shared by root-owned, hash-pinned A policy and existing B ledger enrollment.
+   Configure AGROPIPE_SHOWCASE_ENABLED=1 on A/B; preserve global HOLD. Verify two
+   available slots with read-only status. Do not precreate cases or run paid tests.
+8. Show owner the allowed reviewed photo set and ordinary MAX intake instructions.
+
+Containment / recovery
+Set AGROPIPE_SHOWCASE_ENABLED=0 on A and B8444 using managed configuration.
+Do not kill an in-flight provider request to retry it. Keep reservations/UNKNOWN.
+Restore the SAME compatible candidate runtime/config from verified archives if
+necessary; never restore an old ledger snapshot over later financial transactions.
+Linux rehearsal verifies new-schema reads with disabled dispatch and preserved history.
+The old 5f47ff8 runtime is NOT a verified rollback reader for a $24 authorization;
+code rollback to it after enrollment is prohibited without a separately verified reader.
+A paired production installation/recovery rehearsal has NOT been performed for this
+candidate. Offline PASS is not deployment or live E2E PASS.

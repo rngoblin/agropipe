@@ -51,6 +51,119 @@ COUNT_METRICS = {"густота", "озернённость", "рядов_зе�
                   "диаметр_корзинки", "длина_початка", "иное"}
 
 
+# Вердикты-пустышки: поле, в котором не осталось ничего, кроме такого оборота,
+# обоснованием не является. Решение владельца: порогов в символах не вводим,
+# проверяется структура, а не длина. Сопоставление по границам слова.
+VACUOUS_JUSTIFICATION = ("отклонение от нормы", "не норма", "не соответствует норме",
+                          "ненормально", "признаки отклонения", "хуже нормы",
+                          "плохое состояние", "в норме", "всё хорошо")
+# Полярность – про признак в кадре. Вывод о массиве из одного кадра не делается.
+FIELD_WIDE_CLAIM = ("по всему полю", "на всём поле", "на всей площади",
+                     "повсеместно", "весь массив")
+VACUOUS_PATTERNS = tuple(
+    re.compile(rf"\b{re.escape(phrase)}\b", re.I) for phrase in VACUOUS_JUSTIFICATION
+)
+FIELD_WIDE_PATTERNS = tuple(
+    (phrase, re.compile(rf"\b{re.escape(phrase)}\b", re.I)) for phrase in FIELD_WIDE_CLAIM
+)
+
+
+def _normalized(text: str) -> str:
+    return re.sub(r"[\s\W_]+", " ", (text or "").casefold()).strip()
+
+
+def _only_a_verdict(text: str) -> bool:
+    """Осталось ли в поле что-нибудь, кроме вердикта и пунктуации."""
+    residue = text or ""
+    for pattern in VACUOUS_PATTERNS:
+        residue = pattern.sub(" ", residue)
+    return not re.search(r"[^\W_]", residue, re.UNICODE)
+
+
+def _check_polarity(d: dict) -> list[str]:
+    """R10-H5-E: допуск полярности, локуса и тождества локуса.
+
+    Полярность – утверждение первого прохода о видимом, поэтому она обязана
+    быть привязана к своему свидетельству: прямой источник, ненулевая
+    уверенность, пригодный кадр для фото. Происхождение не смешивается:
+    `inferred` отклонения не устанавливает вовсе.
+    """
+    from diagnostic_evidence import OBSERVED, REPORTED, locus_classes, usable_observations
+
+    bad: list[str] = []
+    observations = d.get("observations", [])
+    by_id = {o["id"]: o for o in observations if o.get("id")}
+
+    for observation in observations:
+        path = observation.get("id", "observations[?]")
+        polarity = observation.get("polarity")
+        if polarity is None:
+            continue
+        # Решение владельца: отсутствующий локус не устанавливает ничего.
+        # Если полярность оценена, значит осмотренный объект назван.
+        if observation.get("locus") is None:
+            bad.append(f"{path}: полярность оценена, но локус не заявлен")
+
+        value = polarity.get("value")
+        kind = polarity.get("comparison_kind")
+        if kind == "сравнение_невозможно" and value != "неоднозначно":
+            bad.append(f"{path}.polarity: сравнение_невозможно только при «неоднозначно»")
+
+        for key in ("feature", "comparison"):
+            text = polarity.get(key) or ""
+            if not text.strip():
+                bad.append(f"{path}.polarity.{key}: обоснование пусто")
+            elif _only_a_verdict(text):
+                bad.append(f"{path}.polarity.{key}: обоснование не содержит ничего, "
+                            f"кроме вердикта")
+            for phrase, pattern in FIELD_WIDE_PATTERNS:
+                if pattern.search(text):
+                    bad.append(f"{path}.polarity.{key}: «{phrase}» – вывод о поле "
+                                f"не делается из осмотренного признака")
+
+        restated = {_normalized(polarity.get("feature")),
+                    _normalized(observation.get("what")),
+                    _normalized(observation.get("appearance"))}
+        if _normalized(polarity.get("comparison")) in restated - {""}:
+            bad.append(f"{path}.polarity.comparison: пересказ наблюдения не является "
+                        f"сравнением")
+
+        if value != "отклонение":
+            continue
+        source = observation.get("source")
+        if source not in OBSERVED | REPORTED:
+            bad.append(f"{path}.polarity: отклонение требует прямого источника, "
+                        f"source={source} (inferred свидетельством не является)")
+        if not (observation.get("confidence") or 0) > 0:
+            bad.append(f"{path}.polarity: отклонение требует confidence больше нуля")
+        if source in OBSERVED and not any(
+            frame.get("usable") and frame.get("slot") in (observation.get("frames") or [])
+            for frame in d.get("frames", [])
+        ):
+            bad.append(f"{path}.polarity: отклонение по фото требует пригодного кадра")
+
+    usable_ids = {o["id"] for o in usable_observations(d)}
+    for members in locus_classes(d):
+        loci = {by_id[member].get("locus") for member in members}
+        if len(members) > 1 and len(loci) > 1:
+            bad.append(f"один локус – один анатомический масштаб, "
+                        f"класс {sorted(members)} заявляет {sorted(map(str, loci))}")
+        marked = {member: (by_id[member].get("polarity") or {}).get("value")
+                  for member in members if member in usable_ids}
+        deviations = [m for m, v in marked.items() if v == "отклонение"]
+        norms = [m for m, v in marked.items() if v == "норма"]
+        if not (deviations and norms):
+            continue
+        pair_declared = any(
+            {tension.get("a"), tension.get("b")} <= set(members)
+            for tension in d.get("raw_tensions", [])
+        )
+        if not pair_declared:
+            bad.append(f"противоречие полярности на одном локусе {sorted(members)} "
+                        f"не объявлено в raw_tensions")
+    return bad
+
+
 def _is_vacuous(d: dict) -> bool:
     """Синтаксически валидный, но полностью пустой вход (AUDIT4, дефект 1 –
     такой extraction.json раньше проходил с OK, неотличимо от кейса с низкой,
@@ -98,6 +211,17 @@ def _check_observation_references(d: dict) -> list[str]:
             bad.append(
                 f"raw_tensions не может связывать наблюдение {tension['a']} само с собой"
             )
+    # R10-H5-E: тождество локуса – ссылка на другое наблюдение, не на себя.
+    for observation in d.get("observations", []):
+        other = observation.get("same_locus_as")
+        if other is None:
+            continue
+        if other not in ids:
+            bad.append(f"same_locus_as ссылается на несуществующее {other}")
+        elif other == observation["id"]:
+            bad.append(
+                f"same_locus_as не может связывать наблюдение {other} само с собой"
+            )
     for frame in d.get("frames", []):
         for observation_id in frame.get("contains", []):
             if observation_id not in ids:
@@ -116,7 +240,8 @@ def check(
     case_dir = Path(path).resolve().parent
     d = load_extraction(path)
     blob = json.dumps(d, ensure_ascii=False).lower()
-    bad: list[str] = []
+    from diagnostic_evidence import evidence_issues
+    bad: list[str] = evidence_issues(d)
 
     if _is_vacuous(d):
         bad.append("вход пуст: ни один evidence_flags не включён, ни одно значение "
@@ -176,7 +301,7 @@ def check(
     # РАЗЛОМ – единственный кадр, который вообще видит спелость (молочная линия,
     # чёрный слой и т.п.). Если он снят, а признак_спелости не заведён ни одним
     # наблюдением, значит главный кадр не использован (RUNBOOK.md, шаг 3, п.6)
-    has_razlom = any(f.get("slot") == "РАЗЛОМ" for f in d.get("frames", []))
+    has_razlom = any(f.get("slot") == "РАЗЛОМ" and f.get("usable") for f in d.get("frames", []))
     has_ripeness = any(o.get("morphotype") == "признак_спелости"
                         for o in d.get("observations", []))
     if has_razlom and not has_ripeness:
@@ -316,6 +441,8 @@ def check(
 
     if re.search(r"достоверност\w*\s*[:–-]?\s*\d|\d{2}\s*/\s*100", blob):
         bad.append("первый проход посчитал достоверность сам")
+
+    bad.extend(_check_polarity(d))
 
     return bad
 

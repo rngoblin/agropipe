@@ -233,6 +233,8 @@ appl_note_недействительно: "material lag {lag} d. Over this perio
 appl_note_дата_позже_обращения: "survey date is {days} d. later than the intake date – check the date; material lag is not calculated and no timing is set"
 
 footer_no_visit: Compiled from photo material without a site visit
+owner_seed_treatment_label: Pre-sowing seed treatment
+owner_seed_treatment_provenance: Owner-reported history; not observed in the photographs. Treatment efficacy and outcome were not assessed.
 footer_species_none: species not identified for any object
 footer_species_all: species identified for all objects
 footer_species_partial: species not identified for all objects
@@ -303,3 +305,48 @@ canonical_context_basis: remote review, no site visit
 full_report_note_1: "The full report,"
 full_report_note_2_line1: "page(s), is attached as a separate file;"
 full_report_note_2_line2: "the decision sheet is not issued without it."
+
+# R09.1: evidence sufficiency is not hypothesis probability.
+diagnostic_insufficient: Insufficient evidence. Diagnosis not established
+diagnostic_limited: Limited assessment. Diagnosis not established
+diagnostic_hypothesis: Leading hypothesis. Diagnosis not confirmed
+
+# R10-H4B: one-page client report (template/report.html.j2).
+report_doc_title: Diagnostic report
+report_case_label: "Case no."
+report_survey_date_label: Survey date
+report_date_unknown: not established
+report_conclusion_title: Key finding
+report_actions_title: What to do
+report_protection_title: Products and protection plan
+report_protection_none: "No treatment is prescribed: no confirmed application options."
+report_protection_unverified: "A protection plan is not issued until the applicable regulation is verified. An active ingredient without a confirmed regulation is not a prescription."
+report_limitations_title: Limitations
+report_confidence_band: Material completeness
+
+# R10-H5-D: разделы V5 клиентского отчёта.
+report_field_condition_title: Field condition
+report_field_condition_insufficient: Evidence is insufficient for a field-level conclusion
+report_field_condition_deviations: Differences are visible on the reviewed frames
+report_field_condition_none: No differences were noticed on the reviewed frames
+report_field_condition_confirmed: Problem confirmed
+report_scope_selected_frames: "The reviewed frames were examined, not the whole field"
+report_component_leaf: Leaf
+report_component_root: Root system
+report_component_growth: Growth and development
+report_component_uniformity: Stand uniformity
+report_component_phyto: Phytosanitary condition
+report_component_deviation: difference observed
+report_component_clear: no difference observed
+report_component_not_assessed: not assessed
+report_observations_title: What the frames show
+report_hypotheses_title: Working versions
+report_hypotheses_note: "Versions are listed without probabilities: the diagnosis is not established."
+report_nutrition_title: Nutrition
+report_agronomy_title: Crop management
+report_domain_conditional: "conditional, once the prerequisites are met"
+report_domain_investigate: clarify first
+report_domain_not_recommended: not recommended
+report_domain_insufficient: evidence is insufficient
+report_overwintering_title: Overwintering and assessment limits
+report_overwintering_not_assessed: "Overwintering potential is not assessed: the pipeline has neither a verified method nor a crop profile."

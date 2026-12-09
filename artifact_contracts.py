@@ -271,6 +271,57 @@ class ObservationCount(StrictModel):
     note: StrictStr
 
 
+# R10-H5-E. Анатомический масштаб осмотренного объекта – машинный ключ рядом с
+# прозой `location`, ровно как `counts[].metric` рядом с `what`. Первый проход
+# заявляет, что осмотрел, а не к какому разделу документа это относится:
+# перевод локуса в компоненты растения – детерминированная таблица
+# `plant_components.COMPONENTS_BY_LOCUS`, а не знание модели.
+OBSERVATION_LOCI = (
+    "лист",
+    "стебель",
+    "корень",
+    "генеративный_орган",
+    "растение_целиком",
+    "рядок_массив",
+    "объект_на_растении",
+    "почва_поверхность",
+)
+# Полярность: видимое отличие признака, не причина и не состояние массива.
+POLARITY_VALUES = ("отклонение", "норма", "неоднозначно")
+# Вид сравнения объявляется структурно, поэтому «отклонение от нормы» не
+# является обоснованием: поле сравнения обязано сказать, с чем и в чём отличие.
+COMPARISON_KINDS = (
+    "ожидаемый_вид",
+    "соседние_объекты_в_кадре",
+    "другая_часть_того_же_объекта",
+    "сравнение_невозможно",
+)
+# Перечень компонентов растения – единственный источник и для контракта второго
+# прохода, и для таблицы соответствия (`plant_components`).
+PLANT_HEALTH_COMPONENTS = (
+    "лист",
+    "корневая_система",
+    "рост_и_развитие",
+    "выровненность_посева",
+    "фитосанитарное_состояние",
+)
+
+
+class ObservationPolarity(StrictModel):
+    """Отличается ли увиденное от того, как этот признак выглядит без отличия.
+
+    Не причина, не патология, не физиологическое расстройство, не тяжесть, не
+    площадь и не состояние массива. `feature` называет видимый признак,
+    `comparison` – с чем сравнено и в чём отличие; числовой оценки полярности
+    в контракте нет и не предусмотрено.
+    """
+
+    value: Literal[*POLARITY_VALUES]
+    feature: StrictStr
+    comparison_kind: Literal[*COMPARISON_KINDS]
+    comparison: StrictStr
+
+
 class Observation(StrictModel):
     id: ObservationRef
     morphotype: Literal[
@@ -309,6 +360,16 @@ class Observation(StrictModel):
     confidence: ConfidenceValue
     source: Source
     note: StrictStr
+    # R10-H5-E. Все три поля нулевые по умолчанию: артефакты до этого пакета
+    # читаются без миграции, а выдумывать за них локус нельзя (правило 7).
+    # Конвертер схемы провайдера всё равно переводит свойства в required
+    # (llm_execution/openai_provider._schema_node), поэтому новый ответ обязан
+    # их содержать, пусть и null.
+    locus: Literal[*OBSERVATION_LOCI] | None = None
+    # Заявление первого прохода, что запись об уже описанном объекте и признаке.
+    # Пусто в обычном случае – одна запись на локус.
+    same_locus_as: ObservationRef | None = None
+    polarity: ObservationPolarity | None = None
 
 
 class CheckedAbsent(StrictModel):
@@ -534,6 +595,112 @@ class CropcalcV1(StrictModel):
 # таблица в справочнике не осталась незамеченной.
 
 REFBOOK_STRUCTURE = "refbook structure v1"
+KNOWLEDGE_SOURCE_SCHEMA = "agro.knowledge_source/v1.0"
+KNOWLEDGE_REVIEW_SCHEMA = "agro.knowledge_review/v1.0"
+
+# R10-KNOWLEDGE-P1. Проверка знания адресуется парой (knowledge_set, item_id):
+# набор – это файл справочника культуры (`refbook:corn`), позже профиль
+# культуры (`profile:…`); элемент – запись внутри него, несущая свой item_id.
+# Синтаксис закрыт, чтобы ссылка из ответа модели была проверяемой, а не
+# свободным текстом.
+KnowledgeItemId = Annotated[StrictStr, Field(pattern=r"^[a-z][a-z0-9-]{2,63}$")]
+KnowledgeSetId = Annotated[StrictStr, Field(pattern=r"^refbook:[a-z][a-z0-9_]{1,31}$")]
+
+# Что именно разрешает проверка. Перечень закрыт, и в нём намеренно НЕТ
+# назначения препарата, нормы расхода и порога вредоносности: проверенный
+# агрономический факт не становится разрешённым назначением (решение R09 и
+# R10-A §9). Эти возможности появятся только со своим контрактом (R10-D).
+APPROVED_USES = (
+    "calculation",
+    "phase_reference",
+    "harvest_readiness",
+    "diagnostic_reasoning",
+    "nutrition_recommendation",
+    "crop_management_recommendation",
+    "survey_method",
+)
+SOURCE_KINDS = (
+    "official_registry",
+    "standard",
+    "textbook",
+    "manufacturer_doc",
+    "field_trial",
+)
+LOCATOR_SCHEMES = ("page", "section", "clause", "table_row", "figure")
+
+
+class KnowledgeRef(StrictModel):
+    """Ссылка утверждения второго прохода на конкретную запись знания."""
+
+    knowledge_set: KnowledgeSetId
+    item_id: KnowledgeItemId
+
+
+class KnowledgeSource(StrictModel):
+    """Документ-источник. Наличие источника допуском не является: нужна
+    запись о проверке, которая на него ссылается."""
+
+    source_id: Annotated[StrictStr, Field(pattern=r"^[a-z][a-z0-9-]{2,63}$")]
+    kind: Literal[*SOURCE_KINDS]
+    title: StrictStr
+    publisher: StrictStr
+    edition: StrictStr
+    document_date: StrictStr | None = None
+    locator_scheme: Literal[*LOCATOR_SCHEMES]
+    canonical_url: StrictStr | None = None
+    local_snapshot_uri: StrictStr | None = None
+    content_sha256: StrictStr | None = None
+    access_note: StrictStr = ""
+
+    _validate_document_date = field_validator("document_date")(_require_iso_date)
+
+    @model_validator(mode="after")
+    def snapshot_requires_digest(self):
+        if self.local_snapshot_uri and not self.content_sha256:
+            raise ValueError("local_snapshot_uri requires content_sha256")
+        return self
+
+
+class KnowledgeSourceRegistry(StrictModel):
+    source_schema: Literal[KNOWLEDGE_SOURCE_SCHEMA]
+    sources: list[KnowledgeSource] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def source_ids_do_not_repeat(self):
+        identifiers = [row.source_id for row in self.sources]
+        if len(set(identifiers)) != len(identifiers):
+            raise ValueError("source_id повторяется в реестре источников")
+        return self
+
+
+class KnowledgeReviewRecord(StrictModel):
+    """Проверка одной записи знания.
+
+    Пустые `locator`, `reviewed_claim`, `rationale` схемой не запрещены, а
+    отвергаются резолвером (`knowledge_review`): схема отвечает за форму,
+    допуск – за смысл, как и везде в этом конвейере.
+    """
+
+    item_id: KnowledgeItemId
+    record_sha256: Annotated[StrictStr, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+    source_id: StrictStr
+    locator: StrictStr
+    reviewed_claim: StrictStr
+    reviewer: StrictStr
+    reviewed_at: StrictStr
+    decision: Literal["approved", "rejected"]
+    approved_uses: list[Literal[*APPROVED_USES]] = Field(default_factory=list)
+    rationale: StrictStr = ""
+    expires_at: StrictStr | None = None
+
+    _validate_reviewed_at = field_validator("reviewed_at")(_require_iso_date)
+    _validate_expires_at = field_validator("expires_at")(_require_iso_date)
+
+
+class KnowledgeReviewManifest(StrictModel):
+    review_schema: Literal[KNOWLEDGE_REVIEW_SCHEMA]
+    knowledge_set: KnowledgeSetId
+    records: list[KnowledgeReviewRecord] = Field(default_factory=list)
 
 
 class RefbookMaturityGroup(StrictModel):
@@ -548,6 +715,10 @@ class RefbookMaturityGroup(StrictModel):
     gdd_max: Number
     src: StrictStr | None = None
     note: StrictStr | None = None
+    # R10-KNOWLEDGE-P1: идентификатор проверяемой записи. Необязателен –
+    # запись без него непроверяема, и это нормальное состояние. Остальные
+    # разделы справочника нетипизированы, там ключ допустим без правки схемы.
+    item_id: KnowledgeItemId | None = None
 
     @model_validator(mode="after")
     def bounds_are_ordered(self):
@@ -836,6 +1007,10 @@ class Hypothesis(StrictModel):
     hold_reason: StrictStr = ""
     src: Literal["refbook", "memory"]
     refs: list[StrictStr] = Field(default_factory=list)
+    # R10-KNOWLEDGE-P1. Необязательно: старые reasoning.json читаются без
+    # миграции. `src: refbook` без проверенной ссылки допуском не становится –
+    # это проверяет CHECK_REASONING, а не схема.
+    knowledge_refs: list[KnowledgeRef] = Field(default_factory=list)
 
 
 class ReasoningObject(StrictModel):
@@ -862,6 +1037,60 @@ class SurveyRecommendation(StrictModel):
     how: StrictStr
     threshold: StrictStr
     check: StrictBool
+
+
+class PlantHealthComponent(StrictModel):
+    """Состояние одного компонента растения – вопрос 2 продукта (R10-H5-B).
+
+    Перечень компонентов закрыт, статусы закрыты. `CONFIRMED_PROBLEM` в списке
+    намеренно отсутствует: решение владельца B1 – подтверждённые диагнозы не
+    вводятся, пока в контракте нет привязанного к источнику подтверждения
+    причины (то же основание, что держит `established = false` в R09.1).
+    Статус, которого нет в схеме, модель не может выдать ни при каком промпте.
+
+    Числового индекса здоровья нет и не предусмотрено: качественное наблюдение
+    не превращается в балл без проверенной методики.
+    """
+
+    component: Literal[*PLANT_HEALTH_COMPONENTS]
+    status: Literal["NO_DEVIATION_OBSERVED", "DEVIATION_OBSERVED", "NOT_ASSESSED"]
+    refs: list[ObservationRef]
+    uncertainty: StrictStr
+    missing: StrictStr
+
+
+class AgronomicRecommendation(StrictModel):
+    """Строка домена питания или управления посевом (R10-H5-B).
+
+    Домены разделены физически: защита живёт в `protection` со своими
+    правилами R09, диагностика – в `survey`, здесь только питание и
+    управление посевом.
+
+    `ACTIONABLE` в перечне намеренно отсутствует. Безусловное назначение
+    требует проверенных знаний по культуре, фазе, сроку и условиям, а
+    раздела питания в справочниках пока нет вовсе (`refbook/*.yaml`).
+    Выдавать его из памяти модели запрещено, поэтому статуса, которым это
+    можно было бы сделать, в контракте нет. Он появится вместе с проверенным
+    профилем культуры, отдельным пакетом.
+    """
+
+    domain: Literal["питание", "управление_посевом"]
+    objective: StrictStr
+    action: StrictStr
+    evidence_refs: list[ObservationRef]
+    timing: StrictStr
+    prerequisites: StrictStr
+    limitations: StrictStr
+    status: Literal[
+        "CONDITIONAL",
+        "INVESTIGATE",
+        "NOT_RECOMMENDED",
+        "INSUFFICIENT_EVIDENCE",
+    ]
+    src: Literal["refbook", "memory"]
+    # R10-KNOWLEDGE-P1, та же необязательность и та же проверка допуска, что у
+    # версии объекта: ссылка на проверенную запись знания, не на файл.
+    knowledge_refs: list[KnowledgeRef] = Field(default_factory=list)
 
 
 class ProtectionRecommendation(StrictModel):
@@ -954,6 +1183,15 @@ class ReasoningV2(StrictModel):
     yield_potential: ReasoningYieldPotential | None = None
     vegetation: ReasoningVegetation | None = None
     harvest_readiness: HarvestReadiness | None = None
+    # R10-H5-B, вопросы 2 и 3 продукта. Списки, а не отдельные узлы: пустой
+    # список – законное состояние «оценить нечем». Значения по умолчанию
+    # делают старые reasoning.json читаемыми без миграции; на стороне
+    # провайдера schema-конвертер всё равно переводит поля в required
+    # (llm_execution/openai_provider._schema_node), поэтому новый ответ обязан
+    # их содержать, пусть и пустыми.
+    plant_health: list[PlantHealthComponent] = Field(default_factory=list)
+    nutrition: list[AgronomicRecommendation] = Field(default_factory=list)
+    agronomy: list[AgronomicRecommendation] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def no_treatment_marker_is_unambiguous(self):
@@ -1184,6 +1422,30 @@ def validate_refbook(payload: Mapping[str, Any], source: str = "<memory>") -> di
         )
     data = dict(payload)
     return _validate(Refbook, data, "refbook", REFBOOK_STRUCTURE, source)
+
+
+def validate_knowledge_sources(payload: Mapping[str, Any],
+                                source: str = "<memory>") -> dict[str, Any]:
+    """Структурная проверка реестра источников `refbook/sources.yaml`."""
+    if not isinstance(payload, Mapping):
+        raise ArtifactContractError(
+            f"knowledge sources {source} must be a YAML mapping, "
+            f"got {type(payload).__name__}"
+        )
+    return _validate(KnowledgeSourceRegistry, dict(payload), "knowledge sources",
+                     KNOWLEDGE_SOURCE_SCHEMA, source)
+
+
+def validate_knowledge_review(payload: Mapping[str, Any],
+                               source: str = "<memory>") -> dict[str, Any]:
+    """Структурная проверка манифеста проверок `refbook/review/<slug>.yaml`."""
+    if not isinstance(payload, Mapping):
+        raise ArtifactContractError(
+            f"knowledge review {source} must be a YAML mapping, "
+            f"got {type(payload).__name__}"
+        )
+    return _validate(KnowledgeReviewManifest, dict(payload), "knowledge review",
+                     KNOWLEDGE_REVIEW_SCHEMA, source)
 
 
 def validate_cultivars(payload: Mapping[str, Any], source: str = "<memory>") -> dict[str, Any]:

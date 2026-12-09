@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import signal
 import subprocess
@@ -45,6 +46,7 @@ def _bounded_process(
     *,
     timeout_seconds: float,
     max_output_bytes: int,
+    env: dict[str, str] | None = None,
 ) -> tuple[bytes, bytes]:
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         process = subprocess.Popen(
@@ -53,6 +55,7 @@ def _bounded_process(
             stdout=stdout,
             stderr=stderr,
             start_new_session=True,
+            env=env,
         )
         try:
             process.wait(timeout=timeout_seconds)
@@ -89,7 +92,7 @@ def probe_audio(
         raise AudioSafetyError("audio source byte size is outside policy")
     output, _ = _bounded_process(
         [
-            "ffprobe", "-v", "error", "-select_streams", "a:0",
+            "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0",
             "-show_entries", "stream=channels,sample_rate:format=duration",
             "-of", "json", str(source),
         ],
@@ -104,7 +107,7 @@ def probe_audio(
         sample_rate = int(stream["sample_rate"])
     except (UnicodeDecodeError, ValueError, TypeError, KeyError, IndexError, json.JSONDecodeError) as exc:
         raise AudioSafetyError("audio probe returned incomplete metadata") from exc
-    if duration <= 0 or duration > limits.max_duration_seconds:
+    if not math.isfinite(duration) or duration <= 0 or duration > limits.max_duration_seconds:
         raise AudioSafetyError("audio duration is outside policy")
     if channels <= 0 or channels > limits.max_channels:
         raise AudioSafetyError("audio channel count is outside policy")
@@ -129,7 +132,7 @@ def canonicalize_audio(
     _bounded_process(
         [
             "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", str(source_path), "-map_metadata", "-1", "-vn",
+            "-protocol_whitelist", "file", "-i", str(source_path), "-map_metadata", "-1", "-vn",
             "-ac", "1", "-ar", "16000", "-codec:a", "libmp3lame",
             "-b:a", "64k", "-f", "mp3", str(target_path),
         ],

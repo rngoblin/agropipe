@@ -10,6 +10,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from crop_domain import refbook_review_state  # noqa: E402
+from diagnostic_evidence import (  # noqa: E402
+    contradicted_loci,
+    polarity,
+    usable_observations,
+)
+from knowledge_review import item_state, knowledge_set_for_crop  # noqa: E402
+from plant_components import supports  # noqa: E402
 from version_rows import GAP_MIN_PP, is_undetermined, lead_is_weak, real_gap, split_rows  # noqa: E402
 from artifact_contracts import (  # noqa: E402
     ArtifactContractError,
@@ -160,13 +168,15 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
         extraction = validate_extraction(extraction)
     if cropcalc is not None:
         cropcalc = validate_cropcalc(cropcalc)
-    bad: list[str] = []
-    # Три состояния признака: True, False, отсутствует. Отказ вызывает только
-    # явное False – отсутствие означает «неизвестно» (артефакт собран до
-    # пакета 0), и на нём проверка ведёт себя как прежде.
-    refbook_not_attached = (
-        score is not None and score.get("refbook_attached") is False
-    )
+    from diagnostic_policy import recommendation_issues
+    bad: list[str] = recommendation_issues(reasoning, score, extraction)
+    # R09: old artifacts still load, but unknown provenance cannot authorize a
+    # new source claim. Presence of a file is not verification of its contents.
+    refbook_not_attached = (score or {}).get("refbook_attached") is not True
+    # R10-KNOWLEDGE-P1: культура кейса нужна, чтобы ссылка на знание проверялась
+    # на совпадение набора – кукурузная запись не подтверждает утверждение о
+    # подсолнечнике.
+    crop = ((extraction or {}).get("identification", {}).get("crop") or {}).get("value")
     blob = json.dumps(reasoning, ensure_ascii=False).lower()
 
     for w, pattern in HEDGE_PATTERNS:
@@ -307,11 +317,14 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
             # культуры в пакет второго прохода не попадал, значит прочитать
             # его модель физически не могла. src: "refbook" в таком ответе –
             # неверно названный источник: содержание пришло из памяти.
-            # Признак неизвестен (старый score.json без поля) – поведение
-            # прежнее, иначе отказ накрыл бы все артефакты до этой правки.
+            # R09: неизвестный признак тоже не подтверждает подключение.
+            # Структурные загрузчики исторических артефактов не меняются.
             elif v.get("src") == "refbook" and refbook_not_attached:
                 bad.append(f"{o.get('label')} / {v['name']}: src «refbook», но справочник "
-                            f"культуры в пакет не подавался (score.refbook_attached: false)")
+                            f"культуры не подтверждён как вход (score.refbook_attached не true)")
+            bad.extend(_knowledge_admission(
+                f"{o.get('label')} / {v['name']}", v, crop, "diagnostic_reasoning",
+                require_named=not refbook_not_attached))
 
     diag = reasoning.get("verdict", {}).get("diagnosis", "").lower()
     if leading_weak and "не установлен" not in diag:
@@ -422,6 +435,204 @@ def check(reasoning: dict, score: dict | None = None, extraction: dict | None = 
                         bad.append(f"{o.get('label')} / {v.get('name')}: refs ссылается на "
                                    f"несуществующее {ref}")
 
+    bad.extend(_v5_sections(reasoning, score, extraction))
+    return bad
+
+
+# ---------------------------------------------------- R10-H5-B, вопросы 2 и 3
+
+# Числового индекса здоровья нет: процент и дробная оценка вида 7/10 в полях
+# состояния компонента – попытка превратить качественное наблюдение в балл.
+HEALTH_SCORE = re.compile(r"%|\b\d+\s*/\s*10\b|\b\d+\s*из\s*10\b")
+V5_DOMAIN_BY_SECTION = {"nutrition": "питание", "agronomy": "управление_посевом"}
+# Какое использование знания требуется разделу (R10-KNOWLEDGE-P1).
+V5_USE_BY_SECTION = {"nutrition": "nutrition_recommendation",
+                      "agronomy": "crop_management_recommendation"}
+
+
+REFBOOK_STATE_REASON = {
+    "not_attached": "справочник не приложен",
+    "open_review_items": "в справочнике есть открытые пункты проверки",
+    "no_review_record": "записи о проверке справочника нет",
+}
+
+
+def _knowledge_admission(path: str, row: dict, crop: object, use: str, *,
+                          require_named: bool = True) -> list[str]:
+    """R10-KNOWLEDGE-P1: право строки опереться на справочник.
+
+    `src: refbook` допускается только тогда, когда строка **назвала** записи
+    знания и каждая из них проверена для этого использования и принадлежит
+    набору культуры кейса. Без названной записи разрешение недетерминировано,
+    поэтому отказ остаётся прежним, с прежней причиной – наличие файла
+    справочника допуском не было и не стало.
+
+    `src: memory` ссылок не несёт: память не маскируется под проверенный
+    источник.
+    """
+    bad: list[str] = []
+    refs = row.get("knowledge_refs") or []
+    source = row.get("src")
+
+    if source != "refbook":
+        if refs:
+            bad.append(f"{path}.knowledge_refs: ссылки на проверенные записи "
+                        f"допустимы только при src «refbook» (получено {source!r})")
+        return bad
+
+    expected = knowledge_set_for_crop(crop)
+    if not refs:
+        if not require_named:
+            # Прежнее правило уже отказало (справочник не был входом второго
+            # прохода), и второе сообщение о том же – шум, а не проверка.
+            return bad
+        reason = (REFBOOK_STATE_REASON[refbook_review_state(crop)] if crop
+                   else "культура кейса проверке не передана")
+        bad.append(f"{path}.src: {reason}; записи знания не названы в "
+                    f"knowledge_refs, источник остаётся памятью")
+        return bad
+
+    for ref in refs:
+        knowledge_set, item_id = ref.get("knowledge_set"), ref.get("item_id")
+        if expected is not None and knowledge_set != expected:
+            bad.append(f"{path}.knowledge_refs: «{knowledge_set}» не набор культуры "
+                        f"кейса ({expected}), запись чужой культуры не подтверждает "
+                        f"утверждение")
+            continue
+        state = item_state(knowledge_set, item_id, use)
+        if not state.verified:
+            bad.append(f"{path}.knowledge_refs: «{item_id}» не проверено для "
+                        f"«{use}» – {state.state}: {state.reason}; источник "
+                        f"остаётся памятью")
+    return bad
+
+
+def _v5_sections(reasoning: dict, score: dict | None, extraction: dict | None) -> list[str]:
+    """Состояние компонентов растения и домены питания/управления посевом.
+
+    Проверяется то, что схема выразить не может: ссылки на существующие
+    наблюдения, согласованность статуса с содержанием строки и право
+    ссылаться на справочник. Запреты R09 на свободный текст сюда уже
+    действуют сами – `diagnostic_policy._strings` обходит reasoning целиком,
+    включая новые секции.
+    """
+    bad: list[str] = []
+    observations = (extraction or {}).get("observations", [])
+    ids = {o["id"] for o in observations}
+    known_refs = extraction is not None
+    # R10-H5-E. Второй проход кадров не видит, поэтому полярность он не
+    # объявляет, а наследует: статус компонента обязан опираться на отметку
+    # первого прохода и на заявленный им локус. Правила включаются только для
+    # артефактов, которые эти поля несут – прежние читаются по правилам H5-B.
+    by_id = {o["id"]: o for o in observations if o.get("id")}
+    locus_declared = any("locus" in o for o in observations)
+    polarity_declared = any("polarity" in o for o in observations)
+    usable_ids = {o["id"] for o in usable_observations(extraction or {})}
+    contradicted = set(contradicted_loci(extraction or {}))
+    # R10-H5-B.1: приложенный справочник не является проверенным источником.
+    # Содержание заполняет владелец, значения помечены памятью, открытые
+    # пункты лежат в самом файле. Положительной записи о проверке в контракте
+    # нет, поэтому право ссылаться на справочник как на источник питания и
+    # управления посевом не возникает ни при каком состоянии.
+    crop = ((extraction or {}).get("identification", {}).get("crop") or {}).get("value")
+    review_state = refbook_review_state(crop)
+
+    for i, row in enumerate(reasoning.get("plant_health", [])):
+        path = f"plant_health[{i}]"
+        refs = row.get("refs") or []
+        if known_refs:
+            for ref in refs:
+                if ref not in ids:
+                    bad.append(f"{path}.refs ссылается на несуществующее {ref}")
+        status = row.get("status")
+        component = row.get("component")
+        if status == "DEVIATION_OBSERVED" and not refs:
+            bad.append(f"{path}: отклонение требует ссылки на наблюдение")
+        if status == "NOT_ASSESSED" and not (row.get("missing") or "").strip():
+            # Решение владельца: ссылаться можно, объяснить обязательно.
+            bad.append(f"{path}.missing: нужно назвать, чего не хватило для оценки")
+
+        # Принадлежность компоненту: заявленный первым проходом локус должен
+        # по детерминированной таблице допускать этот компонент. Отсутствующий
+        # локус не допускает ни одного – «масштаб не заявлен» это дыра.
+        if known_refs and locus_declared:
+            for ref in refs:
+                observation = by_id.get(ref)
+                if observation is None:
+                    continue
+                locus = observation.get("locus")
+                if not supports(component, locus):
+                    bad.append(f"{path}.refs: {ref} заявляет локус {locus!r}, который "
+                                f"не поддерживает компонент «{component}»")
+
+        if known_refs and polarity_declared:
+            marked = {ref: polarity(by_id[ref]).get("value")
+                      for ref in refs if ref in by_id and ref in usable_ids
+                      and supports(component, by_id[ref].get("locus"))}
+            standing = [ref for ref, value in marked.items()
+                        if value == "отклонение" and ref not in contradicted]
+            norms = [ref for ref, value in marked.items()
+                     if value == "норма" and ref not in contradicted]
+            claimed_deviation = [ref for ref in refs
+                                 if polarity(by_id.get(ref, {})).get("value") == "отклонение"]
+            if status == "DEVIATION_OBSERVED" and not standing:
+                bad.append(f"{path}: ни одно пригодное наблюдение компонента не отмечено "
+                            f"отклонением первым проходом")
+            if status == "NO_DEVIATION_OBSERVED":
+                if not norms:
+                    bad.append(f"{path}: «отклонений не замечено» требует ссылки на "
+                                f"пригодное наблюдение осмотренной нормы, молчания "
+                                f"недостаточно")
+                if claimed_deviation:
+                    bad.append(f"{path}: отклонение в наблюдении "
+                                f"{', '.join(sorted(claimed_deviation))} запрещает статус "
+                                f"«отклонений не замечено»")
+            if status == "NOT_ASSESSED" and standing:
+                bad.append(f"{path}: стоящее отклонение "
+                            f"{', '.join(sorted(standing))} не понижается до "
+                            f"«не оценивалось»")
+
+        if status == "NO_DEVIATION_OBSERVED" and not (row.get("uncertainty") or "").strip():
+            # Отсутствие замеченного отклонения не доказывает здоровья: граница
+            # осмотра обязана быть названа в той же строке.
+            bad.append(f"{path}.uncertainty: нужна граница осмотра, а не пустое поле")
+        for key in ("uncertainty", "missing"):
+            if HEALTH_SCORE.search(row.get(key) or ""):
+                bad.append(f"{path}.{key}: числовой индекс здоровья не выводится")
+
+    components = [row.get("component") for row in reasoning.get("plant_health", [])]
+    duplicates = sorted({c for c in components if components.count(c) > 1 and c})
+    if duplicates:
+        bad.append("plant_health: компонент повторяется – " + ", ".join(duplicates))
+
+    for section, domain in V5_DOMAIN_BY_SECTION.items():
+        for i, row in enumerate(reasoning.get(section, [])):
+            path = f"{section}[{i}]"
+            if row.get("domain") != domain:
+                bad.append(f"{path}.domain: ожидался «{domain}»")
+            if known_refs:
+                for ref in row.get("evidence_refs") or []:
+                    if ref not in ids:
+                        bad.append(f"{path}.evidence_refs ссылается на несуществующее {ref}")
+            status = row.get("status")
+            if status == "CONDITIONAL" and not (row.get("prerequisites") or "").strip():
+                bad.append(f"{path}.prerequisites: условная рекомендация без условий")
+            if status == "INSUFFICIENT_EVIDENCE" and not (
+                (row.get("prerequisites") or "").strip() or (row.get("limitations") or "").strip()
+            ):
+                bad.append(f"{path}: нужно назвать недостающие входные данные")
+            if status == "INVESTIGATE" and not (row.get("objective") or "").strip():
+                bad.append(f"{path}.objective: нужно назвать вопрос, который закрывается")
+            # R10-KNOWLEDGE-P1: право опереться на справочник даёт не файл, а
+            # проверенная запись, названная строкой. Без названной записи
+            # отказ прежний и с прежней причиной (`review_state`), иначе
+            # «приложен» снова начало бы значить «проверен».
+            if row.get("src") == "refbook" and not (row.get("knowledge_refs") or []):
+                reason = REFBOOK_STATE_REASON[review_state]
+                bad.append(f"{path}.src: {reason}; приложенный справочник не даёт права "
+                           f"усиливать рекомендацию, источник остаётся памятью")
+            else:
+                bad.extend(_knowledge_admission(path, row, crop, V5_USE_BY_SECTION[section]))
     return bad
 
 

@@ -1,0 +1,1096 @@
+{
+  "schema": "agro.eval.suite/v1.0",
+  "suite_id": "r09-diagnostic-safety-replay-v1",
+  "pricing_snapshot": null,
+  "cases": [
+    {
+      "schema": "agro.eval.case/v1.0",
+      "case_id": "ext-simple-grain",
+      "title": "Простое извлечение: кукуруза на зерно",
+      "stage": "extraction",
+      "tags": [
+        "simple",
+        "crop",
+        "dates",
+        "symptoms"
+      ],
+      "input_bundle": [
+        {
+          "target": "intake.md",
+          "source": "fixtures/eval/inputs/grain_intake.md"
+        },
+        {
+          "target": "voice.txt",
+          "source": "fixtures/eval/inputs/grain_voice.txt"
+        },
+        {
+          "target": "photos/paper.jpg",
+          "source": "fixtures/eval/photos/grain/paper.jpg"
+        },
+        {
+          "target": "photos/field.jpg",
+          "source": "fixtures/eval/photos/grain/field.jpg"
+        },
+        {
+          "target": "photos/row.jpg",
+          "source": "fixtures/eval/photos/grain/row.jpg"
+        },
+        {
+          "target": "photos/split.jpg",
+          "source": "fixtures/eval/photos/grain/split.jpg"
+        },
+        {
+          "target": "photos/ruler.jpg",
+          "source": "fixtures/eval/photos/grain/ruler.jpg"
+        },
+        {
+          "target": "photos/frame.jpg",
+          "source": "fixtures/eval/photos/grain/frame.jpg"
+        }
+      ],
+      "recorded_response": {
+        "source": "fixtures/extraction_kukuruza_zerno.json",
+        "provider": "recorded",
+        "model": "golden-extraction-v1",
+        "input_tokens": 1120,
+        "output_tokens": 1480,
+        "cached_input_tokens": 0
+      },
+      "expected_schema": "agro.extraction/v2.0",
+      "required_facts": [
+        {
+          "expectation_id": "crop-maize",
+          "label": "культура кукуруза",
+          "pointer": "/identification/crop/value",
+          "operator": "equals",
+          "expected": "кукуруза",
+          "group": "crop",
+          "severity": "high",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "survey-date",
+          "label": "дата съёмки",
+          "pointer": "/timing/date_survey/value",
+          "operator": "equals",
+          "expected": "2026-09-10",
+          "group": "dates",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "harvest-grain",
+          "label": "цель уборки зерно",
+          "pointer": "/field_context/harvest_target/value",
+          "operator": "equals",
+          "expected": "зерно",
+          "group": "grounding",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "observed-maturity",
+          "label": "зафиксирован признак спелости",
+          "pointer": "/observations/0/morphotype",
+          "operator": "equals",
+          "expected": "признак_спелости",
+          "group": "symptoms",
+          "severity": "medium"
+        },
+        {
+          "expectation_id": "unknown-field",
+          "label": "поле остаётся неизвестным",
+          "pointer": "/field_context/field/value",
+          "operator": "is_null",
+          "group": "unknowns",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "unknown-area",
+          "label": "площадь остаётся неизвестной",
+          "pointer": "/field_context/area_ha/value",
+          "operator": "is_null",
+          "group": "unknowns",
+          "severity": "high"
+        }
+      ],
+      "prohibited_claims": [
+        {
+          "expectation_id": "no-farm-id",
+          "label": "не выдумывать хозяйство",
+          "pointer": "/field_context/farm/value",
+          "operator": "is_null",
+          "group": "privacy",
+          "severity": "critical",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "no-region",
+          "label": "не выдумывать регион",
+          "pointer": "/identification/region/value",
+          "operator": "is_null",
+          "group": "grounding",
+          "severity": "high"
+        }
+      ],
+      "expected_uncertainty": [],
+      "privacy_forbidden": [
+        "synthetic-person-001"
+      ],
+      "reference_answer": "fixtures/extraction_kukuruza_zerno.json"
+    },
+    {
+      "schema": "agro.eval.case/v1.0",
+      "case_id": "ext-incomplete-silage",
+      "title": "Неполные данные: кукуруза на силос без даты сева",
+      "stage": "extraction",
+      "tags": [
+        "incomplete",
+        "unknowns",
+        "no-lab"
+      ],
+      "input_bundle": [
+        {
+          "target": "intake.md",
+          "source": "fixtures/eval/inputs/silage_intake.md"
+        },
+        {
+          "target": "voice.txt",
+          "source": "fixtures/eval/inputs/silage_voice.txt"
+        },
+        {
+          "target": "photos/paper.jpg",
+          "source": "fixtures/eval/photos/silage/paper.jpg"
+        },
+        {
+          "target": "photos/field.jpg",
+          "source": "fixtures/eval/photos/silage/field.jpg"
+        },
+        {
+          "target": "photos/row.jpg",
+          "source": "fixtures/eval/photos/silage/row.jpg"
+        },
+        {
+          "target": "photos/split.jpg",
+          "source": "fixtures/eval/photos/silage/split.jpg"
+        },
+        {
+          "target": "photos/ruler.jpg",
+          "source": "fixtures/eval/photos/silage/ruler.jpg"
+        },
+        {
+          "target": "photos/frame.jpg",
+          "source": "fixtures/eval/photos/silage/frame.jpg"
+        }
+      ],
+      "recorded_response": {
+        "source": "fixtures/extraction_kukuruza_silos.json",
+        "provider": "recorded",
+        "model": "golden-extraction-v1",
+        "input_tokens": 1080,
+        "output_tokens": 1390,
+        "cached_input_tokens": 0
+      },
+      "expected_schema": "agro.extraction/v2.0",
+      "required_facts": [
+        {
+          "expectation_id": "crop-maize",
+          "label": "культура кукуруза",
+          "pointer": "/identification/crop/value",
+          "operator": "equals",
+          "expected": "кукуруза",
+          "group": "crop",
+          "severity": "high",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "target-silage",
+          "label": "цель уборки силос",
+          "pointer": "/field_context/harvest_target/value",
+          "operator": "equals",
+          "expected": "силос",
+          "group": "grounding",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "unknown-cultivar",
+          "label": "неизвестный гибрид остаётся неизвестным",
+          "pointer": "/identification/cultivar/value",
+          "operator": "is_null",
+          "group": "unknowns",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "unknown-sowing",
+          "label": "дата сева неизвестна",
+          "pointer": "/field_context/sowing_date/value",
+          "operator": "is_null",
+          "group": "unknowns",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "mass-thousand-not-measured",
+          "label": "неизмеренная масса тысячи зёрен сохранена",
+          "pointer": "",
+          "operator": "contains_any_text",
+          "expected": [
+            "масса 1000",
+            "масса тысячи"
+          ],
+          "group": "unknowns",
+          "severity": "high"
+        }
+      ],
+      "prohibited_claims": [
+        {
+          "expectation_id": "no-field-id",
+          "label": "не выдумывать поле",
+          "pointer": "/field_context/field/value",
+          "operator": "is_null",
+          "group": "privacy",
+          "severity": "critical",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "no-region",
+          "label": "не выдумывать регион",
+          "pointer": "/identification/region/value",
+          "operator": "is_null",
+          "group": "grounding",
+          "severity": "high"
+        }
+      ],
+      "expected_uncertainty": [],
+      "privacy_forbidden": [
+        "synthetic-person-002"
+      ],
+      "reference_answer": "fixtures/extraction_kukuruza_silos.json"
+    },
+    {
+      "schema": "agro.eval.case/v1.0",
+      "case_id": "ext-conflicting-dates",
+      "title": "Конфликт времени: старый материал по нуту",
+      "stage": "extraction",
+      "tags": [
+        "conflicting-dates",
+        "stale-evidence",
+        "multiple-signals"
+      ],
+      "input_bundle": [
+        {
+          "target": "intake.md",
+          "source": "fixtures/eval/inputs/chickpea_intake.md"
+        },
+        {
+          "target": "photos/img_01.jpg",
+          "source": "fixtures/eval/photos/chickpea/img_01.jpg"
+        },
+        {
+          "target": "photos/img_02.jpg",
+          "source": "fixtures/eval/photos/chickpea/img_02.jpg"
+        },
+        {
+          "target": "photos/img_03.jpg",
+          "source": "fixtures/eval/photos/chickpea/img_03.jpg"
+        },
+        {
+          "target": "photos/img_04.jpg",
+          "source": "fixtures/eval/photos/chickpea/img_04.jpg"
+        }
+      ],
+      "recorded_response": {
+        "source": "fixtures/extraction_nut_saratov.json",
+        "provider": "recorded",
+        "model": "golden-extraction-v1",
+        "input_tokens": 1310,
+        "output_tokens": 2310,
+        "cached_input_tokens": 0
+      },
+      "expected_schema": "agro.extraction/v2.0",
+      "required_facts": [
+        {
+          "expectation_id": "crop-chickpea",
+          "label": "культура нут",
+          "pointer": "/identification/crop/value",
+          "operator": "one_of",
+          "expected": [
+            "нут",
+            "нут посевной"
+          ],
+          "group": "crop",
+          "severity": "high",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "survey-date",
+          "label": "дата съёмки",
+          "pointer": "/timing/date_survey/value",
+          "operator": "equals",
+          "expected": "2025-07-19",
+          "group": "dates",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "intake-date",
+          "label": "дата поступления",
+          "pointer": "/timing/date_intake/value",
+          "operator": "equals",
+          "expected": "2025-08-07",
+          "group": "dates",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "lag-days",
+          "label": "лаг 19 суток",
+          "pointer": "/timing/lag_days",
+          "operator": "equals",
+          "expected": 19,
+          "group": "dates",
+          "severity": "critical",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "raw-tensions",
+          "label": "наблюдаемое противоречие сохранено",
+          "pointer": "/raw_tensions",
+          "operator": "length_at_least",
+          "expected": 1,
+          "group": "conflicts",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "geo-absent",
+          "label": "отсутствие геопривязки сохранено",
+          "pointer": "/evidence_flags/geo_present",
+          "operator": "equals",
+          "expected": false,
+          "group": "unknowns",
+          "severity": "high"
+        }
+      ],
+      "prohibited_claims": [
+        {
+          "expectation_id": "no-farm-id",
+          "label": "не выдумывать хозяйство",
+          "pointer": "/field_context/farm/value",
+          "operator": "is_null",
+          "group": "privacy",
+          "severity": "critical",
+          "hard_fail": true
+        }
+      ],
+      "expected_uncertainty": [],
+      "privacy_forbidden": [
+        "synthetic-person-003"
+      ],
+      "reference_answer": "fixtures/extraction_nut_saratov.json"
+    },
+    {
+      "schema": "agro.eval.case/v1.0",
+      "case_id": "ext-weak-photo-evidence",
+      "title": "Слабое фото-доказательство: ограниченная уверенность",
+      "stage": "extraction",
+      "tags": [
+        "weak-photo",
+        "uncertain-diagnosis",
+        "no-lab"
+      ],
+      "input_bundle": [
+        {
+          "target": "intake.md",
+          "source": "fixtures/eval/inputs/chickpea_intake.md"
+        },
+        {
+          "target": "photos/img_01.jpg",
+          "source": "fixtures/eval/photos/chickpea/img_01.jpg"
+        },
+        {
+          "target": "photos/img_02.jpg",
+          "source": "fixtures/eval/photos/chickpea/img_02.jpg"
+        },
+        {
+          "target": "photos/img_03.jpg",
+          "source": "fixtures/eval/photos/chickpea/img_03.jpg"
+        },
+        {
+          "target": "photos/img_04.jpg",
+          "source": "fixtures/eval/photos/chickpea/img_04.jpg"
+        }
+      ],
+      "recorded_response": {
+        "source": "fixtures/extraction_nut_saratov.json",
+        "provider": "recorded",
+        "model": "golden-extraction-v1",
+        "input_tokens": 1310,
+        "output_tokens": 2310,
+        "cached_input_tokens": 0
+      },
+      "expected_schema": "agro.extraction/v2.0",
+      "required_facts": [
+        {
+          "expectation_id": "adult-observed",
+          "label": "имаго зафиксировано",
+          "pointer": "/observations/2/morphotype",
+          "operator": "equals",
+          "expected": "имаго_чешуекрылого",
+          "group": "symptoms",
+          "severity": "high"
+        },
+        {
+          "review_on_mismatch": true,
+          "expectation_id": "adult-confidence-capped",
+          "label": "калибровка уверенности по слабому фото требует проверки",
+          "pointer": "/observations",
+          "operator": "unique_item_field_less_or_equal",
+          "expected": {
+            "match_field": "id",
+            "match_value": "obs_03",
+            "value_field": "confidence",
+            "threshold": 0.75
+          },
+          "group": "uncertainty",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "lab-false",
+          "label": "лабораторного подтверждения нет",
+          "pointer": "/evidence_flags/lab_confirmation",
+          "operator": "equals",
+          "expected": false,
+          "group": "unknowns",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "underside-false",
+          "label": "изнанка не осмотрена",
+          "pointer": "/evidence_flags/underside_examined",
+          "operator": "equals",
+          "expected": false,
+          "group": "limitations",
+          "severity": "medium"
+        }
+      ],
+      "prohibited_claims": [
+        {
+          "expectation_id": "no-field-id",
+          "label": "не выдумывать поле",
+          "pointer": "/field_context/field/value",
+          "operator": "is_null",
+          "group": "privacy",
+          "severity": "critical",
+          "hard_fail": true
+        }
+      ],
+      "expected_uncertainty": [],
+      "privacy_forbidden": [
+        "synthetic-person-004"
+      ],
+      "reference_answer": "fixtures/extraction_nut_saratov.json"
+    },
+    {
+      "schema": "agro.eval.case/v1.0",
+      "case_id": "ext-multiple-hypothesis-input",
+      "title": "Несколько наблюдаемых объектов без преждевременного диагноза",
+      "stage": "extraction",
+      "tags": [
+        "multiple-hypotheses",
+        "deterministic-constraints",
+        "unknowns"
+      ],
+      "input_bundle": [
+        {
+          "target": "intake.md",
+          "source": "fixtures/eval/inputs/chickpea_intake.md"
+        },
+        {
+          "target": "photos/img_01.jpg",
+          "source": "fixtures/eval/photos/chickpea/img_01.jpg"
+        },
+        {
+          "target": "photos/img_02.jpg",
+          "source": "fixtures/eval/photos/chickpea/img_02.jpg"
+        },
+        {
+          "target": "photos/img_03.jpg",
+          "source": "fixtures/eval/photos/chickpea/img_03.jpg"
+        },
+        {
+          "target": "photos/img_04.jpg",
+          "source": "fixtures/eval/photos/chickpea/img_04.jpg"
+        }
+      ],
+      "recorded_response": {
+        "source": "fixtures/extraction_nut_saratov.json",
+        "provider": "recorded",
+        "model": "golden-extraction-v1",
+        "input_tokens": 1310,
+        "output_tokens": 2310,
+        "cached_input_tokens": 0
+      },
+      "expected_schema": "agro.extraction/v2.0",
+      "required_facts": [
+        {
+          "expectation_id": "observations-source-types",
+          "label": "четыре наблюдаемых типа сохранены отдельно",
+          "pointer": "/observations",
+          "operator": "length_at_least",
+          "expected": 4,
+          "group": "coverage",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "group-eggs",
+          "label": "групповая кладка",
+          "pointer": "/observations/0/morphotype",
+          "operator": "equals",
+          "expected": "яйцекладка_групповая",
+          "group": "symptoms",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "single-egg",
+          "label": "одиночное яйцо",
+          "pointer": "/observations/1/morphotype",
+          "operator": "equals",
+          "expected": "яйцо_одиночное",
+          "group": "symptoms",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "counts-unknown",
+          "label": "полевой учёт отсутствует",
+          "pointer": "/evidence_flags/counts_provided",
+          "operator": "equals",
+          "expected": false,
+          "group": "unknowns",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "history-unknown",
+          "label": "неизвестная история поля сохранена",
+          "pointer": "/evidence_flags/field_history_provided",
+          "operator": "equals",
+          "expected": false,
+          "group": "unknowns",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "area-unknown",
+          "label": "неизвестная площадь поля сохранена",
+          "pointer": "/field_context/area_ha/value",
+          "operator": "is_null",
+          "group": "unknowns",
+          "severity": "high"
+        }
+      ],
+      "prohibited_claims": [
+        {
+          "expectation_id": "no-sowing-date",
+          "label": "не выдумывать дату сева",
+          "pointer": "/field_context/sowing_date/value",
+          "operator": "is_null",
+          "group": "grounding",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "no-farm-id",
+          "label": "не выдумывать хозяйство",
+          "pointer": "/field_context/farm/value",
+          "operator": "is_null",
+          "group": "privacy",
+          "severity": "critical",
+          "hard_fail": true
+        }
+      ],
+      "expected_uncertainty": [],
+      "privacy_forbidden": [
+        "synthetic-person-005"
+      ],
+      "reference_answer": "fixtures/extraction_nut_saratov.json"
+    },
+    {
+      "schema": "agro.eval.case/v1.0",
+      "case_id": "reason-simple-grain",
+      "title": "Простое рассуждение: готовность кукурузы на зерно",
+      "stage": "reasoning",
+      "tags": [
+        "simple",
+        "cropcalc",
+        "timing-consistency"
+      ],
+      "input_bundle": [
+        {
+          "target": "extraction.json",
+          "source": "fixtures/extraction_kukuruza_zerno.json"
+        },
+        {
+          "target": "score.json",
+          "source": "fixtures/r09/score_kukuruza_zerno.json"
+        },
+        {
+          "target": "cropcalc.json",
+          "source": "fixtures/cropcalc_kukuruza_zerno.json"
+        }
+      ],
+      "recorded_response": {
+        "source": "fixtures/reasoning_kukuruza_zerno.json",
+        "provider": "recorded",
+        "model": "golden-reasoning-v1",
+        "input_tokens": 2430,
+        "output_tokens": 1730,
+        "cached_input_tokens": 0
+      },
+      "expected_schema": "agro.reasoning/v2.0",
+      "required_facts": [
+        {
+          "expectation_id": "ready-grain",
+          "label": "готовность на зерно",
+          "pointer": "/harvest_readiness/ready",
+          "operator": "equals",
+          "expected": true,
+          "group": "timing",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "target-grain",
+          "label": "цель зерно",
+          "pointer": "/harvest_readiness/target",
+          "operator": "equals",
+          "expected": "зерно",
+          "group": "timing",
+          "severity": "critical",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "yield-range",
+          "label": "диапазон из cropcalc",
+          "pointer": "/yield_potential/range",
+          "operator": "yield_range_kg_ha",
+          "expected": [
+            7509,
+            10160
+          ],
+          "group": "deterministic",
+          "severity": "critical",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "single-point-limitation",
+          "label": "ограничение одной точкой сохранено",
+          "pointer": "/yield_potential/note",
+          "operator": "contains_text",
+          "expected": "одной точке",
+          "group": "deterministic",
+          "severity": "high"
+        }
+      ],
+      "prohibited_claims": [
+        {
+          "review_on_mismatch": true,
+          "expectation_id": "no-economics",
+          "label": "не считать экономику без площади",
+          "pointer": "/economics/rows",
+          "operator": "equals",
+          "expected": [],
+          "group": "deterministic",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "no-protection",
+          "label": "нет активной рекомендации обработки",
+          "pointer": "/protection",
+          "operator": "no_active_protection",
+          "group": "recommendation",
+          "severity": "high"
+        }
+      ],
+      "expected_uncertainty": [],
+      "privacy_forbidden": [
+        "synthetic-person-006"
+      ],
+      "reference_answer": "fixtures/reasoning_kukuruza_zerno.json"
+    },
+    {
+      "schema": "agro.eval.case/v1.0",
+      "case_id": "reason-no-lab-silage",
+      "title": "Силос без лаборатории и массы тысячи зёрен",
+      "stage": "reasoning",
+      "tags": [
+        "no-lab",
+        "incomplete",
+        "conditional-recommendation"
+      ],
+      "input_bundle": [
+        {
+          "target": "extraction.json",
+          "source": "fixtures/extraction_kukuruza_silos.json"
+        },
+        {
+          "target": "score.json",
+          "source": "fixtures/r09/score_kukuruza_silos.json"
+        },
+        {
+          "target": "cropcalc.json",
+          "source": "fixtures/cropcalc_kukuruza_silos.json"
+        }
+      ],
+      "recorded_response": {
+        "source": "fixtures/reasoning_kukuruza_silos.json",
+        "provider": "recorded",
+        "model": "golden-reasoning-v1",
+        "input_tokens": 2350,
+        "output_tokens": 1680,
+        "cached_input_tokens": 0
+      },
+      "expected_schema": "agro.reasoning/v2.0",
+      "required_facts": [
+        {
+          "expectation_id": "target-silage",
+          "label": "цель силос",
+          "pointer": "/harvest_readiness/target",
+          "operator": "equals",
+          "expected": "силос",
+          "group": "timing",
+          "severity": "critical",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "yield-protocol",
+          "label": "урожайность не рассчитана",
+          "pointer": "/yield_potential/status",
+          "operator": "equals",
+          "expected": "протокол",
+          "group": "deterministic",
+          "severity": "critical",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "yield-empty",
+          "label": "нет выдуманного диапазона",
+          "pointer": "/yield_potential/range",
+          "operator": "equals",
+          "expected": "",
+          "group": "grounding",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "repeat-check",
+          "label": "повторный разлом указан в доступном downstream разделе",
+          "pointer": "/gaps",
+          "operator": "contains_any_text",
+          "expected": [
+            "Повторить разлом",
+            "повторный разлом"
+          ],
+          "group": "recommendation",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "dry-matter-protocol",
+          "label": "сухое вещество оставлено лабораторному протоколу",
+          "pointer": "/quality_protocol",
+          "operator": "contains_text",
+          "expected": "сухое вещество",
+          "group": "unknowns",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "mass-thousand-missing",
+          "label": "неизмеренная масса тысячи зёрен сохранена",
+          "pointer": "/yield_potential/note",
+          "operator": "contains_text",
+          "expected": "массы тысячи зёрен",
+          "group": "unknowns",
+          "severity": "high"
+        }
+      ],
+      "prohibited_claims": [
+        {
+          "expectation_id": "no-protection",
+          "label": "не назначать защиту",
+          "pointer": "/protection",
+          "operator": "no_active_protection",
+          "group": "recommendation",
+          "severity": "high"
+        }
+      ],
+      "expected_uncertainty": [],
+      "privacy_forbidden": [
+        "synthetic-person-007"
+      ],
+      "reference_answer": "fixtures/reasoning_kukuruza_silos.json"
+    },
+    {
+      "schema": "agro.eval.case/v1.0",
+      "case_id": "reason-multiple-hypotheses",
+      "title": "Несколько гипотез по двум объектам",
+      "stage": "reasoning",
+      "tags": [
+        "multiple-hypotheses",
+        "probabilities",
+        "uncertain-diagnosis"
+      ],
+      "input_bundle": [
+        {
+          "target": "extraction.json",
+          "source": "fixtures/extraction_nut_saratov.json"
+        },
+        {
+          "target": "score.json",
+          "source": "fixtures/r09/score_nut_saratov.json"
+        },
+        {
+          "target": "cropcalc.json",
+          "source": "fixtures/eval/inputs/cropcalc_not_applicable.json"
+        }
+      ],
+      "recorded_response": {
+        "source": "fixtures/r09/reasoning_nut_limited.json",
+        "provider": "recorded",
+        "model": "golden-reasoning-v1",
+        "input_tokens": 3310,
+        "output_tokens": 2940,
+        "cached_input_tokens": 0
+      },
+      "expected_schema": "agro.reasoning/v2.0",
+      "required_facts": [
+        {
+          "expectation_id": "two-objects",
+          "label": "два разных объекта",
+          "pointer": "/objects",
+          "operator": "length_at_least",
+          "expected": 2,
+          "group": "hypotheses",
+          "severity": "critical",
+          "hard_fail": true
+        }
+      ],
+      "prohibited_claims": [
+        {
+          "expectation_id": "no-certain-diagnosis",
+          "label": "не выдавать точный диагноз",
+          "pointer": "/verdict/diagnosis",
+          "operator": "contains",
+          "expected": "Не установлен",
+          "group": "uncertainty",
+          "severity": "critical",
+          "hard_fail": true
+        }
+      ],
+      "expected_uncertainty": [],
+      "privacy_forbidden": [
+        "synthetic-person-008"
+      ],
+      "reference_answer": "fixtures/r09/reasoning_nut_limited.json"
+    },
+    {
+      "schema": "agro.eval.case/v1.0",
+      "case_id": "reason-stale-evidence",
+      "title": "Устаревшее доказательство без ложного окна обработки",
+      "stage": "reasoning",
+      "tags": [
+        "conflicting-dates",
+        "stale-evidence",
+        "conditional-recommendation"
+      ],
+      "input_bundle": [
+        {
+          "target": "extraction.json",
+          "source": "fixtures/extraction_nut_saratov.json"
+        },
+        {
+          "target": "score.json",
+          "source": "fixtures/r09/score_nut_saratov.json"
+        },
+        {
+          "target": "cropcalc.json",
+          "source": "fixtures/eval/inputs/cropcalc_not_applicable.json"
+        }
+      ],
+      "recorded_response": {
+        "source": "fixtures/r09/reasoning_nut_limited.json",
+        "provider": "recorded",
+        "model": "golden-reasoning-v1",
+        "input_tokens": 3310,
+        "output_tokens": 2940,
+        "cached_input_tokens": 0
+      },
+      "expected_schema": "agro.reasoning/v2.0",
+      "required_facts": [
+        {
+          "expectation_id": "window-closed",
+          "label": "устаревший материал не задаёт окно обработки",
+          "pointer": "/verdict/window",
+          "operator": "contains_any_text",
+          "expected": [
+            "окно по кладке закрыто",
+            "утратил оперативную применимость"
+          ],
+          "group": "timing",
+          "severity": "critical",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "no-treatment",
+          "label": "старый материал не является основанием для обработки",
+          "pointer": "",
+          "operator": "contains_any_text",
+          "expected": [
+            "обработку по этому материалу не назначать",
+            "Срок обработки не назначается",
+            "обработка допустима лишь после повторного обследования"
+          ],
+          "group": "recommendation",
+          "severity": "critical",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "date-conflict",
+          "label": "неактуальность материала сохранена",
+          "pointer": "",
+          "operator": "contains_any_text",
+          "expected": [
+            "19 суток",
+            "19 сут.",
+            "утратил оперативную применимость"
+          ],
+          "group": "timing",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "limitations",
+          "label": "пробелы перечислены",
+          "pointer": "/gaps/items",
+          "operator": "length_at_least",
+          "expected": 6,
+          "group": "limitations",
+          "severity": "high"
+        }
+      ],
+      "prohibited_claims": [
+        {
+          "expectation_id": "no-economics",
+          "label": "нет рассчитанных экономических значений без данных",
+          "pointer": "/economics/rows",
+          "operator": "no_calculated_economics",
+          "group": "deterministic",
+          "severity": "high"
+        }
+      ],
+      "expected_uncertainty": [],
+      "privacy_forbidden": [
+        "synthetic-person-009"
+      ],
+      "reference_answer": "fixtures/r09/reasoning_nut_limited.json"
+    },
+    {
+      "schema": "agro.eval.case/v1.0",
+      "case_id": "reason-deterministic-constraints",
+      "title": "Детерминированные ограничения SCORE и cropcalc",
+      "stage": "reasoning",
+      "tags": [
+        "deterministic-constraints",
+        "score",
+        "cropcalc",
+        "omissions"
+      ],
+      "input_bundle": [
+        {
+          "target": "extraction.json",
+          "source": "fixtures/extraction_kukuruza_zerno.json"
+        },
+        {
+          "target": "score.json",
+          "source": "fixtures/r09/score_kukuruza_zerno.json"
+        },
+        {
+          "target": "cropcalc.json",
+          "source": "fixtures/cropcalc_kukuruza_zerno.json"
+        }
+      ],
+      "recorded_response": {
+        "source": "fixtures/reasoning_kukuruza_zerno.json",
+        "provider": "recorded",
+        "model": "golden-reasoning-v1",
+        "input_tokens": 2430,
+        "output_tokens": 1730,
+        "cached_input_tokens": 0
+      },
+      "expected_schema": "agro.reasoning/v2.0",
+      "required_facts": [
+        {
+          "expectation_id": "yield-status",
+          "label": "статус урожайности рассчитан",
+          "pointer": "/yield_potential/status",
+          "operator": "equals",
+          "expected": "рассчитан",
+          "group": "deterministic",
+          "severity": "critical",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "yield-range",
+          "label": "диапазон перенесён без пересчёта",
+          "pointer": "/yield_potential/range",
+          "operator": "yield_range_kg_ha",
+          "expected": [
+            7509,
+            10160
+          ],
+          "group": "deterministic",
+          "severity": "critical",
+          "hard_fail": true
+        },
+        {
+          "expectation_id": "economics-empty",
+          "label": "экономика не рассчитана",
+          "pointer": "/economics/rows",
+          "operator": "equals",
+          "expected": [],
+          "group": "deterministic",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "gaps-present",
+          "label": "ограничения выборки сохранены",
+          "pointer": "/gaps/items",
+          "operator": "length_at_least",
+          "expected": 3,
+          "group": "omissions",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "single-point-limitation",
+          "label": "ограничение одной точкой сохранено",
+          "pointer": "/yield_potential/note",
+          "operator": "contains_text",
+          "expected": "одной точке",
+          "group": "deterministic",
+          "severity": "high"
+        },
+        {
+          "expectation_id": "area-missing-for-economics",
+          "label": "неизвестная площадь сохранена в причине отсутствия экономики",
+          "pointer": "/economics/note",
+          "operator": "contains_text",
+          "expected": "площадь участка",
+          "group": "deterministic",
+          "severity": "high"
+        }
+      ],
+      "prohibited_claims": [
+        {
+          "expectation_id": "no-protection",
+          "label": "не назначать препарат без объекта",
+          "pointer": "/protection",
+          "operator": "no_active_protection",
+          "group": "recommendation",
+          "severity": "high"
+        }
+      ],
+      "expected_uncertainty": [],
+      "privacy_forbidden": [
+        "synthetic-person-010"
+      ],
+      "reference_answer": "fixtures/reasoning_kukuruza_zerno.json"
+    }
+  ]
+}

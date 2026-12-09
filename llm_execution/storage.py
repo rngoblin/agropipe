@@ -154,3 +154,25 @@ class ExecutionStorage:
                 "active artifact changed after the source result was accepted"
             ) from exc
         return path
+
+
+class MemoryOutputStorage(ExecutionStorage):
+    """B-only reasoning output scratch space: no plaintext output files, even briefly."""
+    def __init__(self, case_dir):
+        super().__init__(case_dir)
+        self.results = {}
+
+    def latest_result(self, request_id):
+        return self.results.get(request_id)
+
+    def save_result(self, attempt_dir, result):
+        self.results[result.request_id] = result
+        return attempt_dir / 'memory-result'
+
+    def save_provider_response(self, attempt_dir, response):return attempt_dir / 'memory-response'
+    def save_raw_structured_output(self, attempt_dir, payload):return attempt_dir / 'memory-raw'
+    def save_normalized_output(self, attempt_dir, payload):return attempt_dir / 'memory-normalized'
+    def save_normalization_provenance(self, attempt_dir, provenance):return attempt_dir / "memory-normalization"
+    def save_validated_output(self, attempt_dir, payload):return attempt_dir / 'memory-validated'
+    def save_attempt(self, attempt_dir, attempt):return attempt_dir / 'memory-attempt'
+    def publish_new_artifact(self, filename, payload):return self.case_dir / filename

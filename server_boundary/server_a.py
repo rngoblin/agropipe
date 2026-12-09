@@ -3,9 +3,13 @@ from __future__ import annotations
 
 import copy
 import json
+import hmac
+import hashlib
+import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Mapping, Protocol
+from typing import Callable, Mapping, Protocol
 
 from pydantic import ValidationError
 
@@ -40,7 +44,7 @@ from .contracts import (
     RemoteLLMJobV1,
     RemoteLLMResultV1,
 )
-from .errors import CorrelationError, PrivacyError, ProtocolError, ReplayAmbiguous
+from .errors import CorrelationError, IntegrityError, PrivacyError, ProtocolError, ReplayAmbiguous
 from .bundle import OutboundBundleStore, build_outbound_bundle, verify_clearance
 from .intake_manifest import (
     REASON_CODE as INTAKE_MANIFEST_REASON,
@@ -83,6 +87,7 @@ class ReconciliationTransport(ByteTransport, Protocol):
 
 _B_ARTIFACT_FILENAMES = {
     "intake": "intake.md",
+    "treatment_history": "treatment_history.md",
     "transcript": "voice.txt",
     "extraction": "extraction.json",
     "score": "score.json",
@@ -302,6 +307,22 @@ class ServerAClient:
             now=now,
         )
 
+    def approve_client_automated_clearance(self, request, case_dir):
+        import autonomous
+        if not autonomous.client(case_dir):
+            raise PrivacyError('automatic client admission required')
+        # _bundle_for_request enforces provenance, text AUTO_CLEAR and metadata removal.
+        resolved, bundle = self._bundle_for_request(request, case_dir)
+        from .privacy_evidence import PrivacyEvidenceStore, PRIVACY_REVIEW_REQUIRED
+        if any(row.get('disposition') == PRIVACY_REVIEW_REQUIRED for row in PrivacyEvidenceStore(resolved).list()):
+            raise PrivacyError('unresolved privacy evidence')
+        import client_access
+        if client_access.premium_enabled():
+            from .pixel_privacy import require_bundle
+            require_bundle(resolved,bundle)
+        return OutboundBundleStore(resolved).approve(bundle, actor='client-auto-privacy-v1',
+            review_type='client-policy-automated', note='existing redaction/media provenance policy; V6.5 admitted client')
+
     def approve_owner_test_automated_clearance(
         self,
         request: LLMRequest,
@@ -311,6 +332,9 @@ class ServerAClient:
         now: datetime | None = None,
     ) -> PrivacyClearanceRecordV1:
         """Scoped clearance after deterministic AUTO_CLEAR for an owner TEST."""
+        import client_access
+        if client_access.is_client_case(case_dir):
+            raise PrivacyError('client media requires human-reviewed clearance')
         if not self.signing_key_id.startswith("a-owner-test-"):
             raise PrivacyError(
                 "owner-test automated clearance requires isolated owner-test signing"
@@ -335,7 +359,51 @@ class ServerAClient:
         privacy_clearance_id: str | None = None,
         now: datetime | None = None,
         ttl_seconds: int = 600,
+        budget_case_id: str | None = None,
+        pilot_case_id: str | None = None,
+        recovery_identity_sha256: str | None = None,
     ) -> RemoteLLMJobV1:
+        from .first_case_budget import required_case
+        import client_access
+        client_case = client_access.is_client_case(case_dir)
+        if client_case:
+            if not client_access.enabled() or pilot_case_id != request.case_id:
+                raise CorrelationError('client access requires enabled pilot admission')
+            client_access.begin_execution(case_dir)
+        if pilot_case_id is not None:
+            if budget_case_id is not None or pilot_case_id != request.case_id:
+                raise CorrelationError('pilot identity differs from local case')
+            case_path = Path(case_dir)
+            if case_path.name != pilot_case_id or case_path.is_symlink():
+                raise CorrelationError('pilot case directory identity mismatch')
+            from intake import read_max_user_id
+            intake_path = case_path / 'intake.md'
+            assembly_path = case_path / 'assembly.json'
+            if (intake_path.is_symlink() or assembly_path.is_symlink()
+                    or not intake_path.is_file() or not assembly_path.is_file()):
+                raise CorrelationError('pilot MAX intake is incomplete')
+            assembly = json.loads(assembly_path.read_text(encoding='utf-8'))
+            sender = read_max_user_id(intake_path)
+            configured_senders = os.environ.get('AGROPIPE_PILOT_SENDER_IDS', '')
+            allowed = configured_senders.split(',')
+            if (sender is None or (not client_case and (not allowed or any(not x.isdecimal() for x in allowed)
+                    or str(sender) not in allowed)) or not isinstance(assembly, dict)
+                    or assembly.get('status') != 'committed'
+                    or assembly.get('case_id') != pilot_case_id
+                    or str(assembly.get('user_id')) != str(sender)):
+                raise CorrelationError('pilot sender or committed assembly mismatch')
+            pilot_sender_commitment = 'sha256:' + hmac.new(
+                self.signing_secret, ('agro.pilot.sender/v1:' + str(sender)).encode(),
+                hashlib.sha256,
+            ).hexdigest()
+        budget_case_id = required_case(request.case_id, budget_case_id)
+        if pilot_case_id is not None and budget_case_id is not None:
+            raise CorrelationError('historical budget cannot be used for pilot case')
+        if budget_case_id is not None:
+            from first_case_binding import require_bound_case
+            require_bound_case(Path(case_dir), budget_case_id)
+        from .reasoning_supersession import require_unfenced
+        require_unfenced(case_dir)
         case_dir, bundle = self._bundle_for_request(request, case_dir)
         artifacts = bundle.input_artifacts
         media = bundle.ordered_media
@@ -369,7 +437,115 @@ class ServerAClient:
         created_at = now or datetime.now(timezone.utc)
         if ttl_seconds < 1:
             raise ValueError("job TTL must be positive")
-        logical_material = {
+        logical_material = self._logical_material(
+            request, bundle, case_operation_identity,
+            recovery_identity_sha256=recovery_identity_sha256,
+        )
+        logical_digest = sha256_bytes(canonical_json_bytes(logical_material)).split(":", 1)[1]
+        idempotency_key = "idem_" + logical_digest
+        job_id = "job_" + logical_digest[:32]
+        correlation_digest = sha256_bytes(
+            canonical_json_bytes({"purpose": "correlation", "logical": idempotency_key})
+        ).split(":", 1)[1]
+        correlation_id = "corr_" + correlation_digest[:32]
+        if budget_case_id is not None:
+            from .first_case_budget import case_correlation, BudgetStop
+            if request.case_id != case_dir.name:
+                raise BudgetStop('local request differs from MAX intake case directory')
+            correlation_id = case_correlation(budget_case_id)
+        if pilot_case_id is not None:
+            from .first_case_budget import case_correlation
+            correlation_id = case_correlation(pilot_case_id)
+        payload = {
+            "schema": "agro.remote_llm.job/v1.1",
+            "protocol_version": "1.1",
+            "job_id": job_id,
+            "correlation_id": correlation_id,
+            "stage": request.stage.value,
+            "prompt_id": request.prompt_id,
+            "prompt_version": request.prompt_version,
+            "prompt_hash": request.prompt_hash,
+            "expected_output_schema": request.expected_output_schema,
+            "outbound_bundle": bundle.manifest.model_dump(mode="json", by_alias=True),
+            "privacy_clearance": clearance.public_proof.model_dump(
+                mode="json", by_alias=True
+            ),
+            "input_artifacts": [item.model_dump(mode="json") for item in artifacts],
+            "ordered_media": [item.model_dump(mode="json") for item in media],
+            "generation": request.generation.model_dump(mode="json"),
+            "attempt_number": request.attempt_number,
+            "created_at": created_at.isoformat(),
+            "expires_at": (created_at + timedelta(seconds=ttl_seconds)).isoformat(),
+        }
+        # Existing logical identity is independent of the default route. A switch
+        # cannot manufacture another inference for the same case/revision.
+        if store.job_dir(job_id).is_dir():
+            existing = store.load_remote_job(job_id)
+            if pilot_case_id is not None and (
+                    getattr(existing, 'pilot_case_id', None) != pilot_case_id
+                    or getattr(existing, 'pilot_sender_commitment', None) != pilot_sender_commitment):
+                raise CorrelationError('existing job has no matching pilot identity')
+            if getattr(existing, 'route', None) is None and self.route_store is not None:
+                # Historical state stays explicitly legacy; no guessed binding.
+                if budget_case_id is not None:
+                    raise CorrelationError('legacy job cannot acquire a first-case budget binding')
+                self._verify_durable_media_binding(store, store.load_mapping(job_id))
+                if existing.idempotency_key != idempotency_key:
+                    raise CorrelationError('legacy logical job identity conflict')
+                return existing
+        if self.route_store is not None:
+            if pilot_case_id is not None:
+                selected_route = self.route_store.route(
+                    self.authorized_route.route_id if self.authorized_route else None
+                )
+                if selected_route.compatibility.job_protocol != '1.3':
+                    raise CorrelationError('pilot route does not support signed case identity')
+            binding = self.route_store.bind(job_id, request.stage, authorized_route=self.authorized_route, allowed_routes=self.authorized_routes)
+            payload.update(schema='agro.remote_llm.job/v1.2', protocol_version='1.2',
+                           route=binding.model_dump(mode='json'))
+            if pilot_case_id is not None:
+                if binding.compatibility.job_protocol != '1.3':
+                    raise CorrelationError('pilot route does not support signed case identity')
+                payload.update(schema='agro.remote_llm.job/v1.3', protocol_version='1.3',
+                               pilot_case_id=pilot_case_id,
+                               pilot_sender_commitment=pilot_sender_commitment)
+        elif pilot_case_id is not None:
+            raise CorrelationError('pilot requires a signed execution route')
+        payload["payload_sha256"] = calculate_job_payload_hash(payload)
+        payload["idempotency_key"] = idempotency_key
+        payload["request_checksum"] = "sha256:" + "0" * 64
+        normalized = parse_remote_job(payload).model_dump(mode="json", by_alias=True)
+        normalized["request_checksum"] = calculate_job_checksum(normalized)
+        job = parse_remote_job(normalized)
+        mapping = AJobMappingV1(
+            job_id=job.job_id,
+            correlation_id=job.correlation_id,
+            local_case_id=request.case_id,
+            local_case_revision=request.case_revision,
+            local_request_id=request.request_id,
+            local_input_manifest_hash=request.input_manifest_hash,
+            expected_b_input_manifest_hash=expected_b_input_manifest_hash,
+            media_bindings=media_bindings,
+            media_binding_sha256=media_binding_sha256,
+            stage=request.stage,
+            expected_output_schema=request.expected_output_schema,
+            remote_request_checksum=job.request_checksum,
+            outbound_bundle_sha256=bundle.manifest.bundle_sha256,
+            privacy_clearance_id=clearance.clearance_id,
+            idempotency_key=job.idempotency_key,
+            created_at=job.created_at,
+            expires_at=job.expires_at,
+        )
+        persisted, _ = store.create_or_load(mapping, request, job)
+        if budget_case_id is not None and persisted.correlation_id != correlation_id:
+            raise CorrelationError('existing job is not bound to this case budget')
+        return persisted
+
+    @staticmethod
+    def _logical_material(request, bundle, case_operation_identity,
+                          *, recovery_identity_sha256=None):
+        artifacts, media = bundle.input_artifacts, bundle.ordered_media
+        material = {
             "stage": request.stage.value,
             "opaque_case_operation_identity": case_operation_identity,
             "case_revision": request.case_revision,
@@ -399,75 +575,34 @@ class ServerAClient:
             "generation": request.generation.model_dump(mode="json"),
             "attempt_number": request.attempt_number,
         }
-        logical_digest = sha256_bytes(canonical_json_bytes(logical_material)).split(":", 1)[1]
-        idempotency_key = "idem_" + logical_digest
-        job_id = "job_" + logical_digest[:32]
-        correlation_digest = sha256_bytes(
-            canonical_json_bytes({"purpose": "correlation", "logical": idempotency_key})
-        ).split(":", 1)[1]
-        correlation_id = "corr_" + correlation_digest[:32]
-        payload = {
-            "schema": "agro.remote_llm.job/v1.1",
-            "protocol_version": "1.1",
-            "job_id": job_id,
-            "correlation_id": correlation_id,
-            "stage": request.stage.value,
-            "prompt_id": request.prompt_id,
-            "prompt_version": request.prompt_version,
-            "prompt_hash": request.prompt_hash,
-            "expected_output_schema": request.expected_output_schema,
-            "outbound_bundle": bundle.manifest.model_dump(mode="json", by_alias=True),
-            "privacy_clearance": clearance.public_proof.model_dump(
-                mode="json", by_alias=True
-            ),
-            "input_artifacts": [item.model_dump(mode="json") for item in artifacts],
-            "ordered_media": [item.model_dump(mode="json") for item in media],
-            "generation": request.generation.model_dump(mode="json"),
-            "attempt_number": request.attempt_number,
-            "created_at": created_at.isoformat(),
-            "expires_at": (created_at + timedelta(seconds=ttl_seconds)).isoformat(),
-        }
-        # Existing logical identity is independent of the default route. A switch
-        # cannot manufacture another inference for the same case/revision.
-        if store.job_dir(job_id).is_dir():
-            existing = store.load_remote_job(job_id)
-            if getattr(existing, 'route', None) is None and self.route_store is not None:
-                # Historical state stays explicitly legacy; no guessed binding.
-                self._verify_durable_media_binding(store, store.load_mapping(job_id))
-                if existing.idempotency_key != idempotency_key:
-                    raise CorrelationError('legacy logical job identity conflict')
-                return existing
-        if self.route_store is not None:
-            binding = self.route_store.bind(job_id, request.stage, authorized_route=self.authorized_route, allowed_routes=self.authorized_routes)
-            payload.update(schema='agro.remote_llm.job/v1.2', protocol_version='1.2',
-                           route=binding.model_dump(mode='json'))
-        payload["payload_sha256"] = calculate_job_payload_hash(payload)
-        payload["idempotency_key"] = idempotency_key
-        payload["request_checksum"] = "sha256:" + "0" * 64
-        normalized = parse_remote_job(payload).model_dump(mode="json", by_alias=True)
-        normalized["request_checksum"] = calculate_job_checksum(normalized)
-        job = parse_remote_job(normalized)
-        mapping = AJobMappingV1(
-            job_id=job.job_id,
-            correlation_id=job.correlation_id,
-            local_case_id=request.case_id,
-            local_case_revision=request.case_revision,
-            local_request_id=request.request_id,
-            local_input_manifest_hash=request.input_manifest_hash,
-            expected_b_input_manifest_hash=expected_b_input_manifest_hash,
-            media_bindings=media_bindings,
-            media_binding_sha256=media_binding_sha256,
-            stage=request.stage,
-            expected_output_schema=request.expected_output_schema,
-            remote_request_checksum=job.request_checksum,
-            outbound_bundle_sha256=bundle.manifest.bundle_sha256,
-            privacy_clearance_id=clearance.clearance_id,
-            idempotency_key=job.idempotency_key,
-            created_at=job.created_at,
-            expires_at=job.expires_at,
-        )
-        persisted, _ = store.create_or_load(mapping, request, job)
-        return persisted
+        if recovery_identity_sha256 is not None:
+            if (not isinstance(recovery_identity_sha256, str)
+                    or not re.fullmatch(r"sha256:[0-9a-f]{64}", recovery_identity_sha256)):
+                raise ProtocolError("invalid signed recovery identity")
+            material["one_time_recovery_identity_sha256"] = recovery_identity_sha256
+        return material
+    def preview_job_id(self, request: LLMRequest, case_dir: Path | str,
+                       bundle_sha256: str, *, recovery_identity_sha256=None) -> str:
+        """Derive the SDK-bound job ID without creating a job or route binding."""
+        case_dir = Path(case_dir).resolve()
+        if request.case_id != case_dir.name:
+            raise CorrelationError('request differs from case directory')
+        _, candidate = self._bundle_for_request(request, case_dir)
+        try:
+            bundle, _ = OutboundBundleStore(case_dir).resolve_existing(candidate)
+        except (IntegrityError, PrivacyError) as exc:
+            raise CorrelationError('prepared privacy bundle differs from current request') from exc
+        if bundle.manifest.bundle_sha256 != bundle_sha256:
+            raise CorrelationError('prepared privacy bundle differs from current request')
+        identity_store = AJobStore(case_dir)
+        identity_path = identity_store.root / 'case_operation_identity.json'
+        if identity_path.is_symlink() or not identity_path.is_file():
+            raise CorrelationError('existing case operation identity is required for preview')
+        case_identity = identity_store.case_operation_identity()
+        digest = sha256_bytes(canonical_json_bytes(
+            self._logical_material(request, bundle, case_identity,
+                                   recovery_identity_sha256=recovery_identity_sha256))).split(':', 1)[1]
+        return 'job_' + digest[:32]
 
     def resume_job(self, case_dir: Path | str, job_id: str) -> RemoteLLMJobV1:
         """Load the exact remote job after an A process restart."""
@@ -705,14 +840,40 @@ class ServerAClient:
         verify_existing()
         return target
 
-    def run_remote(
+    def run_remote(self, job, case_dir, transport, *, now=None, receipt_clock=None):
+        root = Path(case_dir) / 'r08_reasoning_only'
+        if root.exists() or root.is_symlink():
+            if root.is_symlink():raise ProtocolError('symlink RONLY state')
+            from state_atomicity import bounded_file_lock
+            from .reasoning_supersession import require_unfenced
+            with bounded_file_lock(root / '.lock', timeout_seconds=10):
+                if job.stage != StageName.REASONING:
+                    raise ProtocolError('RONLY cannot transport Extraction')
+                from .reasoning_supersession import a_root
+                if a_root(case_dir).exists() or a_root(case_dir).is_symlink():
+                    from .reasoning_successor import admit_transport
+                    admit_transport(self, case_dir, job, now=now or datetime.now(timezone.utc))
+                else:
+                    require_unfenced(case_dir)
+                return self._run_remote_unlocked(job, case_dir, transport, now=now,
+                                                 receipt_clock=receipt_clock)
+        return self._run_remote_unlocked(job, case_dir, transport, now=now,
+                                         receipt_clock=receipt_clock)
+
+    def _run_remote_unlocked(
         self,
         job: RemoteLLMJobV1,
         case_dir: Path | str,
         transport: ByteTransport,
         *,
         now: datetime | None = None,
+        receipt_clock: Callable[[], datetime] | None = None,
     ) -> Path | None:
+        """Use ``now`` for dispatch; sample receipt time after transport returns.
+
+        Tests may inject a receipt clock independently of the dispatch clock.
+        A fixed dispatch timestamp must never validate a later result envelope.
+        """
         store = AJobStore(case_dir)
         mapping = store.load_mapping(job.job_id)
         request, persisted_job = self._verify_durable_media_binding(store, mapping)
@@ -742,6 +903,9 @@ class ServerAClient:
                 raise CorrelationError("succeeded job is missing its accepted result")
             mapping = store.load_mapping(job.job_id)
             return self._recover_accepted_output(store, mapping, accepted, case_dir)
+        import client_access
+        if client_access.is_client_case(case_dir) and not client_access.admitted(case_dir):
+            raise PrivacyError('client access revoked before dispatch')
         serialized = self.serialize_job(job, now=now)
         store.append_event(job.job_id, RemoteJobStatus.SENT, now=now)
         try:
@@ -749,11 +913,25 @@ class ServerAClient:
         except Exception:
             store.append_event(job.job_id, RemoteJobStatus.UNKNOWN_AMBIGUOUS, now=now)
             raise
-        store.append_event(job.job_id, RemoteJobStatus.ACCEPTED_BY_B, now=now)
-        store.append_event(job.job_id, RemoteJobStatus.RUNNING, now=now)
-        return self.accept_result(response, case_dir, now=now)
+        received_at = receipt_clock() if receipt_clock is not None else datetime.now(timezone.utc)
+        if received_at.tzinfo is None or received_at.utcoffset() is None:
+            raise ValueError("timezone-aware receipt time required")
+        store.append_event(job.job_id, RemoteJobStatus.ACCEPTED_BY_B, now=received_at)
+        store.append_event(job.job_id, RemoteJobStatus.RUNNING, now=received_at)
+        return self.accept_result(response, case_dir, now=received_at)
 
-    def reconcile_remote(
+    def reconcile_remote(self, job, case_dir, transport, *, now=None):
+        root = Path(case_dir) / 'r08_reasoning_only'
+        if root.exists() or root.is_symlink():
+            if root.is_symlink():raise ProtocolError('symlink RONLY state')
+            from state_atomicity import bounded_file_lock
+            from .reasoning_supersession import require_unfenced
+            with bounded_file_lock(root / '.lock', timeout_seconds=10):
+                require_unfenced(case_dir)
+                return self._reconcile_remote_unlocked(job, case_dir, transport, now=now)
+        return self._reconcile_remote_unlocked(job, case_dir, transport, now=now)
+
+    def _reconcile_remote_unlocked(
         self,
         job: RemoteLLMJobV1,
         case_dir: Path | str,
@@ -766,7 +944,18 @@ class ServerAClient:
         response = transport.reconcile(serialized)
         return self.accept_result(response, case_dir, now=now)
 
-    def cancel_remote(
+    def cancel_remote(self, job, case_dir, transport, *, now=None):
+        root = Path(case_dir) / 'r08_reasoning_only'
+        if root.exists() or root.is_symlink():
+            if root.is_symlink():raise ProtocolError('symlink RONLY state')
+            from state_atomicity import bounded_file_lock
+            from .reasoning_supersession import require_unfenced
+            with bounded_file_lock(root / '.lock', timeout_seconds=10):
+                require_unfenced(case_dir)
+                return self._cancel_remote_unlocked(job, case_dir, transport, now=now)
+        return self._cancel_remote_unlocked(job, case_dir, transport, now=now)
+
+    def _cancel_remote_unlocked(
         self,
         job: RemoteLLMJobV1,
         case_dir: Path | str,

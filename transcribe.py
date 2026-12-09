@@ -59,18 +59,26 @@ def find_audio(case_dir: Path) -> list[Path]:
     return files
 
 
-def transcribe(audio_path: Path) -> str:
+def speech_segments(audio_path: Path, *, model_path: Path | None = None,
+                    cpu_threads: int | None = None, initial_prompt: str | None = None):
     from faster_whisper import WhisperModel
 
     probe_audio(audio_path)
 
-    # ровно os.cpu_count() потоков конфликтует с отдельным пулом onnxruntime
-    # для vad_filter и роняет процесс с recursive_mutex lock failed при выходе,
-    # проверено на реальном файле – один поток в запасе убирает краш.
-    model = WhisperModel(str(_local_model_path()), device="cpu", compute_type="int8",
-                          cpu_threads=max(1, (os.cpu_count() or 2) - 1),
+    # Keep one host thread free for the VAD runtime.
+    model = WhisperModel(str(model_path if model_path is not None else _local_model_path()),
+                          device="cpu", compute_type="int8",
+                          cpu_threads=cpu_threads if cpu_threads is not None else max(1, (os.cpu_count() or 2) - 1),
                           local_files_only=True)
-    segments, _ = model.transcribe(str(audio_path), language=LANGUAGE, vad_filter=True)
+    options = {"language": LANGUAGE, "vad_filter": True}
+    if initial_prompt is not None:
+        options["initial_prompt"] = initial_prompt
+    segments, _ = model.transcribe(str(audio_path), **options)
+    return list(segments)
+
+
+def transcribe(audio_path: Path, *, model_path: Path | None = None, cpu_threads: int | None = None) -> str:
+    segments = speech_segments(audio_path, model_path=model_path, cpu_threads=cpu_threads)
     return " ".join(seg.text.strip() for seg in segments).strip()
 
 

@@ -126,7 +126,7 @@ def _reasoning_case(cases: Path, name: str = "test_reasoning") -> Path:
             target: (FIXTURES / source).read_bytes()
             for source, target in (
                 ("extraction_kukuruza_zerno.json", "extraction.json"),
-                ("score_kukuruza_zerno.json", "score.json"),
+                ("r09/score_kukuruza_zerno.json", "score.json"),
                 ("cropcalc_kukuruza_zerno.json", "cropcalc.json"),
             )
         },
@@ -303,11 +303,13 @@ def test_stale_remote_clearance_blocks_derived_ready_to_send(privacy_env):
     conclusion = case_dir / f"{case_dir.name}_zakluchenie.pdf"
     decision = case_dir / f"{case_dir.name}_list.pdf"
     atomic_write_bytes(conclusion, b"%PDF-1.4\nconclusion\n")
+    report = case_dir / f"{case_dir.name}_otchet.pdf"
     atomic_write_bytes(decision, b"%PDF-1.4\nlist\n")
+    atomic_write_bytes(report, b"%PDF-1.4\nreport\n")
     case_state.write_publication_manifest(
         case_dir,
         case_dir / "case.json",
-        [("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
+        [("report_pdf", report), ("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
     )
     service = privacy_env["app"].state.commands
     before = observe_case(case_dir)

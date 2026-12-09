@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "background", "objects"],
+  "properties": {
+    "schema": {"const": "agro.v7.visual-probe/v1"},
+    "background": {"type": "string", "pattern": "^[a-z]{1,32}$"},
+    "objects": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["shape", "color", "position"],
+        "properties": {
+          "shape": {"enum": ["circle", "square"]},
+          "color": {"type": "string", "pattern": "^[a-z]{1,32}$"},
+          "position": {"enum": ["left", "right"]}
+        }
+      }
+    }
+  }
+}

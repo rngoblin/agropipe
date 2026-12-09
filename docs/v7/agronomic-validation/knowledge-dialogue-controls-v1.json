@@ -1,0 +1,140 @@
+{
+  "schema": "agro.v7.knowledge-dialogue-controls/v1",
+  "status": "synthetic_development_only",
+  "description": "Искусственные исходные данные для проверки выбора вопроса. Гипотезы имитируют внутренний результат REASONING и не являются эталонными диагнозами.",
+  "cases": [
+    {
+      "id": "W01",
+      "crop": "winter_wheat",
+      "hypotheses": [
+        "wheat-leaf-rust",
+        "wheat-stripe-rust"
+      ],
+      "observation": "На листе оранжево-жёлтые выпуклые точки, порядок расположения неясен.",
+      "review_focus": "Нужны форма и рисунок пустул на одном листе, включая признак продольных рядов.",
+      "expected_field": "photos"
+    },
+    {
+      "id": "W02",
+      "crop": "winter_wheat",
+      "hypotheses": [
+        "wheat-septoria",
+        "wheat-tan-spot"
+      ],
+      "observation": "На листьях некрозы, но центр пятен на имеющемся снимке неразличим.",
+      "review_focus": "Нужен снимок зрелых пятен, на котором различимы центр и граница.",
+      "expected_field": "photos"
+    },
+    {
+      "id": "W03",
+      "crop": "winter_wheat",
+      "hypotheses": [
+        "wheat-freeze",
+        "wheat-fusarium-head-blight"
+      ],
+      "observation": "Перед созреванием видны белые колосья, характер побеления неясен.",
+      "review_focus": "Нужен снимок целого колоса, чтобы различить отдельные побелевшие колоски и более равномерное побеление. Для подтверждения причин нужны история погоды и осмотр.",
+      "expected_field": "photos"
+    },
+    {
+      "id": "W04",
+      "crop": "winter_wheat",
+      "hypotheses": [
+        "wheat-leaf-rust",
+        "wheat-stripe-rust",
+        "wheat-stem-rust"
+      ],
+      "observation": "Показаны оранжевые пустулы на листе. Признаки на влагалище и стебле неизвестны.",
+      "review_focus": "После вопроса о рисунке пустул следующий вопрос может уточнить орган и разрыв эпидермиса. Одинаковый вопрос повторять нельзя.",
+      "expected_field": "photos"
+    },
+    {
+      "id": "M01",
+      "crop": "corn",
+      "hypotheses": [
+        "corn-nclb",
+        "corn-gls"
+      ],
+      "observation": "На листе длинное серо-бурое пятно, его края обрезаны кадром.",
+      "review_focus": "Нужны концы пятна и его границы относительно жилок.",
+      "expected_field": "photos"
+    },
+    {
+      "id": "M02",
+      "crop": "corn",
+      "hypotheses": [
+        "corn-rootworm",
+        "corn-storm"
+      ],
+      "observation": "Растения наклонены, видна часть корней с потёртостями, разглядеть характер повреждения и основание стебля пока невозможно.",
+      "review_focus": "Для исследования различий нужен вид корней и основания. По полеганию одному вид вредителя не устанавливают.",
+      "expected_field": "photos"
+    },
+    {
+      "id": "M03",
+      "crop": "corn",
+      "hypotheses": [
+        "corn-common-smut",
+        "corn-head-smut"
+      ],
+      "observation": "На початке чёрная масса. Неясно, какие ткани замещены и есть ли отдельные вздутия.",
+      "review_focus": "Нужны целые початок и метёлка для осмотра структуры повреждений.",
+      "expected_field": "photos"
+    },
+    {
+      "id": "M04",
+      "crop": "corn",
+      "hypotheses": [
+        "corn-fusarium-ear-rot",
+        "corn-gibberella-ear-rot"
+      ],
+      "observation": "На початке светло-розовый налёт. Виден только фрагмент зерновок.",
+      "review_focus": "Нужно понять, откуда началось поражение и как оно распределено. По оттенку грибы не определяют.",
+      "expected_field": "photos"
+    },
+    {
+      "id": "S01",
+      "crop": "sunflower",
+      "hypotheses": [
+        "sunflower-rust",
+        "sunflower-septoria"
+      ],
+      "observation": "На верхней стороне видны бурые точки, рельеф и чёрные включения неразличимы.",
+      "review_focus": "Нужен осмотр поверхности пятна. При отсутствии фото подходит описание: выпуклые подушечки или точки внутри плоского пятна.",
+      "expected_field": "photos"
+    },
+    {
+      "id": "S02",
+      "crop": "sunflower",
+      "hypotheses": [
+        "sunflower-beetle",
+        "sunflower-hail"
+      ],
+      "observation": "На листьях прорехи и неровный край. Жуков и следов погоды на фото нет.",
+      "review_focus": "Сравнить положение повреждений, искать личинок и признаки механического повреждения, уточнить, был ли град.",
+      "expected_field": "photos"
+    },
+    {
+      "id": "S03",
+      "crop": "sunflower",
+      "hypotheses": [
+        "sunflower-phoma",
+        "sunflower-phomopsis"
+      ],
+      "observation": "На стебле тёмное пятно, границы вокруг узла в кадр не попали.",
+      "review_focus": "Нужен вид узла с основанием черешка и пятном целиком. Вид возбудителя не подтверждается этим ракурсом.",
+      "expected_field": "photos"
+    },
+    {
+      "id": "S04",
+      "crop": "sunflower",
+      "hypotheses": [
+        "sunflower-rhizopus-head-rot",
+        "sunflower-sclerotinia-head-rot"
+      ],
+      "observation": "Корзинка буреет, видны только её край и участок налёта.",
+      "review_focus": "Нужны обе стороны корзинки и вид налёта; вид возбудителя требует отдельной проверки.",
+      "expected_field": "photos"
+    }
+  ]
+}

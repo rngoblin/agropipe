@@ -196,7 +196,9 @@ def normalize_event(body: Any, received_at: str | None = None) -> NormalizedEven
         source_event_id = str(_required_scalar(callback, "callback_id"))
         source_identity = source_event_id
     else:
-        user_id = _required_scalar(body, "user_id")
+        # MAX normally nests the initiator. Existing legacy updates may carry the root field.
+        subject = body if "user_id" in body else _required_mapping(body, "user")
+        user_id = _required_scalar(subject, "user_id")
         chat_id = _required_scalar(body, "chat_id")
         source_event_id = None
         source_identity = f"{user_id}\0{chat_id}\0{timestamp}"

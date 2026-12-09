@@ -1,0 +1,4 @@
+# Local inference only. Models are pinned by SHA256 in pixel_privacy.MODELS.
+# Install verified ONNX dependencies under AGROPIPE_PIXEL_MODELS; no OCR service.
+opencv-python-headless==4.13.0.92
+numpy==2.5.5

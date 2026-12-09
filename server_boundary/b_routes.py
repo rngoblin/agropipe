@@ -7,11 +7,12 @@ from .routes import ExecutionRoute, StageRoute
 from .errors import IntegrityError
 
 
-def describe_route(route_id, profile_id, provider, examples, *, release):
+def describe_route(route_id, profile_id, provider, examples, *, release, compatibility=None):
     stages = tuple(StageRoute(stage=request.stage,generation=request.generation,
         execution_profile_sha256=prepare_execution(provider,request,inputs,RetryPolicy(),profile_id=profile_id).profile.sha256)
         for request,inputs in examples)
-    return ExecutionRoute(route_id=route_id,execution_profile_id=profile_id,release=release,stages=stages)
+    options = {'compatibility': compatibility} if compatibility is not None else {}
+    return ExecutionRoute(route_id=route_id,execution_profile_id=profile_id,release=release,stages=stages,**options)
 
 
 @dataclass(frozen=True)
@@ -31,7 +32,8 @@ class BoundRoute:
         if self.provider.provider_name not in PROVIDERS:
             raise ValueError('route adapter unavailable')
         actual = describe_route(self.route.route_id, self.route.execution_profile_id, self.provider,
-            profile_examples({s.stage.value:s.generation for s in self.route.stages}),release=release)
+            profile_examples({s.stage.value:s.generation for s in self.route.stages}),release=release,
+            compatibility=self.route.compatibility)
         if actual != self.route:
             raise ValueError('route profile digest drift')
         return self.route.readiness()
@@ -141,3 +143,36 @@ def main(argv=None):
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+def verify_offline_catalog(path, *, release):
+    """One isolated OpenAI route profile proof; no credentials or SDK client."""
+    import json
+    import importlib.metadata
+    from pathlib import Path
+    from llm_execution.openai_provider import OpenAIProvider, OpenAIProviderConfig, StageGeneration, OPENAI_SDK_VERSION
+    path = Path(path)
+    if not path.is_absolute() or path.is_symlink() or path.stat().st_mode & 0o022 or path.stat().st_size > 262144:
+        raise ValueError('offline route catalog path unsafe')
+    raw = json.loads(path.read_bytes())
+    if set(raw) != {'schema', 'routes'} or raw['schema'] != 'agro.b-route-catalog/v1.0' or len(raw['routes']) != 1:
+        raise ValueError('offline isolated catalog required')
+    row = raw['routes'][0]
+    if (set(row) != {'route','adapter','sdk_version','credential_env','config'} or row['adapter'] != 'openai'
+            or row['sdk_version'] != OPENAI_SDK_VERSION or row['credential_env'] != 'OPENAI_API_KEY'
+            or importlib.metadata.version('openai') != OPENAI_SDK_VERSION or 'api_key' in row['config']):
+        raise ValueError('offline route adapter/config drift')
+    config = dict(row['config'])
+    if config.get('max_concurrent_calls') != 1 or config.get('sdk_margin_seconds') != 10:
+        raise ValueError('offline route isolation invalid')
+    if set(config.get('stage_generation', {})) != {'extraction','reasoning'}:
+        raise ValueError('offline route stages missing')
+    config['stage_generation'] = {k:StageGeneration(**v) for k,v in config['stage_generation'].items()}
+    route = ExecutionRoute.model_validate(row['route'])
+    provider = OpenAIProvider(OpenAIProviderConfig(api_key=None, **config))
+    actual = describe_route(route.route_id, route.execution_profile_id, provider,
+        profile_examples({v.stage.value:v.generation for v in route.stages}), release=release,
+        compatibility=route.compatibility)
+    if actual != route or provider.calls != 0 or provider._client is not None:
+        raise ValueError('offline actual ExecutionProfile drift')
+    return actual

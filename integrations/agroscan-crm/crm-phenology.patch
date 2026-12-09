@@ -1,0 +1,175 @@
+--- a/app/v7_commercial.php
++++ b/app/v7_commercial.php
+@@ -1,5 +1,7 @@
+ <?php
+ declare(strict_types=1);
++
++require_once __DIR__ . '/v7_photo_assessment.php';
+
+ const V7_CONTRACT = 'agro.v7.crm/v1';
+ const V7_CASE_STATUS = [
+@@ -119,6 +121,8 @@
+         throw new DomainException('sync_conflict', 409);
+     }
+     $pdf = $state === 'DELIVERED' ? v7DeliveredPdf($body) : null;
++    $visual = array_key_exists('photo_assessment', $body)
++        ? v7PhotoAssessment($state, $body['photo_assessment']) : null;
+     if ($sync) {
+         $id = (int)$sync['case_id'];
+     } else {
+@@ -138,6 +142,16 @@
+     if ($pdf !== null) {
+         db('INSERT INTO v7_delivered_reports(case_id,report_key,sha256,pdf) VALUES(?,?,?,?)', [$id,...$pdf]);
+     }
++    if ($visual !== null) {
++        $prior = db('SELECT photo_assessment FROM v7_case_photo_assessments WHERE case_id=? AND revision=?',
++                    [$id,$revision])->fetchColumn();
++        if ($prior === false) {
++            db('INSERT INTO v7_case_photo_assessments(case_id,revision,photo_assessment) VALUES(?,?,?)',
++               [$id,$revision,$visual]);
++        } elseif (json_decode((string)$prior, true) != json_decode($visual, true)) {
++            throw new DomainException('sync_conflict', 409);
++        }
++    }
+     db('UPDATE cases SET status=? WHERE id=?', [V7_CASE_STATUS[$state],$id]);
+     db('UPDATE v7_case_sync SET sequence=?,revision=?,state=?,request_sha256=?,charged=? WHERE case_key=?',
+        [$sequence,$revision,$state,$digest,(int)$charge,$key]);
+--- /dev/null
++++ b/app/v7_photo_assessment.php
+@@ -0,0 +1,109 @@
++<?php
++declare(strict_types=1);
++
++function v7VisualKeys(mixed $value, array $keys): void {
++    if (!is_array($value) || count($value) !== count($keys) || array_diff($keys, array_keys($value))) {
++        throw new DomainException('invalid_photo_assessment', 400);
++    }
++}
++
++function v7VisualEnum(mixed $value, array $allowed): void {
++    if (!is_string($value) || !in_array($value, $allowed, true)) {
++        throw new DomainException('invalid_photo_assessment', 400);
++    }
++}
++
++function v7VisualList(mixed $value, int $min, int $max): void {
++    if (!is_array($value) || !array_is_list($value) || count($value) < $min || count($value) > $max) {
++        throw new DomainException('invalid_photo_assessment', 400);
++    }
++}
++
++function v7VisualPhotos(mixed $value, int $min): void {
++    v7VisualList($value, $min, 4);
++    foreach ($value as $photo) {
++        v7VisualEnum($photo, ['photo-1','photo-2','photo-3','photo-4']);
++    }
++    if (count($value) !== count(array_unique($value))) {
++        throw new DomainException('invalid_photo_assessment', 400);
++    }
++}
++
++function v7PhotoAssessment(string $state, mixed $value): string {
++    $cues = [
++        'corn' => ['broad_sheathed_leaf','tassel','ear'],
++        'sunflower' => ['broad_heart_leaf','sunflower_head','opposite_seedling_leaves'],
++        'winter_wheat' => ['wheat_spike','wheat_ligule_auricles'],
++    ];
++    $stages = [
++        'corn' => ['55'=>'tassel_mid_emerged','63'=>'silks_visible'],
++        'sunflower' => ['51'=>'bud_between_leaves','61'=>'ray_flowers_open'],
++        'winter_wheat' => ['21'=>'one_tiller','55'=>'spike_half_emerged','59'=>'whole_spike_emerged'],
++    ];
++    v7VisualEnum($state, ['CLARIFY','HOLD','AWAITING_AUTHORITY','DELIVERED']);
++    v7VisualKeys($value, ['reference','crop','crop_signs','stage','findings','extent','missing_views']);
++    v7VisualEnum($value['reference'], ['jki-bbch-2018-visual-subset-v1']);
++    v7VisualEnum($value['crop'], [...array_keys($cues),'UNKNOWN']);
++    v7VisualList($value['crop_signs'], 0, 8);
++    foreach ($value['crop_signs'] as $sign) {
++        v7VisualKeys($sign, ['crop','marker','photo']);
++        v7VisualEnum($sign['crop'], array_keys($cues));
++        v7VisualEnum($sign['marker'], $cues[$sign['crop']]);
++        v7VisualPhotos([$sign['photo']], 1);
++    }
++    if (($stage = $value['stage']) !== null) {
++        v7VisualKeys($stage, ['crop','marker','leaf_count','code','photos','confidence']);
++        v7VisualEnum($stage['crop'], array_keys($stages));
++        v7VisualEnum($stage['crop'], [$value['crop']]);
++        v7VisualEnum($stage['confidence'], ['high']);
++        v7VisualPhotos($stage['photos'], 2);
++        $leaves = $stage['leaf_count'];
++        if ($stage['marker'] === 'expanded_leaves') {
++            if (!is_int($leaves) || $leaves < 1 || $leaves > 30 || $stage['code'] !== (string)(10 + min($leaves, 9))
++                || ($stage['crop'] === 'sunflower' && in_array($leaves, [1,3], true))) {
++                throw new DomainException('invalid_photo_assessment', 400);
++            }
++        } elseif ($leaves !== null || !is_string($stage['code'])
++            || ($stages[$stage['crop']][$stage['code']] ?? false) !== $stage['marker']) {
++            throw new DomainException('invalid_photo_assessment', 400);
++        }
++    }
++    v7VisualList($value['findings'], 0, 6);
++    foreach ($value['findings'] as $finding) {
++        v7VisualKeys($finding, ['organ','pattern','location','pest','photos','confidence']);
++        v7VisualEnum($finding['organ'], ['leaf','stem','root','head','spike','ear','tassel']);
++        v7VisualEnum($finding['pattern'], ['spot','holes','necrosis','discoloration','deformation','pustules','insect']);
++        v7VisualEnum($finding['location'], ['edge','between_veins','veins','tip','base','underside','surface','unknown']);
++        v7VisualEnum($finding['confidence'], ['medium','high']);
++        v7VisualPhotos($finding['photos'], 1);
++        if ($finding['pattern'] === 'insect') {
++            v7VisualEnum($finding['pest'], ['aphid_like','caterpillar_like','beetle_like','unidentified']);
++        } elseif ($finding['pest'] !== null) {
++            throw new DomainException('invalid_photo_assessment', 400);
++        }
++    }
++    if (($extent = $value['extent']) !== null) {
++        v7VisualKeys($extent, ['photo','affected','visible','unit']);
++        v7VisualPhotos([$extent['photo']], 1);
++        v7VisualEnum($extent['unit'], ['leaf','plant']);
++        if (!is_int($extent['affected']) || !is_int($extent['visible']) || $extent['affected'] < 0
++            || $extent['affected'] > $extent['visible'] || $extent['visible'] < 5 || $extent['visible'] > 100) {
++            throw new DomainException('invalid_photo_assessment', 400);
++        }
++    }
++    v7VisualList($value['missing_views'], 0, 6);
++    foreach ($value['missing_views'] as $view) {
++        v7VisualEnum($view, ['whole_plant','leaf_underside','stem_base','reproductive','closeup','field_view']);
++    }
++    return json_encode($value, JSON_THROW_ON_ERROR);
++}
++
++function v7LatestPhotoAssessment(int $case): ?array {
++    if (!db("SELECT 1 FROM information_schema.tables
++             WHERE table_schema=DATABASE() AND table_name='v7_case_photo_assessments'")->fetchColumn()) {
++        return null;
++    }
++    $json = db('SELECT photo_assessment FROM v7_case_photo_assessments WHERE case_id=? ORDER BY revision DESC LIMIT 1',
++               [$case])->fetchColumn();
++    return $json === false ? null : json_decode((string)$json, true, flags: JSON_THROW_ON_ERROR);
++}
+--- a/app/views.php
++++ b/app/views.php
+@@ -74,6 +74,13 @@
+  $id=(int)($_GET['id']??0);$r=row('cases',$id);entityAccess('case',$r);$client=row('clients',(int)$r['client_id']);echo '<section class="panel"><h2>'.e($r['title']).' <small>#'.$id.'</small></h2><p><a href="?page=client&id='.(int)$client['id'].'">'.e($client['name']).'</a> · '.e($r['crop']).' · '.($r['is_free']?'Первый бесплатный кейс':($r['payment_id']?'Оплаченный кейс':'Лимит ещё не списан')).'</p><p>'.nl2br(e($r['description'])).'</p>';
+  startForm('case_update',['id'=>$id]);statusField(['NEW','IN_PROGRESS','WAITING','READY','CLOSED'],$r['status']);assignField($r['assigned_to']);endForm();echo '</section><section class="panel"><h2>Фотографии</h2><div class="photos">';
+  foreach(db('SELECT * FROM files WHERE case_id=? ORDER BY id',[$id]) as $f)echo '<a href="?page=file&id='.(int)$f['id'].'" target="_blank" rel="noopener"><img loading="lazy" src="?page=file&id='.(int)$f['id'].'" alt="'.e($f['original_name']).'"><small>'.e($f['original_name']).'</small></a>';echo '</div><form method="post" enctype="multipart/form-data">'.csrfField().'<input type="hidden" name="action" value="upload"><input type="hidden" name="case_id" value="'.$id.'"><label>Фото: JPEG, PNG, WebP · до 8 МБ<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required></label><button>Загрузить фото</button></form></section>';
++ if (($photo = v7LatestPhotoAssessment($id)) !== null) {
++  $crops = ['corn'=>'Кукуруза','sunflower'=>'Подсолнечник','winter_wheat'=>'Озимая пшеница','UNKNOWN'=>'Не определена'];
++  echo '<section class="panel"><h2>Оценка по снимкам</h2><p>Культура: '.e($crops[$photo['crop']]).'</p>';
++  if ($photo['stage'] !== null) echo '<p>Предварительная фаза: BBCH '.e($photo['stage']['code']).'</p>';
++  if ($photo['extent'] !== null) echo '<p>Видимые изменения в одном кадре: '.(int)$photo['extent']['affected'].' из '.(int)$photo['extent']['visible'].'</p>';
++  echo '<p>Сведения относятся к представленным кадрам.</p></section>';
++ }
+  echo '<section class="panel"><h2>Заключения PDF</h2><p class="muted">Выданные версии неизменяемы. Для исправления создайте новое заключение. Скачайте PDF и передайте клиенту защищённым каналом.</p>';
+  if(v7ReportsAvailable() && db('SELECT 1 FROM v7_delivered_reports WHERE case_id=?',[$id])->fetchColumn())echo '<article class="comment"><a href="?page=v7_pdf&id='.$id.'">Скачать заключение АГРОСКАН V7 ↓</a></article>';
+  foreach(db('SELECT r.*,u.name FROM reports r JOIN users u ON u.id=r.user_id WHERE case_id=? ORDER BY id DESC',[$id]) as $report){if(!can('reports')&&!$report['issued_at'])continue;echo '<article class="comment"><strong>Заключение #'.(int)$report['id'].'</strong><p>'.($report['issued_at']?'Выдано: '.e($report['issued_at']).' UTC':'Черновик').' · '.e($report['name']).'</p><p>'.nl2br(e($report['findings'])).'</p><p>'.nl2br(e($report['recommendations'])).'</p><a href="?page=pdf&id='.(int)$report['id'].'">Скачать PDF ↓</a>';if(can('reports')&&!$report['issued_at']){startForm('report_issue',['id'=>$report['id']]);endForm('Выдать заключение');}echo '</article>';}
+--- /dev/null
++++ b/database/migrations/006_agroscan_v7_photo_assessment.sql
+@@ -0,0 +1,8 @@
++CREATE TABLE IF NOT EXISTS v7_case_photo_assessments (
++    case_id BIGINT UNSIGNED NOT NULL,
++    revision INT UNSIGNED NOT NULL,
++    photo_assessment JSON NOT NULL,
++    received_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    PRIMARY KEY (case_id, revision),
++    FOREIGN KEY (case_id) REFERENCES cases(id)
++) ENGINE=InnoDB;

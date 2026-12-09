@@ -23,3 +23,23 @@ tmp/
 # Unrelated local lead-generation utility. It is not part of Agropipe and has
 # its own network/dependency/security lifecycle.
 agroscan.py
+
+# Isolated v7 development environment.
+.venv-v7/
+
+# Private runtime and credentials; publish templates only.
+.env.*
+*.env
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-wal
+*.db-shm
+*.pem
+*.key
+secrets/
+!*.env.example

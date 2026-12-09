@@ -1,0 +1,66 @@
+{
+  "schema": "agro.morphology-reference/v1.0",
+  "crop": "winter_wheat",
+  "relationships": [
+    {
+      "id": "wheat_roots", "crop": "winter_wheat", "stages": ["emergence", "tillering", "stem_extension"],
+      "indicator": "Visible seminal or crown roots and branching on excavated plants",
+      "mechanism": "Seminal roots form early; crown roots arise from the stem base as leaves and tillers develop.",
+      "positive": "Visible root types can be consistent with development at the observed stage.",
+      "abnormality": "Poor development or discoloured tissue may warrant comparison with unaffected plants.",
+      "alternatives": ["Excavation can break roots", "Soil can obscure colour and branching"],
+      "limitations": "Photos do not measure root mass, depth, function or nutrient uptake.",
+      "verification": "Excavate representative plants with a soil clod, wash gently and compare root types and crown tissue.",
+      "management": "Investigate rooting constraints before changing nutrition or crop protection.",
+      "source": "https://ahdb.org.uk/knowledge-library/how-to-promote-and-measure-root-growth-and-distribution-in-cereals"
+    },
+    {
+      "id": "wheat_soil_adhesion", "crop": "winter_wheat", "stages": ["emergence", "tillering", "stem_extension"],
+      "indicator": "Soil remains attached to excavated roots",
+      "mechanism": "Rhizosphere aggregation and root surface processes may contribute to soil retention.",
+      "positive": "Adhesion is a potentially informative indirect sign, not proof of root health.",
+      "abnormality": "Adhesion by itself is not an abnormality.",
+      "alternatives": ["Soil moisture", "Soil texture and cohesion", "Extraction method"],
+      "limitations": "Root hairs, fine-root density, uptake and root health cannot be established from adhered soil in a photograph.",
+      "verification": "Excavate comparable plants with the same technique, compare soil condition and gently wash roots.",
+      "management": "Use the comparison to decide whether additional root-zone inspection is needed; do not prescribe inputs from adhesion alone.",
+      "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4507764/"
+    },
+    {
+      "id": "wheat_tillering", "crop": "winter_wheat", "stages": ["tillering", "stem_extension"],
+      "indicator": "Several shoots arise from one crown",
+      "mechanism": "Tillering produces lateral shoots that contribute to the potential stand.",
+      "positive": "Tillers on a photographed plant show local shoot development.",
+      "abnormality": "Sparse or uneven tillering requires a field count before interpretation.",
+      "alternatives": ["Plant density", "Sowing time", "Resource availability"],
+      "limitations": "One plant does not measure field-wide shoot density, winter survival or yield potential.",
+      "verification": "Count plants and shoots on marked plots across contrasting field areas and repeat after spring regrowth.",
+      "management": "Base stand and spring management decisions on repeated field counts rather than one photographed plant.",
+      "source": "https://ahdb.org.uk/knowledge-library/leaf-emergence-and-tillering-growth-stages-in-winter-wheat-gs1-gs2"
+    },
+    {
+      "id": "wheat_leaf_stress", "crop": "winter_wheat", "stages": ["emergence", "tillering", "stem_extension"],
+      "indicator": "Local leaf yellowing, tip drying or green leaf area",
+      "mechanism": "Leaf colour and tissue condition respond to development, environment, nutrition and injury.",
+      "positive": "Green expanded leaf area on the sampled plants supports local ongoing development.",
+      "abnormality": "Dry or pale tips can have several causes, none established by colour alone.",
+      "alternatives": ["Leaf age", "Weather or water stress", "Nutritional limitation", "Disease or injury"],
+      "limitations": "A few leaves cannot establish symptom prevalence or nutrient status.",
+      "verification": "Count affected plants and leaf layers in several field areas; compare symptomatic and unaffected samples.",
+      "management": "Defer nutrient or protection doses until distribution, field history and appropriate analyses are available.",
+      "source": "https://extension.umn.edu/agriculture/crop-production/small-grains/yellow-wheat"
+    },
+    {
+      "id": "wheat_winter_crown", "crop": "winter_wheat", "stages": ["tillering", "stem_extension", "spring_regrowth"],
+      "indicator": "Crown and basal tissue condition before or after winter",
+      "mechanism": "Crown survival and acclimation affect winter recovery.",
+      "positive": "An intact sampled crown can be a useful observation if its internal tissue is inspected.",
+      "abnormality": "External browning alone cannot establish internal injury or disease.",
+      "alternatives": ["Adhered soil", "External pigmentation", "Mechanical injury", "Tissue damage"],
+      "limitations": "Autumn photographs cannot give a probability of overwintering.",
+      "verification": "Wash and section several crowns; revisit the same marked areas after spring regrowth.",
+      "management": "Decide on spring recovery actions from surviving plants and shoots, not an autumn image alone.",
+      "source": "https://extension.umn.edu/agriculture/crop-production/small-grains/plant-winter-hardy-adapted-varieties"
+    }
+  ]
+}

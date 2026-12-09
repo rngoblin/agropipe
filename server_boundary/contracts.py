@@ -125,7 +125,7 @@ class PrivacyClearanceProofV1(FrozenModel):
     bundle_sha256: HashValue
     policy_version: Literal["agro.privacy/v1.0"] = "agro.privacy/v1.0"
     result: Literal["cleared"] = "cleared"
-    review_type: Literal["automated-only", "human-reviewed", "owner-test-automated"]
+    review_type: Literal["automated-only", "human-reviewed", "owner-test-automated", "client-policy-automated"]
     text_artifact_hashes: tuple[HashValue, ...]
     media_hashes: tuple[HashValue, ...]
     clearance_sha256: HashValue
@@ -147,7 +147,7 @@ class PrivacyClearanceRecordV1(FrozenModel):
     actor: str = Field(min_length=1, max_length=160)
     cleared_at: datetime
     result: Literal["cleared"] = "cleared"
-    review_type: Literal["automated-only", "human-reviewed", "owner-test-automated"]
+    review_type: Literal["automated-only", "human-reviewed", "owner-test-automated", "client-policy-automated"]
     text_artifact_hashes: tuple[HashValue, ...]
     media_hashes: tuple[HashValue, ...]
     note: str | None = Field(default=None, max_length=1000)
@@ -216,7 +216,7 @@ class RemoteLLMJobV1(FrozenModel):
         if self.privacy_clearance.media_hashes != self.outbound_bundle.media_hashes:
             raise ValueError("privacy clearance does not bind media")
         if self.ordered_media and self.privacy_clearance.review_type not in {
-            "human-reviewed", "owner-test-automated"
+            "human-reviewed", "owner-test-automated", "client-policy-automated"
         }:
             raise ValueError("media requires human or scoped owner-test privacy clearance")
         if self.stage == StageName.EXTRACTION:
@@ -226,7 +226,11 @@ class RemoteLLMJobV1(FrozenModel):
                 raise ValueError("extraction requires sanitized media")
         else:
             allowed = ["extraction", "score", "cropcalc"]
-            if roles not in (allowed, allowed + ["refbook"]):
+            if roles not in (
+                allowed, allowed + ["refbook"],
+                allowed + ["treatment_history"],
+                allowed + ["treatment_history", "refbook"],
+            ):
                 raise ValueError("reasoning input roles or order are invalid")
             if self.ordered_media:
                 raise ValueError("reasoning must not receive media")
@@ -363,7 +367,7 @@ class SignedEnvelopeV1(FrozenModel):
     )
     protocol_version: Literal["1.0"] = "1.0"
     direction: Literal["a_to_b", "b_to_a"]
-    payload_type: Literal["remote_job", "remote_result"]
+    payload_type: Literal["remote_job", "remote_result", "reasoning_review"]
     key_id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,64}$")
     nonce: Nonce
     issued_at: datetime
@@ -450,6 +454,24 @@ class RoutedJobV1(RemoteLLMJobV1):
             raise ValueError('route stage mismatch')
         return self
 
+
+class PilotRoutedJobV1(RoutedJobV1):
+    """Signed pilot identity; historical routed jobs remain byte-compatible."""
+    schema_id: Literal['agro.remote_llm.job/v1.3'] = Field(default='agro.remote_llm.job/v1.3', alias='schema')
+    protocol_version: Literal['1.3'] = '1.3'
+    pilot_case_id: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$')
+    pilot_sender_commitment: HashValue
+
+    @model_validator(mode='after')
+    def pilot_identity_matches(self):
+        from .first_case_budget import PROTECTED_CASE_ID, case_correlation
+        if (self.pilot_case_id == PROTECTED_CASE_ID
+                or self.correlation_id != case_correlation(self.pilot_case_id)
+                or self.route.compatibility.job_protocol != '1.3'
+                or self.attempt_number != 1):
+            raise ValueError('pilot case/correlation/route identity mismatch')
+        return self
+
 class RoutedResultV1(RemoteLLMResultV1):
     schema_id: Literal['agro.remote_llm.result/v1.1'] = Field(default='agro.remote_llm.result/v1.1', alias='schema')
     protocol_version: Literal['1.1'] = '1.1'
@@ -460,7 +482,10 @@ def parse_remote_job(value):
     if isinstance(value, (str, bytes)):
         import json
         value = json.loads(value)
-    cls = RoutedJobV1 if value.get('schema',value.get('schema_id')) == 'agro.remote_llm.job/v1.2' else RemoteLLMJobV1
+    schema = value.get('schema', value.get('schema_id'))
+    cls = (PilotRoutedJobV1 if schema == 'agro.remote_llm.job/v1.3'
+           else RoutedJobV1 if schema == 'agro.remote_llm.job/v1.2'
+           else RemoteLLMJobV1)
     return cls.model_validate(value)
 
 

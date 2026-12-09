@@ -141,7 +141,7 @@ def _reasoning_case(tmp_path: Path, name: str = "synthetic_reasoning") -> Path:
     case_dir.mkdir(parents=True)
     mapping = {
         "extraction_kukuruza_zerno.json": "extraction.json",
-        "score_kukuruza_zerno.json": "score.json",
+        "r09/score_kukuruza_zerno.json": "score.json",
         "cropcalc_kukuruza_zerno.json": "cropcalc.json",
     }
     for source, target in mapping.items():
@@ -191,7 +191,9 @@ def test_runtime_openai_occurrences_are_confined_to_server_b_adapter_and_config(
         Path("evals/live_openai.py"),
         Path("llm_execution/openai_provider.py"),
         Path("server_boundary/b_service.py"),
+        Path("server_boundary/openai_financial.py"),
         Path("server_boundary/b_routes.py"),  # B-only catalog resolves credential references.
+        Path("deploy/server-b/one_job_guard.py"),  # B-only operator endpoint guard; no SDK import.
     }
     markers = ("OPENAI_API_KEY", "api.openai.com", "OpenAI(", "AsyncOpenAI(", "responses.create")
     for path in ROOT.rglob("*.py"):
@@ -745,7 +747,7 @@ def test_usage_and_provider_request_id_reach_provider_neutral_provenance(tmp_pat
     assert result.provenance.usage.cached_input_tokens == 20
 
     remote = ServerBService._build_result(
-        SimpleNamespace(
+        SimpleNamespace(stage=SimpleNamespace(value="extraction"),
             job_id="job_" + "a" * 32,
             correlation_id="corr_" + "b" * 32,
             request_checksum="sha256:" + "c" * 64,

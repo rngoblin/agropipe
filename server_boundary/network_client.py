@@ -75,6 +75,10 @@ class HTTPSRemoteTransport:
         self.limits.validate_request_bytes(serialized)
         return self._post_with_retry("/v1/jobs/reconcile", serialized)
 
+    def reasoning_review(self, serialized: bytes) -> bytes:
+        self.limits.validate_request_bytes(serialized)
+        return self._post_with_retry("/v1/jobs/reasoning-review", serialized)
+
     def cancel(self, serialized: bytes) -> str:
         self.limits.validate_request_bytes(serialized)
         _, state = self._request_once("POST", "/v1/jobs/cancel", serialized)
@@ -92,9 +96,17 @@ class HTTPSRemoteTransport:
             return False
 
     def health_status(self, kind: str = "ready") -> dict:
-        if kind not in {"live", "ready"}:
-            raise ValueError("health kind must be live or ready")
+        if kind not in {"live", "ready", "deployment"}:
+            raise ValueError("health kind must be live, ready or deployment")
         body, _ = self._request_once("GET", f"/health/{kind}", None)
+        value = json.loads(body)
+        if not isinstance(value, dict):
+            raise MalformedNetworkResponse("health response is not an object")
+        return value
+
+    def admission_status(self) -> dict:
+        """Read authenticated 503 diagnostics; never reinterpret them as READY."""
+        body, _ = self._request_once("GET", "/health/ready", None, inspect_not_ready=True)
         value = json.loads(body)
         if not isinstance(value, dict):
             raise MalformedNetworkResponse("health response is not an object")
@@ -125,6 +137,7 @@ class HTTPSRemoteTransport:
         method: str,
         path: str,
         serialized: bytes | None,
+        *, inspect_not_ready: bool = False,
     ) -> tuple[bytes, str | None]:
         connection = http.client.HTTPSConnection(
             self.server_name,
@@ -157,8 +170,21 @@ class HTTPSRemoteTransport:
             if len(body) != expected:
                 raise MalformedNetworkResponse("HTTP response body is truncated")
             state = response.getheader("X-Agro-State")
+            if (inspect_not_ready and method == "GET" and path == "/health/ready"
+                    and serialized is None and response.status == 503):
+                self.limits.validate_response_bytes(body)
+                return body, state
             if response.status == 200:
                 self.limits.validate_response_bytes(body)
+                return body, state
+            # Health 503 is an observation, never paid admission. Preserve the
+            # bounded body so callers can see HOLD and reconcile existing jobs.
+            if method == "GET" and path in {"/health/ready", "/health/deployment"} and response.status == 503:
+                self.limits.validate_response_bytes(body)
+                value = json.loads(body)
+                expected = "not_ready" if path == "/health/ready" else "not_deployable"
+                if not isinstance(value, dict) or value.get("status") != expected:
+                    raise MalformedNetworkResponse("invalid unavailable health response")
                 return body, state
             if response.status == 204:
                 return body, state

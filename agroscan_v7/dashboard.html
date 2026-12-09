@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>АГРОСКАН V7 · Панель управления</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17241d;
+      --muted: #52635a;
+      --brand: #154e37;
+      --brand-deep: #103c2b;
+      --green: #237853;
+      --mint: #eaf4ed;
+      --wash: #f5f7f5;
+      --line: #e0e7e1;
+      --border: #ccd8cf;
+      --warn: #775515;
+      --alert: #963b35;
+      --side: 230px;
+      --radius: 14px;
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box }
+    [hidden] { display: none !important }
+    body { margin: 0; color: var(--ink); background: white; }
+    a { color: var(--brand); text-underline-offset: 3px }
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+    button:disabled { opacity: .58; cursor: default }
+    :focus-visible { outline: 2px solid #238763; outline-offset: 3px }
+    h1, h2, h3, p { margin: 0 }
+    h1, h2, h3 { line-height: 1.22; letter-spacing: -.026em; }
+    h1 { font-size: clamp(29px, 3.2vw, 39px); font-weight: 720; }
+    h2 { font-size: 19px; font-weight: 690; }
+    h3 { font-size: 16px; }
+    .muted, small, .hint { color: var(--muted); }
+    .hint { font-size: 13px; }
+    .numeric { font-variant-numeric: tabular-nums; }
+    .brand { display: flex; align-items: center; gap: 11px; color: var(--brand-deep); text-decoration: none; }
+    .brand-mark { width: 36px; height: 36px; flex: 0 0 36px; display: grid; place-items: center; background: var(--brand); border-radius: 10px; color: white; }
+    .brand-mark::after { content: ''; width: 19px; height: 19px; border: 2px solid #e5f4e3; border-top-left-radius: 11px; border-bottom-right-radius: 11px; transform: rotate(-12deg); }
+    .brand-name { display: block; font-size: 16px; font-weight: 780; letter-spacing: .075em; line-height: 1.3; }
+    .brand-label { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+    .sidebar { position: fixed; inset: 0 auto 0 0; width: var(--side); display: flex; flex-direction: column; padding: 27px 15px 20px; border-right: 1px solid var(--line); background: #f9fbf9; z-index: 4; }
+    .sidebar .brand { margin: 0 10px 41px; }
+    .nav { display: grid; gap: 5px; overflow-y: auto; }
+    .nav a { display: flex; align-items: center; position: relative; gap: 12px; min-height: 43px; padding: 8px 11px; color: #43524a; font-weight: 560; text-decoration: none; border-radius: 8px; white-space: nowrap; }
+    .nav a:hover { background: #edf2ee; color: var(--brand-deep); }
+    .nav a[aria-current="page"] { color: var(--brand); background: #e4f0e8; font-weight: 720; }
+    .nav a[aria-current="page"]::before { content: ''; position: absolute; left: 0; width: 3px; height: 19px; border-radius: 0 3px 3px 0; background: #267c53; }
+    .nav-icon { display: grid; flex: 0 0 19px; place-items: center; font-size: 17px; line-height: 1; }
+    .workspace { margin-left: var(--side); min-height: 100vh; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 0 34px; min-height: 68px; border-bottom: 1px solid var(--line); background: white; }
+    .trail { display: flex; align-items: center; gap: 10px; color: var(--muted); white-space: nowrap; }
+    .trail strong { font-weight: 660; color: var(--ink); }
+    .top-tools { display: flex; align-items: center; gap: 12px; }
+    .identity { display: flex; gap: 9px; align-items: center; color: var(--ink); font-size: 12px; font-weight: 650; }
+    .avatar { display: grid; place-items: center; width: 33px; height: 33px; border-radius: 50%; color: var(--brand); background: var(--mint); font-weight: 750; }
+    .main { padding: 31px 34px 50px; max-width: 1570px; margin: auto; }
+    .page-head { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; column-gap: 20px; row-gap: 12px; margin-bottom: 24px; }
+    .page-head .sub { margin-top: 6px; color: var(--muted); line-height: 1.55; }
+    .panel, .stat { border: 1px solid var(--line); border-radius: var(--radius); background: white; box-shadow: 0 1px 2px #12221906; }
+    .panel { padding: 20px; min-width: 0; }
+    .panel + .panel, .block-gap { margin-top: 18px; }
+    .panel-title { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
+    .panel-title p { margin-top: 4px; }
+    .panel-wash { background: var(--wash); }
+    .split { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(265px, 1fr); gap: 18px; align-items: start; }
+    .split > .panel { margin: 0; }
+    .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; }
+    .stat { padding: 16px 16px 15px; min-width: 0; }
+    .stat-label { color: var(--muted); min-height: 20px; font-size: 13px; font-weight: 560; }
+    .stat-value { display: block; margin-top: 7px; color: var(--ink); overflow-wrap: anywhere; font-weight: 740; font-size: clamp(19px, 2.28vw, 30px); letter-spacing: -.04em; font-variant-numeric: tabular-nums; line-height: 1.25; }
+    .stat small { display: block; margin-top: 5px; font-size: 11.5px; }
+    .stat.accent { background: #eff7f0; border-color: #cee3d4; }
+    .stat.accent .stat-value { color: var(--brand-deep); }
+    .stat.compact .stat-value { font-size: 20px; letter-spacing: -.02em; }
+    .stat.compact { padding: 13px 15px; }
+    .status-strip { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px 18px; padding: 11px 15px; border: 1px solid var(--line); border-radius: 10px; background: var(--wash); }
+    .status-strip p { color: var(--muted); }
+    .pill { display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; padding: 3px 9px; border-radius: 99px; font-size: 12px; font-weight: 650; line-height: 1.45; color: #46564c; background: #eef1ee; }
+    .pill::before { content: ''; width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: currentColor; }
+    .pill.good { color: #1b6344; background: #e9f4ed; }
+    .pill.warn { color: var(--warn); background: #fbf3de; }
+    .pill.bad { color: var(--alert); background: #faefee; }
+    button, .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; width: fit-content; min-height: 35px; border: 1px solid var(--border); padding: 7px 12px; border-radius: 8px; color: var(--brand-deep); background: white; font-weight: 640; text-decoration: none; line-height: 1.3; text-align: center; }
+    button:hover, .button:hover { background: var(--mint); }
+    button[type="submit"], .button.primary, button.primary { color: white; background: var(--brand); border-color: var(--brand); }
+    button[type="submit"]:hover, .button.primary:hover, button.primary:hover { background: var(--brand-deep); }
+    button.quiet { color: var(--muted); background: transparent; border-color: transparent; }
+    button.quiet:hover { background: var(--wash); }
+    button.link { background: transparent; color: var(--brand); border: 0; padding: 0; min-height: auto; text-align: left; }
+    button.link:hover { text-decoration: underline; }
+    button.danger { color: var(--alert); }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 15px; }
+    .toolbar .search { flex: 1 1 230px; }
+    .toolbar .search input { width: 100%; }
+    label { display: grid; align-content: start; gap: 5px; min-width: 0; color: #36493d; font-size: 13px; font-weight: 600; }
+    input:not([type="checkbox"]), select { width: 100%; min-width: 0; min-height: 38px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: white; color: var(--ink); }
+    input:read-only:not([type="checkbox"]) { background: var(--wash); }
+    input::placeholder { color: #65756a; }
+    input[type="checkbox"] { margin: 0; width: 16px; height: 16px; accent-color: var(--brand); }
+    label:has(input[type="checkbox"]) { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 8px; font-weight: 550; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-items: end; }
+    .form-grid .wide { grid-column: 1 / -1; }
+    form.inline { display: flex; flex-wrap: wrap; align-items: end; gap: 9px; }
+    .access-form { max-width: 840px; }
+    .form-foot { border-top: 1px solid var(--line); padding-top: 17px; margin-top: 18px; }
+    .scroll { overflow: auto; max-width: 100%; }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; }
+    th, td { padding: 11px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+    th { background: var(--wash); color: #48594e; font-size: 12px; font-weight: 700; }
+    th:first-child { border-top-left-radius: 7px; } th:last-child { border-top-right-radius: 7px; }
+    td { font-size: 13px; }
+    tr:last-child td { border-bottom-color: transparent; }
+    tbody tr:hover { background: #f9fbf9; }
+    td small { display: block; margin-top: 3px; }
+    .table-footer { margin-top: 12px; font-size: 12px; color: var(--muted); }
+    .empty { color: var(--muted); padding: 23px 15px; background: var(--wash); border: 1px dashed var(--border); border-radius: 9px; text-align: center; }
+    details { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 8px; min-width: 0; }
+    summary { cursor: pointer; font-weight: 630; color: var(--brand); }
+    details[open] > summary { margin-bottom: 10px; }
+    .detail-grid { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 15px; }
+    .section-label { margin: 18px 0 10px; }
+    .info-list { display: grid; gap: 9px; }
+    .info-row { display: flex; gap: 14px; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 7px; align-items: baseline; }
+    .info-row strong { text-align: right; }
+    .activity { display: grid; gap: 10px; }
+    .activity-line { display: grid; grid-template-columns: minmax(105px, 1fr) minmax(70px, 1fr) 25px; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; }
+    .track { height: 7px; background: #edf2ee; border-radius: 9px; overflow: hidden; }
+    .track span { display: block; height: 100%; background: #629a7c; border-radius: inherit; }
+    .track .warn { background: #c29446; }
+    .photo-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(140px,1fr)); gap: 12px; margin: 12px 0; }
+    .photo-grid figure { margin: 0; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--wash); }
+    .photo-grid img { width: 100%; height: 145px; object-fit: contain; display: block; }
+    .photo-grid figcaption { padding: 5px 8px; color: var(--muted); font-size: 12px; }
+    iframe { display: block; width: 100%; min-height: 52vh; margin-top: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--wash); }
+    iframe:not([src]) { display: none; }
+    .text-block { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+    pre { max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 13px; background: var(--wash); border: 1px solid var(--line); border-radius: 8px; margin: 0; font: 12px/1.55 ui-monospace, monospace; }
+    #error, #saved { margin-bottom: 14px; padding: 9px 13px; border-radius: 9px; }
+    #error { color: var(--alert); background: #faefee; }
+    #saved { color: var(--brand); background: var(--mint); }
+    #error:empty, #saved:empty { display: none; }
+    .sign-in { min-height: 100vh; display: grid; place-items: center; padding: 22px; background: var(--wash); }
+    .sign-in .panel { width: min(440px, 100%); padding: 30px; }
+    .sign-in .brand { margin-bottom: 27px; }
+    .sign-in h1 { font-size: 28px; }
+    .sign-in .hint { margin: 8px 0 20px; }
+    .sign-in button { margin-top: 15px; }
+    .sign-in #login-error:not(:empty) { color: var(--alert); margin-top: 10px; }
+    @media (max-width: 1190px) {
+      :root { --side: 194px; }
+      .topbar, .main { padding-left: 24px; padding-right: 24px; }
+      .workspace .stat-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
+      .stat { padding-inline: 12px; }
+    }
+    @media (max-width: 940px) {
+      :root { --side: 166px; }
+      .sidebar { padding-inline: 9px; }
+      .sidebar .brand { margin-inline: 4px; }
+      .brand-name { font-size: 14px; }
+      .nav a { padding-inline: 9px; gap: 7px; white-space: normal; line-height: 1.28; }
+      .main, .topbar { padding-left: 18px; padding-right: 18px; }
+      .split { grid-template-columns: 1fr; }
+      .workspace .stat-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    }
+    @media (max-width: 655px) {
+      .sidebar { position: sticky; top: 0; width: auto; height: auto; padding: 8px 11px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .sidebar .brand { display: none; }
+      .nav { display: flex; overflow: auto; gap: 4px; }
+      .nav a { min-height: 34px; padding: 5px 8px; white-space: nowrap; }
+      .nav-icon { display: none; }
+      .workspace { margin: 0; }
+      .topbar { min-height: 52px; }
+      .trail span { display: none; }
+      .topbar .identity span:not(.avatar) { display: none; }
+      .main { padding-top: 22px; }
+      .workspace .stat-grid, .detail-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      .form-grid { grid-template-columns: minmax(0,1fr); }
+      .panel { padding: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="sign-in" class="sign-in">
+    <div class="panel">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span><span class="brand-name">АГРОСКАН</span><span class="brand-label">Панель управления V7</span></span></div>
+      <h1>Вход в панель</h1>
+      <p class="hint">Используйте ключ своей учётной записи.</p>
+      <form id="login">
+        <label for="token">Ключ доступа</label>
+        <input id="token" type="password" autocomplete="off" placeholder="Введите ключ" required>
+        <button type="submit">Войти</button>
+        <p id="login-error" role="alert"></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="shell" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true"></span><span><span class="brand-name">АГРОСКАН</span><span class="brand-label">Панель управления V7</span></span></a>
+      <nav class="nav" aria-label="Разделы панели">
+        <a href="#overview" data-tab="overview"><span class="nav-icon" aria-hidden="true">▦</span>Обзор</a>
+        <a href="#clients" data-tab="clients" data-crm><span class="nav-icon" aria-hidden="true">◫</span>Клиенты</a>
+        <a href="#access" data-tab="access" data-admin><span class="nav-icon" aria-hidden="true">◈</span>Доступы</a>
+        <a href="#plans" data-tab="plans" data-crm><span class="nav-icon" aria-hidden="true">▤</span>Тарифы</a>
+        <a href="#cases" data-tab="cases"><span class="nav-icon" aria-hidden="true">□</span>Обращения</a>
+        <a href="#payments" data-tab="payments" data-crm><span class="nav-icon" aria-hidden="true">≡</span>Оплаты</a>
+        <a href="#finance" data-tab="finance" data-crm><span class="nav-icon" aria-hidden="true">↗</span>Финансы</a>
+        <a href="#system" data-tab="system"><span class="nav-icon" aria-hidden="true">◉</span>Состояние системы</a>
+        <a href="#settings" data-tab="settings"><span class="nav-icon" aria-hidden="true">⚙</span>Настройки</a>
+      </nav>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="trail"><span>Панель управления</span><span aria-hidden="true">/</span><strong id="route-name">Обзор</strong></div>
+        <div class="top-tools"><button id="refresh" type="button" class="quiet">Обновить</button><div class="identity"><span class="avatar" id="avatar" aria-hidden="true">A</span><span id="account"></span></div></div>
+      </header>
+      <main class="main">
+        <p id="error" role="alert"></p><p id="saved" role="status"></p>
+        <section id="page-overview" data-page="overview" hidden>
+          <div class="page-head"><div><h1>Обзор</h1><p class="sub">Клиенты, диагностика и расходы V7</p></div><div id="as-of" class="muted"></div></div>
+          <div id="overview-metrics" class="stat-grid" aria-live="polite"></div>
+          <div class="status-strip block-gap"><div class="actions"><strong>Служба бота</strong><span id="bot-status" class="pill">Проверяется</span></div><p id="queue-brief"></p><button class="link" id="to-system" type="button">Состояние системы →</button></div>
+          <div class="split block-gap">
+            <section class="panel"><div class="panel-title"><h2>Последние обращения</h2><button class="link" id="to-cases" type="button">Все обращения →</button></div><div id="recent-cases"></div></section>
+            <section class="panel"><div class="panel-title"><h2>Состояние обращений</h2></div><div id="case-activity" class="activity"></div></section>
+          </div>
+        </section>
+
+        <section id="page-clients" data-page="clients" hidden>
+          <div class="page-head"><div><h1>Клиенты</h1><p class="sub">Компании, контакты и история диагностики</p></div><button id="open-create-company" class="primary" type="button">+ Добавить компанию</button></div>
+          <div id="company-create" class="panel" hidden><div class="panel-title"><h2>Новая компания</h2><button id="close-create-company" class="quiet" type="button">Закрыть</button></div>
+            <form id="create-company" class="form-grid">
+              <label>Компания<input name="company_name" required maxlength="190"></label><label>Контактное лицо<input name="name" required maxlength="160"></label>
+              <label>Телефон<input name="phone" type="tel" maxlength="80"></label><label>Эл. почта<input name="email" type="email" maxlength="190"></label>
+              <button type="submit">Создать компанию</button>
+            </form>
+          </div>
+          <section class="panel"><div class="toolbar"><label class="search">Поиск по названию или контакту<input id="company-search" type="search" placeholder="Название компании или имя"></label>
+            <label>Состояние доступа<select id="company-filter"><option value="all">Все компании</option><option value="enabled">Доступ открыт</option><option value="blocked">Доступ отозван</option><option value="unset">Доступ не настроен</option></select></label>
+            <button type="button" id="clients-reload">Обновить список</button></div>
+            <div id="company-list"></div><div id="company-pages" class="actions table-footer"></div>
+          </section>
+          <section id="company-view" class="panel" hidden></section>
+        </section>
+
+        <section id="page-access" data-page="access" hidden>
+          <div class="page-head"><div><h1>Доступы</h1><p class="sub">Привязки MAX, лимиты и сроки действия</p></div></div>
+          <div id="crm-access" hidden>
+            <section class="panel access-form">
+              <div class="panel-title"><h2>Выдать доступ</h2></div>
+              <form id="access-form" class="form-grid">
+                <label>Компания<select name="company" id="access-company" required></select></label><label>MAX ID<input name="max_user" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,19}" maxlength="20" required></label>
+                <label>Контактное лицо<input name="name" maxlength="160" required></label>
+                <label>Тип доступа<select name="kind" id="access-kind"><option value="trial">Бесплатный</option><option value="existing">Действующий тариф компании</option><option value="paid">Платный</option><option value="technical">Технический доступ владельца</option></select></label>
+                <label id="access-plan-label">Тариф<select name="plan" id="access-plan"></select></label>
+                <label id="access-quota-label">Количество обращений<input name="quota" id="access-quota" type="number" min="1" max="10000" value="1"></label>
+                <label id="access-expiry-label">Действует по, UTC<input name="expiry" id="access-expiry" type="date"></label>
+                <label id="access-ref-label" hidden>Номер счёта или ссылка учёта<input name="reference" id="access-ref" maxlength="190"></label>
+                <p id="access-hint" class="hint wide"></p>
+                <div class="form-foot wide"><button type="submit">Создать доступ</button></div>
+              </form>
+            </section>
+            <section class="panel">
+              <div class="panel-title"><h2>Управление доступами</h2><label>Компания<select id="manage-access-company"></select></label></div>
+              <div id="access-details"></div>
+            </section>
+          </div>
+          <section id="legacy-access" class="panel" hidden>
+            <div class="panel-title"><h2>Приглашения автономного стенда</h2></div>
+            <div class="toolbar"><label>MAX ID<input id="client" inputmode="numeric"></label><label>Квота<input id="quota" type="number" value="1" min="1"></label><label>Срок в днях<input id="days" type="number" value="7" min="1"></label><button id="issue" type="button" class="primary">Создать доступ</button></div>
+            <div class="toolbar"><button id="grants" type="button">Показать доступы</button><label>ID доступа<input id="grant"></label><button id="revoke" type="button" class="danger">Отозвать</button></div>
+            <p id="once" role="status"></p><div id="access"></div>
+          </section>
+        </section>
+
+        <section id="page-plans" data-page="plans" hidden>
+          <div class="page-head"><div><h1>Тарифы</h1><p class="sub">Действующие условия и пакеты из CRM</p></div><button id="plans-reload" type="button">Обновить каталог</button></div>
+          <section class="panel"><div class="panel-title"><h2>Тарифный каталог</h2></div><div id="plan-list"></div></section>
+        </section>
+
+        <section id="page-cases" data-page="cases" hidden>
+          <div class="page-head"><div><h1>Обращения</h1><p class="sub">Диагностика, материалы и подтверждение доставки</p></div></div>
+          <section class="panel"><div class="toolbar">
+            <label class="search">Поиск по номеру<input id="case-search" type="search" placeholder="Номер обращения"></label>
+            <label>Состояние<select id="case-filter"><option value="">Все состояния</option></select></label>
+          </div><div id="cases"></div><div id="case-pages" class="actions table-footer"></div></section>
+          <section id="case-view" class="panel" hidden>
+            <div class="panel-title"><h2 id="case-title">Карточка обращения</h2><div class="actions"><a id="pdf-link" class="button" hidden target="_blank" rel="noopener">Открыть PDF</a><button id="case-tools" class="quiet" type="button">Технические сведения</button></div></div>
+            <div id="case-facts" class="detail-grid"></div><div id="detail" class="text-block"></div>
+            <div id="photos" class="photo-grid"></div><div id="archive-photos"></div>
+            <details id="pdf-preview" hidden><summary>Предпросмотр PDF</summary><iframe id="pdf" title="Заключение"></iframe></details>
+          </section>
+        </section>
+
+        <section id="page-payments" data-page="payments" hidden>
+          <div class="page-head"><div><h1>Оплаты</h1><p class="sub">Платежи, продления и лимиты компании</p></div></div>
+          <section class="panel"><div class="panel-title"><h2>Оплаты компании</h2><label>Компания<select id="payment-company"></select></label></div><div id="payment-details"></div></section>
+        </section>
+
+        <section id="page-finance" data-page="finance" hidden>
+          <div class="page-head"><div><h1>Финансы</h1><p class="sub">Выручка CRM и расходы AI по обращениям</p></div><button id="finance-reload" type="button">Обновить сводку</button></div>
+          <div id="finance"></div>
+        </section>
+
+        <section id="page-system" data-page="system" hidden>
+          <div class="page-head"><div><h1>Состояние системы</h1><p class="sub">Очередь, диагностика и журнал действий</p></div></div>
+          <div id="system-metrics" class="stat-grid"></div>
+          <div class="split block-gap">
+            <section class="panel"><div class="panel-title"><h2>Очередь обработки</h2></div><div id="system-queue"></div></section>
+            <section class="panel"><div class="panel-title"><h2>Управление</h2></div><div class="actions">
+              <button data-hold="inference,true" type="button">Приостановить вычисления</button><button data-hold="inference,false" type="button">Продолжить локальные вычисления</button>
+              <button data-hold="delivery,true" type="button">Приостановить отправку</button><button data-hold="delivery,false" type="button">Разрешить тестовую отправку</button>
+              <button id="recover" type="button">Восстановить просроченные задания</button>
+            </div><div id="system-errors" class="info-list block-gap"></div></section>
+          </div>
+          <section id="case-technical" class="panel block-gap"><div class="panel-title"><h2>Диагностика обращения</h2></div><p id="technical-case" class="hint">Выберите обращение в соответствующем разделе.</p>
+            <div id="actions" class="actions block-gap"></div><details id="raw-case" hidden><summary>История, версии и данные проверки</summary><pre id="rawdetail"></pre></details>
+          </section>
+          <section class="panel"><div class="panel-title"><h2>Журнал и сведения о системе</h2><button id="audit-reload" type="button" data-admin>Загрузить журнал</button></div>
+            <div id="audit"></div><details><summary>Диагностические данные</summary><pre id="rawstatus"></pre></details>
+          </section>
+        </section>
+
+        <section id="page-settings" data-page="settings" hidden>
+          <div class="page-head"><div><h1>Настройки</h1><p class="sub">Текущий сеанс и подключённые системы</p></div></div>
+          <div class="split">
+            <section class="panel"><div class="panel-title"><h2>Учётная запись</h2></div><div id="settings-account" class="info-list"></div><div class="form-foot"><button id="logout" type="button">Выйти из панели</button></div></section>
+            <section class="panel"><div class="panel-title"><h2>Подключения</h2></div><div id="settings-connections" class="info-list"></div></section>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script src="dashboard.js" defer></script>
+</body>
+</html>

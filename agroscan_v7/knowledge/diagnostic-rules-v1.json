@@ -1,0 +1,8 @@
+{
+  "schema": "agro.v7.diagnostic-catalog/v1",
+  "revision": "2026-12-03-unreviewed",
+  "notes": "No verified diagnostic rules or treatment labels supplied. The legacy memory-only refbooks are excluded.",
+  "sources": {},
+  "signs": {},
+  "rules": {}
+}

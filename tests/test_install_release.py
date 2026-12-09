@@ -49,6 +49,13 @@ assert _spec is not None and _spec.loader is not None
 release_tool = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(release_tool)
 
+
+def test_packaged_protocol_manifest_matches_runtime_validator():
+    from server_boundary.release import PROTOCOL_VERSIONS
+
+    assert release_tool.PROTOCOLS == PROTOCOL_VERSIONS
+    assert release_tool.PROTOCOLS['pilot_routed_job_schema'] == 'agro.remote_llm.job/v1.3'
+
 def _system_readlink_is_gnu_like() -> bool:
     """readlink -f на несуществующей последней компоненте: GNU coreutils печатает
     путь и выходит с 0, BSD (мак) – ошибка. Проверяется поведение, не uname."""

@@ -23,9 +23,12 @@ from server_boundary.release import PROTOCOL_VERSIONS
 
 
 ROOT = Path(__file__).resolve().parent.parent
-SUITE_PATH = ROOT / "fixtures" / "eval"
+# R09 replay suite: the historical fixtures/eval suite no longer hard-passes the
+# tightened semantic admission, so the current suite lives in fixtures/eval/r09
+# (same ten cases and ids). Pricing stays in the parent fixtures/eval directory.
+SUITE_PATH = ROOT / "fixtures" / "eval" / "r09"
 MODEL = "gpt-5.6-sol"
-PRICING_PATH = SUITE_PATH / f"openai-{MODEL}-pricing.json"
+PRICING_PATH = ROOT / "fixtures" / "eval" / f"openai-{MODEL}-pricing.json"
 
 
 def _release_manifest(tmp_path: Path, sha: str) -> Path:
@@ -544,7 +547,7 @@ def test_live_runner_uses_configured_model_for_guard_pricing_and_evidence(tmp_pa
     fixtures = tmp_path / "fixtures"
     (fixtures / "eval").mkdir(parents=True)
     pricing = json.loads(
-        (SUITE_PATH / f"openai-{MODEL}-pricing.json").read_text(encoding="utf-8")
+        PRICING_PATH.read_text(encoding="utf-8")
     )
     pricing.update({
         "snapshot_id": "openai-reserve-price-20260915",

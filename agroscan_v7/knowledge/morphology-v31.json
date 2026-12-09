@@ -1,0 +1,555 @@
+{
+  "crops": {
+    "corn": {
+      "architecture": {
+        "dimension": "vegetative",
+        "field_check": "Уточнить фазу и сравнить развитие растений на учётных площадках",
+        "interpretation": "Видимая архитектура помогает оценить развитие растения",
+        "limitations": "Не определяет продуктивность и сохранность всего посева",
+        "relationship": "corn_v_stage",
+        "significance": "Положительный локальный признак развития",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+      },
+      "corn_ear_kernel_set": {
+        "dimension": "vegetative",
+        "field_check": "Сравнить основание и вершину нескольких початков той же фазы",
+        "interpretation": "Расположение пустых и заполненных мест можно сравнить в пределах кадра",
+        "limitations": "По рисунку не устанавливают причину и долю потери по полю",
+        "relationship": "corn_ear_kernel_set",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+      },
+      "corn_nodal_roots": {
+        "dimension": "roots",
+        "field_check": "Отмыть основание стебля и сравнить целостность корней в двух зонах",
+        "interpretation": "Узловые корни участвуют в опоре и освоении почвы",
+        "limitations": "Объём корневой системы и глубина по кадру неизвестны",
+        "relationship": "corn_nodal_roots",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+      },
+      "corn_stem_nodes": {
+        "dimension": "vegetative",
+        "field_check": "Осмотреть целый стебель и измерить место перегиба от ближайшего узла",
+        "interpretation": "Узлы помогают локализовать механическое повреждение и оценивать удлинение",
+        "limitations": "По видимой части нельзя установить состояние всех междоузлий",
+        "relationship": "corn_stem_nodes",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+      },
+      "cover": {
+        "dimension": "stand",
+        "field_check": "Сравнить края, понижения и центр; учесть растения и побеги",
+        "interpretation": "На кадре сформирован непрерывный покров",
+        "limitations": "Не заменяет измерение густоты и осмотр всего поля",
+        "relationship": "corn_v_stage",
+        "significance": "Поддерживает локальную оценку развития посева",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+      },
+      "green": {
+        "dimension": "vegetative",
+        "field_check": "Сравнить новые листья и динамику окраски при следующем осмотре",
+        "interpretation": "Зелёная листовая поверхность сохраняется",
+        "limitations": "Цвет не устанавливает обеспеченность питанием",
+        "relationship": "corn_leaf_nutrition",
+        "significance": "Поддерживает ассимиляцию и дальнейшее развитие",
+        "source": "https://blog-crop-news.extension.umn.edu/2021/06/scouting-for-nutrient-deficiencies-in.html"
+      },
+      "reproductive_structure": {
+        "dimension": "vegetative",
+        "field_check": "Проверить фазу на представительных растениях; перед уборкой выполнить полевые измерения",
+        "interpretation": "Видимые репродуктивные структуры показывают развитие растения",
+        "limitations": "Не определяют спелость всего поля, урожай или качество продукции",
+        "relationship": "corn_reproduction",
+        "significance": "Помогают уточнить локальную фазу",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development"
+      },
+      "roots": {
+        "dimension": "roots",
+        "field_check": "Выкопать с комом, отмыть корни; сравнить симптомные и внешне здоровые растения",
+        "interpretation": "Видимые корневые структуры — признак укоренения",
+        "limitations": "Полная длина, масса, функция и здоровье не установлены",
+        "relationship": "corn_nodal_roots",
+        "significance": "Структурный признак укоренения, не измерение функции",
+        "source": "https://blog-crop-news.extension.umn.edu/2021/06/early-season-drought-effects-on-corn.html"
+      }
+    },
+    "sunflower": {
+      "architecture": {
+        "dimension": "vegetative",
+        "field_check": "Уточнить фазу и сравнить развитие растений на учётных площадках",
+        "interpretation": "Видимая архитектура помогает оценить развитие растения",
+        "limitations": "Не определяет продуктивность и сохранность всего посева",
+        "relationship": "sunflower_stage",
+        "significance": "Положительный локальный признак развития",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-12/a1995.pdf"
+      },
+      "cover": {
+        "dimension": "stand",
+        "field_check": "Сравнить края, понижения и центр; учесть растения и побеги",
+        "interpretation": "На кадре сформирован непрерывный покров",
+        "limitations": "Не заменяет измерение густоты и осмотр всего поля",
+        "relationship": "sunflower_stage",
+        "significance": "Поддерживает локальную оценку развития посева",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-12/a1995.pdf"
+      },
+      "green": {
+        "dimension": "vegetative",
+        "field_check": "Сравнить новые листья и динамику окраски при следующем осмотре",
+        "interpretation": "Зелёная листовая поверхность сохраняется",
+        "limitations": "Цвет не устанавливает обеспеченность питанием",
+        "relationship": "sunflower_leaf_water",
+        "significance": "Поддерживает ассимиляцию и дальнейшее развитие",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-12/a1995.pdf"
+      },
+      "reproductive_structure": {
+        "dimension": "vegetative",
+        "field_check": "Проверить фазу на представительных растениях; перед уборкой выполнить полевые измерения",
+        "interpretation": "Видимые репродуктивные структуры показывают развитие растения",
+        "limitations": "Не определяют спелость всего поля, урожай или качество продукции",
+        "relationship": "sunflower_stage",
+        "significance": "Помогают уточнить локальную фазу",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-12/a1995.pdf"
+      },
+      "roots": {
+        "dimension": "roots",
+        "field_check": "Выкопать с комом, отмыть корни; сравнить симптомные и внешне здоровые растения",
+        "interpretation": "Видимые корневые структуры — признак укоренения",
+        "limitations": "Полная длина, масса, функция и здоровье не установлены",
+        "relationship": "sunflower_root_collar",
+        "significance": "Структурный признак укоренения, не измерение функции",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-05/pp1727.pdf"
+      },
+      "sunflower_disc_zones": {
+        "dimension": "vegetative",
+        "field_check": "Сфотографировать диск целиком и крупно переход между зонами",
+        "interpretation": "Наружную, среднюю и центральную части сопоставляют отдельно при цветении и наливе",
+        "limitations": "Видимый сектор не представляет всю корзинку или посев",
+        "relationship": "sunflower_disc_zones",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://www.ndsu.edu/agriculture/extension/publications/sunflower-production-guide"
+      },
+      "sunflower_head_reverse": {
+        "dimension": "vegetative",
+        "field_check": "Сопоставить обе стороны одной корзинки и состояние семянок",
+        "interpretation": "Цвет и целостность тыльной стороны дополняют осмотр диска",
+        "limitations": "Окраска может меняться при повреждении и не измеряет спелость семянок",
+        "relationship": "sunflower_head_reverse",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://www.ndsu.edu/agriculture/extension/publications/sunflower-production-guide"
+      },
+      "sunflower_taproot": {
+        "dimension": "roots",
+        "field_check": "Сравнить глубину и форму выкопки в двух зонах, отметить границу уплотнения",
+        "interpretation": "Можно описать форму показанного участка главного корня",
+        "limitations": "Глубина и сопротивление подпочвы по выкопанному фрагменту не установлены",
+        "relationship": "sunflower_taproot",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://www.ndsu.edu/agriculture/extension/publications/sunflower-production-guide"
+      }
+    },
+    "winter_wheat": {
+      "adhesion": {
+        "dimension": "roots",
+        "field_check": "Сравнить при одинаковой технике выкопки и отмыть корни",
+        "interpretation": "Налипание совместимо с корне-почвенным контактом",
+        "limitations": "Влажность, связность и выкопка влияют на налипание; волоски и здоровье не доказаны",
+        "relationship": "wheat_soil_adhesion",
+        "significance": "Повод сопоставить условия корневой зоны",
+        "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4507764/"
+      },
+      "architecture": {
+        "dimension": "vegetative",
+        "field_check": "Уточнить фазу и сравнить развитие растений на учётных площадках",
+        "interpretation": "Боковые побеги формируют потенциальный стеблестой",
+        "limitations": "Не определяет продуктивность и сохранность всего посева",
+        "relationship": "wheat_tillering",
+        "significance": "Положительный локальный признак развития",
+        "source": "https://ahdb.org.uk/knowledge-library/leaf-emergence-and-tillering-growth-stages-in-winter-wheat-gs1-gs2"
+      },
+      "cover": {
+        "dimension": "stand",
+        "field_check": "Сравнить края, понижения и центр; учесть растения и побеги",
+        "interpretation": "На кадре сформирован непрерывный покров",
+        "limitations": "Не заменяет измерение густоты и осмотр всего поля",
+        "relationship": "wheat_tillering",
+        "significance": "Поддерживает локальную оценку развития посева",
+        "source": "https://ahdb.org.uk/knowledge-library/leaf-emergence-and-tillering-growth-stages-in-winter-wheat-gs1-gs2"
+      },
+      "green": {
+        "dimension": "vegetative",
+        "field_check": "Сравнить новые листья и динамику окраски при следующем осмотре",
+        "interpretation": "Зелёная листовая поверхность сохраняется",
+        "limitations": "Цвет не устанавливает обеспеченность питанием",
+        "relationship": "wheat_leaf_stress",
+        "significance": "Поддерживает ассимиляцию и дальнейшее развитие",
+        "source": "https://extension.umn.edu/agriculture/crop-production/small-grains/yellow-wheat"
+      },
+      "roots": {
+        "dimension": "roots",
+        "field_check": "Выкопать с комом, отмыть корни; сравнить симптомные и внешне здоровые растения",
+        "interpretation": "Видимые корневые структуры — признак укоренения",
+        "limitations": "Полная длина, масса, функция и здоровье не установлены",
+        "relationship": "wheat_roots",
+        "significance": "Структурный признак укоренения, не измерение функции",
+        "source": "https://ahdb.org.uk/knowledge-library/how-to-promote-and-measure-root-growth-and-distribution-in-cereals"
+      },
+      "shoots": {
+        "dimension": "vegetative",
+        "field_check": "Уточнить фазу и сравнить развитие растений на учётных площадках",
+        "interpretation": "Боковые побеги формируют потенциальный стеблестой",
+        "limitations": "Не определяет продуктивность и сохранность всего посева",
+        "relationship": "wheat_tillering",
+        "significance": "Положительный локальный признак развития",
+        "source": "https://ahdb.org.uk/knowledge-library/leaf-emergence-and-tillering-growth-stages-in-winter-wheat-gs1-gs2"
+      },
+      "wheat_crown": {
+        "dimension": "roots",
+        "field_check": "Сопоставить целостность основания и корней на выкопанных растениях",
+        "interpretation": "Узел кущения связывает побеги с узловыми корнями",
+        "limitations": "Положение узла и целостность тканей требуют масштаба и очищенного основания",
+        "relationship": "wheat_crown",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://ahdb.org.uk/knowledge-library/key-development-phases-and-growth-stages-in-wheat"
+      },
+      "wheat_flag_leaf": {
+        "dimension": "vegetative",
+        "field_check": "Проверить верхний ярус у растений той же фазы",
+        "interpretation": "Видимый язычок помогает установить развитие верхнего листа",
+        "limitations": "Площадь зелёной ткани всего полога по одному листу не рассчитана",
+        "relationship": "wheat_flag_leaf",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://ahdb.org.uk/knowledge-library/key-development-phases-and-growth-stages-in-wheat"
+      },
+      "wheat_grain_sample": {
+        "dimension": "vegetative",
+        "field_check": "Сравнить зерно из нескольких колосьев, обозначив зону отбора",
+        "interpretation": "Можно отдельно описать форму видимых зерновок",
+        "limitations": "Содержание воды и твёрдость берут из фактической пробы",
+        "relationship": "wheat_grain_sample",
+        "significance": "Основание для осмотра данного органа",
+        "source": "https://ahdb.org.uk/knowledge-library/key-development-phases-and-growth-stages-in-wheat"
+      }
+    }
+  },
+  "features": {
+    "adhesion": "Почва остаётся на поверхности корней",
+    "architecture": "Видны главный побег и развёрнутые листья",
+    "corn_ear_kernel_set": "Заполненные и пустые участки раскрытого початка",
+    "corn_nodal_roots": "Видимые корни, выходящие из стеблевого узла",
+    "corn_stem_nodes": "Различимые узлы главного стебля",
+    "cover": "Сомкнутый покров на снятом участке",
+    "green": "Зелёная листовая поверхность",
+    "reproductive_structure": "Видны репродуктивные органы",
+    "roots": "Видны корни и их разветвления",
+    "shoots": "Видимые боковые побеги от основания одного растения",
+    "sunflower_disc_zones": "Различимые зоны диска корзинки",
+    "sunflower_head_reverse": "Видимая тыльная поверхность и обёртка корзинки",
+    "sunflower_taproot": "Главный корень и часть боковых ответвлений",
+    "wheat_crown": "Зона узла кущения",
+    "wheat_flag_leaf": "Флаговый лист с различимым язычком",
+    "wheat_grain_sample": "Зерновки на раскрытых колосках"
+  },
+  "profiles": {
+    "corn": [
+      {
+        "abnormality": "Uneven development requires a representative field count.",
+        "alternatives": [
+          "Uneven emergence",
+          "Hybrid differences",
+          "Local stress"
+        ],
+        "crop": "corn",
+        "id": "corn_v_stage",
+        "indicator": "Visible leaf collars, stalk and internode development",
+        "limitations": "A partially hidden collar cannot be counted; one plant is not a field-stage estimate.",
+        "management": "Use verified stage before timing any stage-dependent field action.",
+        "mechanism": "Corn vegetative V stages are counted by visible leaf collars; stalk and ear structures develop as the plant matures.",
+        "positive": "Visible collars support staging of the photographed plant.",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development",
+        "stages": [
+          "vegetative",
+          "tasseling",
+          "silking"
+        ],
+        "verification": "Expose leaf collars on representative plants across the field and count only visible collars."
+      },
+      {
+        "abnormality": "Poor nodal-root establishment can contribute to leaning or root lodging.",
+        "alternatives": [
+          "Dry or compacted surface soil",
+          "Mechanical disturbance",
+          "Disease",
+          "Wind"
+        ],
+        "crop": "corn",
+        "id": "corn_nodal_roots",
+        "indicator": "Seminal, nodal or brace-root development and plant anchorage",
+        "limitations": "Visible brace roots alone do not measure anchorage, uptake or the full root system.",
+        "management": "Address a confirmed root-zone constraint; do not infer a nutrient dose from root appearance.",
+        "mechanism": "Nodal roots become the major corn root system; above-ground brace roots can add support.",
+        "positive": "Visible nodal or brace roots are local structural observations.",
+        "source": "https://blog-crop-news.extension.umn.edu/2021/06/early-season-drought-effects-on-corn.html",
+        "stages": [
+          "vegetative",
+          "tasseling",
+          "silking"
+        ],
+        "verification": "Excavate affected and unaffected plants, inspect nodal roots and soil structure, and compare lodging distribution."
+      },
+      {
+        "abnormality": "N, P, K or Zn patterns are hypotheses, not diagnoses from a single image.",
+        "alternatives": [
+          "Water stress",
+          "Cold or wet soil",
+          "Root restriction",
+          "Disease or injury"
+        ],
+        "crop": "corn",
+        "id": "corn_leaf_nutrition",
+        "indicator": "Leaf colour patterns and position of symptoms on corn plants",
+        "limitations": "Colour alone does not measure nutrient supply; no fixed dose can be inferred.",
+        "management": "Set nutrient plans only after stage, field history and analytical evidence are reviewed.",
+        "mechanism": "Nutrient mobility, water supply and root function can influence where leaf symptoms appear.",
+        "positive": "Retained green leaf area on sampled plants is a local development indicator.",
+        "source": "https://blog-crop-news.extension.umn.edu/2021/06/scouting-for-nutrient-deficiencies-in.html",
+        "stages": [
+          "vegetative",
+          "tasseling",
+          "silking",
+          "grain_fill"
+        ],
+        "verification": "Map symptom pattern by leaf age and field position; compare soil and tissue tests with unaffected plants."
+      },
+      {
+        "abnormality": "Poor kernel set can have multiple causes and requires ear sampling.",
+        "alternatives": [
+          "Timing of pollen and silk",
+          "Water or heat stress",
+          "Pest injury"
+        ],
+        "crop": "corn",
+        "id": "corn_reproduction",
+        "indicator": "Tassel, silk and ear development",
+        "limitations": "One ear or photograph cannot establish field-wide kernel set or yield.",
+        "management": "Prioritize field verification before attributing reproductive loss to one cause.",
+        "mechanism": "Pollination and subsequent grain filling follow the vegetative phase.",
+        "positive": "Visible structures help establish local reproductive stage.",
+        "source": "https://extension.umn.edu/agriculture/crop-production/corn/growth-and-development",
+        "stages": [
+          "tasseling",
+          "silking",
+          "grain_fill"
+        ],
+        "verification": "Record tasseling and silk timing and sample ears from representative field areas."
+      }
+    ],
+    "sunflower": [
+      {
+        "abnormality": "Uneven development requires field sampling before it is called a field-wide constraint.",
+        "alternatives": [
+          "Different plant emergence dates",
+          "Hybrid variation",
+          "Local stress"
+        ],
+        "crop": "sunflower",
+        "id": "sunflower_stage",
+        "indicator": "True leaves, terminal bud and head development",
+        "limitations": "A single head or plant does not establish field-wide flowering or seed set.",
+        "management": "Time scouting and any stage-dependent decision from measured field stage, not a single image.",
+        "mechanism": "Vegetative leaf development precedes reproductive bud, flowering and seed filling stages.",
+        "positive": "Visible stage structures can establish development of the sampled plant.",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-12/a1995.pdf",
+        "stages": [
+          "vegetative",
+          "bud",
+          "flowering",
+          "seed_fill"
+        ],
+        "verification": "Photograph representative whole plants and heads in several areas and record stage per plant."
+      },
+      {
+        "abnormality": "Discolouration or soft tissue at the stem base calls for differential diagnosis.",
+        "alternatives": [
+          "Mechanical injury",
+          "Water stress",
+          "Root or basal disease"
+        ],
+        "crop": "sunflower",
+        "id": "sunflower_root_collar",
+        "indicator": "Taproot, lateral roots and root-collar or stem-base condition",
+        "limitations": "Surface colour on an uncleaned root is not pathogen identification or root-function measurement.",
+        "management": "Avoid pathogen-specific treatment until a cause is confirmed and local product rules are checked.",
+        "mechanism": "The root and stem base support water supply and structural integrity; basal disorders can mimic environmental stress.",
+        "positive": "An intact sampled root collar supports a local structural observation.",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-05/pp1727.pdf",
+        "stages": [
+          "vegetative",
+          "bud",
+          "flowering"
+        ],
+        "verification": "Excavate whole symptomatic and unaffected plants, wash roots and section the stem base; seek laboratory diagnosis if lesions persist."
+      },
+      {
+        "abnormality": "Wilting or chlorosis is non-specific and requires field context.",
+        "alternatives": [
+          "Soil water deficit",
+          "Root-zone restriction",
+          "Disease",
+          "Nutrient limitation"
+        ],
+        "crop": "sunflower",
+        "id": "sunflower_leaf_water",
+        "indicator": "Leaf expansion, colour and wilting pattern",
+        "limitations": "Photographs alone do not measure soil moisture or identify a nutrient deficiency.",
+        "management": "Make irrigation and nutrition decisions from field measurements and confirmed causes.",
+        "mechanism": "Leaf surface supports assimilation; reduced water availability and root impairment can both affect turgor.",
+        "positive": "Expanded leaves with retained turgor on sampled plants are favourable local observations.",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-12/a1995.pdf",
+        "stages": [
+          "vegetative",
+          "bud",
+          "flowering",
+          "seed_fill"
+        ],
+        "verification": "Compare symptomatic and unaffected areas, inspect roots and measure soil moisture or obtain appropriate samples."
+      },
+      {
+        "abnormality": "Specific abnormalities may justify a boron hypothesis only alongside soil or tissue evidence.",
+        "alternatives": [
+          "Weather injury",
+          "Herbicide injury",
+          "Disease",
+          "Other nutrient or root-zone limits"
+        ],
+        "crop": "sunflower",
+        "id": "sunflower_boron",
+        "indicator": "Growth-point, leaf or head abnormalities that could raise a micronutrient question",
+        "limitations": "Do not infer boron deficiency or prescribe boron merely because the crop is sunflower.",
+        "management": "Only consider correction after diagnosis and locally valid recommendations; no photo-derived dose.",
+        "mechanism": "Boron is involved in sunflower development, but crop sensitivity is not a diagnosis.",
+        "positive": "Normal-appearing growing points on sampled plants provide no evidence of an obvious local abnormality.",
+        "source": "https://www.ndsu.edu/agriculture/sites/default/files/2023-07/pp2086.pdf",
+        "stages": [
+          "vegetative",
+          "bud",
+          "flowering"
+        ],
+        "verification": "Document the pattern and stage; compare affected and unaffected plants and obtain locally appropriate soil or tissue analysis."
+      }
+    ],
+    "winter_wheat": [
+      {
+        "abnormality": "Poor development or discoloured tissue may warrant comparison with unaffected plants.",
+        "alternatives": [
+          "Excavation can break roots",
+          "Soil can obscure colour and branching"
+        ],
+        "crop": "winter_wheat",
+        "id": "wheat_roots",
+        "indicator": "Visible seminal or crown roots and branching on excavated plants",
+        "limitations": "Photos do not measure root mass, depth, function or nutrient uptake.",
+        "management": "Investigate rooting constraints before changing nutrition or crop protection.",
+        "mechanism": "Seminal roots form early; crown roots arise from the stem base as leaves and tillers develop.",
+        "positive": "Visible root types can be consistent with development at the observed stage.",
+        "source": "https://ahdb.org.uk/knowledge-library/how-to-promote-and-measure-root-growth-and-distribution-in-cereals",
+        "stages": [
+          "emergence",
+          "tillering",
+          "stem_extension"
+        ],
+        "verification": "Excavate representative plants with a soil clod, wash gently and compare root types and crown tissue."
+      },
+      {
+        "abnormality": "Adhesion by itself is not an abnormality.",
+        "alternatives": [
+          "Soil moisture",
+          "Soil texture and cohesion",
+          "Extraction method"
+        ],
+        "crop": "winter_wheat",
+        "id": "wheat_soil_adhesion",
+        "indicator": "Soil remains attached to excavated roots",
+        "limitations": "Root hairs, fine-root density, uptake and root health cannot be established from adhered soil in a photograph.",
+        "management": "Use the comparison to decide whether additional root-zone inspection is needed; do not prescribe inputs from adhesion alone.",
+        "mechanism": "Rhizosphere aggregation and root surface processes may contribute to soil retention.",
+        "positive": "Adhesion is a potentially informative indirect sign, not proof of root health.",
+        "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4507764/",
+        "stages": [
+          "emergence",
+          "tillering",
+          "stem_extension"
+        ],
+        "verification": "Excavate comparable plants with the same technique, compare soil condition and gently wash roots."
+      },
+      {
+        "abnormality": "Sparse or uneven tillering requires a field count before interpretation.",
+        "alternatives": [
+          "Plant density",
+          "Sowing time",
+          "Resource availability"
+        ],
+        "crop": "winter_wheat",
+        "id": "wheat_tillering",
+        "indicator": "Several shoots arise from one crown",
+        "limitations": "One plant does not measure field-wide shoot density, winter survival or yield potential.",
+        "management": "Base stand and spring management decisions on repeated field counts rather than one photographed plant.",
+        "mechanism": "Tillering produces lateral shoots that contribute to the potential stand.",
+        "positive": "Tillers on a photographed plant show local shoot development.",
+        "source": "https://ahdb.org.uk/knowledge-library/leaf-emergence-and-tillering-growth-stages-in-winter-wheat-gs1-gs2",
+        "stages": [
+          "tillering",
+          "stem_extension"
+        ],
+        "verification": "Count plants and shoots on marked plots across contrasting field areas and repeat after spring regrowth."
+      },
+      {
+        "abnormality": "Dry or pale tips can have several causes, none established by colour alone.",
+        "alternatives": [
+          "Leaf age",
+          "Weather or water stress",
+          "Nutritional limitation",
+          "Disease or injury"
+        ],
+        "crop": "winter_wheat",
+        "id": "wheat_leaf_stress",
+        "indicator": "Local leaf yellowing, tip drying or green leaf area",
+        "limitations": "A few leaves cannot establish symptom prevalence or nutrient status.",
+        "management": "Defer nutrient or protection doses until distribution, field history and appropriate analyses are available.",
+        "mechanism": "Leaf colour and tissue condition respond to development, environment, nutrition and injury.",
+        "positive": "Green expanded leaf area on the sampled plants supports local ongoing development.",
+        "source": "https://extension.umn.edu/agriculture/crop-production/small-grains/yellow-wheat",
+        "stages": [
+          "emergence",
+          "tillering",
+          "stem_extension"
+        ],
+        "verification": "Count affected plants and leaf layers in several field areas; compare symptomatic and unaffected samples."
+      },
+      {
+        "abnormality": "External browning alone cannot establish internal injury or disease.",
+        "alternatives": [
+          "Adhered soil",
+          "External pigmentation",
+          "Mechanical injury",
+          "Tissue damage"
+        ],
+        "crop": "winter_wheat",
+        "id": "wheat_winter_crown",
+        "indicator": "Crown and basal tissue condition before or after winter",
+        "limitations": "Autumn photographs cannot give a probability of overwintering.",
+        "management": "Decide on spring recovery actions from surviving plants and shoots, not an autumn image alone.",
+        "mechanism": "Crown survival and acclimation affect winter recovery.",
+        "positive": "An intact sampled crown can be a useful observation if its internal tissue is inspected.",
+        "source": "https://extension.umn.edu/agriculture/crop-production/small-grains/plant-winter-hardy-adapted-varieties",
+        "stages": [
+          "tillering",
+          "stem_extension",
+          "spring_regrowth"
+        ],
+        "verification": "Wash and section several crowns; revisit the same marked areas after spring regrowth."
+      }
+    ]
+  },
+  "standard": "3.1.0"
+}

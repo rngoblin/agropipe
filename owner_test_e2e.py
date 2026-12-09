@@ -32,6 +32,7 @@ from llm_execution.contracts import GenerationRequirements, StageName
 from llm_execution.stages import build_request
 from mark_analysis_started import mark as mark_analysis_started
 from server_boundary.bundle import OutboundBundleStore, verify_clearance
+from server_boundary.contracts import RemoteJobStatus
 from server_boundary.errors import BoundaryError
 from server_boundary.network_client import HTTPSRemoteTransport, NetworkTimeouts
 from server_boundary.privacy import result_privacy_warnings
@@ -48,7 +49,7 @@ CASES_ROOT = Path(os.environ.get("AGROPIPE_CASES_DIR", REPOSITORY_ROOT / "cases"
 DEFAULT_CONFIG = Path.home() / ".config" / "agropipe-owner-test" / "owner-test.env"
 AUTHORIZATION_FILENAME = "owner_test_openai_authorization.json"
 AUTO_CLASSIFICATION_FILENAME = "AUTO_CLASSIFIED_TEST_OWNER.json"
-TIMELINE_FILENAME = "owner_test_e2e_timeline.jsonl"
+from pipeline_timing import TIMELINE_FILENAME
 LEGACY_AUTH_SCHEMA = "agro.owner-test-openai-authorization/v1.1"
 AUTH_SCHEMA = "agro.owner-test-authorization/v1.2"
 ROUTE_BINDING_SCHEMA = "agro.owner-test-openai-route-binding/v1.0"
@@ -332,7 +333,13 @@ def _assert_real_owner_case(case_dir: Path, operator: str) -> dict[str, Any]:
 
 
 def _assert_trusted_case(case_dir: Path, operator: str) -> dict[str, Any]:
-    trusted = _assert_real_owner_case(case_dir, operator)
+    import client_access
+    if client_access.is_client_case(case_dir):
+        trusted = _assert_client_case(case_dir, operator)
+        expected_classification = 'client'
+    else:
+        trusted = _assert_real_owner_case(case_dir, operator)
+        expected_classification = 'test'
     metadata_path = case_dir / case_state.OPERATOR_METADATA_FILENAME
     try:
         metadata = case_state.load_operator_metadata(metadata_path)
@@ -340,9 +347,54 @@ def _assert_trusted_case(case_dir: Path, operator: str) -> dict[str, Any]:
         raise OwnerTestE2EError(
             "owner-only OpenAI execution requires TEST classification"
         ) from exc
-    if metadata.get("classification") != "test":
-        raise OwnerTestE2EError("owner-only OpenAI execution requires TEST classification")
+    if metadata.get("classification") != expected_classification:
+        raise OwnerTestE2EError('owner-only OpenAI execution requires TEST classification' if expected_classification == 'test' else 'case classification does not match admission')
     return {**trusted, "metadata": metadata}
+
+
+def _assert_client_case(case_dir, operator):
+    import client_access
+    settings = load_auth_settings()
+    if not settings.configured or settings.username != operator or not client_access.admitted(case_dir):
+        raise OwnerTestE2EError('authenticated admin and durable client admission required')
+    assembly = _load_json(case_dir/'assembly.json')
+    media_retention.validate_media_invariants(case_dir, expected_photos=int(assembly.get('photos',0)),
+                                             expected_voice=int(assembly.get('voice',0)))
+    return {'assembly':assembly, 'owner_id':None}
+
+
+def ensure_client_classification(case_id, operator):
+    case_dir = _case_dir(case_id)
+    _assert_client_case(case_dir, operator)
+    path = case_dir/case_state.OPERATOR_METADATA_FILENAME
+    if path.exists():
+        if case_state.load_operator_metadata(path)['classification'] != 'client':
+            raise OwnerTestE2EError('client admission cannot use TEST classification')
+        return {'case_id':case_id,'classification':'client','idempotent':True}
+    service = CaseCommandService(CASES_ROOT, AuditLog(dashboard_config.AUDIT_LOG_PATH),
+        trusted_admin_operator=operator, trusted_owner_max_user_id=OWNER_USER_ID)
+    result = service.classify(operator=operator, case_id=case_id, classification='client',
+                              expected_state_token=observe_case(case_dir).state_token)
+    if result.audit_incomplete: raise OwnerTestE2EError('classification audit incomplete')
+    return {'case_id':case_id,'classification':'client','idempotent':result.idempotent}
+
+
+class ClientPrivacyRequired(OwnerTestE2EError):
+    pass
+
+
+def client_privacy_ready(case_dir, config_path):
+    try:
+        config = load_route_config(config_path)
+        signing = load_signing_material(config.hmac_file)
+        request = _request(config, StageName.EXTRACTION, case_dir)
+        preview = _client(signing).prepare_privacy_preview(request,case_dir)
+        store = OutboundBundleStore(case_dir)
+        clearance = store.load_clearance(preview['bundle_sha256'])
+        verify_clearance(store.load(preview['bundle_sha256']),clearance)
+        return clearance.review_type == 'human-reviewed'
+    except BoundaryError:
+        return False
 
 
 def ensure_owner_test_classification(case_id: str, operator: str) -> dict[str, Any]:
@@ -429,6 +481,12 @@ def record_automatic_owner_classification(
 
 
 def _release_head() -> str:
+    if (REPOSITORY_ROOT / 'release-manifest.json').exists():
+        from release_identity import verified_archive_release
+        try:
+            return verified_archive_release(REPOSITORY_ROOT, os.environ.get('AGROPIPE_A_RELEASE_ARCHIVE', ''))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise OwnerTestE2EError('Server A installed release verification failed') from exc
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=REPOSITORY_ROOT,
@@ -459,8 +517,10 @@ def _generation(config: RouteConfig, stage: StageName) -> GenerationRequirements
     )
 
 
-def _request(config: RouteConfig, stage: StageName, case_dir: Path):
-    return build_request(stage, case_dir, generation=_generation(config, stage))
+def _request(config: RouteConfig, stage: StageName, case_dir: Path,
+             *, created_at: datetime | None = None):
+    return build_request(stage, case_dir, generation=_generation(config, stage),
+                         created_at=created_at)
 
 
 def _client(signing: SigningMaterial) -> ServerAClient:
@@ -491,8 +551,61 @@ def _verify_readiness(
     config: RouteConfig,
     readiness: dict[str, Any],
     release: str,
+    case_id: str | None = None,
 ) -> dict[str, Any]:
-    expected = {"status":"ready", "release":release}
+    from server_boundary.first_case_budget import configured_case, required_case, verify_budget_readiness, pilot_mode, PROTECTED_CASE_ID
+    # Authenticated not_ready diagnostics are never global READY. Only the exact
+    # immutable case scope may proceed; route/privacy/signed-job checks remain.
+    if case_id is not None and readiness.get('status')=='not_ready':
+        import closed_beta,client_access
+        if closed_beta.enabled() and client_access.is_client_case(_case_dir(case_id)):
+            closed_beta.accept_admission(case_id,readiness,release)
+            return _verify_route_infrastructure(config,readiness,release,expected_status='not_ready')
+        from showcase_runtime import accept_admission
+        if accept_admission(case_id,readiness,release):
+            return _verify_route_infrastructure(config,readiness,release,expected_status='not_ready')
+        scoped=readiness.get('pilot_budget',{}).get('single_case_admission',{})
+        if (scoped.get('ready') is not True or scoped.get('case_id')!=case_id
+                or scoped.get('release')!=release or scoped.get('reserve_micro')!=12_000_000
+                or scoped.get('ceiling_micro')!=15_000_000 or scoped.get('global_micro')!=300_000_000):
+            raise OwnerTestE2EError('single-case financial authority is not ready')
+        if (readiness.get('infrastructure_ok') is not True
+                or readiness.get('pilot_budget',{}).get('deployment_financial_hold')!='token_cost_bound_unverified'
+                or readiness.get('pilot_budget',{}).get('ready') is not False
+                or config.route.compatibility.job_protocol!='1.3'):
+            raise OwnerTestE2EError('single-case infrastructure or HOLD mismatch')
+        return _verify_route_infrastructure(config,readiness,release,expected_status='not_ready')
+    if (readiness.get('deployment') or {}).get('financial_hold'):
+        raise OwnerTestE2EError('deployment financial HOLD prevents new execution')
+    budget_case = required_case(case_id, configured_case())
+    if budget_case is not None:
+        verify_budget_readiness(readiness.get('first_case_budget'), budget_case)
+    elif pilot_mode() and case_id is not None and case_id != PROTECTED_CASE_ID:
+        if config.route.compatibility.job_protocol != '1.3':
+            raise OwnerTestE2EError('pilot route must carry signed case identity')
+        pilot_budget = readiness.get('pilot_budget')
+        mode = os.environ.get('AGROPIPE_COST_ACCOUNTING_MODE', 'pilot')
+        if mode not in {'pilot', 'observe-v1', 'production-v1'}:
+            raise OwnerTestE2EError('unknown accounting mode')
+        if not isinstance(pilot_budget, dict) or pilot_budget.get('ready') is not True:
+            raise OwnerTestE2EError('independent pilot budget is not ready')
+        if mode in {'observe-v1', 'production-v1'}:
+            if pilot_budget.get('accounting_mode') != mode or pilot_budget.get('unresolved_stages') != 0:
+                raise OwnerTestE2EError('A/B accounting mode or unresolved operation mismatch')
+        elif (pilot_budget.get('accounting_mode') is not None
+                or pilot_budget.get('per_case_micro') != 5_000_000
+                or pilot_budget.get('global_micro') != 30_000_000
+                or pilot_budget.get('policy_valid') is not True
+                or pilot_budget.get('pricing_evidence_ready') is not True):
+            raise OwnerTestE2EError('independent pilot budget is not ready')
+    return _verify_route_infrastructure(config, readiness, release)
+
+
+def _verify_route_infrastructure(config, readiness, release, *, expected_status='ready'):
+    """Shared route, protocol and timeout validation; not paid admission."""
+    if expected_status not in {'ready', 'not_ready', 'DEPLOYABLE_WITH_FINANCIAL_HOLD'}:
+        raise OwnerTestE2EError('invalid readiness observation')
+    expected = {"status": expected_status, "release": release}
     route_status = readiness.get('routes', {}).get(config.route.route_id)
     if (any(readiness.get(k) != v for k,v in expected.items())
             or route_status != config.route.readiness()
@@ -570,18 +683,21 @@ def _authorization_material(
     execution_profile: str,
     route: ExecutionRoute | None = None,
     authorized_routes: tuple[ExecutionRoute, ...] = (),
+    stage: StageName = StageName.EXTRACTION,
 ) -> dict[str, Any]:
-    owner_reference = f"max_user_id:{OWNER_USER_ID}".encode("utf-8")
+    import client_access
+    client = client_access.is_client_case(case_dir)
+    owner_reference = f"max_user_id:{_read_originating_user(case_dir) if client else OWNER_USER_ID}".encode("utf-8")
     return {
         "schema": AUTH_SCHEMA if route else LEGACY_AUTH_SCHEMA,
         **({"route":route.model_dump(mode="json"), "authorized_routes":[r.model_dump(mode="json") for r in authorized_routes]} if route else {}),
         "authorization_id": "otauth_" + uuid.uuid4().hex,
-        "purpose": "owner-only-test-processing",
+        "purpose": "client-entitlement-processing" if client else "owner-only-test-processing",
         "authorization_mode": authorization_mode,
         "policy_version": policy_version,
         "case_id": case_dir.name,
-        "classification": "test",
-        "owner_bound": True,
+        "classification": "client" if client else "test",
+        "owner_bound": not client,
         "owner_reference_sha256": sha256_bytes(owner_reference),
         "authorized_by": operator,
         "authorized_at": authorized_at.isoformat(),
@@ -589,7 +705,7 @@ def _authorization_material(
         "application_release": release,
         "execution_profile": execution_profile,
         "a_signing_key_id": signing.key_id,
-        "stage": StageName.EXTRACTION.value,
+        "stage": stage.value,
         "case_revision": request.case_revision,
         "input_manifest_hash": request.input_manifest_hash,
         "prompt_hash": request.prompt_hash,
@@ -605,6 +721,8 @@ def _validate_authorization(
     *,
     execution_profile: str,
     now: datetime | None = None,
+    allow_expired: bool = False,
+    stage: StageName = StageName.EXTRACTION,
 ) -> dict[str, Any]:
     required = {
         "schema", "authorization_id", "purpose", "authorization_mode",
@@ -632,23 +750,25 @@ def _validate_authorization(
         expires = datetime.fromisoformat(record["expires_at"])
     except (TypeError, ValueError) as exc:
         raise OwnerTestE2EError("owner-test authorization expiry is invalid") from exc
-    if expires.tzinfo is None or current >= expires:
+    if expires.tzinfo is None or (current >= expires and not allow_expired):
         raise OwnerTestE2EError("owner-test authorization has expired")
+    import client_access
+    client = record.get('classification') == 'client'
+    if client:
+        _assert_client_case(case_dir, record['authorized_by'])
     if (
         record["case_id"] != case_dir.name
-        or record["purpose"] != "owner-only-test-processing"
-        or record["authorization_mode"] not in {
-            "explicit-per-case", "trusted-owner-policy"
-        }
+        or record["purpose"] != ("client-entitlement-processing" if client else "owner-only-test-processing")
+        or record["authorization_mode"] not in ({"client-entitlement-policy"} if client else {"explicit-per-case", "trusted-owner-policy"})
         or not isinstance(record["policy_version"], str)
         or not record["policy_version"].strip()
-        or record["classification"] != "test"
-        or record["owner_bound"] is not True
+        or record["classification"] != ("client" if client else "test")
+        or record["owner_bound"] is not (not client)
         or record["execution_profile"] != execution_profile
         or record["a_signing_key_id"] != signing.key_id
-        or record["stage"] != StageName.EXTRACTION.value
+        or record["stage"] != stage.value
         or record["owner_reference_sha256"]
-        != sha256_bytes(f"max_user_id:{OWNER_USER_ID}".encode("utf-8"))
+        != sha256_bytes(f"max_user_id:{_read_originating_user(case_dir) if client else OWNER_USER_ID}".encode("utf-8"))
         or not COMMIT_RE.fullmatch(record["application_release"])
         or not all(
             SHA_RE.fullmatch(record[name])
@@ -685,6 +805,10 @@ def _bound_config(config, record):
 
 def prepare(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -> dict[str, Any]:
     case_dir = _case_dir(case_id)
+    from server_boundary.first_case_budget import configured_case
+    if (budget_case := configured_case()) is not None:
+        from first_case_binding import require_bound_case
+        require_bound_case(case_dir, budget_case)
     _assert_trusted_case(case_dir, operator)
     config = load_route_config(config_path)
     signing = load_signing_material(config.hmac_file)
@@ -729,7 +853,11 @@ def authorize(
     policy_version: str = "owner-test-manual/v1.0",
 ) -> dict[str, Any]:
     case_dir = _case_dir(case_id)
-    if authorization_mode not in {"explicit-per-case", "trusted-owner-policy"}:
+    import client_access
+    client_case = client_access.is_client_case(case_dir)
+    if client_case != (authorization_mode == 'client-entitlement-policy'):
+        raise OwnerTestE2EError('authorization mode does not match client admission')
+    if authorization_mode not in {"explicit-per-case", "trusted-owner-policy", "client-entitlement-policy"}:
         raise OwnerTestE2EError("owner-test authorization mode is invalid")
     if (
         authorization_mode == "trusted-owner-policy"
@@ -753,7 +881,9 @@ def authorize(
     bundle = bundle_store.load(expected_bundle_sha256)
     clearance = bundle_store.load_clearance(expected_bundle_sha256)
     verify_clearance(bundle, clearance)
-    if clearance.review_type not in {"human-reviewed", "owner-test-automated"}:
+    import autonomous
+    accepted_client = {'human-reviewed','client-policy-automated'} if autonomous.client(case_dir) else {'human-reviewed'}
+    if clearance.review_type not in (accepted_client if client_case else {"human-reviewed", "owner-test-automated"}):
         raise OwnerTestE2EError(
             "extraction bundle lacks accepted owner-test privacy clearance"
         )
@@ -875,7 +1005,14 @@ def _process_with_policy(
     authorization_mode: str,
     policy_version: str,
 ) -> dict[str, Any]:
-    classification = ensure_owner_test_classification(case_id, operator)
+    from server_boundary.first_case_budget import configured_case
+    if (budget_case := configured_case()) is not None:
+        from first_case_binding import require_bound_case
+        require_bound_case(_case_dir(case_id), budget_case)
+    client_case = authorization_mode == 'client-entitlement-policy'
+    import closed_beta
+    if client_case and closed_beta.enabled():closed_beta.eligible(_case_dir(case_id))
+    classification = (ensure_client_classification if client_case else ensure_owner_test_classification)(case_id, operator)
     case_dir = _case_dir(case_id)
     if authorization_mode == "trusted-owner-policy":
         record_automatic_owner_classification(
@@ -894,17 +1031,28 @@ def _process_with_policy(
     if voice_manifest is not None:
         _event(case_dir, "voice_transcription_completed",
                voice_count=len(voice_manifest["inputs"]), policy=voice_manifest["policy"])
-    prepared = prepare(case_id, operator, config_path)
-    config = load_route_config(config_path)
-    signing = load_signing_material(config.hmac_file)
-    request = _request(config, StageName.EXTRACTION, case_dir)
-    clearance = _client(signing).approve_owner_test_automated_clearance(
-        request,
-        case_dir,
-        actor="owner-test-automated-privacy-gate",
-    )
-    if clearance.review_type not in {"owner-test-automated", "human-reviewed"}:
-        raise OwnerTestE2EError("automatic owner-test privacy clearance was not accepted")
+    from pipeline_timing import span
+    with span(case_dir, "privacy"):
+        prepared = prepare(case_id, operator, config_path)
+        config = load_route_config(config_path)
+        signing = load_signing_material(config.hmac_file)
+        request = _request(config, StageName.EXTRACTION, case_dir)
+        import autonomous
+        if client_case and autonomous.client(case_dir):
+            if os.environ.get('AGROPIPE_COST_ACCOUNTING_MODE')!='production-v1' or os.environ.get('AGROPIPE_V63_RUNTIME')!='1':
+                raise OwnerTestE2EError('automatic client requires production financial admission')
+            clearance = _client(signing).approve_client_automated_clearance(request,case_dir)
+        elif client_case:
+            if not client_privacy_ready(case_dir, config_path):
+                raise ClientPrivacyRequired('Client media requires human review in Dashboard Privacy')
+            clearance = OutboundBundleStore(case_dir).load_clearance(prepared['bundle_sha256'])
+        else:
+            from showcase_runtime import verify_media
+            verify_media(case_dir,OutboundBundleStore(case_dir).load(prepared['bundle_sha256']))
+            clearance = _client(signing).approve_owner_test_automated_clearance(
+                request, case_dir, actor="owner-test-automated-privacy-gate")
+        if clearance.review_type not in {"owner-test-automated", "human-reviewed", "client-policy-automated"}:
+            raise OwnerTestE2EError("automatic owner-test privacy clearance was not accepted")
     _event(
         case_dir,
         "privacy_auto_cleared",
@@ -965,11 +1113,12 @@ def process_automated(
     """Authorize one new owner-bound TEST case under the deployed product policy."""
     if not policy_version.startswith("owner-bound-test-auto/"):
         raise OwnerTestE2EError("automatic owner policy version is invalid")
+    import client_access
     return _process_with_policy(
         case_id,
         operator,
         config_path,
-        authorization_mode="trusted-owner-policy",
+        authorization_mode="client-entitlement-policy" if client_access.is_client_case(_case_dir(case_id)) else "trusted-owner-policy",
         policy_version=policy_version,
     )
 
@@ -1048,6 +1197,10 @@ def _bind_job(case_dir: Path, authorization: dict[str, Any], job, signing: Signi
 
 def _run_command(case_dir: Path, event: str, arguments: list[str]) -> None:
     started = time.monotonic()
+    from pipeline_timing import record, now
+    timing_stage = {"agronomic_assessment_built": "assessment", "publication_rendered": "pdf_render"}.get(event)
+    timing_start = now()
+    if timing_stage: record(case_dir, timing_stage, "RUNNING", started_at=timing_start)
     completed = subprocess.run(
         [sys.executable, *arguments],
         cwd=REPOSITORY_ROOT,
@@ -1056,7 +1209,15 @@ def _run_command(case_dir: Path, event: str, arguments: list[str]) -> None:
         stderr=subprocess.PIPE,
     )
     duration_ms = round((time.monotonic() - started) * 1000, 3)
+    if timing_stage:
+        record(case_dir, timing_stage, "SUCCEEDED" if completed.returncode == 0 else "FAILED",
+               started_at=timing_start, ended_at=now(), category="processing_failed" if completed.returncode else None)
     if completed.returncode != 0:
+        if (case_dir / 'reasoning_review').is_dir():
+            from server_boundary.reasoning_review import MARKER
+            from state_atomicity import atomic_write_json
+            marker=case_dir / MARKER
+            if not marker.exists():atomic_write_json(marker,{'schema':'agro.reasoning-manual-review/v1','reason':event+'_failed','paid_retry':False},expected_sha256=None)
         raise OwnerTestE2EError(
             f"{event} failed with exit code {completed.returncode}"
         )
@@ -1073,8 +1234,21 @@ def _remote_stage(
     signing: SigningMaterial,
     transport: HTTPSRemoteTransport,
     privacy_clearance_id: str | None,
+    expected_job_id: str | None = None,
+    request_created_at: datetime | None = None,
+    budget_case_id: str | None = None,
+    recovery_identity_sha256: str | None = None,
 ) -> dict[str, Any]:
-    request = _request(config, stage, case_dir)
+    request = _request(config, stage, case_dir, created_at=request_created_at)
+    from server_boundary.first_case_budget import configured_case, required_case, BudgetStop, pilot_mode
+    configured = configured_case()
+    if budget_case_id is not None and configured not in (None, budget_case_id):
+        raise BudgetStop('explicit case budget differs from runtime configuration')
+    budget_case = required_case(case_dir.name,
+                                budget_case_id if budget_case_id is not None else configured)
+    if budget_case is not None:
+        from first_case_binding import require_bound_case
+        require_bound_case(case_dir, budget_case)
     if isinstance(client, ServerAClient):
         client.route_store = RouteStore(config.route_store_path)
         client.authorized_routes = tuple(ExecutionRoute.model_validate(r) for r in authorization["authorized_routes"])
@@ -1085,7 +1259,13 @@ def _remote_stage(
         case_dir,
         privacy_clearance_id=privacy_clearance_id,
         ttl_seconds=config.job_ttl_seconds,
+        **({'budget_case_id': budget_case} if budget_case is not None else {}),
+        **({'pilot_case_id': case_dir.name} if budget_case is None and pilot_mode() else {}),
+        **({'recovery_identity_sha256': recovery_identity_sha256}
+           if recovery_identity_sha256 is not None else {}),
     )
+    if expected_job_id is not None and job.job_id != expected_job_id:
+        raise OwnerTestE2EError('continuation job identity differs from signed recovery decision')
     binding = _bind_job(case_dir, authorization, job, signing)
     _event(
         case_dir,
@@ -1099,13 +1279,30 @@ def _remote_stage(
     )
     started = time.monotonic()
     durable_status = AJobStore(case_dir).status(job.job_id)
-    if durable_status.value == "unknown_ambiguous":
+    if expected_job_id is not None and durable_status not in {
+        RemoteJobStatus.CREATED, RemoteJobStatus.SUCCEEDED,
+    }:
+        raise OwnerTestE2EError(
+            'continuation extraction has a prior dispatch or ambiguous outcome; stop without resend')
+    import autonomous
+    if autonomous.client(case_dir) and durable_status == RemoteJobStatus.CREATED:
+        from server_boundary.errors import CapacityError
+        try:status=transport.health_status('ready')
+        except CapacityError:status=transport.admission_status()
+        autonomous.remember_financial(status)
+        _verify_readiness(config,status,config.expected_release,case_dir.name)
+    if durable_status.value == "unknown_ambiguous" or (autonomous.client(case_dir) and durable_status.value in {'sent','accepted_by_b','running'}):
         _event(case_dir, f"{stage.value}_reconciliation_started", job_id=job.job_id)
         output = client.reconcile_remote(job, case_dir, transport)
     else:
         output = client.run_remote(job, case_dir, transport)
     duration_ms = round((time.monotonic() - started) * 1000, 3)
     accepted = AJobStore(case_dir).accepted_result(job.job_id)
+    if accepted is not None and stage == StageName.REASONING and accepted.error_category == 'semantic_validation':
+        from server_boundary.reasoning_review import apply
+        output, proof = apply(client, job, case_dir, transport)
+        _event(case_dir, 'reasoning_locally_repaired', **proof)
+        return {'job_id': job.job_id, 'output': output.name, **proof}
     if output is None or accepted is None or accepted.status.value != "succeeded":
         category = accepted.error_category if accepted is not None else "no_accepted_result"
         if accepted is not None:
@@ -1171,20 +1368,45 @@ def _remote_stage(
     return details
 
 
-def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -> dict[str, Any]:
+def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG,
+        *, continuation: dict[str, Any] | None = None,
+        pre_dispatch_reauthorization: dict[str, Any] | None = None) -> dict[str, Any]:
     case_dir = _case_dir(case_id)
+    from server_boundary.first_case_budget import configured_case
+    if (budget_case := configured_case()) is not None:
+        from first_case_binding import require_bound_case
+        require_bound_case(case_dir, budget_case)
     _assert_trusted_case(case_dir, operator)
     config = load_route_config(config_path)
     signing = load_signing_material(config.hmac_file)
     release = _release_head()
     if release != config.expected_release:
         raise OwnerTestE2EError("Server A release does not match owner-test configuration")
-    prior = _load_json(case_dir / AUTHORIZATION_FILENAME)
+    if pre_dispatch_reauthorization is not None:
+        if continuation is not None:
+            raise OwnerTestE2EError("multiple continuation modes forbidden")
+        from pre_dispatch_reauthorization import validate_execution
+        prior = validate_execution(case_dir, config, signing, pre_dispatch_reauthorization)
+    else:
+        prior = (_load_json(case_dir / AUTHORIZATION_FILENAME) if continuation is None
+                 else continuation['new_authorization'])
     config = _bound_config(config, prior)
-    authorization = _load_authorization(case_dir, signing, prior["execution_profile"])
+    authorization = (_validate_authorization(case_dir, prior, signing,
+                         execution_profile=prior["execution_profile"])
+                     if pre_dispatch_reauthorization is not None else
+                     _load_authorization(case_dir, signing, prior["execution_profile"])
+                     if continuation is None else _validate_authorization(
+                         case_dir, prior, signing,
+                         execution_profile=prior['execution_profile']))
     if authorization["authorized_by"] != operator or authorization["application_release"] != release:
         raise OwnerTestE2EError("authorization operator or application release changed")
-    extraction_request = _request(config, StageName.EXTRACTION, case_dir)
+    if continuation is not None:
+        from first_case_continuation import _verify_record
+        _verify_record(case_dir, continuation, signing, config, allow_running=True)
+    extraction_created_at = (datetime.fromisoformat(continuation['request_created_at'])
+                             if continuation is not None else None)
+    extraction_request = _request(config, StageName.EXTRACTION, case_dir,
+                                  created_at=extraction_created_at)
     if (
         extraction_request.case_revision != authorization["case_revision"]
         or extraction_request.input_manifest_hash != authorization["input_manifest_hash"]
@@ -1222,7 +1444,27 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
         }
 
     transport = _transport(config)
-    expected = _verify_readiness(config, transport.health_status("ready"), release)
+    from server_boundary.network_client import CapacityError
+    try:
+        readiness = transport.health_status("ready")
+    except CapacityError:
+        readiness = transport.admission_status()
+    import autonomous
+    if autonomous.client(case_dir):
+        autonomous.remember_financial(readiness)
+    expected = (_verify_route_infrastructure(config,readiness,release,expected_status=readiness.get('status'))
+        if autonomous.client(case_dir) and autonomous.recovery_needed(case_dir)
+        else _verify_readiness(config, readiness, release, case_id))
+    if continuation is not None:
+        from first_case_continuation import verify_recovery_readiness
+        verify_recovery_readiness(continuation, readiness)
+        owner_workflow_state.authorize_continuation(
+            case_dir,
+            old_job_id=continuation['old_job_id'],
+            new_job_id=continuation['new_job_id'],
+            authorization_sha256=authorization['authorization_sha256'],
+            decision_sha256=continuation['decision_sha256'],
+        )
 
     _event(
         case_dir,
@@ -1249,6 +1491,8 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
             signing=signing,
             transport=transport,
             privacy_clearance_id=clearance.clearance_id,
+            expected_job_id=(continuation['new_job_id'] if continuation is not None else None),
+            request_created_at=extraction_created_at,
         )
         _run_command(case_dir, "geo_completed", ["geo.py", str(case_dir)])
         # Несколько названных регионов – базовые значения справочника без
@@ -1315,7 +1559,13 @@ def run(case_id: str, operator: str, config_path: Path | str = DEFAULT_CONFIG) -
             transport=transport,
             privacy_clearance_id=None,
         )
+        _run_command(case_dir, "agronomic_assessment_built", ["agronomy/assess.py", str(case_dir)])
         _run_command(case_dir, "case_built", ["build_case.py", str(case_dir)])
+        import client_access
+        if client_access.is_client_case(case_dir):
+            from agronomy.pipeline import read_for_render
+            if read_for_render(case_dir) is None:
+                raise OwnerTestE2EError('client publication requires verified V3 assessment')
         _run_command(
             case_dir,
             "publication_rendered",

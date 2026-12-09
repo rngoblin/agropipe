@@ -52,11 +52,13 @@ def _published_case(
     conclusion = case_dir / f"{name}_zakluchenie.pdf"
     decision = case_dir / f"{name}_list.pdf"
     atomic_write_bytes(conclusion, b"%PDF-1.4\nowner-bound conclusion\n")
+    report = case_dir / f"{name}_otchet.pdf"
     atomic_write_bytes(decision, b"%PDF-1.4\nowner-bound list\n")
+    atomic_write_bytes(report, b"%PDF-1.4\nowner-bound report\n")
     case_state.write_publication_manifest(
         case_dir,
         case_dir / "case.json",
-        [("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
+        [("report_pdf", report), ("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
     )
     atomic_write_json(
         case_dir / case_state.OPERATOR_METADATA_FILENAME,
@@ -176,6 +178,7 @@ def test_one_owner_action_rejects_client_wrong_owner_and_stale_pdf(tmp_path, mon
         stale_case,
         stale_case / "case.json",
         [
+            ("report_pdf", stale_case / f"{stale_case.name}_otchet.pdf"),
             ("zakluchenie_pdf", source),
             ("list_pdf", stale_case / f"{stale_case.name}_list.pdf"),
         ],
@@ -301,6 +304,7 @@ def test_stale_publication_blocks_test_send(tmp_path, monkeypatch):
         case_dir,
         case_dir / "case.json",
         [
+            ("report_pdf", case_dir / f"{case_dir.name}_otchet.pdf"),
             ("zakluchenie_pdf", source),
             ("list_pdf", case_dir / f"{case_dir.name}_list.pdf"),
         ],
@@ -332,6 +336,28 @@ def test_test_delivery_requires_operator_request_and_double_loop_is_one_attempt(
     sent = case_state.load_workflow_marker(case_dir / "SENT", "sent")
     assert sent["delivery_policy"] == case_state.TEST_OWNER_ONLY_POLICY
     assert sent["recipient_reference"] == f"max_user_id:{OWNER_ID}"
+
+
+def test_post_delivery_backup_failure_keeps_sent_marker_and_bot_loop_alive(
+    tmp_path, monkeypatch,
+):
+    _, case_dir, service = _published_case(tmp_path, monkeypatch)
+    _approve_and_request_test_send(service, case_dir)
+
+    def failed_backup():
+        raise PermissionError("synthetic backup failure")
+
+    monkeypatch.setattr(intake.backup_cases, "run_once", failed_backup)
+    events = []
+    api = SuccessAPI()
+    asyncio.run(intake._deliver_once(api, lambda kind, payload: events.append(kind)))
+    asyncio.run(intake._deliver_once(api, lambda kind, payload: events.append(kind)))
+
+    assert api.sends == 1
+    assert "backup_after_sent_error" in events
+    assert (case_dir / "SENT").is_file()
+    assert not (case_dir / "SENDING").exists()
+    assert len(list((case_dir / case_state.DELIVERY_HISTORY_DIRNAME).glob("*.json"))) == 1
 
 
 def test_ambiguous_test_delivery_never_retries(tmp_path, monkeypatch):

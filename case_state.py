@@ -1,6 +1,8 @@
 """Committed case revisions, workflow bindings and corruption inspection."""
 from __future__ import annotations
 
+from pipeline_timing import timed
+
 import json
 import os
 import sqlite3
@@ -41,6 +43,11 @@ PUBLICATION_SCHEMA = "agro.publication/v1.0"
 WORKFLOW_SCHEMA = "agro.workflow-marker/v1.0"
 MUTATION_SCHEMA = "agro.case-mutation/v1.0"
 PUBLICATION_FILENAME = "publication.json"
+# R10-H4B: клиенту уходит одностраничный отчёт (report_pdf). Публикации,
+# выпущенные до H4B, этой роли не имеют – для них клиентским артефактом
+# остаётся zakluchenie_pdf, миграция не требуется.
+CLIENT_PUBLICATION_ROLE = "report_pdf"
+LEGACY_CLIENT_PUBLICATION_ROLE = "zakluchenie_pdf"
 BUILD_INPUT_MANIFEST_FILENAME = "build_input_manifest.json"
 APPROVAL_HISTORY_DIRNAME = "approval_history"
 DELIVERY_HISTORY_DIRNAME = "delivery_history"
@@ -440,8 +447,10 @@ def publication_payload(
         roles.add(role)
         immutable = _immutable_publication_artifact(case_dir, role, path)
         rows.append({"role": role, "filename": immutable.name, "sha256": sha256_file(immutable)})
-    if not {"zakluchenie_pdf", "list_pdf"}.issubset(roles):
-        raise AtomicValidationError("publication requires zakluchenie_pdf and list_pdf")
+    # New publications may contain only the customer-facing A4 report.
+    # Existing full/list artifacts and their historical manifests stay readable.
+    if CLIENT_PUBLICATION_ROLE not in roles:
+        raise AtomicValidationError(f"publication requires {CLIENT_PUBLICATION_ROLE}")
     case_hash = sha256_file(case_path)
     build_manifest_hash = None
     build_manifest_path = case_dir / BUILD_INPUT_MANIFEST_FILENAME
@@ -559,6 +568,7 @@ def _supersede_active_approval(case_dir: Path, new_revision: str) -> None:
     atomic_unlink(approval_path)
 
 
+@timed("publication")
 def _write_publication_manifest_locked(
     case_dir: Path,
     case_path: Path,
@@ -628,9 +638,15 @@ def current_case_binding(case_dir: Path) -> dict[str, str]:
     load_case(case_path)
     publication = load_publication(case_dir)
     if publication is not None:
-        pdf_rows = [row for row in publication["artifacts"] if row["role"] == "zakluchenie_pdf"]
+        # R10-H4B: клиенту уходит одностраничный отчёт. Старые публикации роли
+        # report_pdf не содержат – для них клиентским артефактом остаётся
+        # прежнее заключение, иначе их нельзя было бы ни одобрить, ни сверить.
+        client_role = CLIENT_PUBLICATION_ROLE if any(
+            row["role"] == CLIENT_PUBLICATION_ROLE for row in publication["artifacts"]
+        ) else LEGACY_CLIENT_PUBLICATION_ROLE
+        pdf_rows = [row for row in publication["artifacts"] if row["role"] == client_role]
         if len(pdf_rows) != 1:
-            raise ArtifactContractError("publication must contain exactly one zakluchenie_pdf")
+            raise ArtifactContractError(f"publication must contain exactly one {client_role}")
         pdf = pdf_rows[0]
         revision = publication["revision"]
         case_hash = publication["case_sha256"]
@@ -714,11 +730,10 @@ def originating_recipient_reference(case_dir: Path) -> str | None:
 
 def _policy_context(approval: dict[str, Any]) -> dict[str, str]:
     keys = ("approval_id", "classification", "delivery_policy", "destination_reference")
-    return {
-        key: approval[key]
-        for key in keys
-        if isinstance(approval.get(key), str) and approval[key]
-    }
+    context={key: approval[key] for key in keys if isinstance(approval.get(key), str) and approval[key]}
+    if approval.get('approval_method') in {'automatic-v63','automatic-showcase'}:
+        context.update({k:approval[k] for k in ('approval_method','quality_decision_id','recipient_binding')})
+    return context
 
 
 def validate_delivery_policy(
@@ -726,8 +741,26 @@ def validate_delivery_policy(
     approval: dict[str, Any],
     *,
     recipient_reference: str | None = None,
+    _quality_evidence: bool = True,
 ) -> str:
     """Recheck classification and recipient policy at the spool boundary."""
+    if approval.get('approval_method') in {'automatic-v63','automatic-showcase'}:
+        from v6.runtime_gate import recipient_binding,read,allowlisted,validate_delivery_evidence
+        showcase=approval.get('approval_method')=='automatic-showcase'
+        if showcase:
+            from showcase_runtime import recipient_binding,read,validate_delivery_evidence
+        current=recipient_binding(case_dir)
+        decision=read(case_dir)
+        import autonomous, client_access
+        if client_access.is_client_case(case_dir) and not autonomous.permitted(case_dir,decision or {}):
+            raise AtomicValidationError('automatic client policy disabled or not admitted')
+        if (current!=approval.get('recipient_binding') or not decision
+            or decision.get('status')!='AUTO_APPROVED'
+            or decision.get('decision_id')!=approval.get('quality_decision_id')
+            or (not showcase and not allowlisted(decision.get('crop'),decision.get('scenario')))
+            or (recipient_reference is not None and recipient_reference!=current['recipient'])):
+            raise AtomicValidationError('automatic recipient/quality binding changed')
+        if _quality_evidence:validate_delivery_evidence(case_dir,decision)
     metadata = load_operator_metadata(Path(case_dir) / OPERATOR_METADATA_FILENAME)
     classification = metadata["classification"]
     policy = approval.get("delivery_policy")
@@ -918,6 +951,7 @@ def _write_test_owner_approval_locked(
     return payload
 
 
+@timed("approval")
 def write_test_owner_approval(
     case_dir: Path,
     *,
@@ -942,6 +976,7 @@ def write_test_owner_approval(
         )
 
 
+@timed("approval")
 def write_approval(
     case_dir: Path,
     *,
@@ -1036,6 +1071,7 @@ def write_send_request(
         )
 
 
+@timed("approval")
 def write_test_owner_approval_and_send_request(
     case_dir: Path,
     *,
@@ -1392,7 +1428,7 @@ def _issue(
     return StateIssue(severity, code, case_dir.name, name, detail, action)
 
 
-def validate_case_state(case_dir: Path) -> list[StateIssue]:
+def validate_case_state(case_dir: Path, *, _quality_evidence: bool = True) -> list[StateIssue]:
     issues: list[StateIssue] = []
     if (case_dir / MUTATION_FILENAME).is_file():
         issues.append(_issue(
@@ -1575,7 +1611,7 @@ def validate_case_state(case_dir: Path) -> list[StateIssue]:
         policy_valid = False
         if approval is not None:
             try:
-                validate_delivery_policy(case_dir, approval)
+                validate_delivery_policy(case_dir, approval, _quality_evidence=_quality_evidence)
                 policy_valid = True
             except Exception:
                 pass
@@ -2017,3 +2053,42 @@ def quarantine_artifact(path: Path, cases_root: Path, reason: str) -> Path:
     record["status"] = "quarantined"
     atomic_write_json(record_path, record)
     return destination
+
+
+def _write_v63_approval_and_send_locked(case_dir, decision, *, showcase=False):
+    """Called only after durable runtime gate under the existing case lock."""
+    import client_access
+    import autonomous
+    if client_access.is_client_case(case_dir) and not autonomous.permitted(case_dir,decision):
+        raise AtomicValidationError('client requires manual owner approval')
+    from v6.runtime_gate import read,recipient_binding,ACTOR
+    if showcase:
+        from showcase_runtime import read,recipient_binding,ACTOR,validate_delivery_evidence
+        validate_delivery_evidence(case_dir,decision)
+    if decision!=read(case_dir) or decision['status']!='AUTO_APPROVED' or decision['reasons']:
+        raise AtomicValidationError('durable automatic decision required')
+    if decision['binding']!=current_case_binding(case_dir) or decision['recipient_binding']!=recipient_binding(case_dir):
+        raise AtomicWriteConflict('automatic approval binding changed')
+    if load_operator_state(case_dir)['state']!='ACTIVE':raise AtomicWriteConflict('operator hold')
+    if any((case_dir/n).exists() for n in ('SENDING','SENT','STUCK')):raise AtomicWriteConflict('delivery already attempted')
+    metadata=load_operator_metadata(case_dir/OPERATOR_METADATA_FILENAME)
+    classification=metadata['classification']
+    if classification not in ('test','client'):raise AtomicValidationError('classification required')
+    path=case_dir/'APPROVED'
+    if path.exists():
+        approval=load_workflow_marker(path,'approved')
+        if approval.get('quality_decision_id')!=decision['decision_id']:raise AtomicWriteConflict('different approval')
+    else:
+        approval={'schema':WORKFLOW_SCHEMA,'kind':'approved','approval_id':'approval_'+uuid.uuid4().hex,
+            **decision['binding'],'classification':classification,
+            'delivery_policy':TEST_OWNER_ONLY_POLICY if classification=='test' else CLIENT_DELIVERY_POLICY,
+            'destination_reference':decision['recipient_binding']['recipient'],
+            'approved_at':utc_now(),'approved_by':ACTOR,'delivery_mode':'operator_hold',
+            'operation_action_id':'quality_'+decision['decision_id'],'approval_method':'automatic-showcase' if showcase else 'automatic-v63',
+            'quality_decision_id':decision['decision_id'],'recipient_binding':decision['recipient_binding']}
+        validate_workflow_marker(approval,'<automatic>','approved')
+        _record_approval_event(case_dir,approval,status='approved',at=approval['approved_at'])
+        atomic_write_json(path,approval,expected_sha256=None)
+    _write_send_request_locked(case_dir,approval,requested_by=ACTOR,
+        expected_revision=decision['binding']['case_revision'],operation_action_id='quality_'+decision['decision_id'])
+    return approval

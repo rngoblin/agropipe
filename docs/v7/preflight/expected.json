@@ -1,0 +1,8 @@
+{
+  "schema": "agro.v7.visual-probe/v1",
+  "background": "white",
+  "objects": [
+    {"shape": "circle", "color": "red", "position": "left"},
+    {"shape": "square", "color": "blue", "position": "right"}
+  ]
+}

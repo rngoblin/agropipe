@@ -152,7 +152,7 @@ def verify_clearance(
     if proof != expected_proof:
         raise IntegrityError("privacy clearance public proof is corrupt")
     if bundle.ordered_media and clearance.review_type not in {
-        "human-reviewed", "owner-test-automated"
+        "human-reviewed", "owner-test-automated", "client-policy-automated"
     }:
         raise PrivacyError("media bundle requires human or scoped owner-test privacy clearance")
 
@@ -249,6 +249,26 @@ class OutboundBundleStore:
             raise IntegrityError("materialized outbound bundle path does not match its hash")
         return bundle
 
+    def resolve_existing(self, candidate: OutboundBundleV1):
+        """Read-only canonical material and clearance; never create or repair."""
+        verify_outbound_bundle(candidate)
+        semantic = _semantic_bundle_hash(candidate)
+        directory = self.root / '_by_material'
+        path = directory / (semantic.removeprefix('sha256:') + '.json')
+        if (self.root.is_symlink() or directory.is_symlink() or path.is_symlink()
+                or not path.is_file()):
+            raise IntegrityError('missing/noncanonical existing bundle index')
+        indexed = json.loads(path.read_bytes())
+        if set(indexed) != {'bundle_sha256'}:
+            raise IntegrityError('unknown bundle index fields')
+        bundle = self.load(indexed['bundle_sha256'])
+        if _semantic_bundle_hash(bundle) != semantic:
+            raise IntegrityError('existing bundle semantic mismatch')
+        verify_outbound_content_clear(bundle)
+        clearance = self.load_clearance(bundle.manifest.bundle_sha256)
+        verify_clearance(bundle, clearance)
+        return bundle, clearance
+
     def approve(
         self,
         bundle: OutboundBundleV1,
@@ -261,11 +281,11 @@ class OutboundBundleStore:
         if not actor.strip():
             raise PrivacyError("privacy clearance requires an A-side actor")
         if review_type not in {
-            "automated-only", "human-reviewed", "owner-test-automated"
+            "automated-only", "human-reviewed", "owner-test-automated", "client-policy-automated"
         }:
             raise PrivacyError("unsupported privacy clearance review type")
         if bundle.ordered_media and review_type not in {
-            "human-reviewed", "owner-test-automated"
+            "human-reviewed", "owner-test-automated", "client-policy-automated"
         }:
             raise PrivacyError("media bundle cannot receive unscoped automated clearance")
         persisted = self.materialize(bundle)

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import copy
 import shutil
 import subprocess
 import sys
@@ -8,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from artifact_contracts import ArtifactContractError, validate_provider_extraction
 
 from llm_execution import (
     ExecutionDisposition,
@@ -20,6 +23,7 @@ from llm_execution import (
     build_request,
 )
 from llm_execution.contracts import LLMRequest, ValidationState
+from llm_execution.executor import _safe_structural_errors
 from llm_execution.providers import ProviderInputs, ProviderResponse
 
 
@@ -55,12 +59,12 @@ def _reasoning_case(tmp_path: Path, name: str = "sanitized_reasoning") -> Path:
     case_dir.mkdir(parents=True)
     for filename in (
         "extraction_kukuruza_zerno.json",
-        "score_kukuruza_zerno.json",
+        "r09/score_kukuruza_zerno.json",
         "cropcalc_kukuruza_zerno.json",
     ):
         target = {
             "extraction_kukuruza_zerno.json": "extraction.json",
-            "score_kukuruza_zerno.json": "score.json",
+            "r09/score_kukuruza_zerno.json": "score.json",
             "cropcalc_kukuruza_zerno.json": "cropcalc.json",
         }[filename]
         _copy(FIXTURES / filename, case_dir / target)
@@ -181,6 +185,55 @@ def test_structurally_invalid_output_is_not_accepted(stage, tmp_path):
     assert result.validation.structural == ValidationState.FAILED
     target = case_dir / ("extraction.json" if stage == "extraction" else "reasoning.json")
     assert not target.is_file()
+
+
+@pytest.mark.integration
+def test_failed_extraction_telemetry_records_bounded_metadata_without_response(tmp_path):
+    case_dir = _extraction_case(tmp_path)
+    request = build_request("extraction", case_dir)
+    provider = MockLLMProvider([MockScenario.INVALID_SCHEMA, MockScenario.SUCCESS])
+    telemetry = []
+    job_id = "job_" + "a" * 32
+    result = LLMExecutor(
+        provider, RetryPolicy(max_attempts=2),
+        telemetry_sink=telemetry.append, job_id=job_id,
+    ).execute(request, case_dir)
+
+    assert result.error_category == "structural_validation"
+    assert provider.calls == 1
+    completed = next(row for row in telemetry if row.phase == "completed")
+    attempt_dir = next((case_dir / "llm_attempts" / request.request_id / "attempts").iterdir())
+    raw_text = json.loads((attempt_dir / "provider_response.json").read_text())["output_text"]
+    raw_bytes = raw_text.encode("utf-8")
+    assert completed.job_id == job_id
+    assert completed.attempt_id == result.attempt_id
+    assert completed.raw_sha256 == "sha256:" + hashlib.sha256(raw_bytes).hexdigest()
+    assert completed.raw_byte_length == len(raw_bytes)
+    assert completed.rule_ids == ("structural_validation",)
+    assert raw_text not in completed.model_dump_json()
+
+
+@pytest.mark.fast
+def test_structural_diagnostics_keep_only_schema_paths_and_error_types():
+    payload = json.loads((FIXTURES / "extraction_kukuruza_zerno.json").read_text())
+    payload["field_context"]["treatments"] = [{
+        "what": "PRIVATE_PRODUCT_VALUE", "value": "0.5", "source": "text",
+    }]
+    payload["evidence_flags"]["field_history_provided"] = "false"
+    with pytest.raises(ArtifactContractError) as captured:
+        validate_provider_extraction(payload)
+    diagnostics = _safe_structural_errors("extraction", captured.value)
+    assert "field_context.treatments.0.confidence: missing" in diagnostics
+    assert "evidence_flags.field_history_provided: bool_type" in diagnostics
+    assert "PRIVATE_PRODUCT_VALUE" not in repr(diagnostics)
+
+    changed = copy.deepcopy(payload)
+    changed["schema"] = "PRIVATE_PERSON_VALUE"
+    with pytest.raises(ArtifactContractError) as captured:
+        validate_provider_extraction(changed)
+    assert _safe_structural_errors("extraction", captured.value) == (
+        "schema: unsupported_version",
+    )
 
 
 @pytest.mark.integration

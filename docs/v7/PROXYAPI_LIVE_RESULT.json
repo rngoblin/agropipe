@@ -1,0 +1,46 @@
+{
+  "attempt_id": "ccedb11ad02a8ec0f3840a8535b7e9a3",
+  "billing_status": "UNRECONCILED",
+  "category": "success",
+  "currency": "RUB",
+  "elapsed_seconds": 2.545787583105266,
+  "evidence_source": "provider_response",
+  "externally_confirmed_micro": null,
+  "http_status": 200,
+  "input_tokens": 282,
+  "interpretation_matches": true,
+  "output_tokens": 56,
+  "planning_estimate_micro": 6469800,
+  "prompt_version": "visual-probe-v2.txt",
+  "provider": "proxyapi",
+  "provider_error_code": null,
+  "provider_hard_cap_verified": false,
+  "reasoning_tokens": 11,
+  "reported_micro": 135000,
+  "reported_model": "qwen/qwen4-max",
+  "request_id": "chatcmpl-43594893-8671-9df5-906e-f6e41c8d3a5a",
+  "request_sha256": "1ddee9bf4cf57b6f632dbe2d4b91adb47ff338cb345d79bce217a5f2ec2982ae",
+  "reserved_micro": 10000000,
+  "response_body_sha256": "4724c5e366e96f3df56ff30fc90cd67252a53c51369af9a8224c9006501838ee",
+  "response_content_sha256": "90eb23b156dd63213218ba6e6293c5bdd98711e7ab9265c27ab37ccf8c48c637",
+  "retained_exposure_micro": 10000000,
+  "schema_valid": true,
+  "structured_result": {
+    "background": "white",
+    "objects": [
+      {
+        "color": "red",
+        "position": "left",
+        "shape": "circle"
+      },
+      {
+        "color": "blue",
+        "position": "right",
+        "shape": "square"
+      }
+    ],
+    "schema": "agro.v7.visual-probe/v1"
+  },
+  "transport_request_id": "6c9c0a02-ff86-41b8-bee8-3690d96ddc55",
+  "state": "REPORTED"
+}

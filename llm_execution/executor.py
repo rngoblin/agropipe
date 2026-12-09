@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from artifact_contracts import ArtifactContractError
+from artifact_contracts import ArtifactContractError, ExtractionV2, ReasoningV2, UnsupportedArtifactVersion
+from pydantic import ValidationError
 
 from .contracts import (
+    StageName,
     AttemptProvenance,
     ExecutionDisposition,
     ExecutionStatus,
@@ -59,8 +62,44 @@ PROVIDER_STATUS_MAP = {
 }
 
 
+def _safe_structural_errors(stage, error: ArtifactContractError) -> tuple[str, ...]:
+    """Retain validator paths/types without persisting provider-authored values."""
+    if isinstance(error, UnsupportedArtifactVersion):
+        return ("schema: unsupported_version",)
+    cause = error.__cause__
+    if not isinstance(cause, ValidationError):
+        return ("<root>: structural_validation",)
+    model = ExtractionV2 if stage == "extraction" else ReasoningV2
+    fields: set[str] = set()
+
+    def collect(node):
+        if isinstance(node, dict):
+            fields.update(node.get("properties", {}))
+            for value in node.values():
+                collect(value)
+        elif isinstance(node, list):
+            for value in node:
+                collect(value)
+
+    collect(model.model_json_schema())
+    diagnostics = []
+    for item in cause.errors(include_url=False)[:64]:
+        path = ".".join(
+            str(part) for part in item["loc"]
+            if isinstance(part, int) or part in fields
+        ) or "<root>"
+        category = item["type"]
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", category):
+            category = "validation_error"
+        diagnostics.append(f"{path}: {category}")
+    return tuple(diagnostics) or ("<root>: structural_validation",)
+
+
 class LLMExecutor:
-    def __init__(self, provider: LLMProvider, retry_policy: RetryPolicy | None = None, *, telemetry_sink=None, job_id=None, profile_id=None, prepared_plan=None, route_id=None):
+    def __init__(self, provider: LLMProvider, retry_policy: RetryPolicy | None = None, *, telemetry_sink=None, job_id=None, profile_id=None, prepared_plan=None, route_id=None, rejected_reasoning_sink=None, memory_outputs=False, reasoning_validator=None):
+        self.reasoning_validator = reasoning_validator
+        self.memory_outputs = memory_outputs
+        self.rejected_reasoning_sink = rejected_reasoning_sink
         self.telemetry_sink = telemetry_sink
         self.job_id = job_id
         self.profile_id = profile_id
@@ -77,7 +116,8 @@ class LLMExecutor:
 
     def execute(self, request: LLMRequest, case_dir: Path | str) -> LLMResult:
         case_dir = Path(case_dir).resolve()
-        storage = ExecutionStorage(case_dir)
+        from .storage import MemoryOutputStorage
+        storage = MemoryOutputStorage(case_dir) if self.memory_outputs else ExecutionStorage(case_dir)
         storage.save_request(request)
         existing = storage.latest_result(request.request_id)
         if existing is not None:
@@ -239,6 +279,7 @@ class LLMExecutor:
         transformations = []
         raw_text = response.output_text
         raw_hash = text_digest(raw_text) if raw_text is not None else None
+        raw_byte_length = len(raw_text.encode('utf-8')) if raw_text is not None else None
         normalized_hash = raw_hash
         if raw_text is not None:
             stripped = strip_code_fence(raw_text)
@@ -293,11 +334,12 @@ class LLMExecutor:
                     status = ExecutionStatus.INVALID_OUTPUT
                     disposition = ExecutionDisposition.TERMINAL
                     error_category = "structural_validation"
-                    error_message = str(exc)
+                    safe_errors = _safe_structural_errors(request.stage, exc)
+                    error_message = "; ".join(safe_errors)
                     validation = ValidationResult(
                         structural=ValidationState.FAILED,
                         semantic=ValidationState.NOT_RUN,
-                        errors=(str(exc),),
+                        errors=safe_errors,
                     )
                 else:
                     normalization_failed = False
@@ -338,7 +380,9 @@ class LLMExecutor:
                         normalization_failed = True
                     if not normalization_failed:
                         try:
-                            semantic_problems = validate_semantics(request.stage, validated, inputs)
+                            semantic_problems = (self.reasoning_validator(response.output_text or "", validated, response, inputs)
+                                if request.stage == StageName.REASONING and self.reasoning_validator is not None
+                                else validate_semantics(request.stage, validated, inputs))
                         except Exception as exc:
                             semantic_problems = [f"semantic checker failed: {type(exc).__name__}: {exc}"]
                     else:
@@ -346,6 +390,14 @@ class LLMExecutor:
                     if normalization_failed:
                         pass
                     elif semantic_problems:
+                        if request.stage == StageName.REASONING and self.rejected_reasoning_sink is not None:
+                            # Privacy gate and bounded storage live in the B sink. Never
+                            # turn a rejected paid result into success or retry it.
+                            try:
+                                self.rejected_reasoning_sink(response.output_text or "", validated,
+                                                             semantic_problems, response, inputs)
+                            except Exception:
+                                pass  # Original signed failure remains authoritative.
                         status = ExecutionStatus.INVALID_OUTPUT
                         disposition = ExecutionDisposition.TERMINAL
                         error_category = "semantic_validation"
@@ -482,7 +534,8 @@ class LLMExecutor:
             requested_service_tier=response.requested_service_tier,
             actual_service_tier=response.actual_service_tier,
             provider_ms=provider_ms, validation_ms=validation_ms,
-            total_ms=latency_ms, raw_sha256=raw_hash, normalized_sha256=normalized_hash,
+            total_ms=latency_ms, raw_sha256=raw_hash, raw_byte_length=raw_byte_length,
+            normalized_sha256=normalized_hash,
             normalization_changed=bool(transformations), transformations=tuple(transformations),
             structural=validation.structural.value, semantic=validation.semantic.value,
             rule_ids=(error_category,) if error_category in safe_rules else (),

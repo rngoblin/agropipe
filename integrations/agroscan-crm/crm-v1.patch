@@ -1,0 +1,376 @@
+diff --git a/app/actions.php b/app/actions.php
+index 566bd14..ed82fc1 100644
+--- a/app/actions.php
++++ b/app/actions.php
+@@ -30,13 +30,11 @@ function action(string $action): string {
+  case 'case_create':
+   $key=value('creation_key',64,true);if(!preg_match('/^[a-f0-9]{64}$/D',$key))fail(422,'Обновите форму кейса');$key=hash('sha256',uid().':'.$key);
+   $client=number('client_id');$title=value('title',190,true);$crop=value('crop',160);$description=value('description',20000);$assigned=user()['role']==='MANAGER'?uid():assignee();
+-  $id=transaction(function()use($client,$title,$crop,$description,$assigned,$key){global $pdo;
+-   $c=row('clients',$client,true);$existing=db('SELECT id FROM cases WHERE creation_key=?',[$key])->fetchColumn();if($existing)return (int)$existing;$free=!(bool)$c['first_free_used'];$payment=null;
+-   if($free){db('UPDATE clients SET first_free_used=1 WHERE id=?',[$client]);}
+-   else {$p=db("SELECT * FROM payments WHERE client_id=? AND status='PAID' AND used_cases<case_limit AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP()) ORDER BY (expires_at IS NULL),expires_at,id LIMIT 1 FOR UPDATE",[$client])->fetch();
+-    if(!$p)fail(422,'Лимит исчерпан: сначала зарегистрируйте оплату');$payment=(int)$p['id'];db('UPDATE payments SET used_cases=used_cases+1 WHERE id=?',[$payment]);}
++  try {$id=transaction(function()use($client,$title,$crop,$description,$assigned,$key){global $pdo;
++   $c=row('clients',$client,true);$existing=db('SELECT id FROM cases WHERE client_id=? AND creation_key=?',[$client,$key])->fetchColumn();if($existing)return (int)$existing;
++   [$free,$payment]=allocateCaseSlot($c);
+    db('INSERT INTO cases(client_id,title,crop,description,assigned_to,payment_id,is_free,creation_key) VALUES(?,?,?,?,?,?,?,?)',[$client,$title,$crop,$description,$assigned,$payment,(int)$free,$key]);$id=(int)$pdo->lastInsertId();audit('create','case',$id,['payment_id'=>$payment,'free'=>$free]);return $id;
+-  });return '/admin/?page=case&id='.$id;
++  });}catch(CaseQuotaExhausted){fail(422,'Лимит исчерпан: сначала зарегистрируйте оплату');}return '/admin/?page=case&id='.$id;
+  case 'payment_create':
+   permit('finance');$client=number('client_id');$planCode=value('plan_code',30,true);$reference=value('reference');
+   $id=transaction(function()use($client,$planCode,$reference){global $pdo;row('clients',$client,true);$p=db('SELECT * FROM plans WHERE code=? AND active=1',[$planCode])->fetch();if(!$p)fail(422,'Тариф недоступен');
+diff --git a/app/bootstrap.php b/app/bootstrap.php
+index 5e7864d..38394a4 100644
+--- a/app/bootstrap.php
++++ b/app/bootstrap.php
+@@ -23,6 +23,8 @@ if(PHP_SAPI!=='cli' && $config['session_secure'] && !$httpsEnabled) {
+  http_response_code(400);exit('Для CRM требуется HTTPS');
+ }
+ require __DIR__.'/core.php';
++require __DIR__.'/case_billing.php';
++require __DIR__.'/v7_commercial.php';
+ require __DIR__.'/actions.php';
+ set_exception_handler(function(Throwable $error): void {
+  global $pdo;
+diff --git a/app/case_billing.php b/app/case_billing.php
+new file mode 100644
+index 0000000..09b6083
+--- /dev/null
++++ b/app/case_billing.php
+@@ -0,0 +1,31 @@
++<?php
++declare(strict_types=1);
++
++final class CaseQuotaExhausted extends RuntimeException {}
++
++function eligibleCasePayments(int $client, bool $requireCapacity = false, bool $lock = false): array {
++    return db(
++        "SELECT id,plan_code,case_limit,used_cases,UNIX_TIMESTAMP(expires_at) AS expiry
++         FROM payments WHERE client_id=? AND status='PAID'
++         AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP())"
++        . ($requireCapacity ? ' AND used_cases<case_limit' : '')
++        . ' ORDER BY (expires_at IS NULL),expires_at,id'
++        . ($lock ? ' LIMIT 1 FOR UPDATE' : ''),
++        [$client]
++    )->fetchAll();
++}
++
++// Both entry points call this inside their transaction with the same client row locked.
++function allocateCaseSlot(array $client): array {
++    $id = (int)$client['id'];
++    if (!(bool)$client['first_free_used']) {
++        db('UPDATE clients SET first_free_used=1 WHERE id=?', [$id]);
++        return [true, null];
++    }
++    $payment = eligibleCasePayments($id, true, true)[0] ?? null;
++    if ($payment === null) {
++        throw new CaseQuotaExhausted();
++    }
++    db('UPDATE payments SET used_cases=used_cases+1 WHERE id=?', [$payment['id']]);
++    return [false, (int)$payment['id']];
++}
+diff --git a/app/v7_commercial.php b/app/v7_commercial.php
+new file mode 100644
+index 0000000..78049c4
+--- /dev/null
++++ b/app/v7_commercial.php
+@@ -0,0 +1,151 @@
++<?php
++declare(strict_types=1);
++
++const V7_CONTRACT = 'agro.v7.crm/v1';
++const V7_CASE_STATUS = [
++    'QUEUED' => 'NEW', 'CLARIFY' => 'WAITING', 'RUNNING' => 'IN_PROGRESS',
++    'AWAITING_AUTHORITY' => 'WAITING', 'HOLD' => 'WAITING',
++    'DELIVERY_UNKNOWN' => 'WAITING', 'DELIVERED' => 'READY', 'REJECTED' => 'CLOSED',
++];
++
++function v7TokenVerifier(array $config): ?string {
++    $value = $config['v7_crm_token_sha256'] ?? null;
++    return is_string($value) && preg_match('/\A[a-f0-9]{64}\z/D', $value) ? $value : null;
++}
++
++function v7ReportsAvailable(): bool {
++    return (bool)db(
++        "SELECT 1 FROM information_schema.tables
++         WHERE table_schema=DATABASE() AND table_name='v7_delivered_reports'"
++    )->fetchColumn();
++}
++
++function v7Reference(mixed $value, string $pattern): string {
++    if (!is_string($value) || !preg_match($pattern, $value)) {
++        throw new DomainException('invalid_request', 400);
++    }
++    return $value;
++}
++
++function v7Member(array $body, bool $lock = false): array {
++    $bot = v7Reference($body['bot'] ?? null, '/\A[a-zA-Z0-9_-]{1,80}\z/D');
++    $subject = v7Reference($body['max_user'] ?? null, '/\A[1-9][0-9]{0,19}\z/D');
++    $member = db(
++        'SELECT m.id AS membership_id,m.active,c.id,a.enabled,c.first_free_used
++         FROM v7_max_memberships m JOIN clients c ON c.id=m.client_id
++         JOIN v7_max_access a ON a.client_id=c.id WHERE m.bot=? AND m.max_user=?'
++        . ($lock ? ' FOR UPDATE' : ''), [$bot,$subject]
++    )->fetch();
++    if (!$member || !(bool)$member['active'] || !(bool)$member['enabled']) {
++        throw new DomainException('access_denied', 403);
++    }
++    return $member;
++}
++
++function v7Entitlement(array $member): array {
++    $client = (int)$member['id'];
++    $payments = eligibleCasePayments($client);
++    if (!$payments && db("SELECT 1 FROM payments WHERE client_id=? AND status='PAID' LIMIT 1", [$client])->fetchColumn()) {
++        throw new DomainException('access_denied', 403);
++    }
++    $free = !(bool)$member['first_free_used'];
++    $remaining = (int)$free;
++    $selected = $payments[0] ?? null;
++    foreach ($payments as $payment) {
++        $left = (int)$payment['case_limit'] - (int)$payment['used_cases'];
++        if ($left > 0 && $remaining === (int)$free) {
++            $selected = $payment;
++        }
++        $remaining += $left;
++    }
++    return [
++        'state' => 'ACTIVE', 'company' => (string)$client, 'employee' => (string)$member['membership_id'],
++        'plan' => $free || !$selected ? 'FIRST_FREE' : $selected['plan_code'],
++        'remaining' => $remaining,
++        'expires_at' => $selected && $selected['expiry'] !== null ? (int)$selected['expiry'] : null,
++    ];
++}
++
++function v7DeliveredPdf(array $body): array {
++    $report = $body['report'] ?? null;
++    if (!is_array($report)) {
++        throw new DomainException('invalid_report', 400);
++    }
++    $id = v7Reference($report['id'] ?? null, '/\A[a-f0-9]{32}\z/D');
++    $sha = v7Reference($report['sha256'] ?? null, '/\A[a-f0-9]{64}\z/D');
++    $base64 = $report['pdf_base64'] ?? null;
++    $pdf = is_string($base64) && strlen($base64) <= 4194304 ? base64_decode($base64, true) : false;
++    if ($pdf === false || !str_starts_with($pdf, '%PDF-') || !hash_equals($sha, hash('sha256', $pdf))) {
++        throw new DomainException('invalid_report', 400);
++    }
++    return [$id,$sha,$pdf];
++}
++
++function v7SyncCase(string $key, string $idempotency, string $digest, array $body): array {
++    global $pdo;
++    $sequence = $body['sequence'] ?? null;
++    $revision = $body['revision'] ?? null;
++    $state = $body['status'] ?? null;
++    $charge = $body['charge'] ?? null;
++    if (!is_int($sequence) || $sequence < 1 || $sequence > 10000
++        || !is_int($revision) || $revision < 1 || $revision > 1000
++        || !is_string($state) || !isset(V7_CASE_STATUS[$state]) || !is_bool($charge)
++        || !hash_equals("$key:$sequence", $idempotency)
++        || ($state !== 'DELIVERED' && array_key_exists('report', $body))
++        || (!$charge && in_array($state, ['RUNNING','AWAITING_AUTHORITY','DELIVERY_UNKNOWN','DELIVERED'], true))) {
++        throw new DomainException('invalid_request', 400);
++    }
++    $member = v7Member($body, true);
++    $entitlement = v7Entitlement($member);
++    if (($body['company'] ?? null) !== $entitlement['company']
++        || ($body['employee'] ?? null) !== $entitlement['employee']) {
++        throw new DomainException('access_denied', 403);
++    }
++    $sync = db(
++        'SELECT s.*,c.client_id FROM v7_case_sync s JOIN cases c ON c.id=s.case_id WHERE s.case_key=? FOR UPDATE',
++        [$key]
++    )->fetch();
++    if ($sync && ((int)$sync['client_id'] !== (int)$member['id']
++        || (int)$sync['membership_id'] !== (int)$member['membership_id'])) {
++        throw new DomainException('access_denied', 403);
++    }
++    if ($sync && $sequence === (int)$sync['sequence'] && hash_equals($sync['request_sha256'], $digest)) {
++        return v7CaseAck($sync['case_id'], $entitlement, $sequence, (bool)$sync['charged']);
++    }
++    if ($sequence !== ($sync ? (int)$sync['sequence'] + 1 : 1)
++        || ($sync && ((int)$sync['revision'] > $revision || ((bool)$sync['charged'] && !$charge)
++             || in_array($sync['state'], ['DELIVERED','REJECTED'], true)))
++        || ($state === 'DELIVERED' && (!$sync || !in_array($sync['state'], ['AWAITING_AUTHORITY','DELIVERY_UNKNOWN'], true)))) {
++        throw new DomainException('sync_conflict', 409);
++    }
++    $pdf = $state === 'DELIVERED' ? v7DeliveredPdf($body) : null;
++    if ($sync) {
++        $id = (int)$sync['case_id'];
++    } else {
++        db('INSERT INTO cases(client_id,creation_key,title,status) VALUES(?,?,?,?)',
++           [$member['id'],hash('sha256', V7_CONTRACT . ':' . $key),'Диагностика АГРОСКАН V7',V7_CASE_STATUS[$state]]);
++        $id = (int)$pdo->lastInsertId();
++        db(
++            'INSERT INTO v7_case_sync(case_key,case_id,membership_id,sequence,revision,state,request_sha256)
++             VALUES(?,?,?,?,?,?,?)', [$key,$id,$member['membership_id'],$sequence,$revision,$state,$digest]
++        );
++    }
++    if ($charge && (!$sync || !(bool)$sync['charged'])) {
++        [$free,$payment] = allocateCaseSlot($member);
++        db('UPDATE cases SET is_free=?,payment_id=? WHERE id=?', [(int)$free,$payment,$id]);
++        audit('v7_quota_consumed','case',$id);
++    }
++    if ($pdf !== null) {
++        db('INSERT INTO v7_delivered_reports(case_id,report_key,sha256,pdf) VALUES(?,?,?,?)', [$id,...$pdf]);
++    }
++    db('UPDATE cases SET status=? WHERE id=?', [V7_CASE_STATUS[$state],$id]);
++    db('UPDATE v7_case_sync SET sequence=?,revision=?,state=?,request_sha256=?,charged=? WHERE case_key=?',
++       [$sequence,$revision,$state,$digest,(int)$charge,$key]);
++    audit('v7_case_synced','case',$id,['state'=>$state,'sequence'=>$sequence]);
++    return v7CaseAck($id, $entitlement, $sequence, $charge);
++}
++
++function v7CaseAck(int|string $case, array $entitlement, int $sequence, bool $charged): array {
++    return ['case'=>(string)$case, 'company'=>$entitlement['company'], 'employee'=>$entitlement['employee'],
++            'sequence'=>$sequence, 'charged'=>$charged];
++}
+diff --git a/app/views.php b/app/views.php
+index 2a4732d..8258667 100644
+--- a/app/views.php
++++ b/app/views.php
+@@ -71,10 +71,11 @@ case 'client':
+  [$s,$a]=scope();foreach(db('SELECT * FROM cases WHERE client_id=?'.$s.' ORDER BY id DESC LIMIT 100',array_merge([$id],$a)) as $c)echo '<a class="activity" href="?page=case&id='.(int)$c['id'].'"><strong>#'.(int)$c['id'].' '.e($c['title']).'</strong>'.badge($c['status']).'<small>'.e($c['created_at']).'</small></a>';echo '</section><section class="panel"><h2>История заявок</h2>';
+  foreach(db('SELECT * FROM leads WHERE client_id=?'.$s.' ORDER BY id DESC LIMIT 100',array_merge([$id],$a)) as $l)echo '<a class="activity" href="?page=lead&id='.(int)$l['id'].'"><strong>Заявка #'.(int)$l['id'].'</strong>'.badge($l['status']).'<small>'.e($l['created_at']).'</small></a>';echo '</section>';comments('client',$id);break;
+ case 'case':
+- $id=(int)($_GET['id']??0);$r=row('cases',$id);entityAccess('case',$r);$client=row('clients',(int)$r['client_id']);echo '<section class="panel"><h2>'.e($r['title']).' <small>#'.$id.'</small></h2><p><a href="?page=client&id='.(int)$client['id'].'">'.e($client['name']).'</a> · '.e($r['crop']).' · '.($r['is_free']?'Первый бесплатный кейс':'Оплаченный кейс').'</p><p>'.nl2br(e($r['description'])).'</p>';
++ $id=(int)($_GET['id']??0);$r=row('cases',$id);entityAccess('case',$r);$client=row('clients',(int)$r['client_id']);echo '<section class="panel"><h2>'.e($r['title']).' <small>#'.$id.'</small></h2><p><a href="?page=client&id='.(int)$client['id'].'">'.e($client['name']).'</a> · '.e($r['crop']).' · '.($r['is_free']?'Первый бесплатный кейс':($r['payment_id']?'Оплаченный кейс':'Лимит ещё не списан')).'</p><p>'.nl2br(e($r['description'])).'</p>';
+  startForm('case_update',['id'=>$id]);statusField(['NEW','IN_PROGRESS','WAITING','READY','CLOSED'],$r['status']);assignField($r['assigned_to']);endForm();echo '</section><section class="panel"><h2>Фотографии</h2><div class="photos">';
+  foreach(db('SELECT * FROM files WHERE case_id=? ORDER BY id',[$id]) as $f)echo '<a href="?page=file&id='.(int)$f['id'].'" target="_blank" rel="noopener"><img loading="lazy" src="?page=file&id='.(int)$f['id'].'" alt="'.e($f['original_name']).'"><small>'.e($f['original_name']).'</small></a>';echo '</div><form method="post" enctype="multipart/form-data">'.csrfField().'<input type="hidden" name="action" value="upload"><input type="hidden" name="case_id" value="'.$id.'"><label>Фото: JPEG, PNG, WebP · до 8 МБ<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required></label><button>Загрузить фото</button></form></section>';
+  echo '<section class="panel"><h2>Заключения PDF</h2><p class="muted">Выданные версии неизменяемы. Для исправления создайте новое заключение. Скачайте PDF и передайте клиенту защищённым каналом.</p>';
++ if(v7ReportsAvailable() && db('SELECT 1 FROM v7_delivered_reports WHERE case_id=?',[$id])->fetchColumn())echo '<article class="comment"><a href="?page=v7_pdf&id='.$id.'">Скачать заключение АГРОСКАН V7 ↓</a></article>';
+  foreach(db('SELECT r.*,u.name FROM reports r JOIN users u ON u.id=r.user_id WHERE case_id=? ORDER BY id DESC',[$id]) as $report){if(!can('reports')&&!$report['issued_at'])continue;echo '<article class="comment"><strong>Заключение #'.(int)$report['id'].'</strong><p>'.($report['issued_at']?'Выдано: '.e($report['issued_at']).' UTC':'Черновик').' · '.e($report['name']).'</p><p>'.nl2br(e($report['findings'])).'</p><p>'.nl2br(e($report['recommendations'])).'</p><a href="?page=pdf&id='.(int)$report['id'].'">Скачать PDF ↓</a>';if(can('reports')&&!$report['issued_at']){startForm('report_issue',['id'=>$report['id']]);endForm('Выдать заключение');}echo '</article>';}
+  if(can('reports')){startForm('report_create',['case_id'=>$id]);area('Результаты диагностики','findings','',true);area('Рекомендации','recommendations','',true);endForm('Сохранить заключение');}echo '</section>';comments('case',$id);break;
+ case 'payments':
+@@ -89,7 +90,7 @@ case 'users':
+  echo '<section class="panel"><h2>Новый сотрудник</h2>';startForm('user_create');field('Имя','name','','text',true);field('Email','email','','email',true);field('Пароль (от 12 символов)','password','','password',true);echo '<label>Роль<select name="role">'.selectOptions(['MANAGER'=>'Менеджер','ADMIN'=>'Администратор','OWNER'=>'Владелец']).'</select></label>';endForm('Создать сотрудника');echo '</section><section class="panel"><h2>Сотрудники</h2>';
+  foreach(db('SELECT id,name,email,role,active FROM users ORDER BY id') as $u){echo '<article class="comment"><strong>'.e($u['name']).'</strong><p>'.e($u['email']).'</p>';startForm('user_update',['id'=>$u['id']]);echo '<label>Роль<select name="role">'.selectOptions(['MANAGER'=>'Менеджер','ADMIN'=>'Администратор','OWNER'=>'Владелец'],$u['role']).'</select></label><label>Доступ<select name="active">'.selectOptions(['1'=>'Активен','0'=>'Отключён'],$u['active']).'</select></label>';field('Новый пароль (необязательно)','password','','password');endForm();echo '</article>';}echo '</section>';break;
+ case 'analytics':
+- $revenue=(int)db("SELECT COALESCE(SUM(amount),0) FROM payments WHERE status='PAID'")->fetchColumn();$month=(int)db("SELECT COALESCE(SUM(amount),0) FROM payments WHERE status='PAID' AND paid_at>=DATE_FORMAT(UTC_TIMESTAMP(),'%Y-%m-01')")->fetchColumn();$leads=(int)db('SELECT COUNT(*) FROM leads')->fetchColumn();$won=(int)db("SELECT COUNT(*) FROM leads WHERE status='WON'")->fetchColumn();$used=(int)db('SELECT COUNT(*) FROM cases WHERE is_free=0')->fetchColumn();
++ $revenue=(int)db("SELECT COALESCE(SUM(amount),0) FROM payments WHERE status='PAID'")->fetchColumn();$month=(int)db("SELECT COALESCE(SUM(amount),0) FROM payments WHERE status='PAID' AND paid_at>=DATE_FORMAT(UTC_TIMESTAMP(),'%Y-%m-01')")->fetchColumn();$leads=(int)db('SELECT COUNT(*) FROM leads')->fetchColumn();$won=(int)db("SELECT COUNT(*) FROM leads WHERE status='WON'")->fetchColumn();$used=(int)db('SELECT COUNT(*) FROM cases WHERE payment_id IS NOT NULL')->fetchColumn();
+  echo '<div class="metrics">';foreach([['Выручка за всё время',money($revenue)],['Выручка за месяц',money($month)],['Конверсия заявок',$leads?round(100*$won/$leads,1).'%':'0%'],['Оплаченных кейсов использовано',$used]] as [$title,$v])echo '<article class="metric"><span>'.e($title).'</span><strong>'.e($v).'</strong></article>';echo '</div><div class="columns"><section class="panel"><h2>Кейсы по статусам</h2>';
+  foreach(db('SELECT status,COUNT(*) AS total FROM cases GROUP BY status') as $r)echo '<div class="activity">'.badge($r['status']).'<strong>'.(int)$r['total'].'</strong></div>';echo '</section><section class="panel"><h2>Нагрузка команды</h2>';
+  foreach(db("SELECT u.name,COUNT(c.id) total FROM users u LEFT JOIN cases c ON c.assigned_to=u.id AND c.status IN ('NEW','IN_PROGRESS','WAITING') GROUP BY u.id,u.name ORDER BY total DESC") as $r)echo '<div class="activity"><span>'.e($r['name']).'</span><strong>'.(int)$r['total'].'</strong></div>';echo '</section></div><section class="panel"><h2>Оплаты по месяцам (UTC)</h2>';
+diff --git a/database/migrations/005_agroscan_v7.sql b/database/migrations/005_agroscan_v7.sql
+new file mode 100644
+index 0000000..29383ae
+--- /dev/null
++++ b/database/migrations/005_agroscan_v7.sql
+@@ -0,0 +1,38 @@
++-- Optional V7 integration. Apply manually after backup and review.
++CREATE TABLE IF NOT EXISTS v7_max_access (
++    client_id BIGINT UNSIGNED PRIMARY KEY,
++    enabled TINYINT NOT NULL DEFAULT 0,
++    FOREIGN KEY (client_id) REFERENCES clients(id)
++) ENGINE=InnoDB;
++
++CREATE TABLE IF NOT EXISTS v7_max_memberships (
++    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
++    client_id BIGINT UNSIGNED NOT NULL,
++    bot VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
++    max_user VARCHAR(20) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
++    active TINYINT NOT NULL DEFAULT 0,
++    UNIQUE KEY (bot,max_user),
++    FOREIGN KEY (client_id) REFERENCES clients(id)
++) ENGINE=InnoDB;
++
++CREATE TABLE IF NOT EXISTS v7_case_sync (
++    case_key CHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
++    case_id BIGINT UNSIGNED NOT NULL UNIQUE,
++    membership_id BIGINT UNSIGNED NOT NULL,
++    sequence INT UNSIGNED NOT NULL,
++    revision INT UNSIGNED NOT NULL,
++    state VARCHAR(30) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
++    request_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
++    charged TINYINT NOT NULL DEFAULT 0,
++    FOREIGN KEY (case_id) REFERENCES cases(id),
++    FOREIGN KEY (membership_id) REFERENCES v7_max_memberships(id)
++) ENGINE=InnoDB;
++
++CREATE TABLE IF NOT EXISTS v7_delivered_reports (
++    case_id BIGINT UNSIGNED PRIMARY KEY,
++    report_key CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
++    sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
++    pdf MEDIUMBLOB NOT NULL,
++    received_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    FOREIGN KEY (case_id) REFERENCES cases(id)
++) ENGINE=InnoDB;
+diff --git a/public/admin/index.php b/public/admin/index.php
+index dfb2973..f669d53 100644
+--- a/public/admin/index.php
++++ b/public/admin/index.php
+@@ -33,6 +33,15 @@ if($page==='file'){
+  $f=row('files',$id);entityAccess('case',row('cases',(int)$f['case_id']));$file=$config['storage'].'/'.$f['stored_name'];if(!is_file($file))fail(404,'Файл отсутствует');
+  header('Content-Type: '.$f['mime']);header('Content-Disposition: inline; filename="photo-'.(int)$f['id'].'"');header('Content-Length: '.filesize($file));readfile($file);exit;
+ }
++if($page==='v7_pdf' && v7ReportsAvailable()){
++ $id=filter_var($_GET['id']??'',FILTER_VALIDATE_INT);if(!$id||$id<1)fail(404,'Заключение не найдено');
++ entityAccess('case',row('cases',$id));
++ $report=db('SELECT sha256,pdf FROM v7_delivered_reports WHERE case_id=?',[$id])->fetch();
++ if(!$report || !hash_equals($report['sha256'],hash('sha256',$report['pdf'])))fail(404,'Заключение не найдено');
++ audit('download','v7_report',$id);header('Content-Type: application/pdf');
++ header('Content-Disposition: attachment; filename="agroscan-v7-'.$id.'.pdf"');
++ header('Content-Length: '.strlen($report['pdf']));echo $report['pdf'];exit;
++}
+ if($page==='pdf'){
+  $id=filter_var($_GET['id']??'',FILTER_VALIDATE_INT);if(!$id||$id<1)fail(404,'Заключение не найдено');$r=row('reports',$id);$c=row('cases',(int)$r['case_id']);entityAccess('case',$c);
+  if(!$r['issued_at'])permit('reports');$client=row('clients',(int)$c['client_id']);
+diff --git a/public/api/agroscan-v1.php b/public/api/agroscan-v1.php
+new file mode 100644
+index 0000000..3a85846
+--- /dev/null
++++ b/public/api/agroscan-v1.php
+@@ -0,0 +1,51 @@
++<?php
++declare(strict_types=1);
++require dirname(__DIR__,2).'/app/bootstrap.php';
++
++function v7Reply(int $status, array $data): never {
++    http_response_code($status);
++    header('Content-Type: application/json; charset=utf-8');
++    exit(json_encode(['schema'=>V7_CONTRACT] + $data, JSON_THROW_ON_ERROR));
++}
++
++$verifier = v7TokenVerifier($config);
++$authorization = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
++if ($verifier === null) {
++    v7Reply(404, ['error'=>'unavailable']);
++}
++if (!is_string($authorization) || !preg_match('/\ABearer ([a-zA-Z0-9_-]{43,128})\z/D', $authorization, $match)
++    || !hash_equals($verifier, hash('sha256', $match[1]))) {
++    v7Reply(401, ['error'=>'unauthenticated']);
++}
++if (strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0])) !== 'application/json') {
++    v7Reply(415, ['error'=>'json_required']);
++}
++$content = file_get_contents('php://input', false, null, 0, 4300001);
++if ($content === false || strlen($content) > 4300000) {
++    v7Reply(413, ['error'=>'too_large']);
++}
++try {
++    $data = json_decode($content, true, 12, JSON_THROW_ON_ERROR);
++    if (!is_array($data) || ($data['schema'] ?? null) !== V7_CONTRACT) {
++        v7Reply(400, ['error'=>'invalid_schema']);
++    }
++    $resource = $_GET['resource'] ?? null;
++    if ($resource === 'entitlement' && $_SERVER['REQUEST_METHOD'] === 'POST') {
++        v7Reply(200, transaction(fn() => v7Entitlement(v7Member($data))));
++    }
++    if ($resource === 'case' && $_SERVER['REQUEST_METHOD'] === 'PUT') {
++        $key = v7Reference($_GET['key'] ?? null, '/\A[a-f0-9]{32}\z/D');
++        $idem = (string)($_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? '');
++        v7Reply(200, transaction(fn() => v7SyncCase($key, $idem, hash('sha256', $content), $data)));
++    }
++    v7Reply(405, ['error'=>'unsupported_operation']);
++} catch (CaseQuotaExhausted) {
++    v7Reply(422, ['error'=>'quota_exhausted']);
++} catch (DomainException $error) {
++    v7Reply($error->getCode(), ['error'=>$error->getMessage()]);
++} catch (JsonException) {
++    v7Reply(400, ['error'=>'invalid_json']);
++} catch (Throwable) {
++    error_log('AGROSCAN CRM: V7 commercial request failed');
++    v7Reply(503, ['error'=>'temporarily_unavailable']);
++}

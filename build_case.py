@@ -19,6 +19,7 @@ import re
 import sys
 import uuid
 from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,7 +36,9 @@ from artifact_contracts import (  # noqa: E402
 from i18n.loader import load_lang
 from survey_timing import survey_timing_from_mapping
 from gaps import ladder
-from version_rows import lead_established
+from diagnostic_presentation import diagnostic_status, diagnostic_footer
+from field_condition import field_condition
+from first_case_treatments import EXPECTED as FIRST_CASE_TREATMENTS, project as project_first_case_treatments
 from state_atomicity import (
     AtomicWriteConflict,
     atomic_append_text,
@@ -51,6 +54,10 @@ HERE = Path(__file__).resolve().parent
 
 FARM_KEYS = ("farm", "field", "area_ha", "sowing_date", "predecessor")
 BUILD_INPUT_MANIFEST_SCHEMA = "agro.build-input-manifest/v1.0"
+# The accepted first-case extraction records generic seed treatment and NPK,
+# but omits the seven named products. Its exact byte identity was reviewed;
+# any changed extraction with nonmatching treatment rows fails closed.
+FIRST_CASE_ACCEPTED_EXTRACTION_SHA256 = "319d546faae8c65c4351596a8abdb4a4471e5d35a920a090df415076cde0b981"
 
 
 def _input_row(path: Path, case_dir: Path, *, required: bool) -> dict:
@@ -100,6 +107,8 @@ def _build_input_snapshot(
         (extraction_path, True),
         (case_dir / "geo.json", False),
         (case_dir / "intake.md", False),
+        (case_dir / "treatment_history.md", False),
+        (case_dir / "agronomic_assessment.json", False),
         (HERE / "refbook" / "VERSION", False),
         (HERE / "i18n" / f"{lang}.yaml", True),
     ]
@@ -167,11 +176,16 @@ def format_treatment(t):
     return text
 
 
-def build_farm(extraction, t):
+def build_farm(extraction, t, *, has_owner_treatments: bool = False):
     fc = extraction.get("field_context", {})
     flags = extraction.get("evidence_flags", {})
     if not flags.get("farm_field_identified"):
-        return {"provided": False, "missing": t["farm_missing"], "note": t["farm_note"], "rows": []}
+        missing = t["farm_missing"]
+        if has_owner_treatments:
+            parts = missing.rsplit(" · ", 1)
+            if len(parts) == 2 and parts[1].casefold() == t["farm_label_treatments"].casefold():
+                missing = parts[0]
+        return {"provided": False, "missing": missing, "note": t["farm_note"], "rows": []}
     rows = []
     for key in FARM_KEYS:
         v = fc.get(key, {}).get("value")
@@ -182,6 +196,54 @@ def build_farm(extraction, t):
         rows.append({"param": t["farm_label_treatments"],
                      "value": "; ".join(format_treatment(x) for x in treatments)})
     return {"provided": True, "missing": "", "note": "", "rows": rows}
+
+
+def owner_treatment_history(case_dir: Path, extraction: dict, lang: str) -> dict | None:
+    """Copy only a verified owner projection into the report, never model output.
+
+    The first-case projection already checks the seven approved pairs and
+    privacy clearance. Both protected files must still agree at build time.
+    """
+    history_path = case_dir / "treatment_history.md"
+    if not history_path.is_file() or lang != "ru":
+        return None
+    intake_path = case_dir / "intake.md"
+    if not intake_path.is_file():
+        raise ArtifactContractError("owner treatment history has no intake source")
+    projected, intake_sha = project_first_case_treatments(intake_path.read_bytes(), case_dir.name)
+    if history_path.read_bytes() != projected:
+        raise ArtifactContractError("owner treatment projection differs from source intake")
+    line = projected.decode("utf-8").strip()
+    prefix = "обработка семян: "
+    if not line.casefold().startswith(prefix):
+        raise ArtifactContractError("owner treatment projection has unexpected structure")
+    parts = line[len(prefix):].split("; ")
+    rows = []
+    for part in parts:
+        match = re.fullmatch(r"(.+?)\s*[—–]\s*(\d+(?:[.,]\d+)?)\s*л/т", part.strip(), re.I)
+        if not match:
+            raise ArtifactContractError("owner treatment projection has invalid pair")
+        rows.append({"param": match[1].strip(), "value": f"{match[2]} л/т"})
+    if [(row["param"], Decimal(row["value"].split()[0].replace(",", "."))) for row in rows] != list(FIRST_CASE_TREATMENTS):
+        raise ArtifactContractError("owner treatment projection has unexpected pairs")
+    extraction_rows = (extraction.get("field_context") or {}).get("treatments") or []
+    if extraction_rows:
+        try:
+            extracted = [(row["what"].strip(), Decimal(row["value"].strip().lower().removesuffix("л/т").strip().replace(",", "."))) for row in extraction_rows]
+        except (KeyError, AttributeError, InvalidOperation):
+            extracted = None
+        extraction_path = case_dir / "extraction.json"
+        accepted_generic = (case_dir.name == "2026-10-20_001" and
+                            extraction_path.is_file() and
+                            sha256_file(extraction_path) == FIRST_CASE_ACCEPTED_EXTRACTION_SHA256)
+        if extracted != list(FIRST_CASE_TREATMENTS) and not accepted_generic:
+            raise ArtifactContractError("extraction treatment conflicts with owner source")
+    return {
+        "provenance": "owner-provided",
+        "intake_sha256": intake_sha,
+        "projection_sha256": "sha256:" + sha256_file(history_path),
+        "items": rows,
+    }
 
 
 MAX_CAPTION = 140
@@ -292,22 +354,9 @@ def _canonical_survey_timing(case_dir: Path, applicability: dict):
     return geo_timing
 
 
-def build_footer(objects, applicability_level, t):
-    clauses = [t["footer_no_visit"]]
-    # «вид определён» – то же правило 4, что у карточки заключения и листа
-    # решения (version_rows.py), а не свой порог «ведущая >= 50»: иначе футер
-    # и карточка одного документа расходились (TAILS.md, AUDIT.md В2)
-    established = [o for o in objects if o.get("versions") and lead_established(o["versions"])]
-    if not established:
-        clauses.append(t["footer_species_none"])
-    elif len(established) == len(objects):
-        clauses.append(t["footer_species_all"])
-    else:
-        clauses.append(t["footer_species_partial"])
-    if applicability_level != "актуально":
-        clauses.append(t["footer_conditional"])
-        clauses.append(t["footer_not_a_basis"])
-    return " · ".join(clauses)
+def build_footer(objects, applicability_level, t, *, reasoning=None, extraction=None, score=None):
+    status = diagnostic_status(reasoning or {"objects": objects}, extraction, score)
+    return diagnostic_footer(status, applicability_level, t)
 
 
 def read_presenter(case_dir):
@@ -322,6 +371,31 @@ def read_presenter(case_dir):
             value = value.strip()
             return "" if value in ("", "не заявлено") else value
     return ""
+
+
+# Решение владельца B2: номер поля можно показать в документе, но он остаётся
+# на стороне А. EXTRACTION обязан держать field пустым (EXTRACTION_2.0.md,
+# правило 0), поэтому источник здесь ровно один – анкета приёма, и
+# происхождение проставляется явно, а не угадывается потребителем.
+_FIELD_NOT_STATED = {"", "не заявлено", "не заявлен", "не заявлена", "-", "–"}
+
+
+def read_field_ref(case_dir):
+    intake_path = Path(case_dir) / "intake.md"
+    if not intake_path.is_file():
+        return None
+    for line in intake_path.read_text(encoding="utf-8").splitlines():
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        if key.strip() != "поле":
+            continue
+        value = value.strip()
+        if value.casefold() in _FIELD_NOT_STATED:
+            return None
+        return {"value": value, "source": "intake",
+                "provenance": "declared_by_sender_server_a"}
+    return None
 
 
 _ANGLES_RE = re.compile(r"^(\d+) ракурса(, нужно 3)?$")
@@ -347,7 +421,7 @@ def build_confidence_table(rows, t):
     return out
 
 
-def build_confidence_ladder(evidence_flags, t):
+def build_confidence_ladder(evidence_flags, t, *, score=None):
     """gaps.py.ladder() – флаг/трудозатраты/прирост/итог, языконезависимо.
     Здесь только перевод в отображаемые строки: имя признака – та же
     таблица score_criterion, что уже используют заголовки confidence_table
@@ -356,7 +430,7 @@ def build_confidence_ladder(evidence_flags, t):
     закрывает неопределённость» – аддитивно, само поле gaps (лид и items
     второго прохода) не заменяет, пока это отдельное решение не принято."""
     out = []
-    for s in ladder(evidence_flags):
+    for s in ladder(evidence_flags, score=score):
         out.append({
             "flag": s["flag"],
             "name": t["score_criterion"].get(s["flag"], s["flag"]),
@@ -505,6 +579,7 @@ def build(reasoning, score, case_dir, lang="ru"):
     protection_note = protection_note_for_report(
         reasoning_protection, reasoning.get("protection_note", "")
     )
+    owner_history = owner_treatment_history(case_dir, extraction, lang)
     return {
         "meta": {
             "case_id": case_dir.name,
@@ -536,7 +611,8 @@ def build(reasoning, score, case_dir, lang="ru"):
             "window": reasoning["verdict"]["window"],
             "applicability": appl,
         },
-        "farm": build_farm(extraction, t),
+        "farm": build_farm(extraction, t, has_owner_treatments=owner_history is not None),
+        "owner_treatment_history": owner_history,
         "crop": reasoning.get("crop", []),
         "observed": reasoning.get("observed", {}),
         "objects": objects,
@@ -568,9 +644,19 @@ def build(reasoning, score, case_dir, lang="ru"):
         "checked_absent": extraction.get("checked_absent", []) if lang == "ru" else [],
         "not_checked": extraction.get("not_checked", []) if lang == "ru" else [],
         "photos": photos,
-        "footer": build_footer(reasoning.get("objects", []), appl["level"], t),
+        "footer": build_footer(reasoning.get("objects", []), appl["level"], t,
+                               reasoning=reasoning, extraction=extraction, score=score),
         "confidence_table": build_confidence_table(conf["rows"], t),
-        "confidence_ladder": build_confidence_ladder(extraction.get("evidence_flags", {}), t),
+        "confidence_ladder": build_confidence_ladder(extraction.get("evidence_flags", {}), t, score=score),
+        # R10-H5-B. Статус посева считает код, а не модель: произвольной строке
+        # второго прохода здесь доверять нельзя (то же правило, что и для
+        # достоверности). Остальные три узла – сквозной перенос проверенного
+        # второго прохода, без интерпретации.
+        "field_condition": field_condition(extraction, score, reasoning),
+        "field_ref": read_field_ref(case_dir),
+        "plant_health": reasoning.get("plant_health", []),
+        "nutrition": reasoning.get("nutrition", []),
+        "agronomy": reasoning.get("agronomy", []),
     }
 
 

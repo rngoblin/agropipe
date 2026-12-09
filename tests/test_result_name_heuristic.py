@@ -174,14 +174,40 @@ def test_reasoning_package_still_rejects_person(text):
 
 
 @pytest.mark.fast
-def test_republic_region_still_blocks_the_reasoning_package_on_a():
-    # Пакет C (AUDIT_fable_2026-09-21.md, §1.6; TAILS.md Ф6): эта правка кейс из
-    # республики не чинит – region_oblast_only оставляет «Республика …», и пакет
-    # второго прохода на A отвергается правилом person, как раньше.
+def test_verified_republic_region_passes_reasoning_package_on_a():
     payload = json.dumps({
         "schema": "agro.extraction/v2.0",
         "identification": {"region": {"value": "Республика Башкортостан, село Байрамгулово",
                                        "confidence": 0.9, "source": "text"}},
     }, ensure_ascii=False).encode("utf-8")
-    with pytest.raises(PrivacyError, match="obvious identity"):
+    sanitized = json.loads(privacy.sanitize_json_artifact(payload, "extraction", "local_case"))
+    assert sanitized["identification"]["region"]["value"] == "Республика Башкортостан"
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("region", (
+    "Республика Иван Петров",
+    "Республика Башкортостан Иван Петров",
+))
+def test_region_field_rejects_unverified_person_name(region):
+    payload = json.dumps({"identification": {"region": {"value": region}}},
+                         ensure_ascii=False).encode("utf-8")
+    with pytest.raises(PrivacyError):
         privacy.sanitize_json_artifact(payload, "extraction", "local_case")
+
+
+@pytest.mark.fast
+def test_person_after_verified_region_is_rejected_before_coarsening():
+    payload = json.dumps({"identification": {"region": {
+        "value": "Республика Башкортостан, Иван Петров"}}},
+        ensure_ascii=False).encode("utf-8")
+    with pytest.raises(PrivacyError, match="region field contains an obvious identity"):
+        privacy.sanitize_json_artifact(payload, "extraction", "local_case")
+
+
+@pytest.mark.fast
+def test_verified_region_name_remains_rejected_in_other_fields():
+    with pytest.raises(PrivacyError, match="obvious identity"):
+        assert_json_safe({"note": "Республика Башкортостан"})
+    with pytest.raises(PrivacyError, match="obvious identity"):
+        assert_json_safe({"identification": {"region": {"source": "Республика Башкортостан"}}})

@@ -1,0 +1,31 @@
+catalog_revision,crop,card_id,differential_group,title,validation_status,source_audit
+2026-12-05.2,corn,corn-nclb,corn-leaf-marks,Северный гельминтоспориоз кукурузы (NCLB),scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,corn,corn-gls,corn-leaf-marks,Серая пятнистость листьев кукурузы,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,corn,corn-common-rust,corn-leaf-marks,Обыкновенная ржавчина кукурузы,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,corn,corn-southern-rust,corn-leaf-marks,Южная ржавчина кукурузы (Puccinia polysora),scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,corn,corn-rootworm,corn-lodging,Повреждение корней личинками Diabrotica,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,corn,corn-storm,corn-lodging,Повреждение кукурузы ветром или градом,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,corn,corn-common-smut,corn-smuts,Пузырчатая головня кукурузы,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,corn,corn-head-smut,corn-smuts,Пыльная головня кукурузы (Sporisorium reilianum),scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,corn,corn-fusarium-ear-rot,corn-ear-molds,"Фузариозная гниль початка, тип Fusarium verticillioides",scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,corn,corn-gibberella-ear-rot,corn-ear-molds,"Гиббереллёзная гниль початка, тип Fusarium graminearum",scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,sunflower,sunflower-rust,sunflower-leaf-lesions,Ржавчина подсолнечника,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,sunflower,sunflower-septoria,sunflower-leaf-lesions,Септориоз подсолнечника,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,sunflower,sunflower-alternaria,sunflower-leaf-lesions,Альтернариозная пятнистость подсолнечника,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,sunflower,sunflower-downy-mildew,sunflower-leaf-lesions,Ложная мучнистая роса подсолнечника,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,sunflower,sunflower-beetle,sunflower-leaf-loss,Объедание листьев подсолнечника насекомыми,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,sunflower,sunflower-hail,sunflower-leaf-loss,Градовое повреждение подсолнечника,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,sunflower,sunflower-phoma,sunflower-stem-lesions,Фомоз подсолнечника,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,sunflower,sunflower-phomopsis,sunflower-stem-lesions,Фомопсис подсолнечника,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,sunflower,sunflower-sclerotinia-head-rot,sunflower-head-rot,Белая гниль корзинки подсолнечника,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,sunflower,sunflower-rhizopus-head-rot,sunflower-head-rot,Сухая гниль корзинки подсолнечника,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,winter_wheat,wheat-stripe-rust,wheat-rust-pustules,Жёлтая ржавчина озимой пшеницы,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,winter_wheat,wheat-leaf-rust,wheat-rust-pustules,Бурая листовая ржавчина озимой пшеницы,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,winter_wheat,wheat-stem-rust,wheat-rust-pustules,Стеблевая ржавчина озимой пшеницы,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,winter_wheat,wheat-septoria,wheat-leaf-marks,Септориоз листьев озимой пшеницы (Zymoseptoria tritici),scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,winter_wheat,wheat-tan-spot,wheat-leaf-marks,Пиренофороз озимой пшеницы (жёлтая пятнистость),scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,winter_wheat,wheat-powdery-mildew,wheat-leaf-marks,Мучнистая роса озимой пшеницы,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,winter_wheat,wheat-leaf-beetle,wheat-leaf-marks,Повреждение злаковой пьявицей,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,winter_wheat,wheat-fusarium-head-blight,wheat-bleached-heads,Фузариоз колоса озимой пшеницы,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,winter_wheat,wheat-freeze,wheat-bleached-heads,Весеннее повреждение озимой пшеницы заморозком,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md
+2026-12-05.2,winter_wheat,wheat-take-all,wheat-bleached-heads,Офиоболёзная корневая гниль озимой пшеницы,scientific_validation_required,SCIENTIFIC-SOURCE-AUDIT.md

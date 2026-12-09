@@ -103,12 +103,14 @@ def _prepare_publishable_case(case_dir: Path, user_id: int | None = None) -> Non
     atomic_write_json(case_dir / "case.json", payload)
     conclusion = case_dir / f"{case_dir.name}_zakluchenie.pdf"
     decision = case_dir / f"{case_dir.name}_list.pdf"
+    report = case_dir / f"{case_dir.name}_otchet.pdf"
     atomic_write_bytes(conclusion, b"%PDF-1.4 fake conclusion")
     atomic_write_bytes(decision, b"%PDF-1.4 fake list")
+    atomic_write_bytes(report, b"%PDF-1.4 fake report")
     case_state.write_publication_manifest(
         case_dir,
         case_dir / "case.json",
-        [("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
+        [("report_pdf", report), ("zakluchenie_pdf", conclusion), ("list_pdf", decision)],
     )
     atomic_write_json(case_dir / "operator_metadata.json", {
         "schema": case_state.OPERATOR_METADATA_SCHEMA,

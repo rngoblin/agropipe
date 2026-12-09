@@ -272,6 +272,7 @@ def _openai_provider_config(limits: BoundaryLimits) -> OpenAIProviderConfig:
             ),
             reasoning_effort=reasoning_stage.reasoning_effort,
             temperature=_optional_float("AGROPIPE_B_OPENAI_TEMPERATURE"),
+            image_detail=os.environ.get("AGROPIPE_B_OPENAI_IMAGE_DETAIL", "auto"),
             stage_generation=stage_generation,
         )
     except ValueError as exc:
@@ -819,7 +820,19 @@ def _runtime_readiness(config: RuntimeConfig, state_store: SQLiteBJobStore) -> d
     }
 
 
-def _routed_readiness(config, state_store, routes):
+def _pilot_readiness(pilot_budget):
+    from .multi_case_budget import PilotBudgetStop
+    try:
+        status = pilot_budget.readiness()
+    except PilotBudgetStop:
+        # Never disclose guard exception text in startup or HTTP diagnostics.
+        return {'ready': False, 'reason': 'pilot_budget_guard_failed'}
+    if not status['policy_valid'] and status.get('accounting_mode') != 'observe-v1':
+        status['reason'] = 'pilot_policy_invalid'
+    return status
+
+
+def _routed_readiness(config, state_store, routes, case_budget=None, pilot_budget=None):
     base = _runtime_readiness(config,state_store)
     if not routes:
         return base
@@ -830,10 +843,27 @@ def _routed_readiness(config, state_store, routes):
                                          database_schema=state_store.SCHEMA_VERSION)
         except (ValueError, RuntimeError):
             statuses[key] = {'available':False,'compatible':False}
-    return {key:base[key] for key in ('ok','database','directories','free_bytes')} | {
+    result = {key:base[key] for key in ('ok','database','directories','free_bytes')} | {
         'routes':statuses,
         'provider_timeout_seconds':config.limits.max_provider_timeout_seconds,
         'execution_timeout_seconds':config.limits.execution_timeout_seconds}
+    from .reasoning_crypto import ReasoningKeys, EncryptionError
+    try:result['protected_reasoning'] = ReasoningKeys().check()
+    except EncryptionError:result['protected_reasoning'] = {'ready': False, 'reason': 'reasoning_key_unavailable'}
+    result['ok'] = result['ok'] and result['protected_reasoning']['ready']
+    if case_budget is not None:
+        result['first_case_budget'] = case_budget.readiness()
+        if pilot_budget is None:
+            result['ok'] = result['ok'] and result['first_case_budget']['ready']
+    infrastructure_ok = result['ok'] and all(v.get('available') is True and v.get('compatible') is True for v in statuses.values())
+    result['infrastructure_ok'] = bool(infrastructure_ok)
+    if pilot_budget is not None:
+        result['pilot_budget'] = _pilot_readiness(pilot_budget)
+        result['ok'] = result['ok'] and result['pilot_budget']['ready']
+        from .deployment_readiness import describe
+        result['deployment'] = describe(infrastructure_ok=infrastructure_ok, budget=result['pilot_budget'],
+            ledger=getattr(pilot_budget, 'ledger', None), state_store=state_store)
+    return result
 
 
 def _metadata_log(row: dict) -> None:
@@ -882,9 +912,47 @@ def main(argv: list[str] | None = None) -> int:
                     raise RuntimeError('routed runtime database schema incompatible')
         from .b_routes import load_catalog
         routes = load_catalog(route_catalog,release=config.expected_release_sha)
+    case_budget = None
+    budget_path = os.environ.get('AGROPIPE_R10_BUDGET_DB')
+    from .first_case_budget import require_runtime_ledger
+    require_runtime_ledger(config.port, config.provider_name, routes, budget_path)
+    if budget_path is not None:
+        from .first_case_budget import CaseBudget
+        if (config.port != 8444 or not routes or config.provider_name not in {'anthropic','openai'}
+                or any(bound.provider.provider_name != config.provider_name for bound in routes.values())):
+            raise RuntimeError('first-case budget requires isolated routed Anthropic 8444')
+        # Historical allowance remains visible but expired pricing can never
+        # admit its dispatch. The independent pilot policy has its own validity.
+        case_budget = CaseBudget(budget_path,
+                                 allow_expired_readonly=bool(os.environ.get('AGROPIPE_PILOT_BUDGET_DB')))
+    pilot_budget = None
+    pilot_budget_path = os.environ.get('AGROPIPE_PILOT_BUDGET_DB')
+    if config.port==8444 and config.provider_name=='openai':
+        from .deployment_readiness import hold_reason,REASONS
+        if (not pilot_budget_path or os.environ.get('AGROPIPE_COST_ACCOUNTING_MODE')!='production-v1'
+            or hold_reason() not in REASONS or not routes
+            or any(r.provider.provider_name!='openai' or r.provider.model_name!='gpt-5.6-sol' for r in routes.values())):raise RuntimeError('OpenAI production requires cumulative ledger and financial HOLD')
+    if pilot_budget_path is not None:
+        from .multi_case_budget import RoutedPilotBudget
+        if (config.port != 8444 or not routes or config.provider_name not in {'anthropic','openai'}
+                or not all(route.route.compatibility.job_protocol == '1.3'
+                           for route in routes.values())):
+            raise RuntimeError('pilot budget requires a scoped Anthropic pilot route on 8444')
+        evidence_path = _absolute_path('AGROPIPE_PILOT_PRICING_EVIDENCE')
+        pilot_budget = RoutedPilotBudget(
+            pilot_budget_path, evidence_path,
+            os.environ.get('AGROPIPE_PILOT_DECISION_SHA256', ''),
+        )
+    elif any(route.route.compatibility.job_protocol == '1.3'
+             for route in routes.values()):
+        raise RuntimeError('pilot route requires an independent persistent budget ledger')
     status = _safe_config_status(config, validated)
     if routes:
         status['routes'] = {key:value.route.readiness() for key,value in routes.items()}
+    if case_budget is not None:
+        status['first_case_budget'] = case_budget.snapshot()
+    if pilot_budget is not None:
+        status['pilot_budget'] = _pilot_readiness(pilot_budget)
     if args.action == "check-config":
         sys.stdout.buffer.write(canonical_json_bytes(status) + b"\n")
         return 0
@@ -913,6 +981,8 @@ def main(argv: list[str] | None = None) -> int:
         state_store=state_store,
         execution_profile_id=config.execution_profile,
         routes=routes, release=config.expected_release_sha,
+        case_budget=case_budget,
+        pilot_budget=pilot_budget,
         limits=config.limits,
         log_sink=_metadata_log,
         terminal_retention_days=_positive_int("AGROPIPE_B_TERMINAL_RETENTION_DAYS", 30),
@@ -928,7 +998,8 @@ def main(argv: list[str] | None = None) -> int:
             "release": config.expected_release_sha,
             "protocols": dict(PROTOCOL_VERSIONS),
         },
-        readiness_check=lambda: _routed_readiness(config, state_store, routes),
+        readiness_check=lambda: _routed_readiness(config, state_store, routes,
+                                                  case_budget, pilot_budget),
     )
     server = create_mtls_server(
         host=config.host,
@@ -938,12 +1009,19 @@ def main(argv: list[str] | None = None) -> int:
         server_private_key=config.tls_private_key,
         client_ca_certificate=config.tls_client_ca,
     )
+    lifecycle = getattr(pilot_budget, 'pricing_lifecycle', None)
     try:
+        if lifecycle is not None:
+            # Uses this service's existing UID/environment/credentials; no new
+            # service or credential loader. check-config returned before here.
+            lifecycle.start(key=os.environ.get('ANTHROPIC_API_KEY'))
         idle_timeout = _nonnegative_int("AGROPIPE_B_IDLE_SHUTDOWN_SECONDS", 0)
         if idle_timeout and not routes and not PROVIDERS[config.provider_name].idle_shutdown:
             raise RuntimeError("idle shutdown is allowed only for the scoped owner-test profile")
         serve_until_idle(server, idle_timeout_seconds=idle_timeout)
     finally:
+        if lifecycle is not None:
+            lifecycle.stop()
         server.server_close()
         _metadata_log({"status": "stopped", "reason": "idle_or_signal"})
     return 0

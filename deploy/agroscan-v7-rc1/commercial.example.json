@@ -1,0 +1,9 @@
+{
+  "schema": "agro.v7.commercial-runtime/v1",
+  "database_path": "/var/lib/agroscan-v7/private/v7.sqlite",
+  "release": "REPLACE_WITH_EXACT_RELEASE_SHA",
+  "bot": "REPLACE_WITH_VERIFIED_MAX_BOT_ID",
+  "route_profile": "/var/lib/agroscan-v7/private/max-route.json",
+  "crm_profile": "/var/lib/agroscan-v7/private/crm.json",
+  "crm_origin": "https://isolated-crm.invalid"
+}

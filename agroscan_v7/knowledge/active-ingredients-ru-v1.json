@@ -1,0 +1,42 @@
+{
+  "schema": "agro.v7.active-ingredient-reference/v1",
+  "jurisdiction": "RU",
+  "checked_on": "2026-12-08",
+  "review_before": "2026-12-15",
+  "status": "manufacturer_regulations_checked",
+  "scope": "Conditional active-ingredient options, not a product-specific application order. The official live register was unavailable during preparation.",
+  "thresholds": [
+    {
+      "crop": "sunflower",
+      "candidate": "sunflower-head-moth",
+      "value": "2–3 гусеницы на корзинку",
+      "phase": "налив семян — созревание",
+      "source": "https://rosselhoscenter.ru/ob-uchrezhdenii/filialy/sibirskiy/omskaya-oblast/28-08-2026-g-signalizatsionnoe-soobshchenie-rosselkhoztsentra-po-omskoy-oblasti-67-podsolnechnikovaya/",
+      "locator": "Сигнализационное сообщение № 67 от 28.08.2026, ЭПВ и фаза применения ориентира"
+    }
+  ],
+  "entries": [
+    {
+      "crop": "sunflower",
+      "candidate": "sunflower-head-moth",
+      "ingredients": ["хлорантранилипрол"],
+      "composition": "single",
+      "purpose": "Контроль гусениц подсолнечниковой огнёвки при подтверждении вредителя и необходимости защиты.",
+      "evidence": "manufacturer_regulation",
+      "source": "https://avgust.com/products/rf/kollayder/",
+      "locator": "Регламент применения: подсолнечник — подсолнечниковая огнёвка; опубликованная форма СК, 200 г/л",
+      "registration_document": "https://avgust.com/upload/iblock/10c/i5j38yy8548vtuasl78cpdr4jfdqvdpw/kollayder.pdf",
+      "registration_id": "021-01-4913-1"
+    },
+    {
+      "crop": "sunflower",
+      "candidate": "sunflower-head-bollworm",
+      "ingredients": ["индоксакарб", "абамектин"],
+      "composition": "registered_combination",
+      "purpose": "Контроль хлопковой совки при подтверждении вредителя и необходимости защиты.",
+      "evidence": "manufacturer_regulation",
+      "source": "https://avgust.com/products/rf/stilet/",
+      "locator": "Регламент применения: подсолнечник — хлопковая совка; готовая комбинация МД, 100 + 40 г/л"
+    }
+  ]
+}

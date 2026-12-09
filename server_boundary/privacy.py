@@ -27,6 +27,7 @@ from outbound import (
     redact_known_strings,
     region_oblast_only,
 )
+from regions import load_subjects, normalize_place
 
 from .contracts import (
     MediaSlot,
@@ -46,7 +47,7 @@ from .privacy_evidence import (
 from .security import canonical_json_bytes, sha256_bytes
 
 
-TEXT_SANITIZER_VERSION = "outbound-deterministic-redaction-v3"
+TEXT_SANITIZER_VERSION = "outbound-deterministic-redaction-v4"
 JSON_SANITIZER_VERSION = "structured-redaction-v2"
 IMAGE_SANITIZER_VERSION = "pillow-jpeg-reencode-v2"
 MAX_IMAGE_SOURCE_BYTES = 20 * 1024 * 1024
@@ -99,6 +100,31 @@ _OBVIOUS_PERSON_RE = re.compile(
     r"(?<![\w-])(?:[А-ЯЁ][а-яё]{2,}|[А-ЯЁ][а-яё]+-[А-ЯЁ][а-яё]+)\s+"
     r"(?:[А-ЯЁ][а-яё]{2,})(?:\s+[А-ЯЁ][а-яё]{2,})?(?![\w-])"
 )
+_SEED_TREATMENT_LINE_RE = re.compile(r"(?im)^\s*обработка\s+семян\s*:\s*(?P<items>[^\n]+)")
+_DOSED_PRODUCT_RE = re.compile(
+    r"\s*(?P<name>[А-ЯЁ][а-яё-]+(?:\s+[А-ЯЁ][а-яё-]+){1,3}\s+[А-ЯЁA-Z])"
+    r"\s*[—–-]\s*\d+(?:[.,]\d+)?\s*л/т\s*"
+)
+
+
+def _obvious_person_matches(text: str):
+    """Ignore name-shaped product labels only inside dosed seed-treatment items."""
+    product_spans: list[tuple[int, int]] = []
+    for line in _SEED_TREATMENT_LINE_RE.finditer(text):
+        items = line.group("items")
+        offset = line.start("items")
+        for item in re.finditer(r"[^;]+", items):
+            product = _DOSED_PRODUCT_RE.fullmatch(item.group())
+            if product:
+                product_spans.append((
+                    offset + item.start() + product.start("name"),
+                    offset + item.start() + product.end("name"),
+                ))
+    mixed = _normalize_mixed_script_tokens(text)
+    for match in _OBVIOUS_PERSON_RE.finditer(mixed):
+        if any(start <= match.start() and match.end() <= end for start, end in product_spans):
+            continue
+        yield match
 _IDENTITY_RE = re.compile(
     r"\b(?:max[_\s-]?user[_\s-]?id|username|user[_\s-]?id|client[_\s-]?id|farm[_\s-]?id)\b",
     re.IGNORECASE,
@@ -360,7 +386,7 @@ def _assert_no_direct_private_text(text: str, local_case_id: str | None = None) 
 def _assert_free_text_safe(text: str, local_case_id: str | None = None) -> None:
     normalized = normalize_privacy_text(text)
     _assert_no_direct_private_text(normalized, local_case_id)
-    if _OBVIOUS_PERSON_RE.search(_normalize_mixed_script_tokens(normalized)):
+    if next(_obvious_person_matches(unicodedata.normalize("NFKC", text)), None):
         raise PrivacyError("free text contains an obvious natural-language identity")
     reasons = find_review_reasons(normalized)
     if reasons:
@@ -389,7 +415,7 @@ def _assert_structured_text_safe(
 ) -> None:
     normalized = normalize_privacy_text(text)
     _assert_no_direct_private_text(normalized, local_case_id)
-    if person_rejects and _OBVIOUS_PERSON_RE.search(_normalize_mixed_script_tokens(normalized)):
+    if person_rejects and next(_obvious_person_matches(unicodedata.normalize("NFKC", text)), None):
         raise PrivacyError("structured free text contains an obvious identity")
     reasons = find_review_reasons(normalized)
     if any(
@@ -431,7 +457,17 @@ def _forbidden_key_has_value(key: str, item: Any) -> bool:
     return _has_meaningful_value(item)
 
 
-def assert_json_safe(value: Any, local_case_id: str | None = None) -> None:
+def _verified_region_value(value: str) -> bool:
+    """Only a complete, catalogued subject is exempt from name heuristics."""
+    subjects = load_subjects()
+    return bool(subjects and normalize_place(value) in {
+        normalize_place(subject) for subject in subjects["subjects"]
+    })
+
+
+def assert_json_safe(
+    value: Any, local_case_id: str | None = None, *, _path: tuple[str, ...] = (),
+) -> None:
     """Canonical recursive privacy check for every serializable JSON value."""
     if isinstance(value, BaseModel):
         value = value.model_dump(mode="json", by_alias=True)
@@ -449,12 +485,20 @@ def assert_json_safe(value: Any, local_case_id: str | None = None) -> None:
                 if key_folded in {"farm", "field"}:
                     raise PrivacyError(f"result contains prohibited {key_folded} identity")
                 raise PrivacyError(f"forbidden metadata key contains data: {key}")
-            assert_json_safe(item, local_case_id)
+            assert_json_safe(item, local_case_id, _path=(*_path, str(key)))
     elif isinstance(value, (list, tuple)):
         for item in value:
-            assert_json_safe(item, local_case_id)
+            assert_json_safe(item, local_case_id, _path=(*_path, "[]"))
     elif isinstance(value, str):
-        _assert_structured_text_safe(value, local_case_id)
+        verified_region = (
+            _path == ("identification", "region", "value")
+            and _verified_region_value(value)
+        )
+        _assert_structured_text_safe(
+            value, local_case_id,
+            person_rejects=not verified_region,
+            name_heuristic_rejects=not verified_region,
+        )
 
 
 class ResultPrivacyError(PrivacyError):
@@ -545,6 +589,17 @@ def result_privacy_evidence(
             for index, child in enumerate(item):
                 scan(child, f"{path}[{index}]", field)
         elif isinstance(item, str):
+            # Exact content-free gap statements, not a general exemption for
+            # geographic text. Names, appended text and other fields still scan.
+            if (stage == StageName.REASONING
+                    and re.fullmatch(r"\$\.gaps\.items\[\d+\]", path)
+                    and normalize_privacy_text(item).casefold().strip() in {
+                        "не указан район выращивания.",
+                        "район выращивания не указан.",
+                    }):
+                return
+            if _ADDRESS_RE.search(normalize_privacy_text(item)):
+                add(path, field, "address_phrase", "address", item)
             if _RESULT_PLACEHOLDER_RE.search(item):
                 add(path, field, "input_placeholder_echo", "placeholder_echo", item)
             try:
@@ -735,8 +790,7 @@ def _privacy_finding_codes(text: str, local_case_id: str | None = None) -> tuple
     add("handle", bool(_HANDLE_RE.search(normalized)))
     add("email", bool(_EMAIL_RE.search(normalized)))
     add("phone_or_tax_id", _contains_phone(normalized))
-    mixed = _normalize_mixed_script_tokens(normalized)
-    add("person", bool(_OBVIOUS_PERSON_RE.search(mixed)))
+    add("person", bool(next(_obvious_person_matches(unicodedata.normalize("NFKC", text)), None)))
     add(
         "organization",
         bool(_STRUCTURED_ORG_RE.search(normalized) or _NAMED_ORG_RE.search(normalized)),
@@ -893,6 +947,10 @@ def redact_privacy_text(
     _add_candidates(candidates, normalized, _COORDINATE_VALUE_RE, placeholder="[LOCATION]", category="coordinates", rule_id="coordinate_label", priority=95)
     _add_coordinate_pair_candidates(candidates, normalized)
     _add_candidates(candidates, normalized, _PATH_VALUE_RE, placeholder="[LOCAL_PATH]", category="absolute_path", rule_id="absolute_path", priority=95)
+    # Intake metadata may occur after a blank line, outside the parsed header.
+    _add_candidates(candidates, normalized,
+        re.compile(r"(?im)^\s*отправитель\s*:\s*[^\n]+"),
+        placeholder="[CLIENT]", category="identity_metadata", rule_id="sender_metadata_line", priority=100)
     _add_candidates(candidates, normalized, _IDENTITY_VALUE_RE, placeholder="[A_ONLY_ID]", category="identity_metadata", rule_id="identity_metadata", priority=95)
     _add_candidates(candidates, normalized, _SECRET_VALUE_RE, placeholder="[SENSITIVE_VALUE]", category="secret_metadata", rule_id="secret_value", priority=100)
     _add_candidates(candidates, normalized, _SECRET_RE, placeholder="[SENSITIVE_VALUE]", category="secret_metadata", rule_id="secret_marker", priority=80)
@@ -903,8 +961,11 @@ def redact_privacy_text(
     _add_candidates(candidates, normalized, _FARM_IDENTITY_RE, placeholder="[ORGANIZATION]", category="organization", rule_id="farm_marker_organization", priority=85)
     _add_candidates(candidates, normalized, _FIELD_IDENTITY_RE, placeholder="[FIELD]", category="field_identity", rule_id="field_phrase", priority=85)
     _add_candidates(candidates, normalized, _GENITIVE_NEAR_FIELD_RE, placeholder="[FIELD]", category="field_identity", rule_id="field_genitive", priority=85)
-    mixed = _normalize_mixed_script_tokens(normalized)
-    _add_candidates(candidates, mixed, _OBVIOUS_PERSON_RE, placeholder="[PERSON]", category="person", rule_id="obvious_person", priority=70)
+    for match in _obvious_person_matches(normalized):
+        candidates.append(_RedactionCandidate(
+            start=match.start(), end=match.end(), placeholder="[PERSON]",
+            category="person", rule_id="obvious_person", priority=70,
+        ))
 
     selected: list[_RedactionCandidate] = []
     for row in sorted(candidates, key=lambda item: (-item.priority, item.start, -(item.end - item.start))):
@@ -1154,7 +1215,7 @@ def _null_evidence_value(container: dict[str, Any], key: str) -> None:
             value["source"] = None
 
 
-def _sanitize_extraction_json(value: dict[str, Any]) -> dict[str, Any]:
+def _sanitize_extraction_json(value: dict[str, Any], local_case_id: str) -> dict[str, Any]:
     sanitized = copy.deepcopy(value)
     known_fields: dict[str, str] = {}
     field_context = sanitized.get("field_context")
@@ -1169,8 +1230,16 @@ def _sanitize_extraction_json(value: dict[str, Any]) -> dict[str, Any]:
     if isinstance(identification, dict):
         region = identification.get("region")
         if isinstance(region, dict) and isinstance(region.get("value"), str):
-            known_fields["регион"] = region["value"]
-            coarse = region_oblast_only(region["value"])
+            raw_region = region["value"]
+            known_fields["регион"] = raw_region
+            _assert_no_direct_private_text(normalize_privacy_text(raw_region), local_case_id)
+            coarse = region_oblast_only(raw_region)
+            # Coarsening may discard a personal name. Reject it before the
+            # original value is replaced, while allowing the catalogued subject.
+            if coarse and raw_region.startswith(coarse):
+                tail = raw_region[len(coarse):]
+                if next(_obvious_person_matches(tail), None):
+                    raise PrivacyError("region field contains an obvious identity")
             if coarse:
                 region["value"] = coarse
             else:
@@ -1205,7 +1274,7 @@ def sanitize_json_artifact(raw: bytes, role: str, local_case_id: str) -> bytes:
         raise PrivacyError(f"{role} is not valid UTF-8 JSON") from exc
     if not isinstance(value, dict):
         raise PrivacyError(f"{role} must be a JSON object")
-    sanitized = _sanitize_extraction_json(value) if role == "extraction" else copy.deepcopy(value)
+    sanitized = _sanitize_extraction_json(value, local_case_id) if role == "extraction" else copy.deepcopy(value)
     assert_json_safe(sanitized, local_case_id)
     return canonical_json_bytes(sanitized)
 
@@ -1300,7 +1369,7 @@ def sanitize_provider_inputs(
     records: list[PrivacyRedactionEvidence] = []
     for position, artifact in enumerate(inputs.artifacts, start=1):
         text_evidence: PrivacyRedactionEvidence | None = None
-        if artifact.role == "intake":
+        if artifact.role in {"intake", "treatment_history"}:
             content, intake_fields, evidence = sanitize_intake_with_evidence(
                 artifact.content,
                 request.case_id,
@@ -1426,7 +1495,7 @@ def verify_remote_job_privacy(
     for artifact in job.input_artifacts:
         expected = (
             TEXT_SANITIZER_VERSION
-            if artifact.role in {"intake", "transcript"}
+            if artifact.role in {"intake", "transcript", "treatment_history"}
             else JSON_SANITIZER_VERSION
         )
         if artifact.sanitizer_version != expected:
@@ -1434,7 +1503,7 @@ def verify_remote_job_privacy(
     if any(item.sanitizer_version != IMAGE_SANITIZER_VERSION for item in job.ordered_media):
         raise PrivacyError("Server B does not support the media sanitizer version")
     if job.ordered_media and job.privacy_clearance.review_type not in {
-        "human-reviewed", "owner-test-automated"
+        "human-reviewed", "owner-test-automated", "client-policy-automated"
     }:
         raise PrivacyError("Server B requires human or scoped owner-test clearance for media")
     artifact_bytes = tuple(

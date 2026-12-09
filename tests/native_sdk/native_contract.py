@@ -345,6 +345,7 @@ def test_sanitized_snapshots_remove_private_sentinels():
 
 
 def test_X5_native_R06_roundtrip_signed_binding(tmp_path,monkeypatch):
+    from server_boundary.first_case_budget import BudgetStop
     from server_boundary.routes import RouteStore
     from server_boundary.b_routes import BoundRoute,describe_route,profile_examples
     from server_boundary.server_a import ServerAClient
@@ -368,10 +369,18 @@ def test_X5_native_R06_roundtrip_signed_binding(tmp_path,monkeypatch):
         temporary_root=tmp_path/'temporary',state_store=SQLiteBJobStore(tmp_path/'jobs.sqlite'),routes=bindings,release=release)
     try:
         saved=[]
-        for i in (0,1,0):
+        for sequence,i in enumerate((0,1,0)):
             store.switch(routes[i].route_id,readiness=ready,release=release)
-            case=bc(tmp_path,f'case_{len(saved)}')
+            case=bc(tmp_path,f'case_{sequence}')
             job=_create_cleared_job(client,build_request('extraction',case),case)
+            if i == 1:
+                # This legacy R06 fixture has no pilot ledger/authorization.
+                # Current Anthropic admission must reject it before any SDK call.
+                with pytest.raises(BudgetStop, match='no authorized budget identity'):
+                    service.handle(client.serialize_job(job))
+                assert len(transports[1].requests) == 0
+                assert service.state_store.get(job.job_id) is None
+                continue
             raw=service.handle(client.serialize_job(job));client.accept_result(raw,case)
             assert AJobStore(case).accepted_result(job.job_id).route==job.route==routes[i].binding('extraction')
             row=service.state_store.read_telemetry(job.job_id)[0]
@@ -381,7 +390,7 @@ def test_X5_native_R06_roundtrip_signed_binding(tmp_path,monkeypatch):
             saved.append((job,raw))
         for job,raw in saved:
             assert service.handle(client.serialize_job(job))==raw
-        assert [len(h.requests) for h in transports]==[2,1]
+        assert [len(h.requests) for h in transports]==[2,0]
     finally:
         for h in transports: h.close()
 
@@ -424,3 +433,33 @@ def test_COST_P17_P18_native_tier_to_pricing(tmp_path, monkeypatch, tier, expect
         assert telemetry.usage.output_reasoning_tokens == 30
     finally:
         http.close()
+
+
+# Reuse the existing production ledger fixture; never touch a live database.
+from test_openai_financial import live, ledger
+
+def test_openai_financial_native_count_and_settlement(live,tmp_path,monkeypatch):
+    from test_openai_financial import claim,payload
+    from server_boundary.openai_financial import OpenAIPilotClient,MODEL
+    from harness import NativeHTTP,KEY
+    from openai import OpenAI
+    seen=[]
+    def handler(request):
+        seen.append(request.url.path)
+        if request.url.path.endswith('/input_tokens'):
+            return httpx.Response(200,json={'object':'response.input_tokens','input_tokens':120},request=request)
+        value=fixture('openai','extraction');value['model']=MODEL;value['service_tier']='default'
+        value['usage']['input_tokens_details']['cache_write_tokens']=0
+        return httpx.Response(200,json=value,request=request)
+    wire=NativeHTTP(monkeypatch,'openai',handler=handler)
+    import openai
+    sdk=openai.OpenAI(api_key=KEY,max_retries=0)
+    j=claim(live);gate=OpenAIPilotClient(sdk,live,j)
+    try:
+        gate.create(**payload());gate.finish(True)
+        assert seen==['/v1/responses/input_tokens','/v1/responses']
+        assert wire.requests[1]['body']['service_tier']=='default'
+        assert live.status()['reserved_micro']>0
+        with pytest.raises(ValueError):gate.create(**payload())
+        assert len(seen)==2
+    finally:wire.close()

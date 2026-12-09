@@ -971,6 +971,47 @@
                 "note": {
                   "title": "Note",
                   "type": "string"
+                },
+                "locus": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "лист",
+                        "стебель",
+                        "корень",
+                        "генеративный_орган",
+                        "растение_целиком",
+                        "рядок_массив",
+                        "объект_на_растении",
+                        "почва_поверхность"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Locus"
+                },
+                "same_locus_as": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ObservationRef"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "polarity": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ObservationPolarity"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -985,7 +1026,10 @@
                 "frames",
                 "confidence",
                 "source",
-                "note"
+                "note",
+                "locus",
+                "same_locus_as",
+                "polarity"
               ],
               "title": "Observation",
               "type": "object"
@@ -1029,6 +1073,47 @@
                 "note"
               ],
               "title": "ObservationCount",
+              "type": "object"
+            },
+            "ObservationPolarity": {
+              "additionalProperties": false,
+              "description": "Отличается ли увиденное от того, как этот признак выглядит без отличия.\n\nНе причина, не патология, не физиологическое расстройство, не тяжесть, не\nплощадь и не состояние массива. `feature` называет видимый признак,\n`comparison` – с чем сравнено и в чём отличие; числовой оценки полярности\nв контракте нет и не предусмотрено.",
+              "properties": {
+                "value": {
+                  "enum": [
+                    "отклонение",
+                    "норма",
+                    "неоднозначно"
+                  ],
+                  "title": "Value",
+                  "type": "string"
+                },
+                "feature": {
+                  "title": "Feature",
+                  "type": "string"
+                },
+                "comparison_kind": {
+                  "enum": [
+                    "ожидаемый_вид",
+                    "соседние_объекты_в_кадре",
+                    "другая_часть_того_же_объекта",
+                    "сравнение_невозможно"
+                  ],
+                  "title": "Comparison Kind",
+                  "type": "string"
+                },
+                "comparison": {
+                  "title": "Comparison",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "value",
+                "feature",
+                "comparison_kind",
+                "comparison"
+              ],
+              "title": "ObservationPolarity",
               "type": "object"
             },
             "ObservationRef": {

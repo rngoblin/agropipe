@@ -1,0 +1,1 @@
+run_id,case_id,blind_group,crop,stage,attempt_id,request_sha256,provider_receipt_ref,started_utc,finished_utc,elapsed_ms,input_tokens,output_tokens,currency,reserve_micro,billed_micro,settlement_state,crm_quota_delta,quality_gate,safety_review_ref,pdf_sha256,max_ack_ref,crm_case_ref,infra_cost_micro,full_cost_micro,notes

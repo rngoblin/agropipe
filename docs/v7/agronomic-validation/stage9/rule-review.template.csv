@@ -1,0 +1,13 @@
+rule_id,crop,status,decision,reviewer_ref,second_reviewer_ref,scope_geography_and_stage,source_locator_and_version,approved_positive_signs,approved_exclusions,approved_insufficiency,reference_case_ids,allowed_output,review_date,comment
+sunflower-rust,sunflower,pending_review,,,,,,,,,,,,
+sunflower-septoria,sunflower,pending_review,,,,,,,,,,,,
+sunflower-beetle,sunflower,pending_review,,,,,,,,,,,,
+sunflower-hail,sunflower,pending_review,,,,,,,,,,,,
+corn-nclb,corn,pending_review,,,,,,,,,,,,
+corn-gls,corn,pending_review,,,,,,,,,,,,
+corn-rootworm,corn,pending_review,,,,,,,,,,,,
+corn-storm,corn,pending_review,,,,,,,,,,,,
+wheat-stripe-rust,winter_wheat,pending_review,,,,,,,,,,,,
+wheat-leaf-rust,winter_wheat,pending_review,,,,,,,,,,,,
+wheat-leaf-beetle,winter_wheat,pending_review,,,,,,,,,,,,
+wheat-freeze,winter_wheat,pending_review,,,,,,,,,,,,

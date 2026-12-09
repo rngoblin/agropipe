@@ -52,6 +52,7 @@ OBSERVED_STATE_FILES = (
     outbound.PRIVACY_REVIEWED_FILENAME,
     "AUTO_CLASSIFIED_TEST_OWNER.json",
     "owner_workflow.json",
+    "QUALITY_GATE.json",
     "NOTIFIED_AWAITING_APPROVAL",
 )
 
@@ -741,6 +742,18 @@ class CaseCommandService:
             operation=operation,
             audit_details={"expected_operator_state": expected_operator_state},
         )
+
+    def retry_quality(self, *, operator,case_id,expected_state_token):
+        def operation(case_dir,before,action_id):
+            if before.state in {'sent','sending','stuck'} or before.operator_state!='ACTIVE':
+                raise CommandError('POLICY_BLOCKED','Delivery or operator state blocks retry.')
+            import owner_workflow
+            if not (case_dir/'publication.json').is_file():
+                raise CommandError('POLICY_BLOCKED','No valid publication checkpoint; explicit processing recovery required. No inference retried.')
+            value=owner_workflow.review_case_quality(case_dir)
+            return value['status'],True
+        return self._run_case_action(operator=operator,action='retry_quality_checkpoint',case_id=case_id,
+            expected_state_token=expected_state_token,operation=operation)
 
     def approve(
         self,

@@ -91,6 +91,15 @@ class Farm(Strict):
     rows: list[FarmRow] = []
 
 
+class OwnerTreatmentHistory(Strict):
+    """Verified owner history, separate from observations inferred from photos."""
+
+    provenance: str
+    intake_sha256: str
+    projection_sha256: str
+    items: list[FarmRow]
+
+
 class CropRow(Strict):
     param: str
     value: Optional[str] = None
@@ -152,6 +161,10 @@ class Version(Strict):
     contra: str = ""
     distinguish: str = ""
     hold_reason: str = ""
+    # R10-KNOWLEDGE-P1: ссылки на проверенные записи знания переносятся вместе
+    # с версией. Шаблон их не читает: на клиентской странице источник знания
+    # показан состоянием, а не идентификатором записи.
+    knowledge_refs: list[dict] = []
     refs: list[str] = []
 
 
@@ -266,10 +279,71 @@ class Outcome(Strict):
     ] = None
 
 
+class PlantHealthRow(Strict):
+    """Состояние компонента растения (R10-H5-B). Числового индекса нет."""
+
+    component: str
+    status: str
+    refs: list[str] = []
+    uncertainty: str = ""
+    missing: str = ""
+
+
+class AgronomicRow(Strict):
+    """Строка домена питания или управления посевом (R10-H5-B)."""
+
+    domain: str
+    objective: str = ""
+    action: str = ""
+    evidence_refs: list[str] = []
+    timing: str = ""
+    prerequisites: str = ""
+    limitations: str = ""
+    status: str
+    src: Optional[str] = None
+    # R10-KNOWLEDGE-P1, та же причина, что у версии объекта.
+    knowledge_refs: list[dict] = []
+
+
+class FieldCondition(Strict):
+    """Состояние посева. Считает код (field_condition.py), не модель.
+
+    `scope` всегда говорит, что осмотрены отобранные кадры, а не поле целиком.
+    """
+
+    status: str
+    scope: str
+    mode: Optional[str] = None
+    basis_codes: list[str] = []
+    observation_refs: list[str] = []
+    # R10-H5-E: отклонения, отмеченные первым проходом и ничем не оспоренные,
+    # с разделённым происхождением – увидено в кадре против заявленного
+    # хозяйством. `contradicted_refs` – противоположные прочтения одного
+    # локуса: видимы, но ни одна сторона не выигрывает (field_condition.py).
+    deviation_refs: list[str] = []
+    observed_deviation_refs: list[str] = []
+    reported_deviation_refs: list[str] = []
+    contradicted_refs: list[str] = []
+    conflict_refs: list[str] = []
+
+
+class FieldRef(Strict):
+    """Заявленный отправителем идентификатор поля (решение владельца B2).
+
+    Живёт только на стороне А: приходит из `intake.md`, ни в `extraction`,
+    ни в `reasoning` не попадает и модели не показывается.
+    """
+
+    value: str
+    source: str
+    provenance: str
+
+
 class Case(Strict):
     meta: Meta
     verdict: Verdict
     farm: Farm
+    owner_treatment_history: Optional[OwnerTreatmentHistory] = None
     crop: list[CropRow] = []
     observed: Observed
     harvest_readiness: Optional[HarvestReadiness] = None
@@ -295,3 +369,10 @@ class Case(Strict):
     photos: list[Photo] = []
     footer: str = ""
     omitted_sections: list[str] = []
+    # R10-H5-B. Необязательны: кейсы, собранные до этого пакета, читаются
+    # без миграции и рендерятся прежним путём.
+    field_condition: Optional[FieldCondition] = None
+    field_ref: Optional[FieldRef] = None
+    plant_health: list[PlantHealthRow] = []
+    nutrition: list[AgronomicRow] = []
+    agronomy: list[AgronomicRow] = []

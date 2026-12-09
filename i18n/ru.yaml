@@ -248,6 +248,8 @@ farm_label_area_ha: "Площадь, га"
 farm_label_sowing_date: Дата сева
 farm_label_predecessor: Предшественник
 farm_label_treatments: Обработки сезона
+owner_seed_treatment_label: Предпосевная обработка семян
+owner_seed_treatment_provenance: Со слов владельца; не является наблюдением по фотографии. Эффективность и результат обработки не оценены.
 
 urgency_актуально: в пределах срока применения
 urgency_справочно: требует подтверждения выездом
@@ -337,3 +339,48 @@ canonical_context_basis: дистанционный разбор, без вые�
 full_report_note_1: "Полное заключение на"
 full_report_note_2_line1: "стр. прилагается отдельным файлом,"
 full_report_note_2_line2: "лист без него не выпускается."
+
+# R09.1: evidence sufficiency is not hypothesis probability.
+diagnostic_insufficient: Недостаточно данных. Диагноз не установлен
+diagnostic_limited: Ограниченное заключение. Диагноз не установлен
+diagnostic_hypothesis: Ведущая гипотеза. Диагноз не подтверждён
+
+# R10-H4B: одностраничный клиентский отчёт (template/report.html.j2).
+report_doc_title: Диагностическое заключение
+report_case_label: Кейс №
+report_survey_date_label: Дата обследования
+report_date_unknown: не установлена
+report_conclusion_title: Основной вывод
+report_actions_title: Что делать
+report_protection_title: Препараты и схема защиты
+report_protection_none: "Обработка не назначена: подтверждённых вариантов применения нет."
+report_protection_unverified: "Схема защиты не выпускается до сверки действующего регламента. Действующее вещество без подтверждённого регламента назначением не является."
+report_limitations_title: Ограничения
+report_confidence_band: Полнота материалов
+
+# R10-H5-D: разделы V5 клиентского отчёта.
+report_field_condition_title: Состояние посева
+report_field_condition_insufficient: Данных недостаточно для вывода о посеве
+report_field_condition_deviations: На осмотренных кадрах видны отличия
+report_field_condition_none: Отличий на осмотренных кадрах не замечено
+report_field_condition_confirmed: Проблема подтверждена
+report_scope_selected_frames: "Осмотрены отобранные кадры, не поле целиком"
+report_component_leaf: Лист
+report_component_root: Корневая система
+report_component_growth: Рост и развитие
+report_component_uniformity: Выровненность посева
+report_component_phyto: Фитосанитарное состояние
+report_component_deviation: отличие замечено
+report_component_clear: отличий не замечено
+report_component_not_assessed: не оценивалось
+report_observations_title: Что видно на кадрах
+report_hypotheses_title: Рабочие версии
+report_hypotheses_note: "Версии перечислены без вероятностей: диагноз не установлен."
+report_nutrition_title: Питание
+report_agronomy_title: Управление посевом
+report_domain_conditional: "условно, при выполнении предпосылок"
+report_domain_investigate: сначала уточнить
+report_domain_not_recommended: не рекомендуется
+report_domain_insufficient: данных недостаточно
+report_overwintering_title: Перезимовка и ограничения оценки
+report_overwintering_not_assessed: "Потенциал перезимовки не оценивается: проверенной методики и профиля культуры в конвейере нет."

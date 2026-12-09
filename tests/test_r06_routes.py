@@ -83,6 +83,14 @@ def test_S2_S3_S6_S7_S10_S14_S18_roundtrip(tmp_path):
     assert store.binding(b.job_id) == b.route
     results = []
     for case, job in [(ca,a),(cb,b)]:
+        if job == b:
+            # Production pilot guard rejects legacy Anthropic jobs without a budget.
+            # Authorized protocol1.3 success is covered by test_v31_integration.
+            from server_boundary.first_case_budget import BudgetStop
+            with pytest.raises(BudgetStop, match='no authorized budget identity'):
+                service.handle(client.serialize_job(job))
+            assert providers[1].calls == 0
+            continue
         raw = service.handle(client.serialize_job(job))
         client.accept_result(raw,case)
         record = AJobStore(case).accepted_result(job.job_id)
@@ -102,7 +110,7 @@ def test_S2_S3_S6_S7_S10_S14_S18_roundtrip(tmp_path):
     assert len(store.audit()) == 3
     assert store.audit()[-1]['old_route_id'] == routes[1].route_id
     assert service.state_store.get(a.job_id).signed_result == results[0]
-    assert providers[0].calls == 2 and providers[1].calls == 1
+    assert providers[0].calls == 2 and providers[1].calls == 0
 
 
 def test_S4_config_drift_rejected_before_dispatch(tmp_path):
@@ -393,7 +401,7 @@ SQLiteBJobStore(sys.argv[1]).initialize()
     assert logical_snapshot(route_store.path) == routes_before
 
 
-def test_runtime_readiness_is_provider_blind(tmp_path):
+def test_runtime_readiness_is_provider_blind(tmp_path,reasoning_keys):
     from types import SimpleNamespace
     from server_boundary.b_service import _routed_readiness
     from server_boundary.network_server import BoundaryApplication
@@ -523,7 +531,7 @@ def test_full_B_restart_preserves_completed_and_ambiguous(tmp_path):
 
 
 @pytest.mark.parametrize('index',[0,1])
-def test_both_routed_adapters_reasoning_preserves_evidence(tmp_path,index):
+def test_both_routed_adapters_reasoning_preserves_evidence(tmp_path,index,reasoning_keys):
     from test_server_boundary import _reasoning_case
     from test_openai_provider import _success,_payload
     from test_anthropic_provider import _success as a_success
@@ -537,6 +545,12 @@ def test_both_routed_adapters_reasoning_preserves_evidence(tmp_path,index):
         provider._client.messages.outcomes[:]=[a_success(payload)]
     case=_reasoning_case(tmp_path,'reasoning_bound_'+str(index))
     job=client.create_job(build_request('reasoning',case),case)
+    if index == 1:
+        from server_boundary.first_case_budget import BudgetStop
+        with pytest.raises(BudgetStop, match='no authorized budget identity'):
+            service.handle(client.serialize_job(job))
+        assert provider.calls == 0
+        return
     result=service.handle(client.serialize_job(job))
     client.accept_result(result,case)
     record=AJobStore(case).accepted_result(job.job_id)
@@ -559,7 +573,7 @@ def test_new_jobs_use_default_within_pre_authorized_catalog(tmp_path):
         new_job(tmp_path,client,'unapproved_default')
 
 
-def test_owner_workflow_switch_between_stages(tmp_path,monkeypatch):
+def test_owner_workflow_switch_between_stages(tmp_path,monkeypatch,reasoning_keys):
     import test_owner_test_e2e as owner_tests
     from server_boundary.routes import RouteStore
     from server_boundary.b_routes import BoundRoute
@@ -587,5 +601,5 @@ def test_owner_workflow_switch_between_stages(tmp_path,monkeypatch):
         return result
     monkeypatch.setattr(ServerBService,'handle',handle)
     # Existing complete intake/authorization/publication/exact-approval/delivery test.
-    owner_tests.test_autonomous_owner_workflow_mock_replay_reaches_dashboard_delivery_sent(tmp_path,monkeypatch)
+    owner_tests.test_autonomous_owner_workflow_mock_replay_reaches_dashboard_delivery_sent(tmp_path,monkeypatch,reasoning_keys)
     assert seen==[('extraction','route-primary'),('reasoning','route-reserve')]

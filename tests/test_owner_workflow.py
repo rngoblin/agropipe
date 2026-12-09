@@ -366,3 +366,19 @@ def test_privacy_review_stops_worker_with_owner_instruction(tmp_path, monkeypatc
     assert state["status"] == "PRIVACY_REVIEW_REQUIRED"
     assert "требуется проверка конфиденциальности" in api.messages[0][1]
     assert "вручную не изменяйте" in api.messages[0][1]
+
+
+def test_failure_notification_cannot_stop_next_case(tmp_path,monkeypatch):
+    policy=_policy(tmp_path);activation=owner_workflow.ensure_activation(policy,release=RELEASE)
+    time.sleep(.002)
+    first=_assembled(policy.cases_root,'first');second=_assembled(policy.cases_root,'second');calls=[]
+    def fail(case_dir,**kwargs):
+        calls.append(case_dir.name)
+        owner_workflow_state.initialize(case_dir,policy_version=policy.version,release=RELEASE)
+        raise RuntimeError('synthetic case failure')
+    async def notify(*a,**k):raise OSError('synthetic notification storage failure')
+    monkeypatch.setattr(owner_workflow,'process_case',fail)
+    monkeypatch.setattr(owner_workflow,'send_failure_notification',notify)
+    for _ in range(2):assert asyncio.run(owner_workflow.run_owner_workflow_once(_API(),policy=policy,activation=activation,owner_user_id=OWNER,release=RELEASE))
+    assert set(calls)=={'first','second'} and len(calls)==2
+    assert all(owner_workflow_state.load(c)['status']=='BLOCKED' for c in [first,second])

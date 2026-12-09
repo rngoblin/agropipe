@@ -14,6 +14,7 @@ from pathlib import Path
 
 import yaml
 from dotenv import dotenv_values
+from runtime_paths import bot_env_path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CASES_DIR = Path(os.environ.get("AGROPIPE_CASES_DIR", REPO_ROOT / "cases"))
@@ -34,7 +35,7 @@ OFFHOST_BACKUP_STALE_HOURS = int(os.environ.get(
     "AGROPIPE_OFFHOST_BACKUP_STALE_HOURS", "26"))
 
 _BOT_CONFIG_PATH = REPO_ROOT / "bot_config.yaml"
-_BOT_ENV_PATH = REPO_ROOT / ".env"
+_BOT_ENV_PATH = bot_env_path(REPO_ROOT)
 
 
 def _load_bot_config() -> dict:

@@ -1,0 +1,5 @@
+{
+  "schema": "agro.v7.crm/v1",
+  "endpoint": "https://isolated-crm.invalid/api/agroscan-v1.php",
+  "token_file": "/var/lib/agroscan-v7/private/crm-service.secret"
+}

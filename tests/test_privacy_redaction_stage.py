@@ -123,6 +123,68 @@ def test_mixed_identity_crop_date_symptoms_and_treatment_preserves_agronomy_dete
 
 
 @pytest.mark.privacy
+def test_dosed_seed_products_survive_but_adjacent_identifiers_are_redacted():
+    raw = (
+        "культура: озимая пшеница\nхозяйство: КФХ Тестовое\n\n"
+        "обработка семян: Янтари Семена А — 0,5 л/т; "
+        "Янтари Семена Б — 0,5 л/т; Суперфосфор — 1,0 л/т; "
+        "Триагро — 0,25 л/т; Тиара — 0,5 л/т; "
+        "Гуми-20М Б 5:6:9 — 0,25 л/т; Альбит — 0,05 л/т; "
+        "агроном Иван Петров; контакт agronom@example.org; "
+        "общий расход препаратов — 3,05 л/т; рабочий раствор — 9 л/т.\n"
+    )
+    content, _, evidence = _redact_intake(raw)
+    text = content.decode("utf-8")
+    for product in (
+        "Янтари Семена А — 0,5 л/т", "Янтари Семена Б — 0,5 л/т",
+        "Суперфосфор — 1,0 л/т", "Триагро — 0,25 л/т",
+        "Тиара — 0,5 л/т", "Гуми-20М Б 5:6:9 — 0,25 л/т",
+        "Альбит — 0,05 л/т",
+    ):
+        assert product in text
+    assert "общий расход препаратов — 3,05 л/т" in text
+    assert "рабочий раствор — 9 л/т" in text
+    assert "Иван Петров" not in text
+    assert "agronom@example.org" not in text
+    assert "Тестовое" not in text
+    assert "[PERSON]" in text and "[CONTACT]" in text
+    assert evidence.disposition == AUTO_CLEAR
+
+
+@pytest.mark.privacy
+@pytest.mark.parametrize("line", (
+    "Янтари Семена А — 0,5 л/т; агроном Иван Петров.",
+    "обработка семян: Янтари Семена А; агроном Иван Петров.",
+    "обработка семян: Янтари Семена А — без дозы; агроном Иван Петров.",
+))
+def test_product_exception_requires_complete_seed_treatment_context(line):
+    content, _, _ = _redact_intake("культура: пшеница\n\n" + line + "\n")
+    assert "Янтари Семена" not in content.decode("utf-8")
+
+
+@pytest.mark.privacy
+def test_seed_product_context_does_not_protect_nearby_private_details():
+    raw = (
+        "культура: пшеница\n\n"
+        "обработка семян: Янтари Семена А — 0,5 л/т; "
+        "агроном Иван Петров; КФХ «Тестовое поле»; "
+        "телефон +7 912 345-67-89; email agronom@example.org; "
+        "поле Северное; case_new.\n"
+    )
+    content, _, evidence = _redact_intake(raw)
+    text = content.decode("utf-8")
+    assert "Янтари Семена А — 0,5 л/т" in text
+    for private in ("Иван Петров", "Тестовое поле", "912", "example.org", "Северное", "case_new"):
+        assert private not in text
+    assert "[PERSON]" in text
+    assert "[ORGANIZATION]" in text
+    assert "[CONTACT]" in text
+    assert "[FIELD]" in text
+    assert "[A_ONLY_ID]" in text
+    assert evidence.disposition == AUTO_CLEAR
+
+
+@pytest.mark.privacy
 def test_false_positive_like_word_is_unchanged():
     content, _, evidence = _redact_intake(
         "культура: кукуруза\n\nКипение раствора не наблюдалось; pH 5.5.\n"

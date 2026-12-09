@@ -1,0 +1,35 @@
+name: V7 offline gate
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  v7:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Migration tests materialize two historical schemas from Git.
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-v7.txt
+      - name: Install V7 test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 fontconfig fonts-dejavu-core
+          python -m venv .venv-v7
+          .venv-v7/bin/python -m pip install -r requirements-v7.txt
+      - name: Run V7 suite in a network namespace
+        run: |
+          sudo unshare --net --fork setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups \
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+            "$PWD/.venv-v7/bin/python" -m unittest discover -s tests/v7 -v
