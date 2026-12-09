@@ -357,6 +357,115 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual(self.query("SELECT count(*) FROM cases")[0], 2)
         self.assertEqual((self.crm.charges, len(self.models)), (0, 0))
 
+    def test_dashboard_links_active_crm_clients_to_the_existing_webhook(self):
+        from agroscan_v7 import dashboard, dashboard_crm, dashboard_routes
+        from agroscan_v7.pilot_hook import Pilot
+        from webhook_ingress import normalize_event
+
+        admin, _, _, policy = self.prepare_invited()
+        dashboard_routes.publish(Store(self.route["route_db"]), "10001", "org-a")
+        self.route.update(dashboard_admission=True, v7_users=[])
+        self.route_path.write_text(canonical(self.route))
+        edge = self.private("edge.json", canonical({**self.route, "accept_new_v7": False,
+                            "exclusive_v7": False, "legacy_new_events": True}))
+        guard = Pilot(edge, self.webhook, closed_pilot=True)
+        client = self.web()
+        guard.target.transport = self.forwarder.transport
+        profile = client.app.state.commercial_profile
+        directory = {}
+
+        def manage(request):
+            data = json.loads(request.content)
+            action = data["action"]
+            self.assertEqual(data["bot"], self.bot)
+            company = data.get("company", "org-b")
+            result = {"schema": dashboard_crm.Management.schema, "company": company}
+            if action == "create_company":
+                directory[company] = []
+            elif action == "employee":
+                user = data["max_user"]
+                self.crm.members[user] = (company, "employee-" + user)
+                directory.setdefault(company, []).append({"max_user": user, "active": True})
+            elif action == "grant_trial":
+                self.crm.remaining[company] = data["quota"]
+            elif action == "employee_access":
+                user = data["employee"]
+                if not data["enabled"]:
+                    self.crm.blocked.add(user)
+                directory[company][0]["active"] = data["enabled"]
+            elif action == "company":
+                result.update(company={"id": company, "enabled": True}, members=directory[company])
+            return httpx.Response(200, json=result)
+
+        panel = TestClient(dashboard.create_app(
+            self.store, None, {"a"*48: admin, "b"*48: lifecycle.Actor("partner", "admin")},
+            bot=self.bot, public_origin="https://dash.test", runtime_crm=profile.crm,
+            management=dashboard_crm.Management(httpx.MockTransport(manage)), admission_profile=profile,
+        ), base_url="https://dash.test", headers={"Authorization": "Bearer " + "a"*48})
+
+        def save(action, **fields):
+            response = panel.post("/api/clients", json={
+                "action": action, "request_id": hashlib.sha256(canonical([action, fields]).encode()).hexdigest()[:32],
+                **fields,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        def company(company_id):
+            resp = panel.post("/api/clients", json={"action": "company", "company": company_id})
+            self.assertEqual(resp.status_code, 200, resp.text)
+            return resp.json()["members"][0]["v7_route"]
+
+        def forward(mid, user, command="/start"):
+            raw = self.message(mid, subject=user, text=command, photos=False)
+            body = json.loads(raw)
+            event = normalize_event(body)
+            if not guard.match(event, body):
+                return "legacy"
+            return asyncio.run(guard.forward(raw, self.headers, event, None))
+
+        save("create_company", company_name="Test company", name="Test contact")
+        self.crm.remaining["org-b"] = 0
+        save("employee", company="org-b", name="Test", max_user="90002")
+        self.assertEqual(company("org-b"), "quota_exhausted")
+        self.assertEqual(forward("before-access", 90002), "legacy")
+        save("grant_trial", company="org-b", plan="TRIAL", quota=1, expires_at=int(self.now[0])+3600)
+        self.assertEqual(company("org-b"), "financial_hold")
+        lifecycle.set_hold(self.store, admin, "inference", False)
+        self.deliveries_allowed()
+        self.private("pilot-until", str(int(time.time()) + 3600))
+        self.assertEqual(save("grant_trial", company="org-b", plan="TRIAL", quota=1,
+                              expires_at=int(self.now[0])+3600)["max_access_sync"], "checked")
+        self.assertEqual(company("org-b"), "routed")
+        self.assertNotIn("90002", guard.target.bridge.cutover_users)
+        self.assertEqual(forward("dashboard-welcome", 90002), "persisted")
+        self.assertEqual(forward("dashboard-welcome", 90002), "persisted")
+        self.assertEqual(forward("dashboard-access", 90002, "Мой доступ"), "persisted")
+        self.assertEqual(forward("dashboard-history", 90002, "Мои обращения"), "persisted")
+        self.assertEqual(forward("ordinary-user", 91002), "legacy")
+        self.until(lambda: self.query("SELECT count(*) FROM max_dialogue_replies WHERE state='API_ACK'")[0],
+                   lambda count: count == 3)
+        self.assertIn("Начать диагностику", canonical(self.messages))
+        self.assertIn("1", next(message["text"] for _, message in self.messages
+                               if "Доступно" in message.get("text", "")))
+        self.assertTrue(all(recipient == 90002 for recipient, _ in self.messages))
+        save("employee_access", company="org-b", employee="90002", enabled=False)
+        self.assertEqual(company("org-b"), "crm_disabled")
+        self.assertEqual(forward("revoked", 90002), "denied")
+        self.crm.fail_resolve = True
+        save("employee", company="org-b", name="Another contact", max_user="90003")
+        with self.store.db() as db:
+            self.assertNotIn("90003", closed_pilot.members_for(db))
+        self.assertFalse(guard.target.bridge.owns_user("90003"))
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 0)
+        self.assertEqual((self.crm.charges, len(self.models)), (0, 0))
+        self.assertEqual(self.query(
+            "SELECT count(*) FROM admin_audit WHERE action='DASHBOARD_MAX_ACCESS_GRANTED'"
+        )[0], 1)
+        with self.store.db() as db:
+            self.assertEqual(closed_pilot.current_policy(db), policy)
+            self.assertEqual(closed_pilot.members_for(db), {"10001": "org-a", "90002": "org-b"})
+
     def test_closed_pilot_keeps_four_companies_isolated_through_the_guarded_webhook(self):
         from agroscan_v7.pilot_hook import Pilot
         from test_phenology import visual_observation

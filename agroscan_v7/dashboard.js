@@ -202,7 +202,9 @@ async function crm(action, data = {}, write = false) {
   sessionStorage.setItem(slot, requestId);
   const reply = await api('/api/clients', {...payload, request_id: requestId});
   sessionStorage.removeItem(slot);
-  $('saved').textContent = 'Изменение сохранено в CRM.';
+  $('saved').textContent = reply.max_access_sync === 'route_unavailable'
+    ? 'Изменение сохранено в CRM. Подключение MAX пока не подтверждено. Откройте карточку компании для повторной проверки.'
+    : 'Изменение сохранено в CRM.';
   return reply;
 }
 
@@ -420,6 +422,9 @@ function renderMembers(root, data, reload) {
     no_max: 'Требуется привязка MAX', crm_disabled: 'Отозван в CRM',
     local_block: 'Заблокирован в V7', not_routed: 'Не подключён к V7',
     expired: 'Допуск V7 истёк', routed: 'Подключён к V7', crm_configured: 'Настроен в CRM',
+    awaiting_entitlement: 'Ожидает действующего тарифа', quota_exhausted: 'Квота исчерпана',
+    financial_hold: 'Подключение ждёт финансового допуска', capacity_reached: 'Лимит участников достигнут',
+    binding_conflict: 'MAX ID закреплён за другой компанией', route_unavailable: 'Подключение MAX пока недоступно',
   };
   table(root, ['Сотрудник', 'MAX ID', 'Доступ в MAX', 'Управление'], data.members.map(member => [
     td => {

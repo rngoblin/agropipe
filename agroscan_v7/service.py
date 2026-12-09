@@ -317,7 +317,7 @@ def build_app(args):
     )
 
     flow = Flow(store, profile.crm, provider, for_recipient, profile=profile) if profile else None
-    return create_app(
+    app = create_app(
         store,
         receiver,
         enabled=direct and public_worker,
@@ -327,6 +327,8 @@ def build_app(args):
         completed_bridge=None if direct else completed_bridge,
         commercial_flow=flow,
     )
+    app.state.commercial_profile = profile
+    return app
 
 
 if __name__ == "__main__":

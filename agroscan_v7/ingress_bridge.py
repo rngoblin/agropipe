@@ -17,7 +17,7 @@ def _route_key(bot, message_id):
 class IngressBridge:
     def __init__(self, store, *, secret, pilot_user, enabled=False, legacy_users=(),
                  v7_users=(), bot_id=None, legacy_new_events=True, exclusive_v7=False,
-                 admission_mode="allowlist"):
+                 admission_mode="allowlist", dashboard_admission=False):
         if not secret or len(secret) < 24:
             raise Conflict("bridge_secret_required")
         if admission_mode not in ("allowlist", "crm") or (
@@ -29,6 +29,7 @@ class IngressBridge:
             raise Conflict("invalid_local_route_profile")
         self.store, self.secret = store, secret
         self.crm_admission = admission_mode == "crm"
+        self.dashboard_admission = dashboard_admission
         self.enabled = enabled
         self.cutover_users = {str(user) for user in v7_users}
         self.v7_users = self.cutover_users.copy()
@@ -47,8 +48,18 @@ class IngressBridge:
                     f"CREATE TRIGGER IF NOT EXISTS bridge_routes_no_{verb.lower()} BEFORE {verb} ON bridge_routes BEGIN SELECT RAISE(ABORT,'immutable route'); END"
                 )
 
+    def owns_user(self, subject):
+        if subject in self.v7_users:
+            return True
+        if not self.dashboard_admission:
+            return False
+        from .dashboard_routes import contains
+
+        with self.store.db() as db:
+            return contains(db, subject)
+
     def _needs_selective_routing(self, event_type, subject, message_id):
-        if subject in self.v7_users and subject not in self.legacy_users:
+        if subject not in self.legacy_users and self.owns_user(subject):
             return True
         if event_type != "message_created" or not message_id:
             return False
@@ -123,15 +134,18 @@ class IngressBridge:
                 if old["digest"] != digest:
                     raise Conflict("event_content_conflict")
                 return old["route"]
+            from .dashboard_routes import contains
+
+            enrolled = self.dashboard_admission and contains(db, user)
             eligible = (
-                (self.crm_admission or user in self.v7_users) and user not in self.legacy_users
+                (self.crm_admission or user in self.v7_users or enrolled) and user not in self.legacy_users
                 and private
             )
             if legacy_owned:
                 route = "v66"
             elif eligible and self.enabled:
                 route = "v7"
-            elif user in self.cutover_users or not self.legacy_new_events:
+            elif user in self.cutover_users or enrolled or not self.legacy_new_events:
                 # Pause new work without transferring ownership or acknowledging it.
                 raise Conflict("v7_ingress_paused" if eligible else "legacy_ingress_paused")
             else:
@@ -159,11 +173,12 @@ def read_route_profile(path):
         required = {"schema", "accept_new_v7", "route_db", "bot", "v7_users",
                     "legacy_users", "internal_secret_file"}
         if (not isinstance(config, dict)
-                or set(config) - {"legacy_new_events", "exclusive_v7", "admission_mode"} != required
+                or set(config) - {"legacy_new_events", "exclusive_v7", "admission_mode", "dashboard_admission"} != required
                 or config["schema"] != "agro.v7.max-route/v1"
                 or type(config["accept_new_v7"]) is not bool
                 or type(config.get("legacy_new_events", True)) is not bool
                 or type(config.get("exclusive_v7", False)) is not bool
+                or type(config.get("dashboard_admission", False)) is not bool
                 or not isinstance(config["v7_users"], list)
                 or not isinstance(config["legacy_users"], list)):
             raise ValueError()
@@ -174,12 +189,15 @@ def read_route_profile(path):
         users = [access.identity(item) for item in config["v7_users"]]
         legacy = [access.identity(item) for item in config["legacy_users"]]
         if (config["admission_mode"] not in ("allowlist", "crm")
-                or (config["admission_mode"] == "allowlist" and config["accept_new_v7"] and not users)
+                or (config["admission_mode"] == "allowlist" and config["accept_new_v7"]
+                    and not (users or config.get("dashboard_admission", False)))
                 or (config["admission_mode"] == "crm" and (
                     not config["exclusive_v7"] or users or legacy
                 ))
                 or set(users) & set(legacy)
-                or (config["exclusive_v7"] and config["legacy_new_events"])):
+                or (config["exclusive_v7"] and config["legacy_new_events"])
+                or (config.get("dashboard_admission", False)
+                    and (config["admission_mode"] != "allowlist" or legacy))):
             raise ValueError()
         token = private_read(config["internal_secret_file"], 257).decode("ascii").removesuffix("\n")
         if not re.fullmatch(r"[a-zA-Z0-9_-]{24,256}", token):
@@ -212,6 +230,7 @@ class MAXForwarder:
             legacy_new_events=config["legacy_new_events"],
             exclusive_v7=config["exclusive_v7"],
             admission_mode=config["admission_mode"],
+            dashboard_admission=config.get("dashboard_admission", False),
         ), token)
 
     async def forward(self, raw, headers, *, legacy_owned=False, legacy_completed=False,
@@ -251,7 +270,7 @@ class MAXForwarder:
                 })
             data = reply.json() if reply.status_code == 200 and len(reply.content) <= 8192 else {}
             statuses = ("persisted", "duplicate")
-            if self.bridge.crm_admission or self.bridge.exclusive_v7 or legacy_subject in self.bridge.cutover_users:
+            if self.bridge.crm_admission or self.bridge.exclusive_v7 or self.bridge.owns_user(legacy_subject):
                 statuses += ("denied",)
             if (data.get("route") != "v7" or data.get("status") not in statuses
                     or data.get("event_id") != expected_key):

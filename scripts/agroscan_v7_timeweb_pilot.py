@@ -151,7 +151,8 @@ def serve(release, bot, subject):
     if dashboard_profile.exists():
         from agroscan_v7.dashboard_server import load_profile
 
-        app.mount("/dashboard-v7", load_profile(dashboard_profile, recovery_config=config))
+        app.mount("/dashboard-v7", load_profile(dashboard_profile, recovery_config=config,
+                                                  admission_profile=app.state.commercial_profile))
     uvicorn.run(app, host="127.0.0.1", port=8077, access_log=False)
 
 

@@ -8,11 +8,12 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from . import access, budget, commercial, dashboard_crm, delivery, lifecycle, operations, technical_recovery
+from . import dashboard_routes
 from .store import Conflict
 
 
 def create_app(store, transport, credentials, *, max_adapter=None, management=None, bot=None,
-               public_origin=None, runtime_crm=None, recovery_config=None):
+               public_origin=None, runtime_crm=None, recovery_config=None, admission_profile=None):
     """credentials: token -> Actor, injected by owner; never load legacy secrets."""
     if not credentials or any(not isinstance(t, str) or not 32 <= len(t) <= 128 for t in credentials):
         raise ValueError("strong_admin_credentials_required")
@@ -154,6 +155,20 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
                                     (value["request_id"], "CRM_ADMIN_" + action.upper(), actor.name)).fetchone()
                 if not logged:
                     lifecycle.audit(store, db, actor, "CRM_ADMIN_" + action.upper(), value["request_id"])
+        routes = {}
+        if admission_profile is not None:
+            if action in dashboard_routes.ACCESS_WRITES:
+                try:
+                    directory = management.request(actor, bot, {"action": "company", "company": value["company"]})
+                except Conflict:
+                    # CRM already committed the administrative action. Preserve its receipt.
+                    answer["max_access_sync"] = "route_unavailable"
+                else:
+                    routes = dashboard_routes.reconcile(store, admission_profile, actor, directory, value["request_id"])
+                    answer["max_access_sync"] = "route_unavailable" if "route_unavailable" in routes.values() else "checked"
+            elif action == "company":
+                # Retry a deferred connection after financial authority or CRM availability returns.
+                routes = dashboard_routes.reconcile(store, admission_profile, actor, answer, "company")
         if action not in ("company", "metrics"):
             return answer
         company = value["company"] if action == "company" else None
@@ -161,7 +176,7 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
             policy = budget.policy_for(db)
             if company is not None:
                 answer["members"] = dashboard_crm.member_routes(
-                    db, policy, store.now(), answer["company"], answer["members"],
+                    db, policy, store.now(), answer["company"], answer["members"], pending=routes,
                 )
                 answer["cases"] = [dict(row) for row in db.execute(
                     "SELECT c.id,c.state,c.created,c.updated,b.remote_id,b.error FROM commercial_cases b "

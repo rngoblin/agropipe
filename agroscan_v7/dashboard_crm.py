@@ -47,8 +47,9 @@ class Management(commercial.CRM):
                               reply_limit=512_000)
 
 
-def member_routes(db, policy, now, company, members):
-    """Report CRM and V7 admission separately. This does not grant access."""
+def member_routes(db, policy, now, company, members, *, pending=None):
+    """Show route membership and any obstacle to initial admission."""
+    pending = pending or {}
     roster = closed_pilot.members_for(db) if policy.scope == "closed_pilot" else None
     result = []
     for member in members:
@@ -66,7 +67,7 @@ def member_routes(db, policy, now, company, members):
             else:
                 if roster is not None:
                     if roster.get(identity) != str(company["id"]):
-                        status = "not_routed"
+                        status = pending.get(identity, "not_routed")
                     elif policy.expires <= now:
                         status = "expired"
                     else:

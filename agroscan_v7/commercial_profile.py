@@ -34,17 +34,35 @@ class CommercialProfile:
                 from .closed_e2e import require_route
 
                 require_route(store, route, config["crm_origin"], closed_recipient)
-            if closed_pilot:
-                from .closed_pilot import require_route
-
-                require_route(store, route, config["crm_origin"])
+            dashboard_admission = route.get("dashboard_admission", False)
+            if dashboard_admission and not closed_pilot:
+                raise Conflict("dashboard_admission_scope_required")
             ledger = Store(route["route_db"])
             if ledger.path == store.path or ledger.path.samefile(store.path):
                 raise ValueError()
+            if closed_pilot:
+                from .closed_pilot import members_for, require_route
+
+                if dashboard_admission:
+                    with store.db() as db:
+                        members = members_for(db)
+                    static = set(route["v7_users"])
+                    from .dashboard_routes import contains
+
+                    with ledger.db() as db:
+                        if not static <= members.keys() or any(
+                            not contains(db, user, company)
+                            for user, company in members.items() if user not in static
+                        ):
+                            raise Conflict("dashboard_route_seed_mismatch")
+                    require_route(store, {**route, "v7_users": list(members)}, config["crm_origin"])
+                else:
+                    require_route(store, route, config["crm_origin"])
             crm = CRM.from_profile(config["crm_profile"], allowed_origin=config["crm_origin"])
             result = cls(store, bot, ledger, tuple(route["v7_users"]), crm, config["crm_origin"],
                          crm_admission=route["admission_mode"] == "crm",
-                         closed_recipient=closed_recipient, closed_pilot=closed_pilot)
+                         closed_recipient=closed_recipient, closed_pilot=closed_pilot,
+                         dashboard_admission=dashboard_admission)
             result._route_query("SELECT 1 FROM bridge_routes LIMIT 1")
             return result
         except Conflict:
@@ -53,10 +71,12 @@ class CommercialProfile:
             raise Conflict("commercial_profile_invalid") from None
 
     def __init__(self, store, bot, ledger, users, crm, origin, *,
-                 crm_admission=False, closed_recipient=None, closed_pilot=False):
+                 crm_admission=False, closed_recipient=None, closed_pilot=False, dashboard_admission=False):
         self.store_path, self.bot, self.ledger, self.crm = store.path, bot, ledger, crm
+        self.origin = origin
         self.users = frozenset(users)
         self.crm_admission = crm_admission
+        self.dashboard_admission = dashboard_admission
         self.closed_recipient = closed_recipient
         self.budget_scope = "closed_pilot" if closed_pilot else "closed_e2e" if closed_recipient else "public_beta"
         self.isolated = closed_pilot or closed_recipient is not None
@@ -134,7 +154,7 @@ class CommercialProfile:
                     raise FinancialHold("isolated_authority_mismatch")
                 require_worker_authority(store, db, policy, recipient=self.closed_recipient,
                                          config=provider.config if provider else None)
-                if policy.scope == "closed_pilot":
+                if policy.scope == "closed_pilot" and not self.dashboard_admission:
                     from .closed_pilot import members_for
 
                     if self.users != members_for(db).keys():
@@ -148,7 +168,13 @@ class CommercialProfile:
 
     def require_event(self, user, key, digest):
         if not self.crm_admission and user not in self.users:
-            raise Conflict("commercial_route_required")
+            if not self.dashboard_admission:
+                raise Conflict("commercial_route_required")
+            from .closed_pilot import members_for
+
+            with Store(self.store_path).db() as db:
+                if user not in members_for(db):
+                    raise Conflict("commercial_route_required")
         try:
             route = self._route_query(
                 "SELECT route,digest FROM bridge_routes WHERE event_id=?", (key,)

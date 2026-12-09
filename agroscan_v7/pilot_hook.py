@@ -22,8 +22,10 @@ class Pilot:
         bridge = self.target.bridge
         size = len(bridge.cutover_users)
         if not (bridge.bot_id and not bridge.exclusive_v7 and not bridge.crm_admission
-                and bridge.legacy_new_events and 1 <= size <= (30 if closed_pilot else 1)
-                and not bridge.legacy_users and not bridge.enabled):
+                and bridge.legacy_new_events
+                and (bridge.dashboard_admission or 1 <= size <= (30 if closed_pilot else 1))
+                and not bridge.legacy_users and not bridge.enabled
+                and (closed_pilot or not bridge.dashboard_admission)):
             raise Conflict("invalid_guarded_webhook_profile")
         directory = Path(path).parent
         self.maximum_window = 7 * 86400 if closed_pilot else 2700
@@ -77,7 +79,7 @@ class Pilot:
         if key in self.history or key in self.claimed:
             return True
         bridge = self.target.bridge
-        if normalized.serialization_key not in bridge.cutover_users:
+        if not bridge.owns_user(normalized.serialization_key):
             return False
         if normalized.event_type in ("bot_started", "message_callback"):
             return True
