@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import secrets
 import httpx
-from . import access, commercial, conversation, intake, max_start, pilot_technical, texts
+from . import access, commercial, conversation, intake, max_start, navigation, pilot_technical, texts
 from .max_adapter import ATTACHMENT_NOTICE
 from .max_http import MAXHTTPTransport, valid_message_id
 from .store import Conflict, SCHEMA_VERSION, canonical
@@ -330,7 +330,7 @@ class Receiver:
         if not claim:
             return False
         try:
-            ack = transport.send_notice(recipient, row["message"])["message"]
+            ack = transport.send_notice(recipient, row["message"], **navigation.options(row["kind"]))["message"]
             mid = ack["body"]["mid"]
             if str(ack["recipient"]["user_id"]) != recipient or not valid_message_id(mid):
                 return True
@@ -363,7 +363,7 @@ class Receiver:
             result = self.adapter.receive(
                 row["raw"].encode(), {"X-Max-Bot-Api-Secret": self.adapter.secret}
             )
-            handled = result.get("case_id") or result.get("status") in ("dialogue", pilot_technical.REPLY)
+            handled = result.get("case_id") or result.get("status") in ("dialogue", pilot_technical.REPLY, *navigation.KINDS)
             state = "DONE" if handled else "REJECTED"
             if not self.adapter.dialogue and self.notice_transport is not None and result.get("status") == "attachment_unavailable":
                 state = "ATTACHMENT_REJECTED"

@@ -4,7 +4,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from . import budget, intake, technical_recovery, texts
+from . import budget, intake, navigation, technical_recovery, texts
 from .store import Conflict, canonical
 
 EDITABLE = ("INTAKE_CLARIFY", "INTAKE_PAUSED", *intake.RESUMABLE_STATES)
@@ -14,8 +14,10 @@ ACTIVE = EDITABLE + PROCESSING
 PAGE = 8
 CONTROLS = {
     "/start": "welcome", "начать": "welcome", "привет": "welcome", "здравствуйте": "welcome",
-    "/help": "help", "помощь": "help", "как отправить": "help",
-    "тариф": "terms", "тарифы": "terms", "лимит": "terms",
+    "/help": "help", "помощь": "help", "как отправить": "help", "как пользоваться": "help",
+    "тариф": "terms", "мой доступ": "my_access", "лимит": "terms", "тарифы": "tariffs",
+    "главное меню": "menu", "меню": "menu", "связаться с поддержкой": "support",
+    "отменить обращение": "cancel", "начать диагностику": "start_new",
     "мои обращения": "cases", "выбрать обращение": "cases", "статус": "status",
     "готово": "status", "отправил": "status", "отправила": "status",
     "новое обращение": "start_new", "дополнить обращение": "amend", "дальше": "next", "назад": "previous",
@@ -199,7 +201,10 @@ def _cases(db, session):
     return db.execute(
         "SELECT c.id,c.state,c.created,json_extract(coalesce("
         "(SELECT r.payload FROM intake_revisions r WHERE r.case_id=c.id ORDER BY r.revision DESC LIMIT 1),"
-        "c.payload),'$.crop') AS crop FROM cases c JOIN commercial_cases b ON b.case_id=c.id "
+        "c.payload),'$.crop') AS crop, "
+        "(SELECT event FROM audit WHERE case_id=c.id AND event IN "
+        "('CLIENT_CANCELLED_CASE','CLIENT_RESUMED_CASE') ORDER BY seq DESC LIMIT 1)="
+        "'CLIENT_CANCELLED_CASE' AS cancelled FROM cases c JOIN commercial_cases b ON b.case_id=c.id "
         "JOIN admissions a ON a.case_id=c.id WHERE b.bot=:bot AND b.company=:company "
         "AND b.employee=:employee AND a.identity=:recipient ORDER BY c.created DESC,c.rowid DESC", params,
     ).fetchall()
@@ -208,7 +213,9 @@ def _cases(db, session):
 def _label(row):
     date = datetime.fromtimestamp(row["created"], timezone.utc).strftime("%d.%m, %H:%M:%S UTC")
     state = row["state"]
-    if state == "BLOCKED":
+    if row["cancelled"]:
+        label = "cancelled_case"
+    elif state == "BLOCKED":
         label = "technical_retry_status"
     elif state in ("INTAKE_PAUSED", "QUALITY_PAUSED", "QUALITY_HOLD"):
         label = "paused_dialogue"
@@ -226,17 +233,80 @@ def _label(row):
                       date=date, status=texts.TEXT[label])
 
 
-def _menu(session, rows, page=0):
+def _choices(session):
+    saved = json.loads(session["choices"])
+    return (saved["cases"], True) if isinstance(saved, dict) else (saved, False)
+
+
+def _menu(session, rows, page=0, *, history=False):
     page = max(0, min(page, (len(rows) - 1) // PAGE))
     selected = rows[page * PAGE:(page + 1) * PAGE]
-    session.update(choices=canonical([r["id"] for r in selected]), page=page, start_new=0)
+    ids = [r["id"] for r in selected]
+    session.update(choices=canonical({"cases": ids} if history else ids), page=page)
+    if not history:
+        session["start_new"] = 0
     choices = "\n".join(f"{n}. {_label(row)}" for n, row in enumerate(selected, 1))
     more = "\n" + texts.TEXT["menu_more"] if len(rows) > PAGE else ""
-    return texts.TEXT["choose"] + "\n" + choices + more
+    return texts.TEXT["my_cases" if history else "choose"] + "\n" + choices + more
 
 
 def _result(message, *, case=None, kind="dialogue"):
     return {"case_id": case, "status": kind, "message": message}
+
+
+def _access_message(entitlement):
+    if entitlement.unlimited:
+        label = "terms_technical" if entitlement.plan == "TECHNICAL" else "terms_unlimited"
+        message = texts.TEXT[label]
+    else:
+        names = {"FIRST_FREE": "первое бесплатное обращение", "TEST": "Тестовое внедрение",
+                 "MONTH": "Бизнес", "SEASON": "Сезон", "SINGLE": "разовое обращение"}
+        message = texts.text("access_plan", plan=names.get(entitlement.plan, entitlement.plan))
+        message += "\n" + texts.text("access_balance", remaining=entitlement.remaining)
+    if entitlement.expires is not None:
+        until = datetime.fromtimestamp(entitlement.expires, timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
+        message += "\n" + texts.text("access_until", date=until)
+    return message
+
+
+def _cancel(store, db, session, entitlement, key, active):
+    from . import commercial
+
+    pending = json.loads(session["pending"]) if session["pending"] else None
+    if session["start_new"]:
+        session.update(start_new=0, choices="[]")
+        if pending and pending["case"] is None:
+            session["pending"] = None
+        return _result(texts.TEXT["cancelled_draft"], kind=navigation.MAIN)
+    selected = session["selected"]
+    if selected and selected not in active:
+        return _result(texts.TEXT["case_unavailable"], kind=navigation.MAIN)
+    if not selected:
+        if len(active) != 1:
+            message = _menu(session, list(active.values())) if active else texts.TEXT["no_case"]
+            return _result(message, kind=navigation.HISTORY)
+        selected = next(iter(active))
+    row = active[selected]
+    if (row["state"] not in ("INTAKE_CLARIFY", "INTAKE_PAUSED", "QUALITY_CLARIFY", "QUALITY_PAUSED", "QUALITY_HOLD")
+            or db.execute("SELECT 1 FROM jobs WHERE case_id=? AND state IN ('READY','RUNNING')",
+                          (selected,)).fetchone()
+            or db.execute("SELECT 1 FROM clarification_outbox WHERE case_id=? AND state IN ('SENDING','UNKNOWN')",
+                          (selected,)).fetchone()):
+        return _result(texts.TEXT["cancel_in_progress"], case=selected, kind=navigation.CASE)
+    commercial.require_binding(db, selected, entitlement, session["bot"], session["recipient"])
+    intake.pause(store, db, selected, "client_cancelled")
+    store._audit(db, selected, "CLIENT_CANCELLED_CASE", key)
+    phase = db.execute("SELECT state FROM cases WHERE id=?", (selected,)).fetchone()[0]
+    revision = db.execute("SELECT max(revision) FROM intake_revisions WHERE case_id=?", (selected,)).fetchone()[0]
+    db.execute("INSERT OR IGNORE INTO clarification_outbox VALUES(?,?,?,?,'','SKIPPED',NULL)",
+               (selected, revision or 0, phase, session["recipient"]))
+    db.execute("UPDATE clarification_outbox SET state='SKIPPED' WHERE case_id=? AND state='READY'", (selected,))
+    db.execute("UPDATE max_dialogue_replies SET state='SKIPPED' WHERE case_id=? AND state='READY' "
+               "AND kind='intake_feedback'", (selected,))
+    session.update(selected=None, choices="[]", asked=None)
+    if pending and pending["case"] == selected:
+        session["pending"] = None
+    return _result(texts.TEXT["cancelled_detail"], case=selected, kind=navigation.MAIN)
 
 
 def enqueue(db, event_key, client, entitlement, result):
@@ -292,7 +362,11 @@ def handle(store, db, *, bot, client, entitlement, key, digest, raw, payload, ta
     if (db.execute("SELECT 1 FROM sqlite_master WHERE name='closed_pilot_authority'").fetchone()
             and not db.execute("SELECT 1 FROM max_dialogue_replies WHERE recipient=? AND company=? "
                                "AND state IN ('API_ACK','UNKNOWN')", (client, entitlement.company)).fetchone()):
-        result["message"] = texts.PILOT_NOTICE + "\n\n" + result["message"]
+        if result["status"] == navigation.WELCOME:
+            greeting, choice = result["message"].rsplit("\n\n", 1)
+            result["message"] = "\n\n".join((greeting, texts.PILOT_NOTICE, choice))
+        else:
+            result["message"] = texts.PILOT_NOTICE + "\n\n" + result["message"]
     if mixed_media and result["status"] == "intake_feedback":
         result["message"] += " " + texts.TEXT["mixed_media"]
     if payload and result["status"] == "intake_feedback":
@@ -361,9 +435,28 @@ def _followup_reply(session, case, prompt, missing):
 def _handle(store, db, session, entitlement, key, digest, raw, payload, target, command, recovery_config):
     from . import commercial, safe_report
 
+    replies = {
+        "welcome": ("welcome", navigation.WELCOME), "menu": ("main_menu", navigation.MAIN),
+        "help": ("help", navigation.MAIN), "tariffs": ("tariff_link", navigation.TARIFFS),
+        "support": ("support_link", navigation.SUPPORT),
+    }
+    if command in replies:
+        message, kind = replies[command]
+        return _result(texts.TEXT[message], kind=kind)
+    if command == "my_access":
+        return _result(_access_message(entitlement), kind=navigation.MAIN)
     bot, client = session["bot"], session["recipient"]
     rows = _cases(db, session)
-    active = {r["id"]: r for r in rows if r["state"] in ACTIVE}
+    cases = {r["id"]: r for r in rows}
+    active = {r["id"]: r for r in rows if r["state"] in ACTIVE and not r["cancelled"]}
+    choices, history = _choices(session)
+    if command == "cancel":
+        return _cancel(store, db, session, entitlement, key, active)
+    if command == "cases" or history and command in ("next", "previous"):
+        if not rows:
+            return _result(texts.TEXT["no_history"], kind=navigation.MAIN)
+        page = 0 if command == "cases" else session["page"] + (1 if command == "next" else -1)
+        return _result(_menu(session, rows, page, history=True), kind=navigation.HISTORY)
     if recovery_config and (command == "retry_technical" or isinstance(command, int)):
         retryable = {r["id"]: r for r in rows if r["state"] == "BLOCKED"
                      and technical_recovery.candidate(db, r["id"])}
@@ -384,7 +477,6 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
                 return _result(texts.TEXT["technical_retry_unavailable"], case=selected)
             session.update(selected=selected, choices="[]", asked=None, start_new=0)
             return _result(texts.TEXT["technical_retry_queued"], case=selected)
-        choices = json.loads(session["choices"])
         if command <= len(choices) and choices[command - 1] in retryable:
             selected = choices[command - 1]
             session.update(selected=selected, choices="[]", asked=None, start_new=0)
@@ -394,13 +486,19 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
     amendments = {r["id"]: r for r in rows if r["state"] == "DELIVERY_ACCEPTED"
                   and safe_report.resumable(db, r["id"])}
     if command == "amend":
-        if not amendments:
+        selected = session["selected"]
+        available = {**active, **amendments}
+        if selected in cases and cases[selected]["cancelled"]:
+            commercial.require_binding(db, selected, entitlement, bot, client)
+            store._audit(db, selected, "CLIENT_RESUMED_CASE", key)
+            available[selected] = cases[selected]
+        if not available:
             return _result(texts.TEXT["no_case"])
-        if len(amendments) == 1:
-            case = next(iter(amendments))
+        if selected in available or len(available) == 1:
+            case = selected if selected in available else next(iter(available))
             session.update(selected=case, choices="[]", start_new=0, asked=None)
-            return _result(texts.TEXT["selected"], case=case)
-        return _result(_menu(session, list(amendments.values())))
+            return _result(texts.TEXT["selected"], case=case, kind=navigation.CASE)
+        return _result(_menu(session, list(available.values())), kind=navigation.HISTORY)
     amend = target if target in amendments else session["selected"]
     if amend in amendments or isinstance(command, int):
         active.update(amendments if isinstance(command, int) else {amend: amendments[amend]})
@@ -410,7 +508,7 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
         pending = None
     explicit = raw.lstrip().split(maxsplit=1)[:1]
     fresh = command == "start_new" or explicit == ["/case"]
-    if command in ("welcome", "help", "thanks", "unsupported"):
+    if command in ("thanks", "unsupported"):
         return _result(texts.TEXT[command])
     if command == "measurement_help":
         return _result(texts.TEXT["measurement_help"])
@@ -419,7 +517,7 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
             label = "terms_technical" if entitlement.plan == "TECHNICAL" else "terms_unlimited"
             return _result(texts.TEXT[label])
         return _result(texts.text("terms", remaining=entitlement.remaining))
-    if command in ("cases", "status", "next", "previous"):
+    if command in ("status", "next", "previous"):
         if command == "status" and len(active) <= 1:
             status = next(iter(active.values()), rows[0] if rows else None)
             if not status:
@@ -435,15 +533,21 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
         offset = {"next": 1, "previous": -1}.get(command, 0)
         return _result(_menu(session, list(active.values()), session["page"] + offset))
     if isinstance(command, int):
-        ids = json.loads(session["choices"])
+        ids = choices
         if ids and command > len(ids):
             return _result(texts.TEXT["choose_only"])
+        if history and command <= len(ids) and ids[command - 1] in cases and ids[command - 1] not in active:
+            case = cases[ids[command - 1]]
+            session.update(selected=case["id"], choices="[]", start_new=0)
+            if case["cancelled"]:
+                return _result(texts.TEXT["cancelled_detail"], case=case["id"], kind=navigation.CASE)
+            return _result(_label(case), case=case["id"], kind=navigation.MAIN)
         if command > len(ids) or ids[command - 1] not in active:
             return _result(_menu(session, list(active.values())) if active else texts.TEXT["no_case"])
         target = ids[command - 1]
         session.update(selected=target, choices="[]", asked=None)
         if not pending or pending["case"] not in (None, target):
-            return _result(texts.TEXT["selected"], case=target)
+            return _result(texts.TEXT["selected"], case=target, kind=navigation.CASE)
         payload = pending["payload"]
     elif fresh:
         target = None
@@ -451,13 +555,13 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
         if command == "start_new" and pending and pending["case"] is None:
             payload = pending["payload"]
         elif command == "start_new" and not (payload and payload["photos"]):
-            return _result(texts.TEXT["start_new"])
+            return _result(texts.TEXT["start_new"], kind=navigation.CASE)
     elif target is None and not session["start_new"]:
         if payload and payload.get("finalize") and len(active) > 1:
             pass  # The text button carries no case identifier. Ask which case to finish.
         elif session["selected"] in active:
             target = session["selected"]
-        elif len(active) == 1 and not json.loads(session["choices"]):
+        elif len(active) == 1 and (not choices or history):
             target = next(iter(active))
     if payload is None or not (explicit == ["/case"] or payload["text"] or payload["photos"]
                                or payload["context"] or payload.get("voice_notes")
@@ -537,7 +641,10 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
                        case=target, kind="intake_feedback")
     if payload.get("finalize"):
         if not target:
-            return _result(texts.TEXT["no_case"])
+            selected = cases.get(session["selected"])
+            if selected and selected["state"] in ("DELIVERY_ACCEPTED", "DELIVERED"):
+                return _result(texts.TEXT["ready_pdf"], case=selected["id"], kind=navigation.MAIN)
+            return _result(texts.TEXT["no_case"], kind=navigation.MAIN)
         if active[target]["state"] in ("QUALITY_CLARIFY", "QUALITY_PAUSED", "QUALITY_HOLD"):
             state = intake.finalize(store, db, client, key, digest, payload, target)
             session.update(pending=None, selected=target, asked=None)

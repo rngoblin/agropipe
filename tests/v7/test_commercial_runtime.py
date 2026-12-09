@@ -876,9 +876,12 @@ class CommercialRuntimeTests(unittest.TestCase):
                           lambda row: row and row["state"] == "QUALITY_CLARIFY")["id"]
         self.until(lambda: self.query("SELECT state FROM clarification_outbox"),
                    lambda row: row and row[0] == "API_ACK")
-        self.assertTrue(any(attachment["type"] == "inline_keyboard" and attachment["payload"]["buttons"]
-                            == [[{"type": "message", "text": "Получить заключение"}]]
-                            for _, body in self.messages for attachment in body.get("attachments", [])))
+        self.assertTrue(any(
+            attachment["type"] == "inline_keyboard"
+            and [row[0]["text"] for row in attachment["payload"]["buttons"]]
+            == ["Дополнить обращение", "Получить заключение", "Отменить обращение", "Главное меню"]
+            for _, body in self.messages for attachment in body.get("attachments", [])
+        ))
         finish = self.message("explicit-finalize", text="Заметны по всему полю. Завершите диагностику по имеющимся материалам.", photos=False)
         self.forward(finish)
         self.forward(finish)
@@ -1365,9 +1368,58 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual(self.forward(raw), "persisted")
         self.assertEqual(self.forward(raw), "persisted")
         self.until(lambda: len(self.messages), lambda count: count == 1)
-        self.assertEqual(self.messages[0], (10001, {"text": texts.TEXT["welcome"]}))
+        recipient, message = self.messages[0]
+        self.assertEqual((recipient, message["text"], message["format"]),
+                         (10001, texts.TEXT["welcome"], "markdown"))
+        keyboard, = message["attachments"]
+        self.assertEqual(keyboard["type"], "inline_keyboard")
+        self.assertEqual(keyboard["payload"]["buttons"], [
+            [{"type": "message", "text": title}] for title in
+            ("Начать диагностику", "Мои обращения", "Мой доступ", "Тарифы",
+             "Как пользоваться", "Связаться с поддержкой")
+        ])
         self.assertEqual((self.query("SELECT COUNT(*) FROM cases")[0], len(self.models), self.crm.charges),
                          (0, 0, 0))
+
+    def test_navigation_keeps_case_and_cancel_requires_explicit_resume(self):
+        self.use_crm_roster()
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "inference", True)
+        self.deliveries_allowed()
+        self.web()
+
+        def send(label, recipient=10001):
+            number = len(self.messages)
+            self.forward(self.message(f"nav-{number}", subject=recipient, text=label, photos=False))
+            self.until(lambda: len(self.messages), lambda count: count == number + 1)
+            return self.messages[-1][1]
+
+        self.assertIn("пока нет обращений", send("Мои обращения")["text"])
+        self.assertIn("Доступно обращений:", send("Мой доступ")["text"])
+        for label, url in (("Тарифы", "https://agroscan.pro/#prices"),
+                           ("Связаться с поддержкой", "https://agroscan.pro/#form")):
+            button = send(label)["attachments"][0]["payload"]["buttons"][0][0]
+            self.assertEqual((button["type"], button["url"]), ("link", url))
+        self.assertEqual(send("Как пользоваться")["text"], texts.TEXT["help"])
+        self.assertEqual(send("Начать диагностику")["text"], texts.TEXT["start_new"])
+        send("На кукурузе пятна.")
+        initial = self.query("SELECT id,state FROM cases")
+        send("Главное меню")
+        self.assertIn("Кукуруза", send("Мои обращения")["text"])
+        self.assertIn("пока нет обращений", send("Мои обращения", recipient=20002)["text"])
+        send("Заметны очагами.")
+        self.assertEqual(self.query("SELECT id,state FROM cases"), initial)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM intake_revisions")[0], 2)
+
+        self.assertEqual(send("Отменить обращение")["text"], texts.TEXT["cancelled_detail"])
+        self.assertEqual(self.query("SELECT id,state FROM cases")[1], "INTAKE_PAUSED")
+        self.assertIn("обращение отменено", send("Мои обращения")["text"])
+        self.assertEqual(send("1")["text"], texts.TEXT["cancelled_detail"])
+        self.assertEqual(send("Дополнить обращение")["text"], texts.TEXT["selected"])
+        send("Раньше пятна были только по краю.")
+        self.assertEqual(self.query("SELECT id FROM cases")[0], initial["id"])
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM intake_revisions")[0], 3)
+        self.assertEqual((self.crm.charges, self.models), (0, []))
 
     def test_photo_first_then_plain_text_reanalysis_and_crm_projection(self):
         from test_phenology import visual_observation

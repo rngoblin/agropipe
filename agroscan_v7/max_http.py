@@ -10,6 +10,7 @@ import re
 import time
 from urllib.parse import urlsplit
 import httpx
+from . import navigation
 from .store import Conflict
 
 API = "https://platform-api2.max.ru"
@@ -138,13 +139,17 @@ class MAXHTTPTransport:
     def attachment(self, url):
         return self._download(url, {"image/jpeg", "image/png", "image/webp"}, 2_000_000, photo=True)
 
-    def send_notice(self, recipient, text, *, finish_button=False):
+    def send_notice(self, recipient, text, *, finish_button=False, buttons=None, markdown=False):
         if recipient != self.recipient:
             raise Conflict("max_recipient_mismatch")
         body = {"text": text}
-        if finish_button:
+        if finish_button and buttons is None:
+            buttons = navigation.options(navigation.CASE)["buttons"]
+        if markdown:
+            body["format"] = "markdown"
+        if buttons:
             body["attachments"] = [{"type": "inline_keyboard", "payload": {
-                "buttons": [[{"type": "message", "text": "Получить заключение"}]],
+                "buttons": buttons,
             }}]
         return self._json("POST", "/messages", params={"user_id": recipient}, json=body)
 
