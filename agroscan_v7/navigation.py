@@ -1,5 +1,10 @@
 """MAX inline menus. Message buttons use the existing authenticated message route."""
 
+from dataclasses import dataclass
+
+from . import access, max_start, texts
+from .store import Conflict
+
 WELCOME = "menu_welcome"
 MAIN = "menu_main"
 CASE = "menu_case"
@@ -35,3 +40,42 @@ def options(kind):
         return {"buttons": [[{"type": "link", "text": label, "url": url}],
                             *_message_rows(("Главное меню",))]}
     return {}
+
+
+@dataclass(frozen=True)
+class PublicReply:
+    recipient: str
+    kind: str
+    text: str
+
+
+PUBLIC_CONTROLS = {
+    "/start": (WELCOME, "welcome"),
+    "главное меню": (MAIN, "main_menu"),
+    "как пользоваться": (MAIN, "help"),
+    "тарифы": (TARIFFS, "tariff_link"),
+    "связаться с поддержкой": (SUPPORT, "support_link"),
+}
+
+
+def public_reply(event, bot):
+    """Match only informational actions in the authenticated bot's private dialog."""
+    if not bot:
+        return None
+    try:
+        if event["update_type"] == "bot_started":
+            recipient, _ = max_start.identify(event)
+            kind, template = WELCOME, "welcome"
+        elif event["update_type"] == "message_created":
+            message = event["message"]
+            sender, target, body = message["sender"], message["recipient"], message["body"]
+            if (sender.get("is_bot") is not False or target.get("chat_type") != "dialog"
+                    or str(target.get("user_id")) != bot or body.get("attachments")):
+                return None
+            recipient = access.identity(str(sender["user_id"]))
+            kind, template = PUBLIC_CONTROLS[body["text"].strip().casefold()]
+        else:
+            return None
+    except (AttributeError, Conflict, KeyError, TypeError, ValueError):
+        return None
+    return PublicReply(recipient, kind, texts.TEXT[template])

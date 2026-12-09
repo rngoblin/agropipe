@@ -261,8 +261,10 @@ class MaxAPI:
     async def aclose(self):
         await self.client.aclose()
 
-    async def send_text(self, user_id, text, buttons=None):
+    async def send_text(self, user_id, text, buttons=None, *, markdown=False):
         payload = {"text": text}
+        if markdown:
+            payload["format"] = "markdown"
         if buttons:
             payload["attachments"] = [{"type": "inline_keyboard", "payload": {"buttons": buttons}}]
         r = await self.client.post(f"{API}/messages", params={"user_id": user_id},

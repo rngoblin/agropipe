@@ -74,6 +74,15 @@ class Pilot:
         self.claimed.add(key)
         return True
 
+    @property
+    def public_menu_bot(self):
+        bridge = self.target.bridge
+        return bridge.bot_id if bridge.dashboard_admission else None
+
+    def owns_event(self, normalized, body):
+        key = self._key(normalized, body)
+        return key in self.history or key in self.claimed or self._claimed(key)
+
     def match(self, normalized, body):
         key = self._key(normalized, body)
         if key in self.history or key in self.claimed:

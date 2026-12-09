@@ -251,6 +251,14 @@ async def lifespan(app: FastAPI):
     app.state.ingress_store = store
     app.state.ingress_wakeup = asyncio.Event()
     app.state.v7_max_forwarder = None
+    app.state.exclusive_test_route = None
+    guarded_route = os.environ.get("AGROSCAN_V7_TEST_ROUTE_PROFILE")
+    if guarded_route:
+        from agroscan_v7.pilot_hook import Pilot
+
+        if route_profile:
+            raise RuntimeError("max_ingress_ownership_conflict")
+        app.state.exclusive_test_route = Pilot(guarded_route, secret)
     if route_profile:
         from agroscan_v7.ingress_bridge import MAXForwarder
 
@@ -1233,7 +1241,19 @@ async def _dispatch_durable_event(
     *,
     store: webhook_ingress.IngressStore | None = None,
     event_key: str | None = None,
+    public_menu_bot: str | None = None,
 ):
+    if public_menu_bot is not None:
+        from agroscan_v7 import navigation
+        from agroscan_v7.max_http import valid_message_id
+
+        if reply := navigation.public_reply(body, public_menu_bot):
+            receipt = await api.send_text(reply.recipient, reply.text, **navigation.options(reply.kind))
+            message = receipt["message"]
+            if (str(message["recipient"]["user_id"]) != reply.recipient
+                    or not valid_message_id(message["body"]["mid"])):
+                raise ValueError("invalid_menu_ack")
+            return reply.kind
     import client_access
     uid = _durable_event_user_id(body)
     import autonomous
@@ -1284,12 +1304,14 @@ def _durable_event_user_id(payload: dict) -> str | int:
         return ((payload.get("message") or {}).get("sender") or {}).get("user_id", "unknown")
     if update_type == "message_callback":
         return ((payload.get("callback") or {}).get("user") or {}).get("user_id", "unknown")
-    return payload.get("user_id", "unknown")
+    return (payload.get("user") or payload).get("user_id", "unknown")
 
 
 async def process_one_ingress_event(
     store: webhook_ingress.IngressStore,
     api: intake.MaxAPI,
+    *,
+    public_menu_bot: str | None = None,
 ) -> bool:
     claimed = store.claim_next()
     if claimed is None:
@@ -1310,11 +1332,12 @@ async def process_one_ingress_event(
                 raise
 
             try:
-                await _dispatch_durable_event(
+                result_kind = await _dispatch_durable_event(
                     claimed.payload,
                     api,
                     store=store,
                     event_key=claimed.event_key,
+                    public_menu_bot=public_menu_bot,
                 )
             except AttachmentDownloadRetryable as exc:
                 category = str(exc)
@@ -1360,11 +1383,11 @@ async def process_one_ingress_event(
                     intake.CASES_DIR,
                     event_key=claimed.event_key,
                     payload_hash=state["payload_hash"],
-                    effect_kind=claimed.event_type,
+                    effect_kind=result_kind or claimed.event_type,
                 )
                 store.mark_processed(
                     claimed.event_key,
-                    effect_kind=claimed.event_type,
+                    effect_kind=result_kind or claimed.event_type,
                 )
                 _log_best_effort(
                     "ingress_processing_result",
@@ -1386,7 +1409,10 @@ async def _run_ingress_worker(app: FastAPI):
 
     while True:
         try:
-            worked = await process_one_ingress_event(store, api)
+            guarded_route = getattr(app.state, "exclusive_test_route", None)
+            worked = await process_one_ingress_event(
+                store, api, public_menu_bot=guarded_route.public_menu_bot if guarded_route else None,
+            )
         except webhook_ingress.IngressStorageError as exc:
             _log_best_effort("ingress_storage_error", {"category": exc.category})
             await asyncio.sleep(INGRESS_POLL_SECONDS)
@@ -1444,6 +1470,18 @@ async def webhook(request: Request):
         return _json_error(422, "invalid_update")
 
     store: webhook_ingress.IngressStore = request.app.state.ingress_store
+    pilot = getattr(request.app.state, "exclusive_test_route", None)
+    if pilot is not None:
+        from agroscan_v7 import navigation
+
+        try:
+            public_menu = navigation.public_reply(body, pilot.public_menu_bot)
+            if (not public_menu or pilot.owns_event(event, body)) and pilot.match(event, body):
+                owned = store.event_state(event.event_key)
+                forwarded = await pilot.forward(raw_body, request.headers, event, owned)
+                return {"ok": True, "status": "v7_" + forwarded}
+        except Exception:
+            return _json_error(503, "v7_ingress_retry_required", retry_after=60)
     forwarder = getattr(request.app.state, "v7_max_forwarder", None)
     if forwarder is not None:
         try:

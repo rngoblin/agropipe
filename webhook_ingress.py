@@ -197,8 +197,10 @@ def normalize_event(body: Any, received_at: str | None = None) -> NormalizedEven
         source_identity = source_event_id
     else:
         # MAX normally nests the initiator. Existing legacy updates may carry the root field.
-        subject = body if "user_id" in body else _required_mapping(body, "user")
+        subject = _required_mapping(body, "user") if "user" in body else body
         user_id = _required_scalar(subject, "user_id")
+        if "user_id" in body and str(_required_scalar(body, "user_id")) != str(user_id):
+            raise PayloadValidationError("conflicting bot_started identities")
         chat_id = _required_scalar(body, "chat_id")
         source_event_id = None
         source_identity = f"{user_id}\0{chat_id}\0{timestamp}"

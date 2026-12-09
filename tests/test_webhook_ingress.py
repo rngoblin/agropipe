@@ -326,6 +326,77 @@ def test_selective_v7_profile_preserves_ordinary_max_webhook_responses(tmp_path,
         assert db.execute("SELECT COUNT(*) FROM bridge_routes").fetchone()[0] == 0
 
 
+def test_public_max_menu_is_independent_of_client_admission(tmp_path, monkeypatch):
+    from agroscan_v7 import navigation, texts
+    from agroscan_v7.ingress_bridge import MAXForwarder
+    from agroscan_v7.pilot_hook import Pilot
+    from agroscan_v7.store import Store, canonical
+    import client_access
+
+    _prepare_business_sandbox(monkeypatch, tmp_path)
+    monkeypatch.setattr(client_access, "enabled", lambda: pytest.fail("welcome consulted client access"))
+    bot_id = "900000001"
+    directory = tmp_path / "edge"
+    directory.mkdir(mode=0o700)
+    ledger = Store.create(directory / "route.sqlite")
+    private = {
+        "secret": "offline-internal-max-secret-32-characters",
+        "historical-v7-routes.json": canonical({"bot": bot_id, "routes": {}}),
+        "route.json": canonical({
+            "schema": "agro.v7.max-route/v1", "accept_new_v7": False, "dashboard_admission": True,
+            "route_db": str(ledger.path), "bot": bot_id, "v7_users": [], "legacy_users": [],
+            "internal_secret_file": str(directory / "secret"),
+        }),
+    }
+    for name,value in private.items():
+        path = directory / name
+        path.write_text(value)
+        path.chmod(0o600)
+    key = "offline-webhook-secret-32-characters"
+    pilot = Pilot(directory / "route.json", key, closed_pilot=True)
+    monkeypatch.setattr(bot.app.state, "exclusive_test_route", pilot, raising=False)
+
+    async def no_forward(*args, **kwargs):
+        pytest.fail("welcome entered the diagnostic webhook")
+
+    monkeypatch.setattr(MAXForwarder, "forward", no_forward)
+    store = _store(tmp_path)
+    client = _client(store)
+    monkeypatch.setattr(bot.app.state, "webhook_secret", key)
+    started = _bot_started()
+    started.pop("user_id")
+    started["user"]["is_bot"] = False
+    message = _message("welcome-command", text="/start", user_id=started["user"]["user_id"])
+    message["message"]["sender"]["is_bot"] = False
+    message["message"]["recipient"].update(chat_type="dialog", user_id=int(bot_id))
+
+    class MenuAPI:
+        sent = []
+
+        async def send_text(self, user_id, text, **options):
+            self.sent.append((user_id, text, options))
+            return {"message": {"recipient": {"user_id": int(user_id)},
+                                "body": {"mid": "mid." + "a"*32}}}
+
+    api = MenuAPI()
+    try:
+        for body in (started, message):
+            assert _post(client, body, secret="wrong-secret").status_code == 401
+            assert _post(client, body, secret=key).json()["status"] == "accepted"
+            assert asyncio.run(bot.process_one_ingress_event(store, api, public_menu_bot=bot_id))
+            assert _post(client, body, secret=key).json()["status"] == "duplicate"
+            assert not asyncio.run(bot.process_one_ingress_event(store, api, public_menu_bot=bot_id))
+        invalid = {**started, "user_id": started["user"]["user_id"]+1}
+        assert _post(client, invalid, secret=key).status_code == 422
+    finally:
+        client.close()
+    assert api.sent == [(str(started["user"]["user_id"]), texts.TEXT["welcome"],
+                         navigation.options(navigation.WELCOME))] * 2
+    assert len(api.sent[0][2]["buttons"]) == 6
+    with ledger.db() as db:
+        assert db.execute("SELECT COUNT(*) FROM bridge_routes").fetchone()[0] == 0
+
+
 def test_message_callback_and_bot_started_have_stable_identity(tmp_path):
     store = _store(tmp_path)
     for body in (_callback(), _bot_started()):
