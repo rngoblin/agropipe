@@ -62,4 +62,7 @@ footer a { color: #1d493d; }
 main.compact { page: compact; }
 .compact h1 { font-size: 16pt; }
 .compact .summary { font-size: 10.5pt; margin-bottom: 2mm; }
+.treatment-plan { break-inside: avoid; }
+
+.hypothesis { break-inside: avoid; }
 .lower-analysis > section, .priorities { break-inside: avoid; }

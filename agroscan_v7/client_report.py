@@ -73,10 +73,25 @@ def preliminary(normalized, result, *, financial=False, can_resume=True):
         lines.append(texts.TEXT["unknown"] + ".")
     lines.extend(inputs or (texts.TEXT["preliminary_stage_unknown"],))
     lines.extend(signs)
-    lines.append(texts.TEXT["preliminary_limit"])
+    from . import working_differential
+    working = working_differential.view(normalized, result) if normalized and result else None
+    if working:
+        lines.extend(working_differential.message_lines(working))
+        from . import agronomic_act
+        act = agronomic_act.build(normalized, result)
+        if act:
+            lines.extend((act['verdict'], act['treatment_need'], act['decision']))
+        if act and act['options']:
+            lines.append('Действующие вещества при подтверждении соответствующей версии:')
+            lines.extend(agronomic_act.ingredient_lines(act))
+            if act['flowering']:
+                lines.append('Цветение: применимость выбранного препарата для этой фазы и ограничения для опылителей проверить до обработки.')
+    else:
+        lines.append(texts.TEXT["preliminary_limit"])
     if financial:
         lines.append(texts.TEXT["preliminary_budget"])
-    lines.extend(actions or (ACTION_TEXT["compare_affected_healthy"] if signs else texts.TEXT["hold"],))
+    if not working:
+        lines.extend(actions or (ACTION_TEXT["compare_affected_healthy"] if signs else texts.TEXT["hold"],))
     if can_resume:
         lines.append(texts.TEXT["preliminary_next"])
     return "\n".join(lines)

@@ -17,7 +17,7 @@ from io import BytesIO
 from PIL import Image, ImageOps
 from pypdf import PdfReader
 
-from agroscan_v7 import budget, closed_e2e, closed_pilot, commercial, lifecycle, quality, release, safe_report, service, texts
+from agroscan_v7 import bot_menu, budget, closed_e2e, closed_pilot, commercial, lifecycle, quality, release, safe_report, service, texts
 from agroscan_v7.fixtures import envelope, synthetic_case
 from agroscan_v7.ingress_bridge import MAXForwarder
 from agroscan_v7.max_http import API, MAXHTTPTransport
@@ -1254,7 +1254,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         supplement = f"/supplement {case}\n{guided.CASE_TEXT}"
         self.assertEqual(self.forward(self.message("foreign-supplement", subject=20002, text=supplement)), "persisted")
         self.until(lambda: len(self.messages), lambda count: count == 2)
-        self.assertEqual(self.messages[-1], (20002, {"text": texts.TEXT["case_unavailable"]}))
+        self.assertEqual(self.messages[-1], (20002, {"text": texts.TEXT["case_unavailable"], "attachments": [bot_menu.keyboard()]}))
         self.assertEqual(self.forward(self.message("owned-supplement", text=supplement)), "persisted")
         self.until(lambda: self.query("SELECT id,state FROM cases"),
                    lambda row: row and row["state"] == "AWAITING_APPROVAL")
@@ -1365,7 +1365,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual(self.forward(raw), "persisted")
         self.assertEqual(self.forward(raw), "persisted")
         self.until(lambda: len(self.messages), lambda count: count == 1)
-        self.assertEqual(self.messages[0], (10001, {"text": texts.TEXT["welcome"]}))
+        self.assertEqual(self.messages[0], (10001, {"text": texts.TEXT["welcome"], "attachments": [bot_menu.keyboard()]}))
         self.assertEqual((self.query("SELECT COUNT(*) FROM cases")[0], len(self.models), self.crm.charges),
                          (0, 0, 0))
 
@@ -1541,7 +1541,7 @@ class CommercialRuntimeTests(unittest.TestCase):
         row = self.until(lambda: self.query("SELECT id,state FROM cases"),
                          lambda row: row and row["state"] == "UNKNOWN_DELIVERY_OUTCOME")
         self.assertEqual((len(self.uploads), self.crm.charges), (1, 1))
-        self.assertEqual([body for _, body in self.messages], [{"text": texts.TEXT["queue"]}])
+        self.assertEqual([body for _, body in self.messages], [{"text": texts.TEXT["queue"], "attachments": [bot_menu.keyboard()]}])
         self.assertNotIn("report", self.crm.records[row["id"]])
         self.assertEqual(self.query("SELECT state FROM outbox")[0], "UNKNOWN")
 

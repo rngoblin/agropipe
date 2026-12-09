@@ -94,7 +94,7 @@ def inference_request(config, normalized, *, accepted=None, history=()):
     visual_first = normalized.get("visual_first", False)
     prompt_path = ROOT / "prompts" / (
         ("observations-v2.txt" if visual_first else "observations-v1.txt")
-        if accepted is None else "reasoning-v2.txt"
+        if accepted is None else "reasoning-v3.txt"
     )
     prompt = prompt_path.read_text()
     if visual_first and accepted is None:
@@ -210,6 +210,24 @@ class Pipeline:
                 and db.execute("SELECT inference_hold FROM controls").fetchone()[0]
             ):
                 return False
+        if self.provider.live:
+            import time
+            from .commercial import case_filter
+            with self.store.db() as db:
+                isolated = budget.policy_for(db).scope == "closed_pilot"
+                pending = db.execute(
+                    "SELECT 1 FROM jobs WHERE state='READY' AND available<=? AND stage IN ('OBSERVING','REASONING') "
+                    "AND (? IS NULL OR case_id=?)" + case_filter(db, 'jobs.case_id', commercial) + " LIMIT 1",
+                    (self.store.now(), self.case_id, self.case_id)).fetchone()
+            if isolated and pending:
+                if time.monotonic() < getattr(self, '_billing_retry_at', 0):
+                    return False
+                from .closed_e2e import verify_billing
+                try:
+                    verify_billing(self.store, self.provider.config, before_dispatch=True)
+                except budget.FinancialHold:
+                    self._billing_retry_at = time.monotonic() + 15
+                    return False
         job = self.store.claim(
             lease_seconds=self.provider.config.request_window_seconds + 30,
             stages=PIPELINE_STAGES,
@@ -227,6 +245,10 @@ class Pipeline:
             if stage == "NORMALIZING":
                 normalized = normalize(self.store.payload(case, cycle=cycle))
                 normalized["extended_phenology"] = True
+                import os
+                jurisdiction = os.environ.get("AGROSCAN_V7_RECOMMENDATION_COUNTRY")
+                if jurisdiction:
+                    normalized["recommendation_jurisdiction"] = jurisdiction
                 with self.store.db() as db:
                     dialogue = db.execute(
                         "SELECT 1 FROM sqlite_master WHERE name='max_dialogue_replies' AND type='table'"
@@ -268,12 +290,20 @@ class Pipeline:
                     if obs["provenance"]["knowledge_sha256"] != reason["provenance"]["knowledge_sha256"]:
                         raise InvalidEvidence("knowledge_changed")
                 gate = quality.evaluate(normalized, accepted, assessment)
+                from . import working_differential
+                working = working_differential.build(normalized, accepted, assessment, gate)
+                from . import decision_analysis
+                analysis = decision_analysis.build(accepted, assessment, working)
+                # Public cleared assessment retains the stable v2 contract; arguments are separately bound.
+                assessment = {key: value for key, value in assessment.items() if key != 'analysis'}
+                assessment['schema'] = 'agro.v7.reasoning/v2'
                 visual = phenology.select(normalized, accepted)
                 question = self._differential(case, cycle, normalized, accepted, assessment, gate, visual)
                 projection = gate.pop("projection", None)
                 if projection:
                     accepted = projection["observations"]
-                    assessment = projection["assessment"]
+                    assessment = {key: value for key, value in projection["assessment"].items() if key != "analysis"}
+                    assessment["schema"] = "agro.v7.reasoning/v2"
                 else:
                     # The original model proposals remain in the private REASONING checkpoint.
                     assessment = {
@@ -327,6 +357,8 @@ class Pipeline:
                         },
                         "approval": "required",
                         "quality_gate": gate,
+                        **({"working_differential": working} if working else {}),
+                        **({"decision_analysis": analysis} if analysis else {}),
                         **({"differential_question": question} if question else {}),
                         **({"photo_assessment": visual} if visual else {}),
                         **({"measured_results": measured} if measured else {}),
@@ -438,6 +470,14 @@ class Pipeline:
                 self.store.defer_validation_billing(lease)
             elif reserved:
                 self.store.fail(lease)
+                # A failed GET/pre-dispatch guard is not an unknown paid request.
+                with self.store.db() as db:
+                    unsent = not db.execute("SELECT 1 FROM dispatch_receipts WHERE job_id=?", (job['id'],)).fetchone()
+                    recipient = db.execute("SELECT identity FROM admissions WHERE case_id=?", (case,)).fetchone()
+                    pilot_preflight = budget.policy_for(db).scope == 'closed_pilot'
+                if unsent and recipient and pilot_preflight:
+                    from . import unsubmitted
+                    unsubmitted.record(self.store, case, recipient[0], worker=True)
             else:
                 self.store.block(lease, "financial_hold")
         except (

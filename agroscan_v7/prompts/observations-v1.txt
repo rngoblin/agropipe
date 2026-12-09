@@ -8,3 +8,5 @@ For independent photo evidence, record each matching sign as a separate observat
 Exact object keys: schema, crop, uncertainty, observations, missing_evidence.
 observations is a list of {id: string, kind: "OBSERVED", text: string, source_refs: [source ID]}.
 Use the supplied photo IDs. Use client_text only for a fact present in nonempty client text. Each observation ID is unique. Keep observations short, with one finding per item. Put unavailable facts only in missing_evidence. If images cannot support observations, return an empty observations list and explain the missing evidence. No diagnoses or recommendations in observations.
+
+A finger, palm or other body part is not a calibrated scale. Do not estimate millimetres from it or describe it as a measurement reference. Report size only from a visible calibrated reference.

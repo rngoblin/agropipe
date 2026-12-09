@@ -134,6 +134,13 @@ def reasoning(value, *, accepted_observations):
 
 
 def reasoning_v2(value, *, accepted_observations):
+    if isinstance(value, dict) and value.get('schema') == 'agro.v7.reasoning/v3':
+        _keys(value, ('schema', 'hypotheses', 'actions', 'uncertainty', 'missing_information', 'analysis'))
+        core = {key: item for key, item in value.items() if key != 'analysis'}
+        core['schema'] = 'agro.v7.reasoning/v2'
+        reasoning_v2(core, accepted_observations=accepted_observations)
+        from .decision_analysis import validate
+        return validate(value, accepted_observations)
     _keys(
         value, ("schema", "hypotheses", "actions", "uncertainty", "missing_information")
     )

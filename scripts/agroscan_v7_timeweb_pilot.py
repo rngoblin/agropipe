@@ -142,6 +142,7 @@ def serve(release, bot, subject):
         "AGROSCAN_V7_MAX_BOT_TOKEN": credential("max"), "AGROSCAN_V7_MAX_USER_ID": subject,
         "AGROSCAN_V7_MAX_BOT_ID": bot, "AGROSCAN_V7_DIRECT_MAX": "1", "AGROSCAN_V7_PUBLIC_WORKER": "1",
         "AGROSCAN_V7_COMMERCIAL_RUNTIME": "1", "AGROSCAN_V7_AUTO_RELEASE": "0", "AGROSCAN_V7_CLOSED_SAFE_PDF": "1",
+        "AGROSCAN_V7_RECOMMENDATION_COUNTRY": "RU",
     })
     app = service.build_app(SimpleNamespace(db=str(DATABASE), release=release,
                             voice_config=str(STATE / "voice.json"),
@@ -185,7 +186,7 @@ def notify(store, bot, subject):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("prepare", "serve", "arm", "hold", "status", "balance", "notify",
-                                           "upgrade-check", "rebind", "rollback-bind", "retry-analysis"))
+                                           "upgrade-check", "rebind", "rollback-bind", "retry-analysis", "prove-unsubmitted", "resume-unsubmitted", "configure-menu"))
     args = parser.parse_args()
     os.umask(0o077)
     store = Store(DATABASE)
@@ -195,10 +196,30 @@ def main():
         prepare(store, release, bot, subject)
     elif args.command == "serve":
         serve(release, bot, subject)
+    elif args.command == "configure-menu":
+        from agroscan_v7.bot_menu import configure
+        import time
+        with httpx.Client(transport=httpx.HTTPTransport(retries=0,trust_env=False),trust_env=False) as client:
+            result=configure(client,credential('max'),bot,
+                             backup=STATE / ('menu-before-'+str(time.time_ns())+'.json'))
+        print('PILOT_MENU_VERIFIED',canonical(result))
     elif args.command == "notify":
         notify(store, bot, subject)
     elif args.command == "balance":
         print(canonical(closed_e2e.verify_billing(store, qwen())))
+    elif args.command in ("prove-unsubmitted", "resume-unsubmitted"):
+        from agroscan_v7 import unsubmitted
+        case = os.environ["PILOT_RECOVERY_CASE"]
+        recipient = access.identity(os.environ["PILOT_RECOVERY_RECIPIENT"])
+        if args.command == "prove-unsubmitted":
+            print("PILOT_UNSUBMITTED_PROVED", unsubmitted.record(store, case, recipient))
+        else:
+            config = qwen()
+            closed_e2e.verify_billing(store, config, before_dispatch=True)
+            crm = CRM.from_profile(STATE / "crm.json", allowed_origin=ORIGIN)
+            entitlement = crm.resolve(bot, recipient, store.now())
+            closed_pilot.require_member(store, recipient, entitlement.company)
+            print("PILOT_UNSUBMITTED_QUEUED", unsubmitted.schedule(store, case, recipient, config))
     elif args.command == "retry-analysis":
         config = qwen()
         case = os.environ["PILOT_RECOVERY_CASE"]

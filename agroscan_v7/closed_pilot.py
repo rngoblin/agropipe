@@ -101,9 +101,13 @@ def upgrade_snapshot(store, db):
         "SELECT 1 FROM jobs WHERE state='RUNNING' OR (state='READY' AND stage IN ('REASONING','VALIDATING')) LIMIT 1",
         "SELECT 1 FROM outbox WHERE state IN ('SENDING','UNKNOWN') LIMIT 1",
         "SELECT 1 FROM max_events WHERE state IN ('RUNNING','ATTACHMENT_NOTICE_UNKNOWN') LIMIT 1",
-        "SELECT 1 FROM provider_calls p LEFT JOIN call_settlements s ON s.job_id=p.job_id "
-        "WHERE s.job_id IS NULL OR s.status!='REPORTED' LIMIT 1",
     )):
+        raise budget.FinancialHold("pilot_upgrade_work_in_flight_or_unresolved")
+    from .unsubmitted import voided_jobs
+    voided = voided_jobs(db)
+    if any(row[0] not in voided for row in db.execute(
+            "SELECT p.job_id FROM provider_calls p LEFT JOIN call_settlements s ON s.job_id=p.job_id "
+            "WHERE s.job_id IS NULL OR s.status!='REPORTED'")):
         raise budget.FinancialHold("pilot_upgrade_work_in_flight_or_unresolved")
     policy = current_policy(db)
     if policy.expires <= store.now() or policy.database_path != str(store.path):

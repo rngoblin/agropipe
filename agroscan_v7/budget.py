@@ -302,11 +302,22 @@ def template_digest():
                 "prompts/observations-v1.txt",
                 "prompts/observations-v2.txt",
                 "prompts/reasoning-v2.txt",
+                "prompts/reasoning-v3.txt",
+                "decision_analysis.py",
+                "report_language.py",
+                "unsubmitted.py",
+                "bot_menu.py",
+                "conversation.py",
+                "max_http.py",
+                "max_pilot.py",
                 "knowledge/context-v2.json",
                 "knowledge_cards.py",
                 *FILES.values(),
                 "contracts.py",
                 "pipeline.py",
+                "working_differential.py",
+                "agronomic_act.py",
+                "knowledge/active-ingredients-ru-v1.json",
                 "store.py",
                 "provider.py",
                 "closed_e2e.py",
@@ -421,7 +432,9 @@ def round_capacity(db, policy, config, case_id, round_calls, now, *, job_id=None
     case_rows = [r for r in rows if r["case_id"] == case_id]
     if len(case_rows) + round_calls > policy.max_calls:
         raise FinancialHold("case_call_limit")
-    if any(r["status"] in ("UNKNOWN", "DISCREPANCY") for r in rows):
+    from .unsubmitted import voided_jobs
+    voided = voided_jobs(db)
+    if any(r["status"] in ("UNKNOWN", "DISCREPANCY") and r["job_id"] not in voided for r in rows):
         raise FinancialHold("unresolved_exposure")
     if sum(r["status"] is None for r in rows) >= policy.max_concurrent:
         raise FinancialHold("concurrency_limit")
@@ -699,6 +712,8 @@ def finish(store, lease, response, *, result=None, failure=None, validation_code
 
 def summary(store):
     with store.db() as db:
+        from .unsubmitted import voided_jobs
+        voided = voided_jobs(db)
         rows = db.execute(
             "SELECT c.*,s.status,s.actual_micro FROM provider_calls c "
             "LEFT JOIN call_settlements s ON s.job_id=c.job_id"
@@ -742,7 +757,7 @@ def summary(store):
                 and policy.expires > store.now()
                 and policy.evidence_expires > store.now()
                 and not db.execute("SELECT inference_hold FROM controls").fetchone()[0]
-                and not any(r["status"] in ("UNKNOWN", "DISCREPANCY") for r in rows)
+                and not any(r["status"] in ("UNKNOWN", "DISCREPANCY") and r["job_id"] not in voided for r in rows)
                 and min(
                     policy.global_micro - retained,
                     policy.activation_exposure_micro
@@ -770,7 +785,7 @@ def summary(store):
             "unknown_micro": sum(
                 max(r["reserved_micro"], r["actual_micro"] or 0)
                 for r in rows
-                if r["status"] in ("UNKNOWN", "DISCREPANCY")
+                if r["status"] in ("UNKNOWN", "DISCREPANCY") and r["job_id"] not in voided
             ),
             "reconciled_micro": None,
         }
@@ -830,7 +845,9 @@ def validate_checkpoint(store, db, job, call, response, result):
             raise Conflict("missing_checkpoint")
         return checkpoint
 
-    prompt_version = "reasoning-v2.txt"
+    prompt_version = provenance.get("prompt_version")
+    if job["stage"] != "OBSERVING" and prompt_version not in ("reasoning-v2.txt", "reasoning-v3.txt"):
+        raise Conflict("checkpoint_prompt_version")
     if job["stage"] == "OBSERVING":
         normalized = prior("NORMALIZING")
         prompt_version = "observations-v2.txt" if normalized.get("visual_first") else "observations-v1.txt"

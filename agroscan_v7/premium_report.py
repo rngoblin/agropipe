@@ -1,11 +1,14 @@
 """Print layout and evidence projection for client-facing PDFs."""
 
 from html import escape
+import hashlib
 from pathlib import Path
 import re
 
 from . import agronomic_context, client_report, lifecycle_knowledge, morphology, phenology, professional_assessment, quality, texts
 from . import v31_adapter, v31_standard
+from . import working_differential
+from . import agronomic_act
 from .intake import REGION, UNKNOWN_VALUES, usable_photo
 
 
@@ -69,6 +72,59 @@ def _photo_strip(images, labels, captions):
         )
         strips.append(f'<div class="photos photos-{len(batch)}">{photos}</div>')
     return "".join(strips)
+
+
+def _working_versions(model, labels):
+    by_id = {item['id']: item for item in model['evidence']}
+    def photos(refs):
+        return ', '.join(dict.fromkeys(labels[photo] for ref in refs for photo in by_id[ref]['photos']))
+    versions = []
+    for row in model['rows']:
+        contrary = (' Противоречащие наблюдения: ' + photos(row['contradicting_refs']) + '.') if row['contradicting_refs'] else ''
+        versions.append('<tr><th>' + escape(row['label']) + '<small>Уверенность модели — '
+                        + escape(working_differential.CONFIDENCE[row['confidence']]) + '</small></th><td>'
+                        + escape('Основания: ' + photos(row['supporting_refs']) + '.' + contrary) + '</td></tr>')
+    return ('<section><h2>Рабочие диагностические версии</h2><table class="object-versions">'
+            + ''.join(versions) + '</table>'
+            + '<h2>Что различит версии</h2>' + _list(model['checks']) + '</section>')
+
+
+def _act_sections(act, labels):
+    from .report_language import observation_text
+    evidence = {}
+    for row in act['interpretations']:
+        for item in (*row['observations'], *row['counter_observations']):
+            evidence[item['id']] = item
+    observed = tuple(observation_text(item['text']).rstrip('.') + ' ('
+                     + ', '.join(labels[p] for p in item['source_refs']) + ').' for item in evidence.values())
+    interpretations = []
+    for row in act['interpretations']:
+        model = row['analysis']
+        refs = ', '.join(dict.fromkeys(labels[p] for item in row['observations']
+                                      if not model or item['id'] in model['evidence_refs'] for p in item['source_refs']))
+        arguments = ('<p><strong>Аргументы (' + escape(refs) + ').</strong> ' + escape(model['why']) + '</p>'
+                     + '<p><strong>Предполагаемый механизм.</strong> ' + escape(model['mechanism']) + '</p>'
+                     + '<p><strong>Риск при подтверждении.</strong> ' + escape(model['risk']) + '</p>'
+                     + '<p><strong>Связь с повреждением: '
+                     + ('предполагается' if model['association']['level'] == 'plausible' else 'не установлена')
+                     + '.</strong> ' + escape(model['association']['basis']) + '</p>'
+                     + _list(tuple(x['feature'] + ': ' + x['how_to_check'] + ' Поддерживает: '
+                                   + x['would_support'] + ' Ослабляет: ' + x['would_weaken']
+                                   for x in model['discriminators']))) if model else (
+                         '<p>Опора на снимки: ' + escape(refs) + '. Подробные аргументы модели в этой сохранённой редакции отсутствуют.</p>')
+        counter = ('<p><strong>Противоречащие наблюдения: ' + escape(', '.join(dict.fromkeys(labels[p] for item in row['counter_observations'] for p in item['source_refs']))) + '.</strong> '
+                   + escape(' '.join(observation_text(item['text']) for item in row['counter_observations'])) + '</p>') if row['counter_observations'] else ''
+        interpretations.append('<section class="hypothesis"><h3>' + escape(row['label']) + ' · уверенность '
+                               + working_differential.CONFIDENCE[row['confidence']] + '</h3>' + arguments + counter
+                               + '<p><strong>Если версия подтвердится.</strong> ' + escape(' '.join(row['reference_facts'])) + '</p>'
+                               + '<p><strong>Что ограничивает вывод.</strong> ' + escape(' '.join(row['limitations'])) + '</p></section>')
+    treatment = ('<section class="treatment-plan"><h2>Рекомендации по действующим веществам · РФ</h2>'
+                 + _list(agronomic_act.ingredient_lines(act))
+                 + _list((*act['thresholds'], *act['constraints'])) + '</section>') if act['options'] else (
+                     '<section><h2>Действующие вещества</h2><p>' + escape(act['coverage']) + '</p></section>')
+    return ('<section><h2>Наблюдения по снимкам</h2>' + _list(observed) + '</section>'
+            + '<section><h2>Агрономическое обоснование</h2>' + ''.join(interpretations) + '</section>'
+            + treatment + '<section><h2>План обследования и решения</h2>' + _list(act['actions']) + '</section>')
 
 
 def _bind_observations(normalized, observation, labels, captions, visible):
@@ -255,11 +311,13 @@ def _measurements(result):
     return '<section><h2>Расчёты по полевым данным</h2>' + _list(rows) + provenance + '</section>'
 
 
-def render_body(normalized, result, date, *, restricted, archived_assessment=None):
+def render_body(normalized, result, date, *, restricted, archived_assessment=None, case_id=None, revision=None):
     images = normalized["images"]
     labels = {i["id"]: f"F{n}" for n, i in enumerate(images, start=1)}
     gate = result["quality_gate"]
     confirmed = gate["status"] == "PASS"
+    working = working_differential.view(normalized, result)
+    act = agronomic_act.build(normalized, result) if working else None
     if restricted:
         if confirmed or gate["status"] not in ("HOLD", "CLARIFY"):
             raise ValueError("restricted_report_requires_non_pass")
@@ -270,6 +328,8 @@ def render_body(normalized, result, date, *, restricted, archived_assessment=Non
     sections = dict(rows)
     visual = phenology.select(normalized, result["observations"])
     captions, markers, stage = _visual_details(visual, labels, result["observations"])
+    from . import report_language
+    captions = report_language.captions(result["observations"], captions)
     relationships = morphology.project(visual)
     for row in relationships:
         for photo in row["photos"]:
@@ -305,6 +365,9 @@ def render_body(normalized, result, date, *, restricted, archived_assessment=Non
     )
     if restricted:
         summary += " " + texts.TEXT["report_restricted_use"]
+    if working:
+        summary = working_differential.summary(working)
+        title = 'Агрономическое заключение'
     phase_source = visual["stage"] if visual else None
     if phase_source:
         lifecycle = lifecycle_knowledge.phase_note(visual["crop"], phase_source["code"])
@@ -321,7 +384,7 @@ def render_body(normalized, result, date, *, restricted, archived_assessment=Non
         specific_nutrition = (*specific_nutrition, lifecycle["nutrition"])
         standard_sources = (*standard_sources, tuple(lifecycle["source"]))
     inputs = (*tuple(row for row in sections["report_inputs"] if row not in stage), *_field_context(normalized))
-    compact = len(objects) <= 1 and len(relationships) <= 5
+    compact = bool(working) or len(objects) <= 1 and len(relationships) <= 5
     observed_block = f'<h2>{texts.TEXT["report_signs"]}</h2>' + _list(visible)
     morphology_block = (
         ("<h2>Морфология</h2>" + _list((*markers, *morphology_rows)) if markers or morphology_rows else "")
@@ -358,6 +421,10 @@ def render_body(normalized, result, date, *, restricted, archived_assessment=Non
         sources = sections["report_sources"]
         # The same diagnostic scope is already in the lead.
         limits = tuple(item for item in limits[:-1] if item != texts.TEXT["preliminary_limit"])
+    if working:
+        object_sources = working['sources']
+    if act:
+        object_sources = act['sources']
     citation = (
         f'<p><a href="{NUTRITION_REFERENCE}">University of Minnesota Extension · сравнительный отбор образцов, 2023</a></p>'
         if nutrition else ""
@@ -396,23 +463,37 @@ def render_body(normalized, result, date, *, restricted, archived_assessment=Non
         _standard_priorities(standard) if standard and any(row["evidence_refs"] for row in standard["actions"])
         else _priorities(actions, has_damage, bool(stage))
     )
+    if working:
+        priorities = ('<section><h2>Приоритетные действия</h2>' + _list((
+            'Сейчас. Проверить различительные признаки, указанные выше; сохранить привязку личинки и следов к тому же органу.',
+            'До решения о вмешательстве. Учесть число затронутых и осмотренных растений на нескольких участках.',
+            'При следующем осмотре. Отметить появление свежих следов и изменение числа затронутых растений.',
+        )) + '</section>')
     follow_up = (
         '<div class="analysis lower-analysis"><section>' + nutrition_section + perspective
         + '</section><section>' + priorities + '</section></div>' + protection
         if compact and (nutrition_section or perspective) else
         nutrition_section + perspective + _field_methodology(objects) + protection + priorities
     )
+    footer = (_list((*limits, *sources)) + _source_links((*morphology_sources, *object_sources, *standard_sources)) + citation)
+    if working:
+        links = tuple(dict.fromkeys((*morphology_sources, *object_sources, *standard_sources)))
+        footer = ('<p>' + escape(' '.join((*limits, *sources))) + '</p><p>'
+                  + ' · '.join(f'<a href="{escape(url, quote=True)}">{escape(label)}</a>' for label, url in links)
+                  + '</p>' + citation)
     return title, (
         f'<main class="{"compact" if compact else "expanded"}">'
         f'<header class="masthead"><span class="brand">AGROSCAN</span><span class="detail">Диагностика растений<br>{escape(date)}</span></header>'
         f'<h1>{escape(title)}</h1>'
-        f'<div class="summary">{escape(summary)}</div>'
+        + (f'<p>Обращение {'AS-' + hashlib.sha256(str(case_id).encode()).hexdigest()[:12].upper()} · редакция {escape(str(revision))}</p>' if case_id is not None else '')
+        + f'<div class="summary">{escape(summary)}</div>'
+        + ('<section><h2>Что делать сейчас</h2><p><strong>' + escape(act['verdict']) + '</strong> '
+           + escape(act['treatment_need']) + '</p><p>' + escape(act['decision']) + '</p></section>' if act else '')
         + _photo_strip(images, labels, captions)
         + analyses
         + (_alternatives(normalized, result) if confirmed else "")
-        + _object_tables(objects, labels)
-        + follow_up
+        + ('' if act else _working_versions(working, labels) if working else _object_tables(objects, labels))
+        + (_act_sections(act, labels) if act else follow_up)
         + _measurements(result)
-        + f'<footer><strong>{texts.TEXT["report_confidence"]}.</strong>{_list((*limits, *sources))}'
-        + _source_links((*morphology_sources, *object_sources, *standard_sources)) + citation + '</footer></main>'
+        + f'<footer><strong>{texts.TEXT["report_confidence"]}.</strong>' + footer + '</footer></main>'
     )

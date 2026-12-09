@@ -104,7 +104,7 @@ def render(case, revision, normalized, result, *, report_date=None, restricted=F
     rules = ""
     if premium:
         try:
-            title, body = premium_report.render_body(normalized, result, date, restricted=restricted)
+            title, body = premium_report.render_body(normalized, result, date, restricted=restricted, case_id=case, revision=revision)
             rules = premium_report.CSS.read_text(encoding="utf-8")
         except (ValueError, KeyError, TypeError) as exc:
             raise ReportError("report_projection_invalid") from exc

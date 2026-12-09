@@ -13,6 +13,9 @@ PROCESSING = ("RECEIVED", "NORMALIZING", "OBSERVING", "REASONING", "VALIDATING",
 ACTIVE = EDITABLE + PROCESSING
 PAGE = 8
 CONTROLS = {
+    "/menu": "welcome", "старт": "welcome",
+    "/new": "start_new", "/newcase": "start_new", "новый кейс": "start_new",
+    "/cases": "cases", "мои кейсы": "cases", "/status": "status", "/limits": "terms",
     "/start": "welcome", "начать": "welcome", "привет": "welcome", "здравствуйте": "welcome",
     "/help": "help", "помощь": "help", "как отправить": "help",
     "тариф": "terms", "тарифы": "terms", "лимит": "terms",

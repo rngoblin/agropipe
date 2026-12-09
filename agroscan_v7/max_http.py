@@ -138,11 +138,14 @@ class MAXHTTPTransport:
     def attachment(self, url):
         return self._download(url, {"image/jpeg", "image/png", "image/webp"}, 2_000_000, photo=True)
 
-    def send_notice(self, recipient, text, *, finish_button=False):
+    def send_notice(self, recipient, text, *, finish_button=False, navigation=False):
         if recipient != self.recipient:
             raise Conflict("max_recipient_mismatch")
         body = {"text": text}
-        if finish_button:
+        if navigation:
+            from .bot_menu import keyboard
+            body['attachments'] = [keyboard(finish=finish_button)]
+        elif finish_button:
             body["attachments"] = [{"type": "inline_keyboard", "payload": {
                 "buttons": [[{"type": "message", "text": "Получить заключение"}]],
             }}]

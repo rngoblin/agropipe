@@ -330,7 +330,8 @@ class Receiver:
         if not claim:
             return False
         try:
-            ack = transport.send_notice(recipient, row["message"])["message"]
+            ack = transport.send_notice(recipient, row["message"],
+                                        navigation=bool(row['company']))["message"]
             mid = ack["body"]["mid"]
             if str(ack["recipient"]["user_id"]) != recipient or not valid_message_id(mid):
                 return True

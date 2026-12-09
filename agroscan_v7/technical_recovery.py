@@ -96,7 +96,15 @@ def recovered_jobs(db, case):
     """A historical failure ceases to block a PDF only after its exact retry succeeds."""
     if not _exists(db):
         return set()
-    return {row[0] for row in db.execute(
+    from .unsubmitted import voided_jobs
+    voided = voided_jobs(db)
+    recovered_unsubmitted = {row[0] for row in db.execute(
+        "SELECT t.failed_job FROM technical_recoveries t JOIN jobs r ON r.id=t.retry_job "
+        "JOIN provider_calls p ON p.job_id=r.id JOIN dispatch_receipts d ON d.job_id=r.id AND d.request_hash=p.request_hash "
+        "JOIN call_settlements s ON s.job_id=r.id JOIN outcomes o ON o.attempt_id=p.attempt_id "
+        "WHERE r.case_id=? AND r.state='DONE' AND s.status='REPORTED' AND s.category='success' AND o.status='SUCCEEDED'", (case,))
+        if row[0] in voided}
+    return recovered_unsubmitted | {row[0] for row in db.execute(
         "SELECT f.id FROM technical_recoveries t JOIN jobs f ON f.id=t.failed_job " + PROOF
         + " JOIN jobs r ON r.id=t.retry_job AND r.case_id=f.case_id AND r.stage=f.stage AND r.cycle=f.cycle+1 "
           "JOIN call_settlements rs ON rs.job_id=r.id "
