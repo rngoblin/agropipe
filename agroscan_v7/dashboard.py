@@ -160,6 +160,9 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
         with store.db() as db:
             policy = budget.policy_for(db)
             if company is not None:
+                answer["members"] = dashboard_crm.member_routes(
+                    db, policy, store.now(), answer["company"], answer["members"],
+                )
                 answer["cases"] = [dict(row) for row in db.execute(
                     "SELECT c.id,c.state,c.created,c.updated,b.remote_id,b.error FROM commercial_cases b "
                     "JOIN cases c ON c.id=b.case_id WHERE b.company=? AND b.bot=? ORDER BY c.created DESC LIMIT 100",

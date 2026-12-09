@@ -236,6 +236,34 @@ class M6Tests(unittest.TestCase):
             self.provider.execute_reserved(self.store, job["lease"], req)
         self.assertFalse(self.pipe.run_once())
 
+    def test_proven_unsent_reservation_stays_in_exposure_without_blocking_other_cases(self):
+        from agroscan_v7 import unsubmitted_evidence
+
+        job, req = self.ready()
+        budget.reserve(self.store, job["lease"], req, self.cfg)
+        self.clock[0] += 61
+        self.store.recover()
+        before = budget.summary(self.store)
+        with self.store.db(write=True) as db:
+            policy = budget.policy_for(db)
+            with self.assertRaisesRegex(budget.FinancialHold, "unresolved_exposure"):
+                budget.round_capacity(db, policy, self.cfg, "another-case", 1, self.store.now())
+            call = db.execute("SELECT job_id,attempt_id FROM provider_calls").fetchone()
+            db.execute("CREATE TABLE unsubmitted_proofs(job_id TEXT PRIMARY KEY,proof_sha256 TEXT)")
+            digest = unsubmitted_evidence.proof_digest(db, call["job_id"])
+            db.execute("INSERT INTO unsubmitted_proofs VALUES(?,?)", (call["job_id"], digest))
+            self.assertGreater(budget.round_capacity(db, policy, self.cfg, "another-case", 1, self.store.now()), 0)
+        after = budget.summary(self.store)
+        self.assertEqual(after["retained_exposure_micro"], before["retained_exposure_micro"])
+        self.assertEqual(after["unknown_micro"], 0)
+        diagnostics = self.store.path.parent / "response-diagnostics"
+        diagnostics.mkdir()
+        (diagnostics / (call["attempt_id"] + ".receipt.json")).write_text("{}")
+        with self.store.db() as db, self.assertRaisesRegex(budget.FinancialHold, "unresolved_exposure"):
+            budget.round_capacity(db, policy, self.cfg, "another-case", 1, self.store.now())
+        self.assertEqual(budget.summary(self.store)["unknown_micro"], before["unknown_micro"])
+        self.assertEqual(self.calls, [])
+
     def test_crash_in_transport_retains_unknown_after_restart(self):
         self.authorize()
         self.pipe.run_once()

@@ -16,6 +16,28 @@ from agroscan_v7.store import Conflict
 
 
 class DashboardManagementTests(unittest.TestCase):
+    def test_company_card_separates_crm_access_from_v7_route(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE grants(identity TEXT,revoked INTEGER)")
+        db.execute("INSERT INTO grants VALUES('10003',1)")
+        policy = SimpleNamespace(scope="closed_pilot", expires=200)
+        company = {"id": 7, "enabled": True}
+        members = [
+            {"max_user": "10001", "active": True},
+            {"max_user": "10002", "active": True},
+            {"max_user": "10003", "active": True},
+            {"max_user": "10004", "active": False},
+            {"max_user": None, "active": True},
+        ]
+        with patch.object(dashboard_crm.closed_pilot, "members_for", return_value={"10001": "7", "10002": "8"}):
+            routed = dashboard_crm.member_routes(db, policy, 100, company, members)
+            self.assertEqual([row["v7_route"] for row in routed],
+                             ["routed", "not_routed", "local_block", "crm_disabled", "no_max"])
+            expired = dashboard_crm.member_routes(db, policy, 200, company, members[:1])
+            self.assertEqual(expired[0]["v7_route"], "expired")
+        self.assertNotIn("v7_route", members[0])
+
     def test_management_is_admin_only_and_makes_no_request_for_invalid_parameters(self):
         requests = []
         service = dashboard_crm.Management(httpx.MockTransport(

@@ -416,13 +416,18 @@ function renderMembers(root, data, reload) {
     });
   }
 
-  table(root, ['Сотрудник', 'MAX ID', 'Доступ', 'Управление'], data.members.map(member => [
+  const routes = {
+    no_max: 'Требуется привязка MAX', crm_disabled: 'Отозван в CRM',
+    local_block: 'Заблокирован в V7', not_routed: 'Не подключён к V7',
+    expired: 'Допуск V7 истёк', routed: 'Подключён к V7', crm_configured: 'Настроен в CRM',
+  };
+  table(root, ['Сотрудник', 'MAX ID', 'Доступ в MAX', 'Управление'], data.members.map(member => [
     td => {
       add('strong', member.contact_name || 'Сотрудник CRM', td);
       if (yes(member.technical)) add('small', 'Технический доступ владельца', td);
     },
     member.max_user || 'Не привязан',
-    td => pill(td, yes(member.active) ? 'Открыт' : 'Отозван', yes(member.active) ? 'good' : 'warn'),
+    td => pill(td, routes[member.v7_route] || 'Статус уточняется', member.v7_route === 'routed' ? 'good' : 'warn'),
     td => {
       button(yes(member.active) ? 'Отозвать' : 'Восстановить', async () => {
         if (yes(member.active) && !confirm('Отозвать доступ этого сотрудника?')) return;

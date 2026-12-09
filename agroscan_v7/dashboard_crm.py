@@ -47,6 +47,34 @@ class Management(commercial.CRM):
                               reply_limit=512_000)
 
 
+def member_routes(db, policy, now, company, members):
+    """Report CRM and V7 admission separately. This does not grant access."""
+    roster = closed_pilot.members_for(db) if policy.scope == "closed_pilot" else None
+    result = []
+    for member in members:
+        identity = member.get("max_user")
+        status = "crm_configured"
+        if not identity:
+            status = "no_max"
+        elif company.get("enabled") not in (True, 1, "1") or member.get("active") not in (True, 1, "1"):
+            status = "crm_disabled"
+        else:
+            try:
+                access.require_active(db, identity)
+            except Conflict:
+                status = "local_block"
+            else:
+                if roster is not None:
+                    if roster.get(identity) != str(company["id"]):
+                        status = "not_routed"
+                    elif policy.expires <= now:
+                        status = "expired"
+                    else:
+                        status = "routed"
+        result.append({**member, "v7_route": status})
+    return result
+
+
 def _cost_fields():
     return {"confirmed_micro": 0, "reported_unreconciled_micro": 0, "reserved_micro": 0,
             "unknown_micro": 0, "confirmed_calls": 0, "unreconciled_calls": 0, "voided_calls": 0}

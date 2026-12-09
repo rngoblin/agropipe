@@ -3,6 +3,8 @@
 from dataclasses import dataclass, asdict
 import hashlib
 import re
+import sqlite3
+from . import unsubmitted_evidence
 from .store import Conflict, canonical
 
 SCHEMA = [
@@ -314,6 +316,7 @@ def template_digest():
                 "proxyapi_balance.py",
                 "reanalysis.py",
                 "technical_recovery.py",
+                "unsubmitted_evidence.py",
                 "privacy.py",
                 "intake.py",
                 "quality.py",
@@ -407,6 +410,17 @@ def policy_for(db):
     return policy
 
 
+def unresolved_calls(db, rows):
+    unsettled = [row for row in rows if row["status"] in ("UNKNOWN", "DISCREPANCY")]
+    if not unsettled:
+        return []
+    try:
+        verified = unsubmitted_evidence.voided_jobs(db)
+    except (Conflict, OSError, sqlite3.DatabaseError):
+        return unsettled
+    return [row for row in unsettled if row["job_id"] not in verified]
+
+
 def round_capacity(db, policy, config, case_id, round_calls, now, *, job_id=None):
     """Check settled and reserved exposure before committing the next round."""
     rows = db.execute(
@@ -421,7 +435,7 @@ def round_capacity(db, policy, config, case_id, round_calls, now, *, job_id=None
     case_rows = [r for r in rows if r["case_id"] == case_id]
     if len(case_rows) + round_calls > policy.max_calls:
         raise FinancialHold("case_call_limit")
-    if any(r["status"] in ("UNKNOWN", "DISCREPANCY") for r in rows):
+    if unresolved_calls(db, rows):
         raise FinancialHold("unresolved_exposure")
     if sum(r["status"] is None for r in rows) >= policy.max_concurrent:
         raise FinancialHold("concurrency_limit")
@@ -703,6 +717,7 @@ def summary(store):
             "SELECT c.*,s.status,s.actual_micro FROM provider_calls c "
             "LEFT JOIN call_settlements s ON s.job_id=c.job_id"
         ).fetchall()
+        unresolved = unresolved_calls(db, rows)
         try:
             policy = policy_for(db)
         except FinancialHold:
@@ -742,7 +757,7 @@ def summary(store):
                 and policy.expires > store.now()
                 and policy.evidence_expires > store.now()
                 and not db.execute("SELECT inference_hold FROM controls").fetchone()[0]
-                and not any(r["status"] in ("UNKNOWN", "DISCREPANCY") for r in rows)
+                and not unresolved
                 and min(
                     policy.global_micro - retained,
                     policy.activation_exposure_micro
@@ -769,8 +784,7 @@ def summary(store):
             ),
             "unknown_micro": sum(
                 max(r["reserved_micro"], r["actual_micro"] or 0)
-                for r in rows
-                if r["status"] in ("UNKNOWN", "DISCREPANCY")
+                for r in unresolved
             ),
             "reconciled_micro": None,
         }
