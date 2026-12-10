@@ -416,8 +416,8 @@ class CommercialRuntimeTests(unittest.TestCase):
             self.assertEqual(resp.status_code, 200, resp.text)
             return resp.json()["members"][0]["v7_route"]
 
-        def forward(mid, user, command="/start"):
-            raw = self.message(mid, subject=user, text=command, photos=False)
+        def forward(mid, user, command="/start", *, photos=False):
+            raw = self.message(mid, subject=user, text=command, photos=photos)
             body = json.loads(raw)
             event = normalize_event(body)
             if not guard.match(event, body):
@@ -449,6 +449,14 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertIn("1", next(message["text"] for _, message in self.messages
                                if "Доступно" in message.get("text", "")))
         self.assertTrue(all(recipient == 90002 for recipient, _ in self.messages))
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 0)
+        self.assertEqual((self.crm.charges, len(self.models)), (0, 0))
+
+        self.assertEqual(forward("new-customer-case", 90002, guided.CASE_TEXT, photos=True), "persisted")
+        self.assertEqual(forward("new-customer-case", 90002, guided.CASE_TEXT, photos=True), "persisted")
+        self.until(lambda: len(self.models), lambda count: count == 2, timeout=30)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
+        self.assertEqual(self.crm.charges, 1)
         save("employee_access", company="org-b", employee="90002", enabled=False)
         self.assertEqual(company("org-b"), "crm_disabled")
         self.assertEqual(forward("revoked", 90002), "denied")
@@ -457,8 +465,8 @@ class CommercialRuntimeTests(unittest.TestCase):
         with self.store.db() as db:
             self.assertNotIn("90003", closed_pilot.members_for(db))
         self.assertFalse(guard.target.bridge.owns_user("90003"))
-        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 0)
-        self.assertEqual((self.crm.charges, len(self.models)), (0, 0))
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 1)
+        self.assertEqual((self.crm.charges, len(self.models)), (1, 2))
         self.assertEqual(self.query(
             "SELECT count(*) FROM admin_audit WHERE action='DASHBOARD_MAX_ACCESS_GRANTED'"
         )[0], 1)

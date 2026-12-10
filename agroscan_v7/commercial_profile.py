@@ -166,15 +166,17 @@ class CommercialProfile:
 
             require_member(store, user, entitlement.company)
 
-    def require_event(self, user, key, digest):
-        if not self.crm_admission and user not in self.users:
-            if not self.dashboard_admission:
-                raise Conflict("commercial_route_required")
+    def allows_recipient(self, db, user):
+        if self.dashboard_admission:
             from .closed_pilot import members_for
 
-            with Store(self.store_path).db() as db:
-                if user not in members_for(db):
-                    raise Conflict("commercial_route_required")
+            return user in members_for(db)
+        return self.crm_admission or user in self.users
+
+    def require_event(self, user, key, digest):
+        with Store(self.store_path).db() as db:
+            if not self.allows_recipient(db, user):
+                raise Conflict("commercial_route_required")
         try:
             route = self._route_query(
                 "SELECT route,digest FROM bridge_routes WHERE event_id=?", (key,)

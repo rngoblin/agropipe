@@ -511,7 +511,7 @@ class Flow:
                 raise Conflict("intake_case_unavailable")
             if self.profile and (
                 row["bot"] != self.profile.bot
-                or (not self.profile.crm_admission and row["identity"] not in self.profile.users)
+                or not self.profile.allows_recipient(db, row["identity"])
             ):
                 raise Conflict("crm_access_denied")
             access.require_active(db, row["identity"])
