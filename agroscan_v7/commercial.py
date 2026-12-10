@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import access
+from . import access, case_status
 from .store import Conflict, Store, canonical
 
 VERSION = "agro.v7.crm/v1"
@@ -480,6 +480,32 @@ def _update(store, case, crm, config_hash):
     return True
 
 
+def operation_retryable(db, case):
+    booking = binding_for(db, case)
+    if not booking or not booking["error"] or booking["failures"] < case_status.RETRY_LIMIT:
+        return False
+    state = db.execute("SELECT state FROM cases WHERE id=?", (case,)).fetchone()[0]
+    return (state in case_status.RUNNING and not db.execute(
+        "SELECT 1 FROM jobs WHERE case_id=? AND state IN ('RUNNING','UNKNOWN')", (case,),
+    ).fetchone() and not db.execute(
+        "SELECT 1 FROM outbox o JOIN reports r ON r.id=o.report_id "
+        "WHERE r.case_id=? AND o.state IN ('SENDING','UNKNOWN')", (case,),
+    ).fetchone())
+
+
+def retry_operation(store, db, case, config, *, entitlement, bot, recipient, actor):
+    """Continue the same job and persisted CRM operation after an operational interruption."""
+    binding = require_binding(db, case, entitlement, bot, recipient)
+    access.require_active(db, recipient)
+    if (not operation_retryable(db, case) or not (binding["charged"] or entitlement.can_start)
+            or not _inference_authorized(store, db, config.digest, case=case)
+            or db.execute("SELECT delivery_hold FROM controls").fetchone()[0]):
+        raise Conflict("technical_recovery_unavailable")
+    db.execute("UPDATE commercial_cases SET failures=0,retry_at=0 WHERE case_id=?", (case,))
+    store._audit(db, case, "COMMERCIAL_OPERATION_RESUMED", actor)
+    return "operation"
+
+
 class Flow:
     """Run commercial cases without sharing claims with non-CRM workers."""
 
@@ -542,8 +568,8 @@ class Flow:
                 f"{dialogue} AS dialogue,"
                 "EXISTS(SELECT 1 FROM jobs WHERE case_id=c.id AND state='READY' AND available<=?) AS work "
                 "FROM commercial_cases cc JOIN cases c ON c.id=cc.case_id JOIN admissions a ON a.case_id=c.id "
-                "WHERE c.id>? AND cc.retry_at<=? ORDER BY c.id LIMIT 32",
-                (self.store.now(), self.cursor, self.store.now()),
+                "WHERE c.id>? AND cc.retry_at<=? AND cc.failures<? ORDER BY c.id LIMIT 32",
+                (self.store.now(), self.cursor, self.store.now(), case_status.RETRY_LIMIT),
             ).fetchall()
             resumable = {row["id"] for row in rows if row["state"] == "DELIVERY_ACCEPTED"
                          and safe_report.resumable(db, row["id"])}
@@ -614,7 +640,7 @@ class Flow:
 
         with self.store.db() as db:
             row = binding_for(db, case)
-            if not row or row["retry_at"] > self.store.now():
+            if not row or row["retry_at"] > self.store.now() or row["failures"] >= case_status.RETRY_LIMIT:
                 return False
         self.store.recover()
         delivery.recover(self.store)
@@ -687,6 +713,10 @@ class Flow:
                 policy = budget.policy_for(db) if order else None
                 restricted = bool(order and safe_report.is_restricted(db, order["report_id"]))
             if not order:
+                if row["failures"]:
+                    with self.store.db(write=True) as db:
+                        db.execute("UPDATE commercial_cases SET failures=0 WHERE case_id=? AND error IS NULL",
+                                   (case,))
                 return False
             def confirm_entitlement():
                 self._active(case)

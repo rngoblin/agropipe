@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, Response
-from . import access, budget, commercial, dashboard_crm, delivery, lifecycle, operations, technical_recovery
+from . import access, budget, case_status, commercial, dashboard_crm, delivery, lifecycle, operations, technical_recovery
 from . import dashboard_routes
 from .store import Conflict
 
@@ -178,8 +178,9 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
                 answer["members"] = dashboard_crm.member_routes(
                     db, policy, store.now(), answer["company"], answer["members"], pending=routes,
                 )
-                answer["cases"] = [dict(row) for row in db.execute(
-                    "SELECT c.id,c.state,c.created,c.updated,b.remote_id,b.error FROM commercial_cases b "
+                answer["cases"] = [case_status.view(row, store.now()) for row in db.execute(
+                    f"SELECT c.id,c.state,c.created,c.updated,b.remote_id,b.error,b.failures,{case_status.HOLD} AS held "
+                    "FROM commercial_cases b "
                     "JOIN cases c ON c.id=b.case_id WHERE b.company=? AND b.bot=? ORDER BY c.created DESC LIMIT 100",
                     (company, bot),
                 )]
@@ -200,7 +201,8 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
         if management is not None:
             with store.db() as db:
                 binding = commercial.binding_for(db, case)
-                result["technical_recovery"] = bool(recovery_config and binding and technical_recovery.candidate(db, case))
+                result["technical_recovery"] = bool(recovery_config and binding and (
+                    commercial.operation_retryable(db, case) or technical_recovery.candidate(db, case)))
                 if binding:
                     result["crm"] = {key: binding[key] for key in ("company", "employee", "remote_id", "charged", "error")}
                 policy = budget.policy_for(db)
@@ -295,7 +297,11 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
         entitlement = runtime_crm.resolve(bot, recipient, store.now())
         with store.db(write=True) as db:
             commercial.require_binding(db, case, entitlement, bot, recipient)
-            stage = technical_recovery.schedule(store, db, case, recovery_config, recipient=recipient, actor=actor.name)
+            if commercial.operation_retryable(db, case):
+                stage = commercial.retry_operation(store, db, case, recovery_config, entitlement=entitlement,
+                                                    bot=bot, recipient=recipient, actor=actor.name)
+            else:
+                stage = technical_recovery.schedule(store, db, case, recovery_config, recipient=recipient, actor=actor.name)
             lifecycle.audit(store, db, actor, "DASHBOARD_TECHNICAL_RETRY", case)
         return {"status": "ok", "stage": stage}
 

@@ -11,7 +11,8 @@ CASE = "menu_case"
 HISTORY = "menu_history"
 TARIFFS = "menu_tariffs"
 SUPPORT = "menu_support"
-KINDS = frozenset((WELCOME, MAIN, CASE, HISTORY, TARIFFS, SUPPORT))
+RECOVERY = "menu_recovery"
+KINDS = frozenset((WELCOME, MAIN, CASE, HISTORY, TARIFFS, SUPPORT, RECOVERY))
 MAIN_BUTTONS = (
     "Начать диагностику", "Мои обращения", "Мой доступ", "Тарифы",
     "Как пользоваться", "Связаться с поддержкой",
@@ -32,6 +33,8 @@ def options(kind):
         return {"buttons": _message_rows(MAIN_BUTTONS), "markdown": kind == WELCOME}
     if kind in (CASE, "intake_feedback"):
         return {"buttons": _message_rows(CASE_BUTTONS)}
+    if kind == RECOVERY:
+        return {"buttons": _message_rows(("Повторить проверку", "Главное меню"))}
     if kind == HISTORY:
         return {"buttons": _message_rows(("Главное меню",))}
     if kind in (TARIFFS, SUPPORT):

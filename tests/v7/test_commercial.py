@@ -197,6 +197,37 @@ class CommercialTests(unittest.TestCase):
             "AGROSCAN_V7_AUTO_RELEASE_APPROVAL_SHA256": hashlib.sha256(approval.read_bytes()).hexdigest(),
         }))
 
+    def test_operational_failure_is_bounded_and_resumes_the_same_pending_charge(self):
+        from agroscan_v7 import case_status
+
+        case = self.accept("operational-failure")
+        self.crm.fail_before = "RUNNING"
+        for attempt in range(case_status.RETRY_LIMIT):
+            self.assertFalse(self.flow.tick(case))
+            with self.store.db() as db:
+                row = commercial.binding_for(db, case)
+                self.assertEqual(row["failures"], attempt + 1)
+                if attempt:
+                    self.assertEqual((row["pending"], row["sequence"]), saved)
+                saved = row["pending"], row["sequence"]
+            self.now[0] += 60
+        self.assertEqual(operations.detail(self.store, case)["status"], "SERVICE_PAUSED")
+        self.assertEqual(operations.overview(self.store)["cases"][0]["status"], "SERVICE_PAUSED")
+        self.assertEqual((self.crm.charges, self.model_calls), (0, []))
+
+        self.crm.fail_before = None
+        self.assertFalse(self.flow.run_once())
+        entitlement = self.bridge.resolve("90001", "10001", self.store.now())
+        with self.store.db(write=True) as db:
+            args = dict(entitlement=entitlement, bot="90001", recipient="10001", actor="test")
+            self.assertEqual(commercial.retry_operation(self.store, db, case, self.cfg, **args), "operation")
+            with self.assertRaisesRegex(Conflict, "technical_recovery_unavailable"):
+                commercial.retry_operation(self.store, db, case, self.cfg, **args)
+            row = commercial.binding_for(db, case)
+            self.assertEqual((row["pending"], row["sequence"]), saved)
+        self.advance(case)
+        self.assertEqual((self.crm.charges, len(self.model_calls)), (1, 2))
+
     def test_autonomous_max_to_crm_and_restart_after_lost_crm_ack(self):
         case = self.accept("full", text=guided.CASE_TEXT + "\nПочта user@example.invalid")
         self.assertEqual(self.post("full", text=guided.CASE_TEXT + "\nПочта user@example.invalid")["status"],

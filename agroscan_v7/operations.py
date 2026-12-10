@@ -2,19 +2,20 @@
 
 import re
 
-from . import __version__, budget, report, delivery
+from . import __version__, budget, case_status, report, delivery
 from .lifecycle import controls
-from .commercial import overview as commercial_overview
+from .commercial import has_registry, overview as commercial_overview
 
 
 def overview(store):
     with store.db() as db:
-        cases = [
-            dict(r)
-            for r in db.execute(
-                "SELECT id,state,created,updated FROM cases ORDER BY created DESC"
-            )
-        ]
+        commercial_columns = (", b.error,b.failures" if has_registry(db) else "")
+        commercial_join = "LEFT JOIN commercial_cases b ON b.case_id=c.id" if commercial_columns else ""
+        cases = [case_status.view(row, store.now()) if commercial_columns and row["failures"] is not None
+                 else {k: row[k] for k in ("id", "state", "created", "updated")} for row in db.execute(
+            f"SELECT c.id,c.state,c.created,c.updated,{case_status.HOLD} AS held{commercial_columns} "
+            f"FROM cases c {commercial_join} ORDER BY c.created DESC"
+        )]
         queue = [
             dict(r)
             for r in db.execute(
@@ -54,6 +55,12 @@ def detail(store, case):
 
     result = store.inspect(case)
     with store.db() as db:
+        commercial = db.execute(
+            f"SELECT b.error,b.failures,{case_status.HOLD} AS held FROM commercial_cases b "
+            "JOIN cases c ON c.id=b.case_id WHERE c.id=?", (case,),
+        ).fetchone() if has_registry(db) else None
+        if commercial:
+            result["status"] = case_status.view({**result, **dict(commercial)}, store.now())["status"]
         result["reports"] = [
             dict(r)
             for r in db.execute(

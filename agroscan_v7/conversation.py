@@ -2,16 +2,17 @@
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from . import budget, intake, navigation, technical_recovery, texts
-from .store import Conflict, canonical
+from . import budget, case_status, intake, navigation, phenology, technical_recovery, texts
+from .store import Conflict, Store, canonical
 
 EDITABLE = ("INTAKE_CLARIFY", "INTAKE_PAUSED", *intake.RESUMABLE_STATES)
 PROCESSING = ("RECEIVED", "NORMALIZING", "OBSERVING", "REASONING", "VALIDATING", "RENDERING",
               "RETRY_WAIT", "AWAITING_APPROVAL", "DELIVERING")
 ACTIVE = EDITABLE + PROCESSING
 PAGE = 8
+MOSCOW = timezone(timedelta(hours=3), "МСК")
 CONTROLS = {
     "/start": "welcome", "начать": "welcome", "привет": "welcome", "здравствуйте": "welcome",
     "/help": "help", "помощь": "help", "как отправить": "help", "как пользоваться": "help",
@@ -196,10 +197,11 @@ def _save(db, session):
     )
 
 
-def _cases(db, session):
+def _cases(store, db, session):
     params = {name: session[name] for name in ("bot", "recipient", "company", "employee")}
-    return db.execute(
-        "SELECT c.id,c.state,c.created,json_extract(coalesce("
+    rows = db.execute(
+        "SELECT c.id,c.state,c.created,c.updated,b.error,b.failures,"
+        f"{case_status.HOLD} AS held,json_extract(coalesce("
         "(SELECT r.payload FROM intake_revisions r WHERE r.case_id=c.id ORDER BY r.revision DESC LIMIT 1),"
         "c.payload),'$.crop') AS crop, "
         "(SELECT event FROM audit WHERE case_id=c.id AND event IN "
@@ -208,13 +210,30 @@ def _cases(db, session):
         "JOIN admissions a ON a.case_id=c.id WHERE b.bot=:bot AND b.company=:company "
         "AND b.employee=:employee AND a.identity=:recipient ORDER BY c.created DESC,c.rowid DESC", params,
     ).fetchall()
+    result = []
+    for row in rows:
+        item = case_status.view(row, store.now())
+        if item["crop"] in (None, "UNKNOWN"):
+            final = Store._checkpoint(db, row["id"], "VALIDATING", None) or {}
+            visual = final.get("photo_assessment") or {}
+            if not visual:
+                observed = Store._checkpoint(db, row["id"], "OBSERVING", None)
+                if observed:
+                    normalized = Store._checkpoint(db, row["id"], "NORMALIZING", None)
+                    if normalized:
+                        visual = phenology.select(normalized, observed["data"]) or {}
+            item["crop"] = visual.get("crop", "UNKNOWN")
+        result.append(item)
+    return result
 
 
 def _label(row):
-    date = datetime.fromtimestamp(row["created"], timezone.utc).strftime("%d.%m, %H:%M:%S UTC")
-    state = row["state"]
+    date = datetime.fromtimestamp(row["created"], MOSCOW).strftime("%d.%m, %H:%M МСК")
+    state = row.get("status", row["state"])
     if row["cancelled"]:
         label = "cancelled_case"
+    elif state in texts.OPERATION_STATUS:
+        label = texts.OPERATION_STATUS[state]
     elif state == "BLOCKED":
         label = "technical_retry_status"
     elif state in ("INTAKE_PAUSED", "QUALITY_PAUSED", "QUALITY_HOLD"):
@@ -446,7 +465,7 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
     if command == "my_access":
         return _result(_access_message(entitlement), kind=navigation.MAIN)
     bot, client = session["bot"], session["recipient"]
-    rows = _cases(db, session)
+    rows = _cases(store, db, session)
     cases = {r["id"]: r for r in rows}
     active = {r["id"]: r for r in rows if r["state"] in ACTIVE and not r["cancelled"]}
     choices, history = _choices(session)
@@ -458,11 +477,13 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
         page = 0 if command == "cases" else session["page"] + (1 if command == "next" else -1)
         return _result(_menu(session, rows, page, history=True), kind=navigation.HISTORY)
     if recovery_config and (command == "retry_technical" or isinstance(command, int)):
-        retryable = {r["id"]: r for r in rows if r["state"] == "BLOCKED"
-                     and technical_recovery.candidate(db, r["id"])}
+        operations = {r["id"] for r in rows if r["status"] == "SERVICE_PAUSED"
+                      and commercial.operation_retryable(db, r["id"])}
+        retryable = {r["id"]: r for r in rows if r["id"] in operations or (
+                     r["state"] == "BLOCKED" and technical_recovery.candidate(db, r["id"]))}
         if command == "retry_technical":
             selected = session["selected"]
-            if selected in active and active[selected]["state"] in PROCESSING:
+            if selected in active and active[selected]["state"] in PROCESSING and selected not in operations:
                 return _result(texts.TEXT["technical_retry_waiting"], case=selected)
             if selected not in retryable:
                 if not retryable:
@@ -472,7 +493,11 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
                 selected = next(iter(retryable))
             try:
                 commercial.require_binding(db, selected, entitlement, bot, client)
-                technical_recovery.schedule(store, db, selected, recovery_config, recipient=client, actor="client")
+                if selected in operations:
+                    commercial.retry_operation(store, db, selected, recovery_config, entitlement=entitlement,
+                                               bot=bot, recipient=client, actor="client")
+                else:
+                    technical_recovery.schedule(store, db, selected, recovery_config, recipient=client, actor="client")
             except Conflict:
                 return _result(texts.TEXT["technical_retry_unavailable"], case=selected)
             session.update(selected=selected, choices="[]", asked=None, start_new=0)
@@ -522,6 +547,11 @@ def _handle(store, db, session, entitlement, key, digest, raw, payload, target, 
             status = next(iter(active.values()), rows[0] if rows else None)
             if not status:
                 return _result(texts.TEXT["no_case"])
+            if status["status"] in texts.OPERATION_STATUS:
+                if commercial.operation_retryable(db, status["id"]):
+                    return _result(texts.TEXT["operation_resume"], case=status["id"],
+                                   kind=navigation.RECOVERY)
+                return _result(texts.TEXT[texts.OPERATION_STATUS[status["status"]]], case=status["id"])
             if status["state"] in PROCESSING and status["state"] not in ("AWAITING_APPROVAL", "DELIVERING"):
                 held = db.execute("SELECT inference_hold FROM controls").fetchone()[0]
                 message = texts.TEXT["paused_processing" if held else "working"]

@@ -9,6 +9,8 @@ const states = {
   AWAITING_APPROVAL: 'Ожидает допуска', DELIVERING: 'Готово к отправке', SENT: 'Отправлено',
   DELIVERY_ACCEPTED: 'Доставку подтвердил MAX', QUALITY_CLARIFY: 'Нужно уточнение',
   QUALITY_HOLD: 'Заключение ограничено', QUALITY_PAUSED: 'Ожидает продолжения',
+  SERVICE_PAUSED: 'Проверка приостановлена', SERVICE_RETRY: 'Проверка задержалась',
+  SERVICE_WAIT: 'Проверка заняла больше времени, чем обычно', QUALITY_INPUT_RECEIVED: 'Уточнения получены',
   BLOCKED: 'Заблокировано', FAILED: 'Ошибка', REJECTED: 'Отклонено', RETRY_WAIT: 'Повтор в очереди',
   UNKNOWN_DELIVERY_OUTCOME: 'Отправка требует сверки', UNKNOWN_PROVIDER_OUTCOME: 'Результат API требует сверки',
   READY: 'В очереди', RUNNING: 'В работе', DONE: 'Готово', WAITING_INPUT: 'Ожидает материалы',
@@ -32,6 +34,7 @@ const date = value => {
 };
 const endTimestamp = value => value ? Math.floor(Date.parse(value + 'T23:59:59Z') / 1000) : null;
 const yes = value => Number(value) === 1;
+const caseState = record => record.status || record.state;
 const stateLabel = state => states[state] || 'Состояние не определено';
 const enabledLabel = value => value == null ? 'Не настроен' : yes(value) ? 'Открыт' : 'Отозван';
 const planName = code => plans.find(p => p.code === code)?.name || (code === 'FIRST_FREE' ? 'Первое обращение' : code) || neutral;
@@ -713,7 +716,7 @@ function renderCases(root, items, updated = true) {
       const link = button(shortCase(c.id), () => show(c.id, true), td, 'link');
       link.title = c.id;
     },
-    td => casePill(td, c.state),
+    td => casePill(td, caseState(c)),
     date(c.created), ...(updated ? [date(c.updated)] : []),
   ]), 'Обращений по этим условиям нет.');
 }
@@ -723,7 +726,7 @@ function renderCaseList() {
   root.replaceChildren();
   const stage = $('case-filter').value;
   const query = $('case-search').value.trim().toLowerCase().replace(/^№\s*/, '');
-  const rows = (snapshot?.cases || []).filter(c => (!stage || stage === c.state) && (!query || c.id.toLowerCase().includes(query)));
+  const rows = (snapshot?.cases || []).filter(c => (!stage || stage === caseState(c)) && (!query || c.id.toLowerCase().includes(query)));
   pageRows('cases', rows, $('case-pages'), items => renderCases(root, items));
 }
 
@@ -762,7 +765,7 @@ async function show(id, focus = false) {
   if (request !== caseRequest) return;
   currentCase = id;
   const delivery = c.deliveries.at(-1);
-  stat($('case-facts'), 'Статус', stateLabel(c.state), '', 'compact');
+  stat($('case-facts'), 'Статус', stateLabel(caseState(c)), '', 'compact');
   stat($('case-facts'), 'Доставка', delivery ? (delivery.receipt ? 'Подтверждена' : stateLabel(delivery.state)) : 'Ожидает отправки', '', 'compact');
   stat($('case-facts'), 'Сверенные расходы AI', micro(c.finance?.confirmed_micro), c.crm?.charged ? 'Квота учтена' : '', 'compact');
 
@@ -841,7 +844,7 @@ function renderCaseTools(c, id, report) {
   $('raw-case').hidden = false;
   $('rawdetail').textContent = JSON.stringify(c, null, 2);
   const reason = c.evidence?.quality_gate?.reason;
-  $('technical-case').textContent = shortCase(id) + ' · ' + stateLabel(c.state) +
+  $('technical-case').textContent = shortCase(id) + ' · ' + stateLabel(caseState(c)) +
     (c.crm?.error ? ' · Ошибка CRM ' + c.crm.error : '') + (reason ? ' · Решение проверки ' + reason : '');
   const actions = $('actions');
   if (!managed) {
@@ -913,7 +916,7 @@ function applyStatus(s) {
   const selected = $('case-filter').value;
   $('case-filter').replaceChildren();
   add('option', 'Все состояния', $('case-filter')).value = '';
-  for (const state of [...new Set(s.cases.map(c => c.state))]) add('option', stateLabel(state), $('case-filter')).value = state;
+  for (const state of [...new Set(s.cases.map(caseState))]) add('option', stateLabel(state), $('case-filter')).value = state;
   $('case-filter').value = [...$('case-filter').options].some(o => o.value === selected) ? selected : '';
   renderCaseList();
   renderOverview();

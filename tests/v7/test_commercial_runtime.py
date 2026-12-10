@@ -882,6 +882,15 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertIn("не подтверждает диагноз", content)
         self.assertNotIn("пероноспороз", content.lower())
         self.assertEqual(len(page.images), 4)
+        self.forward(self.message("safe-pdf-history", text="Мои обращения", photos=False))
+        history = self.until(
+            lambda: next((body["text"] for _, body in self.messages
+                          if "Ваши обращения." in body.get("text", "")), None),
+            bool,
+        )
+        self.assertIn("Подсолнечник", history)
+        self.assertIn("МСК", history)
+        self.assertEqual(self.crm.charges, 1)
 
     def test_closed_e2e_resumes_same_case_after_expiry_and_delivers_one_pdf(self):
         from test_phenology import visual_observation
@@ -1526,7 +1535,10 @@ class CommercialRuntimeTests(unittest.TestCase):
         send("На кукурузе пятна.")
         initial = self.query("SELECT id,state FROM cases")
         send("Главное меню")
-        self.assertIn("Кукуруза", send("Мои обращения")["text"])
+        history = send("Мои обращения")["text"]
+        self.assertIn("Кукуруза", history)
+        self.assertIn("МСК", history)
+        self.assertNotIn("UTC", history)
         self.assertIn("пока нет обращений", send("Мои обращения", recipient=20002)["text"])
         send("Заметны очагами.")
         self.assertEqual(self.query("SELECT id,state FROM cases"), initial)
