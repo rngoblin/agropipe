@@ -385,8 +385,9 @@ def policy_for(db):
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='closed_pilot_authority'"
     ).fetchone():
         from .closed_pilot import current_policy
+        from .pilot_finance import effective_policy
 
-        return current_policy(db)
+        return effective_policy(db, current_policy(db))
     if db.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='public_beta_authority'"
     ).fetchone():
@@ -456,6 +457,12 @@ def round_capacity(db, policy, config, case_id, round_calls, now, *, job_id=None
         if int(r["created"] // 86400) == int(now // 86400)
     )
     remaining = round_calls * reserve_micro
+    if policy.scope == "closed_pilot":
+        from .pilot_finance import require_active
+
+        window = require_active(db, now)
+        if window is not None and total + remaining > window["limit_micro"]:
+            raise FinancialHold("finance_budget_exhausted")
     if (
         policy.scope in COMMERCIAL_SCOPES
         and total + remaining
@@ -730,6 +737,11 @@ def summary(store):
         retained = (policy.opening_exposure_micro if policy else 0) + sum(
             max(r["reserved_micro"], r["actual_micro"] or 0) for r in rows
         )
+        from .pilot_finance import state, WORKER_TTL
+
+        window = state(db) if policy is not None and policy.scope == "closed_pilot" else None
+        local_limit = window["limit_micro"] if window is not None else policy.global_micro if policy else 0
+        local_headroom = max(0, (local_limit or 0) - retained)
         public = policy is not None and policy.scope == "public_beta"
         worker = policy is not None and policy.scope in COMMERCIAL_SCOPES
         return {
@@ -740,7 +752,7 @@ def summary(store):
             "additional_headroom_micro": max(
                 0,
                 min(
-                    policy.global_micro - retained,
+                    local_headroom,
                     policy.activation_exposure_micro
                     + policy.external_headroom_micro
                     - retained,
@@ -754,12 +766,14 @@ def summary(store):
             + sum(max(r["reserved_micro"], r["actual_micro"] or 0) for r in rows),
             "live_hold": not (
                 worker
+                and (window is None or window["active"] and window["worker_at"] is not None
+                     and window["worker_at"] > store.now() - WORKER_TTL)
                 and policy.expires > store.now()
                 and policy.evidence_expires > store.now()
                 and not db.execute("SELECT inference_hold FROM controls").fetchone()[0]
                 and not unresolved
                 and min(
-                    policy.global_micro - retained,
+                    local_headroom,
                     policy.activation_exposure_micro
                     + policy.external_headroom_micro
                     - retained,
@@ -985,6 +999,12 @@ def dispatch(store, lease, request, config, *, live):
             or policy.template_sha256 != template_digest()
         ):
             raise FinancialHold("canary_binding_mismatch")
+        if policy.scope == "closed_pilot":
+            from .pilot_finance import require_active
+
+            require_active(db, store.now())
+            if policy.expires <= store.now() + config.request_window_seconds + 5:
+                raise FinancialHold("pilot_lease_shorter_than_request")
         if db.execute(
             "SELECT 1 FROM dispatch_receipts WHERE job_id=?", (job["id"],)
         ).fetchone():

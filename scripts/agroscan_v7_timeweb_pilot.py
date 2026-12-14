@@ -133,7 +133,7 @@ def prepare(store, release, bot, subject):
     print("PILOT_PREFLIGHT_HELD", policy.expires, snapshot["limit_micro"], snapshot["billed_micro"], len(members))
 
 
-def serve(release, bot, subject):
+def serve(release, bot, subject, *, manage_finance=False):
     import uvicorn
 
     config = qwen()
@@ -145,7 +145,7 @@ def serve(release, bot, subject):
     })
     app = service.build_app(SimpleNamespace(db=str(DATABASE), release=release,
                             voice_config=str(STATE / "voice.json"),
-                            commercial_config=str(STATE / "commercial.json"), closed_pilot=True,
+                            commercial_config=str(STATE / "commercial.json"), closed_pilot=True, manage_finance=manage_finance,
                             technical_profile=STATE / "technical-recipient"))
     dashboard_profile = STATE / "dashboard.json"
     if dashboard_profile.exists():
@@ -194,7 +194,7 @@ def notify(store, bot, subject):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "serve", "serve-onboarding", "arm", "hold", "status", "balance", "notify",
+    parser.add_argument("command", choices=("prepare", "serve", "serve-managed", "serve-onboarding", "arm", "hold", "status", "balance", "notify",
                                            "upgrade-check", "rebind", "rollback-bind", "retry-analysis"))
     args = parser.parse_args()
     os.umask(0o077)
@@ -203,8 +203,8 @@ def main():
     bot, subject = (access.identity(private_text(STATE / item)) for item in ("bot-id", "first-recipient"))
     if args.command == "prepare":
         prepare(store, release, bot, subject)
-    elif args.command == "serve":
-        serve(release, bot, subject)
+    elif args.command in ("serve", "serve-managed"):
+        serve(release, bot, subject, manage_finance=args.command == "serve-managed")
     elif args.command == "serve-onboarding":
         serve_onboarding(store, release, bot, subject)
     elif args.command == "notify":
@@ -248,6 +248,10 @@ def main():
         arm = args.command == "arm"
         with store.db(write=True) as db:
             if arm:
+                from agroscan_v7.pilot_finance import state
+
+                if state(db) is not None:
+                    raise Conflict("dashboard_finance_control_required")
                 budget.require_worker_authority(store, db, closed_pilot.current_policy(db))
                 if tuple(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()) != (1, 1):
                     raise Conflict("activation_requires_both_holds")

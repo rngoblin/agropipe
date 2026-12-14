@@ -53,7 +53,7 @@ def _enroll(store, profile, actor, company, user, reference):
         return "financial_hold"
     with store.db(write=True) as db:
         access.require_active(db, user)
-        policy = closed_pilot.current_policy(db)
+        policy = budget.policy_for(db)
         budget.require_worker_authority(store, db, policy)
         if policy.expires <= store.now() or any(
             db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()

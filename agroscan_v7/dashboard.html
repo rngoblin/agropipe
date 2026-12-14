@@ -262,7 +262,7 @@
                 <label>Тип доступа<select name="kind" id="access-kind"><option value="trial">Бесплатный</option><option value="existing">Действующий тариф компании</option><option value="paid">Платный</option><option value="technical">Технический доступ владельца</option></select></label>
                 <label id="access-plan-label">Тариф<select name="plan" id="access-plan"></select></label>
                 <label id="access-quota-label">Количество обращений<input name="quota" id="access-quota" type="number" min="1" max="10000" value="1"></label>
-                <label id="access-expiry-label">Действует по, UTC<input name="expiry" id="access-expiry" type="date"></label>
+                <label id="access-expiry-label">Действует по, МСК<input name="expiry" id="access-expiry" type="date"></label>
                 <label id="access-ref-label" hidden>Номер счёта или ссылка учёта<input name="reference" id="access-ref" maxlength="190"></label>
                 <p id="access-hint" class="hint wide"></p>
                 <div class="form-foot wide"><button type="submit">Создать доступ</button></div>
@@ -307,6 +307,7 @@
 
         <section id="page-finance" data-page="finance" hidden>
           <div class="page-head"><div><h1>Финансы</h1><p class="sub">Выручка CRM и расходы AI по обращениям</p></div><button id="finance-reload" type="button">Обновить сводку</button></div>
+          <section id="finance-control" class="panel block-gap" aria-label="Финансовый допуск Qwen"></section>
           <div id="finance"></div>
         </section>
 

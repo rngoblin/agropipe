@@ -122,18 +122,22 @@ class MAXAdapter:
         technical_profile=None,
         release='',
         onboarding_only=False,
+        finance_bootstrap=False,
     ):
         from .commercial_profile import CommercialProfile
         from .max_http import MAXHTTPTransport
 
         if onboarding_only and (commercial_profile is None or not dialogue):
             raise Conflict("phone_onboarding_requires_commercial_profile")
+        if finance_bootstrap and (onboarding_only or commercial_profile is None):
+            raise Conflict("finance_closed_pilot_required")
         if commercial_profile is not None:
             if (type(commercial_profile) is not CommercialProfile or type(crm) is not commercial.CRM
                     or not crm.live or type(transport) is not MAXHTTPTransport or not public_beta
                     or bot_scope != commercial_profile.bot or pilot_user is not None):
                 raise Conflict("commercial_live_transport_disabled")
-            commercial_profile.require_runtime(store, crm=crm, onboarding_only=onboarding_only)
+            commercial_profile.require_runtime(store, crm=crm, onboarding_only=onboarding_only,
+                                               finance_bootstrap=finance_bootstrap)
         elif crm is not None and (type(crm) is not commercial.CRM or crm.live or type(transport) is not MockMAX):
             raise Conflict("commercial_live_transport_disabled")
         if technical_profile is not None and (commercial_profile is None
@@ -147,7 +151,7 @@ class MAXAdapter:
         self.dialogue = dialogue and commercial_profile is not None
         self.public_beta = public_beta
         self.onboarding_only = onboarding_only
-        if public_beta and not onboarding_only:
+        if public_beta and not onboarding_only and not finance_bootstrap:
             from .budget import policy_for, require_worker_authority
 
             with store.db() as db:

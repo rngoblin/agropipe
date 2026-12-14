@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
-from . import access, budget, case_status, commercial, dashboard_crm, delivery, lifecycle, operations, technical_recovery
+from . import access, budget, case_status, commercial, dashboard_crm, delivery, lifecycle, operations, pilot_finance, technical_recovery
 from . import dashboard_routes
 from .store import Conflict
 
@@ -122,11 +122,36 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
         result.update(account={"name": actor.name, "role": actor.role}, managed=management is not None)
         if management is not None:
             result.pop("authorization", None)
+            financial = pilot_finance.view(store, recovery_config)
+            result["finance_control"] = financial if actor.role == "admin" else {
+                "enabled": financial["enabled"], "active": financial.get("active", False),
+                "reasons": financial["reasons"],
+            }
             if actor.role != "admin":
                 result.pop("budget", None)
                 if result["commercial"]:
                     result["commercial"].pop("provider_cost", None)
         return result
+
+    @app.post("/api/finance")
+    async def finance_control(request: Request):
+        from starlette.concurrency import run_in_threadpool
+
+        actor = request.state.actor
+        if actor.role != "admin":
+            raise HTTPException(403)
+        if management is None:
+            raise HTTPException(404)
+        value = await json_body(request, 4096)
+        with store.db() as db:
+            if pilot_finance.state(db) is None:
+                return JSONResponse({"error": "finance_worker_unavailable"}, status_code=409)
+        try:
+            if value == {"action": "refresh"}:
+                return await run_in_threadpool(pilot_finance.refresh, store, recovery_config)
+            return await run_in_threadpool(pilot_finance.command, store, actor, recovery_config, value)
+        except budget.FinancialHold as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
 
     @app.get("/api/audit")
     def audit_history(request: Request):
@@ -157,20 +182,15 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
                                     (value["request_id"], "CRM_ADMIN_" + action.upper(), actor.name)).fetchone()
                 if not logged:
                     lifecycle.audit(store, db, actor, "CRM_ADMIN_" + action.upper(), value["request_id"])
-        routes = {}
-        if admission_profile is not None:
-            if action in dashboard_routes.ACCESS_WRITES:
-                try:
-                    directory = management.request(actor, bot, {"action": "company", "company": value["company"]})
-                except Conflict:
-                    # CRM already committed the administrative action. Preserve its receipt.
-                    answer["max_access_sync"] = "route_unavailable"
-                else:
-                    routes = dashboard_routes.reconcile(store, admission_profile, actor, directory, value["request_id"])
-                    answer["max_access_sync"] = "route_unavailable" if "route_unavailable" in routes.values() else "checked"
-            elif action == "company":
-                # Retry a deferred connection after financial authority or CRM availability returns.
-                routes = dashboard_routes.reconcile(store, admission_profile, actor, answer, "company")
+        if admission_profile is not None and action in dashboard_routes.ACCESS_WRITES:
+            try:
+                directory = management.request(actor, bot, {"action": "company", "company": value["company"]})
+            except Conflict:
+                # CRM already committed the administrative action. Preserve its receipt.
+                answer["max_access_sync"] = "route_unavailable"
+            else:
+                routes = dashboard_routes.reconcile(store, admission_profile, actor, directory, value["request_id"])
+                answer["max_access_sync"] = "route_unavailable" if "route_unavailable" in routes.values() else "checked"
         if action not in ("company", "metrics"):
             return answer
         company = value["company"] if action == "company" else None
@@ -178,15 +198,23 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
             policy = budget.policy_for(db)
             if company is not None:
                 answer["members"] = dashboard_crm.member_routes(
-                    db, policy, store.now(), answer["company"], answer["members"], pending=routes,
+                    db, policy, store.now(), answer["company"], answer["members"],
+                    financial_hold=budget.summary(store)["live_hold"], entitlement=answer.get("entitlement"),
                 )
+                answer["quota_history"] = dashboard_crm.quota_history(db, company, bot, answer)
                 answer["cases"] = [case_status.view(row, store.now()) for row in db.execute(
                     f"SELECT c.id,c.state,c.created,c.updated,b.remote_id,b.error,b.failures,{case_status.HOLD} AS held "
                     "FROM commercial_cases b "
                     "JOIN cases c ON c.id=b.case_id WHERE b.company=? AND b.bot=? ORDER BY c.created DESC LIMIT 100",
                     (company, bot),
                 )]
-        balance = dashboard_crm.balance_view(store, recovery_config, policy)
+        # Company details never wait for ProxyAPI or change routing.
+        balance = pilot_finance.cached_balance(store)
+        if action == "metrics":
+            with store.db() as db:
+                uses_managed_balance = pilot_finance.state(db) is not None
+            if not uses_managed_balance:
+                balance = dashboard_crm.balance_view(store, recovery_config, policy)
         finance = dashboard_crm.financial_view(store, balance=balance, company=company)
         # Present only a margin for the measured period when the full spend is attributable.
         if action == "metrics" and finance["fully_reconciled"]:
@@ -207,9 +235,8 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
                     commercial.operation_retryable(db, case) or technical_recovery.candidate(db, case)))
                 if binding:
                     result["crm"] = {key: binding[key] for key in ("company", "employee", "remote_id", "charged", "error")}
-                policy = budget.policy_for(db)
             if request.state.actor.role == "admin":
-                balance = dashboard_crm.balance_view(store, recovery_config, policy)
+                balance = pilot_finance.cached_balance(store)
                 finance = dashboard_crm.financial_view(store, balance=balance, case=case)
                 result["finance"] = finance["by_case"].get(case, {})
             else:

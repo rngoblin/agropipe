@@ -48,9 +48,10 @@ class Management(commercial.CRM):
                               reply_limit=512_000)
 
 
-def member_routes(db, policy, now, company, members, *, pending=None):
+def member_routes(db, policy, now, company, members, *, pending=None, financial_hold=False, entitlement=None):
     """Show route membership and any obstacle to initial admission."""
     pending = pending or {}
+    entitlement = entitlement or {}
     roster = closed_pilot.members_for(db) if policy.scope == "closed_pilot" else None
     result = []
     for member in members:
@@ -68,13 +69,40 @@ def member_routes(db, policy, now, company, members, *, pending=None):
             else:
                 if roster is not None:
                     if roster.get(identity) != str(company["id"]):
-                        status = pending.get(identity, "not_routed")
+                        if (entitlement.get("remaining") == 0 and not entitlement.get("unlimited")
+                                and member.get("technical") not in (True, 1, "1")):
+                            status = "quota_exhausted"
+                        else:
+                            status = pending.get(identity, "financial_hold" if financial_hold else "not_routed")
                     elif policy.expires <= now:
                         status = "expired"
+                    elif financial_hold:
+                        status = "financial_hold"
                     else:
                         status = "routed"
         result.append({**member, "v7_route": status})
     return result
+
+
+def quota_history(db, company, bot, crm):
+    """Use authoritative CRM debits where available, without inferring legacy entries."""
+    if isinstance(crm.get("quota_debits"), list):
+        return {"source": "crm", "entries": crm["quota_debits"],
+                "truncated": bool(crm.get("quota_debits_truncated"))}
+    has_receipts = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='commercial_charge_receipts' AND type='table'"
+    ).fetchone()
+    receipt_join = "LEFT JOIN commercial_charge_receipts r ON r.case_id=c.id" if has_receipts else ""
+    receipt_date = "r.confirmed_at" if has_receipts else "NULL"
+    entries = [dict(row) for row in db.execute(
+        f"SELECT c.id AS v7_case, b.remote_id AS crm_case, c.created AS case_created, "
+        f"{receipt_date} AS confirmed_at "
+        f"FROM commercial_cases b JOIN cases c ON c.id=b.case_id {receipt_join} "
+        "WHERE b.company=? AND b.bot=? AND b.charged=1 AND b.remote_id IS NOT NULL "
+        "ORDER BY coalesce(confirmed_at,c.created) DESC LIMIT 101",
+        (company, bot),
+    )]
+    return {"source": "v7_acknowledgements", "entries": entries[:100], "truncated": len(entries) > 100}
 
 
 def _cost_fields():

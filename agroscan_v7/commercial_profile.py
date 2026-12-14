@@ -136,7 +136,8 @@ class CommercialProfile:
         finally:
             db.close()
 
-    def require_runtime(self, store, *, crm=None, provider=None, onboarding_only=False):
+    def require_runtime(self, store, *, crm=None, provider=None, onboarding_only=False,
+                        finance_bootstrap=False):
         if (store.path != self.store_path or (crm is not None and crm is not self.crm)
                 or (provider is not None and not provider.live)):
             raise Conflict("commercial_runtime_scope_mismatch")
@@ -157,8 +158,15 @@ class CommercialProfile:
                 policy = policy_for(db)
                 if policy.scope != self.budget_scope:
                     raise FinancialHold("isolated_authority_mismatch")
-                require_worker_authority(store, db, policy, recipient=self.closed_recipient,
-                                         config=provider.config if provider else None)
+                config = provider.config if provider else None
+                if finance_bootstrap:
+                    from . import pilot_finance
+
+                    if policy.scope != "closed_pilot" or not self.dashboard_admission or pilot_finance.state(db) is None:
+                        raise Conflict("finance_closed_pilot_required")
+                    pilot_finance.require_binding(store, db, config)
+                else:
+                    require_worker_authority(store, db, policy, recipient=self.closed_recipient, config=config)
                 if policy.scope == "closed_pilot" and not self.dashboard_admission:
                     from .closed_pilot import members_for
 

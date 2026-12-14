@@ -358,6 +358,96 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual(self.query("SELECT count(*) FROM cases")[0], 2)
         self.assertEqual((self.crm.charges, len(self.models)), (0, 0))
 
+    def test_finance_dashboard_owner_window_requires_confirmation_and_fresh_balance(self):
+        from agroscan_v7 import dashboard, dashboard_crm, pilot_finance
+
+        first, limit, expiry, _ = self.prepare_invited()
+        # The managed worker can start held after expiry, for the owners to renew.
+        self.now[0] = expiry + 1
+        self.assertFalse(service.public_authority_ready(self.store, closed_pilot=True))
+        self.assertTrue(service.public_authority_ready(self.store, closed_pilot=True, manage_finance=True))
+        self.route.update(dashboard_admission=True)
+        self.route_path.write_text(canonical(self.route))
+        self.args.manage_finance = True
+        worker = self.web()
+        self.until(lambda: worker.get("/health").json(), lambda health: health["status"] == "ready")
+        self.assertTrue(worker.get("/health").json()["financial_hold"])
+        pilot_finance.tick(self.store, self.cfg)
+        keys = {"a"*48: first, "b"*48: lifecycle.Actor("partner", "admin"),
+                "c"*48: lifecycle.Actor("operator", "operator")}
+        offline = httpx.MockTransport(lambda request: self.fail("Unexpected CRM or inference"))
+        panel = TestClient(dashboard.create_app(
+            self.store, None, keys, bot=self.bot, public_origin="https://dash.test",
+            runtime_crm=commercial.CRM(offline), management=dashboard_crm.Management(offline),
+            recovery_config=self.cfg,
+        ), base_url="https://dash.test")
+
+        def mutate(actor, action, revision, **fields):
+            return panel.post("/api/finance", json={"action": action, "revision": revision, **fields},
+                              headers={"Authorization": "Bearer " + actor * 48})
+
+        self.assertEqual(mutate("c", "pause", 0, confirm=True).status_code, 403)
+        self.assertEqual(mutate("a", "start", 0).status_code, 409)
+        proposed = {"rubles": "70.00", "expires": expiry + 3600, "confirm": True}
+        excess = mutate("a", "configure", 0, **{**proposed, "rubles": "6100.01"})
+        self.assertEqual(excess.json()["error"], "finance_invalid_terms")
+        receipt = mutate("a", "configure", 0, **proposed)
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        self.assertEqual(receipt.json()["limit_micro"], 70_000_000)
+        self.assertEqual(self.query("SELECT inference_hold,delivery_hold FROM controls")[:], (1, 1))
+        with patch("agroscan_v7.proxyapi_balance.inspect", return_value={
+                "source": "authenticated_balance", "limit_micro": limit, "used_micro": 1,
+                "remaining_micro": limit - 1}):
+            failed = mutate("b", "start", 1, confirm=True)
+        self.assertEqual(failed.json()["error"], "finance_balance_mismatch")
+        self.assertEqual(self.query("SELECT inference_hold,delivery_hold FROM controls")[:], (1, 1))
+        started = mutate("b", "start", 1, confirm=True)
+        self.assertEqual(started.status_code, 200, started.text)
+        self.assertTrue(started.json()["active"])
+        self.assertEqual(mutate("a", "pause", 1, confirm=True).json()["error"], "finance_stale_revision")
+        self.assertEqual(mutate("a", "pause", 2, confirm=True).status_code, 200)
+        renewal = mutate("b", "extend", 3, **{**proposed, "expires": expiry + 7200})
+        self.assertEqual(renewal.status_code, 200, renewal.text)
+        self.assertFalse(renewal.json()["active"])
+        self.assertEqual(self.query("SELECT actor FROM admin_audit WHERE action='FINANCE_STARTED'")[0], "partner")
+        self.assertEqual(self.query("SELECT actor FROM admin_audit WHERE action='FINANCE_PAUSED'")[0], "test")
+        self.assertEqual(self.query("SELECT inference_hold,delivery_hold FROM controls")[:], (1, 1))
+        self.assertEqual(self.models, [])
+
+    def test_managed_finance_checks_rounds_and_latches_expiry(self):
+        from agroscan_v7 import pilot_finance
+
+        admin, _, _, policy = self.prepare_invited()
+        pilot_finance.install(self.store, self.cfg)
+        pilot_finance.tick(self.store, self.cfg)
+        expires = int(self.now[0]) + 1200
+        data = {"action": "configure", "revision": 0, "confirm": True, "rubles": "50", "expires": expires}
+        pilot_finance.command(self.store, admin, self.cfg, data)
+        pilot_finance.command(self.store, admin, self.cfg, {"action": "start", "revision": 1, "confirm": True})
+        with self.store.db() as db:
+            with self.assertRaisesRegex(budget.FinancialHold, "finance_budget_exhausted"):
+                budget.round_capacity(db, policy, self.cfg, "case", 2, self.now[0])
+            self.assertGreater(budget.round_capacity(db, policy, self.cfg, "case", 1, self.now[0]), 0)
+        self.now[0] = expires
+        with self.store.db() as db, self.assertRaisesRegex(budget.FinancialHold, "finance_expired"):
+            pilot_finance.require_active(db, self.now[0])
+        pilot_finance.tick(self.store, self.cfg)
+        self.assertEqual(self.query("SELECT inference_hold,delivery_hold FROM controls")[:], (1, 1))
+        self.assertEqual(self.query("SELECT reference FROM admin_audit WHERE action='FINANCE_AUTO_PAUSED'")[0],
+                         "finance_expired")
+        pilot_finance.command(self.store, admin, self.cfg, {
+            "action": "extend", "revision": 3, "confirm": True, "rubles": "50", "expires": expires + 1200,
+        })
+        pilot_finance.command(self.store, admin, self.cfg, {"action": "start", "revision": 4, "confirm": True})
+        self.now[0] += 6
+        with patch.object(pilot_finance, "_exposure", return_value=(50_000_000, False, False)):
+            pilot_finance.tick(self.store, self.cfg)
+        self.assertEqual(self.query("SELECT inference_hold,delivery_hold FROM controls")[:], (1, 1))
+        self.assertEqual(self.query(
+            "SELECT reference FROM admin_audit WHERE action='FINANCE_AUTO_PAUSED' ORDER BY seq DESC")[0],
+            "finance_budget_exhausted")
+        self.assertEqual(self.models, [])
+
     def test_verified_contact_routes_to_crm_before_financial_admission(self):
         from agroscan_v7 import dashboard_routes
         from agroscan_v7.pilot_hook import Pilot
@@ -540,7 +630,8 @@ class CommercialRuntimeTests(unittest.TestCase):
                     self.crm.blocked.add(user)
                 directory[company][0]["active"] = data["enabled"]
             elif action == "company":
-                result.update(company={"id": company, "enabled": True}, members=directory[company])
+                result.update(company={"id": company, "enabled": True}, members=directory[company],
+                              entitlement={"remaining": self.crm.remaining.get(company, 0), "unlimited": False})
             return httpx.Response(200, json=result)
 
         panel = TestClient(dashboard.create_app(

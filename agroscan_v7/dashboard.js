@@ -23,16 +23,47 @@ const neutral = '—';
 const pageSize = 12;
 const money = new Intl.NumberFormat('ru-RU', {style: 'currency', currency: 'RUB', maximumFractionDigits: 2});
 const integer = new Intl.NumberFormat('ru-RU');
-const stamp = new Intl.DateTimeFormat('ru-RU', {dateStyle: 'medium', timeStyle: 'short'});
+const moscow = 'Europe/Moscow';
+const stamp = new Intl.DateTimeFormat('ru-RU', {dateStyle: 'medium', timeStyle: 'short', timeZone: moscow});
+const clock = new Intl.DateTimeFormat('ru-RU', {timeStyle: 'short', timeZone: moscow});
 const amount = n => money.format(n);
 const micro = n => n == null ? neutral : amount(n / 1e6);
 const number = n => n == null ? neutral : integer.format(n);
+const parseStamp = value => new Date(Number.isFinite(value) ? value * 1000 :
+  String(value).replace(' ', 'T') + (/Z$|[+-]\d\d:\d\d$/.test(value) ? '' : 'Z'));
 const date = value => {
-  if (value == null || value === '') return neutral;
-  const parsed = new Date(Number.isFinite(value) ? value * 1000 : String(value).replace(' ', 'T') + (/Z$|[+-]\d\d:\d\d$/.test(value) ? '' : 'Z'));
-  return Number.isNaN(parsed.getTime()) ? neutral : stamp.format(parsed);
+  const parsed = parseStamp(value);
+  return Number.isNaN(parsed.getTime()) ? neutral : stamp.format(parsed) + ' МСК';
 };
-const endTimestamp = value => value ? Math.floor(Date.parse(value + 'T23:59:59Z') / 1000) : null;
+const calendarDate = value => {
+  const parsed = parseStamp(value);
+  if (Number.isNaN(parsed.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en', {timeZone: moscow, year: 'numeric', month: '2-digit',
+    day: '2-digit'}).formatToParts(parsed);
+  return ['year', 'month', 'day'].map(key => parts.find(part => part.type === key).value).join('-');
+};
+const endTimestamp = value => value ? Date.parse(value + 'T23:59:59+03:00') / 1000 : null;
+const financeReasons = {
+  terms_required: 'Установите лимит и срок действия.',
+  finance_expired: 'Срок финансового допуска истёк. Продлите допуск.',
+  finance_budget_exhausted: 'Доступного остатка не хватает для резерва следующего запроса.',
+  finance_paused: 'Диагностика приостановлена владельцем.',
+  finance_worker_unavailable: 'Исполнитель финансового допуска недоступен.',
+  finance_balance_unconfigured: 'Для панели не настроен доступ к балансу ProxyAPI.',
+  finance_balance_unavailable: 'Не удалось прочитать баланс ProxyAPI.',
+  finance_balance_mismatch: 'Списание ProxyAPI не совпадает с журналом расходов.',
+  finance_provider_limit_mismatch: 'Лимит ключа ProxyAPI не совпадает с финансовым профилем.',
+  finance_authority_binding: 'Ключ, база или версия приложения не совпадает с финансовым профилем.',
+  unresolved_exposure: 'Есть незавершённые или неопределённые расходы. Требуется сверка.',
+  closed_e2e_usage_unconfirmed: 'Данные об использовании от провайдера не подтверждены.',
+  finance_confirmation_required: 'Подтвердите действие.',
+  finance_stale_revision: 'Другой владелец изменил допуск. Обновите страницу и повторно проверьте условия.',
+  finance_invalid_terms: 'Проверьте лимит, остаток для резерва и срок действия.',
+  finance_extension_required: 'Новый срок должен быть позже текущего.',
+  finance_already_active: 'Допуск уже запущен.',
+  activation_requires_both_holds: 'Для запуска сначала приостановите диагностику.',
+};
+const financeLabel = reason => financeReasons[reason] || 'Финансовая проверка отклонила операцию.';
 const yes = value => Number(value) === 1;
 const caseState = record => record.status || record.state;
 const stateLabel = state => states[state] || 'Состояние не определено';
@@ -52,8 +83,13 @@ async function api(path, body, blob = false) {
     headers: {Authorization: 'Bearer ' + key, ...(body ? {'Content-Type': 'application/json'} : {})},
     body: body ? JSON.stringify(body) : undefined,
     cache: 'no-store',
+    ...(path === '/api/clients' && !body?.request_id ? {signal: AbortSignal.timeout(12000)} : {}),
   });
   if (!response.ok) {
+    if (path === '/api/finance' && response.status === 409) {
+      const {error} = await response.json().catch(() => ({}));
+      throw Error(financeLabel(error));
+    }
     if (path === "/api/clients" && response.status === 409) {
       const {error} = await response.json().catch(() => ({}));
       if (error === "invalid_phone") throw Error("Проверьте номер телефона и код страны.");
@@ -360,7 +396,21 @@ function fold(root, title) {
 async function showCompany(company, focus = false, before = null) {
   const root = $('company-view');
   companyCard = company;
-  const data = await readCompany(company, before);
+  root.hidden = false;
+  root.replaceChildren();
+  add('p', 'Загружаем карточку…', root, 'empty');
+  let data;
+  try {
+    data = await readCompany(company, before);
+  } catch (error) {
+    if (companyCard !== company) return;
+    await navigate('clients', !focus);
+    root.replaceChildren();
+    add('p', 'Не удалось загрузить компанию. ' + error.message, root, 'empty');
+    button('Повторить загрузку', () => showCompany(company, true, before), root);
+    if (focus) root.scrollIntoView({block: 'start'});
+    return;
+  }
   if (companyCard !== company) return;
   await navigate('clients', !focus);
   root.hidden = false;
@@ -387,6 +437,7 @@ async function showCompany(company, focus = false, before = null) {
   renderPaymentPanel(root, data, () => showCompany(company), next => showCompany(company, false, next));
   sectionTitle(root, 'История изменений тарифов и квот');
   renderTariffHistory(root, data.tariff_history);
+  renderQuotaHistory(root, data.quota_history);
   sectionTitle(root, 'Обращения компании');
   renderCases(root, data.cases, false);
   add('p', costLine(data.finance?.totals), root, 'hint block-gap');
@@ -463,7 +514,7 @@ function grantForm(root, company, reload) {
   const trial = add('form', null, fold(root, 'Выдать бесплатные обращения'), 'form-grid');
   choices(trial, 'Тариф CRM для бесплатной квоты', active);
   field(trial, 'Количество обращений', 'quota', 'number', '1', true).min = '1';
-  field(trial, 'Действует по, UTC', 'expiry', 'date', '', true);
+  field(trial, 'Действует по, МСК', 'expiry', 'date', '', true);
   formAction(trial, 'Выдать бесплатно', async v => {
     await crm('grant_trial', {company, plan: v.plan, quota: Number(v.quota), expires_at: endTimestamp(v.expiry)}, true);
     await reload();
@@ -503,12 +554,12 @@ function renderPaymentPanel(root, data, reload, page, title = true) {
       }
       if (p.status === 'PAID') {
         const form = add('form', null, fold(td, 'Квота и срок'), 'form-grid');
-        const expiry = p.expires_at?.slice(0, 10) || '';
+        const expiry = calendarDate(p.expires_at);
         if (!yes(p.v7_unlimited)) field(form, 'Общий лимит', 'quota', 'number', p.case_limit, true).min = p.used_cases;
-        field(form, 'Действует по, UTC', 'expiry', 'date', expiry);
+        field(form, 'Действует по, МСК', 'expiry', 'date', expiry);
         formAction(form, 'Сохранить', async v => {
           const until = v.expiry === expiry && expiry
-            ? Date.parse(p.expires_at.replace(' ', 'T') + 'Z') / 1000 : endTimestamp(v.expiry);
+            ? parseStamp(p.expires_at).getTime() / 1000 : endTimestamp(v.expiry);
           await crm('update_allowance', {company, payment: String(p.id), quota: v.quota === undefined ? null : Number(v.quota), expires_at: until}, true);
           await reload();
         });
@@ -568,6 +619,7 @@ async function showSelectedCompany(area, before = null) {
     renderPaymentPanel(root, data, reload, next => showSelectedCompany(area, next), false);
     sectionTitle(root, 'История изменений');
     renderTariffHistory(root, data.tariff_history);
+    renderQuotaHistory(root, data.quota_history);
   }
 }
 
@@ -606,6 +658,97 @@ async function showFinance() {
   finance = await crm('metrics');
   renderFinance();
   renderOverview();
+}
+
+function renderQuotaHistory(root, history) {
+  if (!history) return;
+  sectionTitle(root, 'История списаний квоты');
+  const authoritative = history.source === 'crm';
+  if (!authoritative) add('p', 'Показаны подтверждения обращений V7. Источник списания и операции старой CRM в этой выгрузке недоступны.', root, 'hint');
+  if (history.truncated) add('p', 'Показаны последние 100 записей.', root, 'hint');
+  table(root, ['Обращение', 'Учёт', 'Дата'], history.entries.map(row => [
+    td => {
+      if (row.v7_case && snapshot?.cases.some(item => item.id === row.v7_case)) {
+        button(shortCase(row.v7_case), () => show(row.v7_case, true), td, 'link');
+        add('small', 'CRM № ' + row.crm_case, td);
+      } else add('span', 'CRM № ' + row.crm_case, td);
+    },
+    authoritative ? (yes(row.is_free) ? 'Первое бесплатное обращение' : 'Тариф или бесплатный пакет CRM') : 'CRM подтвердила учёт V7',
+    row.confirmed_at ? date(row.confirmed_at) : date(row.case_created) + ' · создано',
+  ]), 'Подтверждённых записей пока нет.');
+}
+
+function renderFinanceControl() {
+  const root = $('finance-control');
+  const control = snapshot?.finance_control;
+  root.hidden = !managed || !admin || !control;
+  if (root.hidden) return;
+  root.replaceChildren();
+  add('h2', 'Финансовый допуск Qwen', root);
+  if (!control.enabled) {
+    add('p', financeLabel('finance_worker_unavailable'), root, 'hint');
+    return;
+  }
+  information(add('div', null, root, 'info-list block-gap'), [
+    ['Статус', control.active ? 'Диагностика разрешена' : 'Диагностика приостановлена'],
+    ['Баланс ключа ProxyAPI', micro(control.balance_remaining)],
+    ['Последнее чтение баланса', date(control.balance_at)],
+    ['Последняя сверка с журналом', date(control.verified_at)],
+    ['Расход по данным ProxyAPI', micro(control.balance_used)],
+    ['Общий лимит допуска', micro(control.limit_micro)],
+    ['Учитываемые расходы и резервы', micro(control.retained_micro)],
+    ['Доступно по допуску', micro(control.headroom_micro)],
+    ['Срок действия', date(control.expires)],
+  ]);
+  if (control.balance_error) add('p', financeLabel(control.balance_error), root, 'hint');
+  if (control.reasons.length) {
+    const list = add('ul', null, root, 'hint');
+    control.reasons.forEach(reason => add('li', financeLabel(reason), list));
+  }
+  async function send(action, extra = {}) {
+    await api('/api/finance', action === 'refresh' ? {action} :
+      {action, ...extra, confirm: true, revision: control.revision});
+    applyStatus(await api('/api/status'));
+    await showFinance();
+  }
+  const buttons = add('div', null, root, 'actions block-gap');
+  button('Сверить баланс', () => send('refresh'), buttons);
+  button('Приостановить', () => {
+    if (confirm('Приостановить диагностику и отправку? Уже начатый запрос может завершиться и быть оплачен.')) return send('pause');
+  }, buttons).disabled = !control.active && Boolean(snapshot.holds.inference_hold && snapshot.holds.delivery_hold);
+  button('Запустить диагностику', () => {
+    if (confirm('Разрешить платную диагностику Qwen до ' + date(control.expires) +
+                ' в пределах общего лимита ' + micro(control.limit_micro) + '?')) return send('start');
+  }, buttons, 'primary').disabled = control.active || control.limit_micro == null ||
+    ['finance_expired', 'finance_worker_unavailable', 'finance_balance_unconfigured',
+      'finance_budget_exhausted', 'unresolved_exposure'].some(reason => control.reasons.includes(reason));
+  const form = add('form', null, root, 'form-grid block-gap');
+  field(form, 'Общий лимит в рублях', 'rubles', 'number',
+    control.limit_micro == null ? '' : control.limit_micro / 1e6, true).step = '0.01';
+  field(form, 'Действует по, МСК', 'expiry', 'date', calendarDate(control.expires), true);
+  add('p', 'Лимит включает прежние расходы и резервы. Срок до 7 суток. Сохранение условий приостанавливает диагностику до отдельного запуска.', form, 'hint wide');
+  const actions = add('div', null, form, 'actions wide');
+  for (const [action, label] of [['configure', 'Сохранить лимит и срок'], ['extend', 'Продлить допуск']]) {
+    const submit = add('button', label, actions);
+    submit.type = 'submit';
+    submit.value = action;
+    submit.disabled = action === 'extend' && control.expires == null;
+  }
+  form.onsubmit = safe(async event => {
+    event.preventDefault();
+    const values = new FormData(form);
+    const expires = endTimestamp(values.get('expiry'));
+    const rubles = String(values.get('rubles'));
+    if (!confirm('Сохранить лимит ' + amount(Number(rubles)) + ' до ' + date(expires) +
+                 ' и оставить диагностику приостановленной?')) return;
+    const submit = event.submitter;
+    submit.disabled = true;
+    try {
+      await send(submit.value, {rubles, expires});
+    } finally {
+      submit.disabled = false;
+    }
+  });
 }
 
 function renderFinance() {
@@ -673,7 +816,7 @@ function renderOverview() {
   const ready = snapshot.queue.filter(row => row.state === 'READY').reduce((n, row) => n + row.count, 0);
   const running = snapshot.queue.filter(row => row.state === 'RUNNING').reduce((n, row) => n + row.count, 0);
   $('queue-brief').textContent = 'В очереди ' + number(ready) + ' · В работе ' + number(running);
-  $('as-of').textContent = 'Обновлено в ' + new Intl.DateTimeFormat('ru-RU', {timeStyle: 'short'}).format(new Date());
+  $('as-of').textContent = 'Обновлено в ' + clock.format(new Date()) + ' МСК';
   $('recent-cases').replaceChildren();
   renderCases($('recent-cases'), snapshot.cases.slice(0, 5), false);
 
@@ -873,8 +1016,8 @@ function renderSystem() {
   root.replaceChildren();
   stat(root, 'Служба бота', botHealth?.label || 'Проверяется', '', 'compact');
   stat(root, 'База данных', snapshot.database === 'ok' ? 'Исправна' : 'Требует проверки', '', 'compact');
-  stat(root, 'Вычисления', snapshot.holds.inference_hold ? 'Приостановлены' : 'По допуску', '', 'compact');
-  stat(root, 'Отправка', snapshot.holds.delivery_hold ? 'Приостановлена' : 'По допуску', '', 'compact');
+  stat(root, 'Вычисления', snapshot.holds.inference_hold || snapshot.finance_control?.enabled && !snapshot.finance_control.active ? 'Приостановлены' : 'По допуску', '', 'compact');
+  stat(root, 'Отправка', snapshot.holds.delivery_hold || snapshot.finance_control?.enabled && !snapshot.finance_control.active ? 'Приостановлена' : 'По допуску', '', 'compact');
   $('rawstatus').textContent = JSON.stringify({...snapshot, cases: undefined}, null, 2);
   $('system-queue').replaceChildren();
   table($('system-queue'), ['Этап', 'Состояние', 'Количество'], snapshot.queue.map(row => [
@@ -882,6 +1025,16 @@ function renderSystem() {
   ]), 'Заданий пока нет.');
   const errors = $('system-errors');
   errors.replaceChildren();
+  const control = snapshot.finance_control;
+  if (control?.reasons?.length) information(errors, control.reasons.map(reason => [
+    'Финансовый допуск', financeLabel(reason),
+  ]));
+  if (control?.balance_error && !control.reasons.includes(control.balance_error)) {
+    information(errors, [['Последняя сверка ProxyAPI', financeLabel(control.balance_error)]]);
+  }
+  if (control?.enabled && !control.active && snapshot.holds.inference_hold === 0) {
+    information(errors, [['Вычисления', 'Заблокированы проверкой финансового допуска.']]);
+  }
   if (snapshot.commercial) information(errors, [
     ['Ожидает синхронизации с CRM', number(snapshot.commercial.crm_pending)],
     ['Ошибки синхронизации', number(snapshot.commercial.crm_errors.reduce((n, row) => n + row.count, 0))],
@@ -915,7 +1068,7 @@ function applyStatus(s) {
   $('crm-access').hidden = !managed || !admin;
   $('legacy-access').hidden = managed || !admin;
   document.querySelectorAll('[data-hold]').forEach(item => {
-    item.hidden = !admin || managed && item.dataset.hold.endsWith('false');
+    item.hidden = !admin || managed && (item.dataset.hold.endsWith('false') || s.finance_control?.enabled);
   });
   const selected = $('case-filter').value;
   $('case-filter').replaceChildren();
@@ -925,6 +1078,7 @@ function applyStatus(s) {
   renderCaseList();
   renderOverview();
   renderSystem();
+  renderFinanceControl();
   renderSettings();
 }
 
@@ -1005,10 +1159,29 @@ formAction($('create-company'), 'Создать компанию', async data =>
   await showCompanies();
   await showCompany(reply.company, true);
 });
+function financeAuditTerms(reference) {
+  try {
+    const event = JSON.parse(reference);
+    return micro(event.limit_micro) + ' до ' + date(event.expires);
+  } catch {
+    return neutral;
+  }
+}
+
 $('audit-reload').onclick = safe(async () => {
   const rows = await api('/api/audit');
   $('audit').replaceChildren();
-  table($('audit'), ['Дата', 'Оператор', 'Действие'], rows.map(x => [date(x.occurred), x.actor, x.action]),
+  const labels = {FINANCE_CONTROL_INSTALLED: 'Подключено управление допуском',
+    FINANCE_CONFIGURED: 'Сохранены лимит и срок', FINANCE_EXTENDED: 'Продлён допуск',
+    FINANCE_STARTED: 'Запущена диагностика', FINANCE_PAUSED: 'Допуск приостановлен',
+    FINANCE_TERMS_HELD: 'Диагностика приостановлена для изменения условий',
+    FINANCE_AUTO_PAUSED: 'Допуск автоматически приостановлен'};
+  table($('audit'), ['Дата', 'Оператор', 'Действие', 'Подробности'], rows.map(x => [
+    date(x.occurred), x.actor, labels[x.action] || x.action,
+    x.action === 'FINANCE_AUTO_PAUSED' ? financeLabel(x.reference) :
+      ['FINANCE_CONFIGURED', 'FINANCE_EXTENDED', 'FINANCE_STARTED'].includes(x.action)
+        ? financeAuditTerms(x.reference) : neutral,
+  ]),
     'В журнале ещё нет административных действий.');
 });
 document.querySelectorAll('[data-hold]').forEach(b => b.onclick = safe(() => {

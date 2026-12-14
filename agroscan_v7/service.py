@@ -28,6 +28,7 @@ def create_app(
     transport_for_recipient=None,
     completed_bridge=None,
     commercial_flow=None,
+    manage_finance=False,
     worker_interval=1,
     worker_timeout=600,
 ):
@@ -45,6 +46,11 @@ def create_app(
         or commercial_flow.profile is None
     ):
         raise Conflict("commercial_runtime_ownership_conflict")
+    if manage_finance:
+        from . import pilot_finance
+
+        if commercial_flow is None or commercial_flow.profile.budget_scope != "closed_pilot":
+            raise Conflict("finance_closed_pilot_required")
     worker_required = enabled or completed_bridge is not None
     lock = threading.Lock()
     worker = {"state": "starting" if worker_required else "disabled", "errors": 0}
@@ -68,6 +74,8 @@ def create_app(
             try:
                 while not stop.is_set():
                     try:
+                        if manage_finance:
+                            pilot_finance.tick(store, commercial_flow.provider.config)
                         if enabled:
                             receiver.work_once()
                             if commercial_flow is not None:
@@ -175,7 +183,7 @@ def create_app(
     return api
 
 
-def public_authority_ready(store, *, closed_e2e=False, closed_pilot=False):
+def public_authority_ready(store, *, closed_e2e=False, closed_pilot=False, manage_finance=False):
     """An expired authority disables executors, not health/inspection startup."""
     from .budget import FinancialHold, policy_for, require_worker_authority
 
@@ -183,9 +191,16 @@ def public_authority_ready(store, *, closed_e2e=False, closed_pilot=False):
         with store.db() as db:
             policy = policy_for(db)
             scope = "closed_pilot" if closed_pilot else "closed_e2e" if closed_e2e else "public_beta"
-            if policy.scope != scope or policy.expires <= store.now():
+            if policy.scope != scope:
                 return False
-            require_worker_authority(store, db, policy)
+            if closed_pilot and manage_finance:
+                from .pilot_finance import require_binding
+
+                require_binding(store, db)
+            else:
+                if policy.expires <= store.now():
+                    return False
+                require_worker_authority(store, db, policy)
         return True
     except FinancialHold:
         return False
@@ -263,6 +278,7 @@ def build_app(args):
     commercial = os.environ.get("AGROSCAN_V7_COMMERCIAL_RUNTIME") == "1"
     closed_e2e = getattr(args, "closed_e2e", False)
     closed_pilot = getattr(args, "closed_pilot", False)
+    manage_finance = getattr(args, "manage_finance", False)
     if closed_pilot and closed_e2e:
         raise Conflict("isolated_runtime_scope_conflict")
     if commercial != bool(args.commercial_config):
@@ -270,7 +286,7 @@ def build_app(args):
     if (closed_e2e or closed_pilot) and not commercial:
         raise Conflict("closed_e2e_commercial_profile_required")
     if (closed_e2e or closed_pilot) and not public_authority_ready(
-        store, closed_e2e=closed_e2e, closed_pilot=closed_pilot,
+        store, closed_e2e=closed_e2e, closed_pilot=closed_pilot, manage_finance=manage_finance,
     ):
         raise Conflict("closed_e2e_runtime_not_authorized")
     if not commercial and direct and CommercialProfile.is_bound(store):
@@ -289,7 +305,9 @@ def build_app(args):
     )
     public_worker = os.environ.get(
         "AGROSCAN_V7_PUBLIC_WORKER"
-    ) == "1" and public_authority_ready(store, closed_e2e=closed_e2e, closed_pilot=closed_pilot)
+    ) == "1" and public_authority_ready(
+        store, closed_e2e=closed_e2e, closed_pilot=closed_pilot, manage_finance=manage_finance,
+    )
     profile = None
     completed_bridge = Bridge(
         store,
@@ -309,13 +327,26 @@ def build_app(args):
                                          bot=bot, secret=secret,
                                          closed_recipient=user if closed_e2e else None, closed_pilot=closed_pilot)
 
+    if manage_finance and (profile is None or not profile.dashboard_admission):
+        raise Conflict("finance_closed_pilot_required")
+    if manage_finance:
+        # Add only the V7 runtime projections, without altering the ledger format.
+        store.migrate()
+
     pipeline = provider = None
     if public_worker:
         from .provider import QwenProvider
         from .pipeline import Pipeline
 
         config = worker_config()
-        if closed_pilot:
+        if manage_finance:
+            from .pilot_finance import install
+
+            install(store, config)
+            # Same reservation-only transport as for_isolated_scope, with a held startup
+            # when the existing financial authority has expired.
+            provider = QwenProvider.for_canary(config)
+        elif closed_pilot:
             provider = QwenProvider.for_isolated_scope(config, store, "closed_pilot")
         else:
             provider = (QwenProvider.for_closed_e2e(config, store) if closed_e2e
@@ -341,11 +372,13 @@ def build_app(args):
             crm=profile.crm if profile else None, commercial_profile=profile, voice=voice, dialogue=True,
             recovery_config=provider.config if closed_pilot and provider else None,
             technical_profile=getattr(args, "technical_profile", None), release=args.release,
+            finance_bootstrap=manage_finance,
         ),
         notice_transport=for_recipient if profile else None,
     )
 
-    flow = Flow(store, profile.crm, provider, for_recipient, profile=profile) if profile else None
+    flow = Flow(store, profile.crm, provider, for_recipient, profile=profile,
+                finance_bootstrap=manage_finance) if profile else None
     app = create_app(
         store,
         receiver,
@@ -355,6 +388,7 @@ def build_app(args):
         transport_for_recipient=for_recipient if public_worker and not profile else None,
         completed_bridge=None if direct else completed_bridge,
         commercial_flow=flow,
+        manage_finance=manage_finance,
     )
     app.state.commercial_profile = profile
     return app

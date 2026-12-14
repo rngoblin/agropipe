@@ -78,6 +78,12 @@ def migrate(db):
         "synced TEXT, pending TEXT, error TEXT, retry_at REAL NOT NULL DEFAULT 0,"
         "failures INTEGER NOT NULL DEFAULT 0)"
     )
+    db.execute("CREATE TABLE IF NOT EXISTS commercial_charge_receipts("
+               "case_id TEXT PRIMARY KEY REFERENCES commercial_cases(case_id), "
+               "remote_id TEXT NOT NULL, confirmed_at REAL NOT NULL)")
+    for verb in ("UPDATE", "DELETE"):
+        db.execute(f"CREATE TRIGGER IF NOT EXISTS commercial_charge_receipts_no_{verb.lower()} "
+                   f"BEFORE {verb} ON commercial_charge_receipts BEGIN SELECT RAISE(ABORT,'immutable'); END")
     db.execute(
         "CREATE TRIGGER IF NOT EXISTS commercial_binding_immutable "
         "BEFORE UPDATE OF case_id,company,employee,bot ON commercial_cases "
@@ -381,6 +387,10 @@ def _inference_authorized(store, db, config_hash, *, case=None):
                 or policy.config_hash != config_hash):
             return False
         budget.require_worker_authority(store, db, policy, case=case)
+        if policy.scope == "closed_pilot":
+            from .pilot_finance import require_active
+
+            require_active(db, store.now())
     except budget.FinancialHold:
         return False
     return True
@@ -487,12 +497,16 @@ def _update(store, case, crm, config_hash):
     except (KeyError, ValueError, TypeError):
         raise Conflict("crm_ack_mismatch") from None
     with store.db(write=True) as db:
-        db.execute(
+        changed = db.execute(
             "UPDATE commercial_cases SET remote_id=?, charged=?, synced=?, pending=NULL, "
             "error=NULL,failures=0,retry_at=0 WHERE case_id=? AND sequence=? AND pending=?",
             (remote_id, int(document["charge"]), pending, case, sequence, pending),
-        )
-    return True
+        ).rowcount
+        if changed and document["charge"] and not row["charged"] and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='commercial_charge_receipts'").fetchone():
+            db.execute("INSERT INTO commercial_charge_receipts VALUES(?,?,?)",
+                       (case, remote_id, store.now()))
+    return bool(changed)
 
 
 def operation_retryable(db, case):
@@ -524,7 +538,8 @@ def retry_operation(store, db, case, config, *, entitlement, bot, recipient, act
 class Flow:
     """Run commercial cases without sharing claims with non-CRM workers."""
 
-    def __init__(self, store, crm, provider, max_transport, notice_transport=None, *, profile=None):
+    def __init__(self, store, crm, provider, max_transport, notice_transport=None, *, profile=None,
+                 finance_bootstrap=False):
         from .commercial_profile import CommercialProfile
         from .max_adapter import MockMAX
         from .provider import QwenProvider
@@ -535,7 +550,7 @@ class Flow:
             if (type(profile) is not CommercialProfile or not crm.live
                     or not callable(max_transport) or notice_transport is not None):
                 raise Conflict("commercial_live_transport_disabled")
-            profile.require_runtime(store, crm=crm, provider=provider)
+            profile.require_runtime(store, crm=crm, provider=provider, finance_bootstrap=finance_bootstrap)
         elif (crm.live or type(max_transport) is not MockMAX
                 or type(notice_transport) is not httpx.MockTransport
                 or type(provider._transport) is not httpx.MockTransport):
