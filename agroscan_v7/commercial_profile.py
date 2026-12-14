@@ -136,7 +136,7 @@ class CommercialProfile:
         finally:
             db.close()
 
-    def require_runtime(self, store, *, crm=None, provider=None):
+    def require_runtime(self, store, *, crm=None, provider=None, onboarding_only=False):
         if (store.path != self.store_path or (crm is not None and crm is not self.crm)
                 or (provider is not None and not provider.live)):
             raise Conflict("commercial_runtime_scope_mismatch")
@@ -146,6 +146,11 @@ class CommercialProfile:
             row = db.execute("SELECT scope FROM commercial_runtime_scope WHERE id=1").fetchone()
             if not row or row["scope"] != self.scope:
                 raise Conflict("commercial_runtime_scope_mismatch")
+            if onboarding_only:
+                if (not self.dashboard_admission or provider is not None
+                        or tuple(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone()) != (1, 1)):
+                    raise Conflict("onboarding_requires_both_holds")
+                return
             if self.isolated:
                 from .budget import FinancialHold, policy_for, require_worker_authority
 

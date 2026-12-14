@@ -140,7 +140,10 @@ class MAXHTTPTransport:
         if not valid_message_id(mid):
             raise Conflict("max_contact_invalid")
         try:
-            return self._json("GET", "/messages/" + mid, timeout=3)
+            result = self._json("GET", "/messages/" + mid, timeout=3)
+            if not isinstance(result, dict):
+                raise Conflict("max_response_invalid")
+            return result.get("message", result)
         except Conflict:
             raise Conflict("max_contact_unavailable") from None
 

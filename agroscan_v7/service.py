@@ -31,6 +31,11 @@ def create_app(
     worker_interval=1,
     worker_timeout=600,
 ):
+    onboarding_only = bool(getattr(getattr(receiver, "adapter", None), "onboarding_only", False))
+    if onboarding_only and any(executor is not None for executor in (
+        completed_bridge, commercial_flow, pipeline, transport_for_recipient,
+    )):
+        raise Conflict("onboarding_executor_conflict")
     if enabled and completed_bridge is not None:
         raise Conflict("max_ingress_ownership_conflict")
     if commercial_flow is not None and (
@@ -133,7 +138,8 @@ def create_app(
             "status": "ready" if ready else "unavailable",
             "release": release,
             "ingress_connected": False,
-            "intake_enabled": enabled,
+            "intake_enabled": enabled and not onboarding_only,
+            "onboarding_only": onboarding_only,
             "completed_handoff_enabled": handoff_enabled,
             "handoff_rejected": getattr(completed_bridge, "rejected", 0),
             "worker": worker_status,
@@ -159,7 +165,8 @@ def create_app(
                 return JSONResponse({"error": "wrong_route"}, status_code=409)
             return result
         except Conflict as exc:
-            if str(exc) in ("crm_unavailable", "commercial_route_unavailable", "max_contact_unavailable"):
+            if str(exc) in ("crm_unavailable", "commercial_route_unavailable", "max_contact_unavailable",
+                            "onboarding_only", "onboarding_requires_both_holds"):
                 return JSONResponse({"error": "dependency_unavailable"}, status_code=503)
             return JSONResponse({"error": "intake_rejected"}, status_code=403)
         except Exception:
@@ -212,6 +219,27 @@ def worker_config():
         write_timeout_seconds=30,
         pool_timeout_seconds=10,
     )
+
+
+def build_onboarding_app(store, *, release, commercial_config, bot, subject, secret, token):
+    """Serve the existing private MAX ingress with CRM linking and no inference executor."""
+    from .commercial_profile import CommercialProfile
+
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    profile = CommercialProfile.load(commercial_config, store, release=release,
+                                     bot=bot, secret=secret, closed_pilot=True)
+    client = httpx.Client(transport=httpx.HTTPTransport(retries=0, trust_env=False),
+                          trust_env=False, follow_redirects=False)
+
+    def transport_for(recipient):
+        return MAXHTTPTransport(token, client=client, media_hosts={"st.max.ru"}, recipient=recipient)
+
+    adapter = MAXAdapter(store, transport_for(subject), webhook_secret=secret, bot_scope=bot,
+                         public_beta=True, crm=profile.crm, commercial_profile=profile,
+                         dialogue=True, release=release, onboarding_only=True)
+    receiver = Receiver(store, adapter, notice_transport=transport_for)
+    return create_app(store, receiver, enabled=True, release=release)
 
 
 def build_app(args):

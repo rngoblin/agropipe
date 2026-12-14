@@ -156,6 +156,15 @@ def serve(release, bot, subject):
     uvicorn.run(app, host="127.0.0.1", port=8077, access_log=False)
 
 
+def serve_onboarding(store, release, bot, subject):
+    import uvicorn
+
+    app = service.build_onboarding_app(store, release=release, commercial_config=STATE / "commercial.json",
+                                       bot=bot, subject=subject, secret=private_text(STATE / "bridge-secret"),
+                                       token=credential("max"))
+    uvicorn.run(app, host="127.0.0.1", port=8077, access_log=False)
+
+
 def notify(store, bot, subject):
     token = credential("max")
     max_check(token, bot)
@@ -185,7 +194,7 @@ def notify(store, bot, subject):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "serve", "arm", "hold", "status", "balance", "notify",
+    parser.add_argument("command", choices=("prepare", "serve", "serve-onboarding", "arm", "hold", "status", "balance", "notify",
                                            "upgrade-check", "rebind", "rollback-bind", "retry-analysis"))
     args = parser.parse_args()
     os.umask(0o077)
@@ -196,6 +205,8 @@ def main():
         prepare(store, release, bot, subject)
     elif args.command == "serve":
         serve(release, bot, subject)
+    elif args.command == "serve-onboarding":
+        serve_onboarding(store, release, bot, subject)
     elif args.command == "notify":
         notify(store, bot, subject)
     elif args.command == "balance":

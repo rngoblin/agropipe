@@ -121,16 +121,19 @@ class MAXAdapter:
         recovery_config=None,
         technical_profile=None,
         release='',
+        onboarding_only=False,
     ):
         from .commercial_profile import CommercialProfile
         from .max_http import MAXHTTPTransport
 
+        if onboarding_only and (commercial_profile is None or not dialogue):
+            raise Conflict("phone_onboarding_requires_commercial_profile")
         if commercial_profile is not None:
             if (type(commercial_profile) is not CommercialProfile or type(crm) is not commercial.CRM
                     or not crm.live or type(transport) is not MAXHTTPTransport or not public_beta
                     or bot_scope != commercial_profile.bot or pilot_user is not None):
                 raise Conflict("commercial_live_transport_disabled")
-            commercial_profile.require_runtime(store, crm=crm)
+            commercial_profile.require_runtime(store, crm=crm, onboarding_only=onboarding_only)
         elif crm is not None and (type(crm) is not commercial.CRM or crm.live or type(transport) is not MockMAX):
             raise Conflict("commercial_live_transport_disabled")
         if technical_profile is not None and (commercial_profile is None
@@ -143,7 +146,8 @@ class MAXAdapter:
         self.voice = voice
         self.dialogue = dialogue and commercial_profile is not None
         self.public_beta = public_beta
-        if public_beta:
+        self.onboarding_only = onboarding_only
+        if public_beta and not onboarding_only:
             from .budget import policy_for, require_worker_authority
 
             with store.db() as db:
@@ -317,6 +321,8 @@ class MAXAdapter:
                                        command=command, mixed_media=mixed, recovery_config=self.recovery_config)
 
     def receive(self, raw, headers):
+        if self.onboarding_only:
+            raise Conflict("onboarding_only")
         secret = next(
             (v for k, v in headers.items() if k.lower() == "x-max-bot-api-secret"), ""
         )

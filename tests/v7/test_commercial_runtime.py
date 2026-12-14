@@ -441,6 +441,68 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 0)
         self.assertEqual((self.crm.charges, self.models), (0, []))
 
+    def test_onboarding_worker_operates_after_expiry_without_inference_credentials(self):
+        from agroscan_v7 import dashboard_routes
+        from agroscan_v7.pilot_hook import Pilot
+        from webhook_ingress import normalize_event
+
+        admin, _, expiry, _ = self.prepare_invited()
+        dashboard_routes.publish(Store(self.route["route_db"]), "10001", "org-a")
+        self.route.update(dashboard_admission=True, v7_users=[])
+        self.route_path.write_text(canonical(self.route))
+        with ExitStack() as context:
+            self.web(context)
+        self.now[0] = expiry + 1
+        self.crm.expiry = expiry + 3600
+        os.environ.pop("AGROSCAN_V7_QWEN_API_KEY")
+        self.enterContext(patch.object(service, "worker_config", side_effect=AssertionError("provider configuration")))
+        edge = self.private("edge.json", canonical({**self.route, "accept_new_v7": False,
+                            "exclusive_v7": False, "legacy_new_events": True}))
+        guard = Pilot(edge, self.webhook, closed_pilot=True)
+        body = json.loads(self.message("phone-after-expiry", subject=30003, text=None, photos=False))
+        signed = "BEGIN:VCARD\r\nVERSION:3.0\r\nTEL;TYPE=cell:72025550101\r\nFN:Fixture\r\nEND:VCARD\r\n"
+        signature = hmac.new(self.max_token.encode(), signed.encode(), "sha256").hexdigest()
+        body["message"]["body"]["attachments"] = [{"type": "contact", "payload": {
+            "vcf_info": signed, "hash": signature,
+        }}]
+        real_wire = self.wire
+
+        def wire(request):
+            if request.url.path == "/messages/phone-after-expiry":
+                return httpx.Response(200, json={"message": body["message"]})
+            if request.url.params.get("resource") == "phone-link":
+                self.assertEqual(json.loads(request.content)["phone"], "+72025550101")
+                self.crm.members["30003"] = ("org-b", "employee-30003")
+                return httpx.Response(200, json={"schema": commercial.VERSION, "state": "LINKED",
+                                                 "company": "org-b", "employee": "employee-30003"})
+            return real_wire(request)
+
+        self.wire = wire
+        app = service.build_onboarding_app(self.store, release=self.sha, commercial_config=self.profile,
+                                           bot=self.bot, subject="10001", secret=self.secret, token=self.max_token)
+        client = self.enterContext(TestClient(app))
+        health = self.until(lambda: client.get("/health").json(), lambda r: r["status"] == "ready")
+        self.assertTrue(health["onboarding_only"] and health["financial_hold"])
+        self.assertFalse(any(health[key] for key in ("inference_executor", "delivery_executor", "intake_enabled")))
+
+        def loopback(request):
+            response = client.post("/internal/max", headers=dict(request.headers), content=request.content)
+            return httpx.Response(response.status_code, content=response.content)
+
+        guard.target.transport = httpx.MockTransport(loopback)
+        self.assertEqual(asyncio.run(guard.forward(canonical(body).encode(), self.headers, normalize_event(body), None)),
+                         "persisted")
+        self.until(lambda: len(self.messages), lambda n: n == 1)
+        self.assertEqual(self.messages[0][1]["text"], texts.TEXT["phone_deferred"])
+        self.assertEqual(client.post("/internal/max", content=self.message("cannot-start-after-expiry", subject=30003),
+                                     headers={"X-Max-Bot-Api-Secret": self.secret}).status_code, 503)
+        self.assertEqual((self.crm.charges, self.models), (0, []))
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 0)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM provider_calls")[0], 0)
+        lifecycle.set_hold(self.store, admin, "inference", False)
+        self.assertEqual(client.post("/internal/max", content=canonical(body).encode(),
+                                     headers={"X-Max-Bot-Api-Secret": self.secret}).status_code, 503)
+
     def test_dashboard_links_active_crm_clients_to_the_existing_webhook(self):
         from agroscan_v7 import dashboard, dashboard_crm, dashboard_routes
         from agroscan_v7.pilot_hook import Pilot

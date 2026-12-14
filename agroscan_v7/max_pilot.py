@@ -176,7 +176,12 @@ class Receiver:
         crm_admission = profile is not None and profile.crm_admission
         key = hashlib.sha256(canonical([config["bot_id"], mid]).encode()).hexdigest()
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
-        if max_contact.is_contact(event):
+        contact = max_contact.is_contact(event)
+        if self.adapter.onboarding_only:
+            if not contact:
+                raise Conflict("onboarding_only")
+            profile.require_runtime(self.store, onboarding_only=True)
+        if contact:
             if not (self.adapter.dialogue and profile.phone_onboarding):
                 raise Conflict("max_contact_invalid")
             return self._accept_phone(event, user, mid, key, digest, profile)
@@ -334,11 +339,13 @@ class Receiver:
         from .budget import FinancialHold, policy_for, require_worker_authority
 
         with self.store.db() as db:
-            held = db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
+            holds = tuple(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone())
+            if self.adapter.onboarding_only and holds != (1, 1):
+                return False
             row = db.execute(
                 "SELECT q.*,e.digest,e.state='ONBOARDING' AS onboarding FROM max_dialogue_replies q "
                 "JOIN max_events e USING(event_key) WHERE q.state='READY' AND e.route='v7' "
-                "AND (NOT ? OR e.state='ONBOARDING') ORDER BY onboarding DESC,q.rowid LIMIT 1", (held,),
+                "AND (NOT ? OR e.state='ONBOARDING') ORDER BY onboarding DESC,q.rowid LIMIT 1", (holds[1],),
             ).fetchone()
         if not row:
             return False
@@ -355,6 +362,10 @@ class Receiver:
                 profile.require_event(recipient, key, row["digest"])
             crm = self.adapter.crm.resolve(profile.bot, recipient, self.store.now()) if row["company"] else None
             with self.store.db(write=True) as db:
+                if self.adapter.onboarding_only and tuple(db.execute(
+                    "SELECT inference_hold,delivery_hold FROM controls"
+                ).fetchone()) != (1, 1):
+                    return False
                 if not onboarding:
                     if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
                         return False
@@ -400,6 +411,8 @@ class Receiver:
         return True
 
     def work_once(self):
+        if self.adapter.onboarding_only:
+            return self._dialogue_reply_once()
         # Download may repeat after restart, but adapter admission is durably deduplicated.
         with self.store.db(write=True) as db:
             row = db.execute(
