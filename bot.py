@@ -1248,7 +1248,7 @@ async def _dispatch_durable_event(
         from agroscan_v7.max_http import valid_message_id
 
         if reply := navigation.public_reply(body, public_menu_bot):
-            receipt = await api.send_text(reply.recipient, reply.text, **navigation.options(reply.kind))
+            receipt = await api.send_text(reply.recipient, reply.text, **navigation.options(reply.kind, phone_onboarding=True))
             message = receipt["message"]
             if (str(message["recipient"]["user_id"]) != reply.recipient
                     or not valid_message_id(message["body"]["mid"])):

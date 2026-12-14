@@ -5,7 +5,7 @@ import hmac
 import re
 import httpx
 
-from . import access, max_start
+from . import access, max_contact, max_start
 from .store import Conflict, canonical
 from .provider import strict_json
 
@@ -71,7 +71,7 @@ class IngressBridge:
             ).fetchone() is not None
 
     def route(self, raw, headers, *, legacy_owned=False, legacy_event_type=None,
-              legacy_subject=None, legacy_message_id=None):
+              legacy_subject=None, legacy_message_id=None, onboarding=False):
         supplied = next(
             (v for k, v in headers.items() if k.lower() == "x-max-bot-api-secret"), ""
         )
@@ -81,7 +81,7 @@ class IngressBridge:
             raise Conflict("webhook_unauthenticated")
         if (self.legacy_new_events and not self.exclusive_v7 and not self.crm_admission
                 and self.bot_id is not None and legacy_event_type is not None
-                and legacy_event_type != "bot_started"
+                and legacy_event_type != "bot_started" and not onboarding
                 and not self._needs_selective_routing(legacy_event_type, legacy_subject, legacy_message_id)):
             # The authenticated webhook has already normalized the legacy event.
             # Preserve its format and size contract for clients outside the pilot.
@@ -124,6 +124,7 @@ class IngressBridge:
             raise Conflict("invalid_message") from None
         if self.bot_id is not None and bot != self.bot_id:
             raise Conflict("wrong_bot")
+        phone_event = (self.dashboard_admission or self.crm_admission) and max_contact.is_contact(event)
         key = _route_key(bot, mid)
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
         with self.store.db(write=True) as db:
@@ -138,12 +139,12 @@ class IngressBridge:
 
             enrolled = self.dashboard_admission and contains(db, user)
             eligible = (
-                (self.crm_admission or user in self.v7_users or enrolled) and user not in self.legacy_users
+                (self.crm_admission or user in self.v7_users or enrolled or phone_event) and user not in self.legacy_users
                 and private
             )
             if legacy_owned:
                 route = "v66"
-            elif eligible and self.enabled:
+            elif eligible and (self.enabled or phone_event):
                 route = "v7"
             elif user in self.cutover_users or enrolled or not self.legacy_new_events:
                 # Pause new work without transferring ownership or acknowledging it.
@@ -234,10 +235,10 @@ class MAXForwarder:
         ), token)
 
     async def forward(self, raw, headers, *, legacy_owned=False, legacy_completed=False,
-                      legacy_subject=None, legacy_event_type=None, legacy_message_id=None):
+                      legacy_subject=None, legacy_event_type=None, legacy_message_id=None, onboarding=False):
         route = self.bridge.route(
             raw, headers, legacy_owned=legacy_owned, legacy_event_type=legacy_event_type,
-            legacy_subject=legacy_subject, legacy_message_id=legacy_message_id,
+            legacy_subject=legacy_subject, legacy_message_id=legacy_message_id, onboarding=onboarding,
         )
         if route == "ignored":
             return route
@@ -263,7 +264,7 @@ class MAXForwarder:
                 message = event["message"]
                 expected_key = _route_key(str(message["recipient"]["user_id"]), message["body"]["mid"])
             async with httpx.AsyncClient(
-                transport=self.transport, trust_env=False, follow_redirects=False, timeout=5,
+                transport=self.transport, trust_env=False, follow_redirects=False, timeout=18 if onboarding or max_contact.is_contact(event) else 5,
             ) as client:
                 reply = await client.post(self.URL, content=raw, headers={
                     "Content-Type": "application/json", "X-Max-Bot-Api-Secret": self.target_secret,

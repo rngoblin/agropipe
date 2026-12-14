@@ -173,10 +173,17 @@ class CommercialProfile:
             return user in members_for(db)
         return self.crm_admission or user in self.users
 
+    @property
+    def phone_onboarding(self):
+        return self.dashboard_admission or self.crm_admission
+
     def require_event(self, user, key, digest):
         with Store(self.store_path).db() as db:
             if not self.allows_recipient(db, user):
                 raise Conflict("commercial_route_required")
+        self.require_routed_event(key, digest)
+
+    def require_routed_event(self, key, digest):
         try:
             route = self._route_query(
                 "SELECT route,digest FROM bridge_routes WHERE event_id=?", (key,)

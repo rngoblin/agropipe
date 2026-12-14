@@ -54,6 +54,11 @@ async function api(path, body, blob = false) {
     cache: 'no-store',
   });
   if (!response.ok) {
+    if (path === "/api/clients" && response.status === 409) {
+      const {error} = await response.json().catch(() => ({}));
+      if (error === "invalid_phone") throw Error("Проверьте номер телефона и код страны.");
+      if (error === "phone_conflict") throw Error("Этот номер уже указан в CRM. Откройте существующую карточку и проверьте владельца номера.");
+    }
     const message = {
       401: 'Ключ не принят. Введите ключ своей учётной записи.',
       403: 'Операция недоступна с этой учётной записью.',
@@ -290,7 +295,13 @@ function syncCompanySelects(preferred = '') {
 
 function configureAccess() {
   const type = $('access-kind').value;
-  const trial = type === 'trial', paid = type === 'paid';
+  const trial = type === 'trial', paid = type === 'paid', technical = type === 'technical';
+  $('access-phone-label').hidden = technical;
+  $('access-phone').required = !technical;
+  $('access-phone').disabled = technical;
+  $('access-max-label').hidden = !technical;
+  $('access-max').required = technical;
+  $('access-max').disabled = !technical;
   const offers = plans.filter(p => yes(p.active) && (!paid || Number(p.price) > 0));
   const sel = $('access-plan');
   fillPlans(sel, trial || paid ? offers : [], paid);
@@ -312,9 +323,9 @@ function configureAccess() {
     const plan = plans.find(p => p.code === sel.value);
     quota.value = plan && !yes(plan.v7_unlimited) ? plan.case_limit : '';
   } else if (trial && !Number(quota.value)) quota.value = 1;
-  $('access-hint').textContent = trial ? 'Квота и срок бесплатного доступа сохраняются в CRM. Доступ в MAX определяется настройками подключения.' :
-    paid ? 'Квота и срок определяются выбранным тарифом. Оплату можно подтвердить в разделе «Оплаты».' :
-      type === 'technical' ? 'Технический доступ доступен только подтверждённым владельцам.' : 'Сотрудник использует доступ и остаток обращений компании.';
+  const instruction = 'Клиенту нужно открыть бота и нажать «Поделиться номером телефона».';
+  $('access-hint').textContent = technical ? 'Технический доступ доступен только подтверждённым владельцам.' :
+    paid ? 'Оплату можно подтвердить в разделе «Оплаты». ' + instruction : instruction;
   return Boolean($('access-company').value) && (!(trial || paid) || offers.length > 0);
 }
 
@@ -406,23 +417,21 @@ function renderMembers(root, data, reload) {
   function employee(parent, record) {
     const form = add('form', null, parent, 'form-grid');
     field(form, 'Имя', 'name', 'text', record?.contact_name, true, 160);
-    const max = field(form, 'MAX ID', 'max_user', 'text', record?.max_user, false, 20);
-    max.pattern = '[1-9][0-9]{0,19}';
-    max.inputMode = 'numeric';
-    max.readOnly = Boolean(record?.max_user);
-    field(form, 'Телефон', 'phone', 'tel', record?.phone, false, 80);
+    const phone = field(form, 'Телефон', 'phone', 'tel', record?.phone, false, 80);
+    phone.readOnly = Boolean(record?.max_user && record?.phone);
     field(form, 'Эл. почта', 'email', 'email', record?.email, false, 190);
     const tech = field(form, 'Технический доступ владельца', 'technical', 'checkbox');
     tech.checked = yes(record?.technical);
+    tech.disabled = !record?.max_user;
     formAction(form, record ? 'Сохранить сотрудника' : 'Добавить сотрудника', async values => {
       await crm('employee', {company, ...(record ? {employee: String(record.id)} : {}),
-        ...values, max_user: values.max_user || null, technical: tech.checked}, true);
+        ...values, max_user: record?.max_user ? String(record.max_user) : null, technical: tech.checked}, true);
       await reload();
     });
   }
 
   const routes = {
-    no_max: 'Требуется привязка MAX', crm_disabled: 'Отозван в CRM',
+    no_max: 'Требуется привязка MAX', awaiting_phone: 'Ждём подтверждения номера в MAX', crm_disabled: 'Отозван в CRM',
     local_block: 'Заблокирован в V7', not_routed: 'Не подключён к V7',
     expired: 'Допуск V7 истёк', routed: 'Подключён к V7', crm_configured: 'Настроен в CRM',
     awaiting_entitlement: 'Ожидает действующего тарифа', quota_exhausted: 'Квота исчерпана',
@@ -567,24 +576,19 @@ async function createAccess(v) {
   const company = v.company, tech = v.kind === 'technical';
   const data = await readCompany(company);
   if (!yes(data.company.enabled)) throw Error('Сначала восстановите доступ компании в карточке.');
-  const member = data.members.find(m => m.max_user && String(m.max_user) === v.max_user);
-  if (member && !yes(member.active)) throw Error('У сотрудника уже есть привязка. Восстановите доступ в таблице сотрудников.');
-  const patch = {company, name: v.name, max_user: v.max_user, technical: tech || yes(member?.technical),
-    ...(member ? {employee: String(member.id), email: member.email || '', phone: member.phone || ''} : {})};
-  if (!member || v.name !== member.contact_name || tech && !yes(member.technical)) {
-    await crm('employee', patch, true);
-  }
-  try {
-    if (v.kind === 'trial') {
-      await crm('grant_trial', {company, plan: v.plan, quota: Number(v.quota), expires_at: endTimestamp(v.expiry)}, true);
-    } else if (v.kind === 'paid') {
-      await crm('assign_plan', {company, plan: v.plan, reference: v.reference, renewal: false}, true);
+  if (tech) {
+    const member = data.members.find(m => m.max_user && String(m.max_user) === v.max_user);
+    if (member && !yes(member.active)) throw Error('Восстановите доступ владельца в таблице сотрудников.');
+    await crm('employee', {company, name: v.name, max_user: v.max_user, technical: true,
+      ...(member ? {employee: String(member.id), email: member.email || '', phone: member.phone || ''} : {})}, true);
+  } else {
+    const plan = v.kind === 'trial' ? {plan: v.plan, quota: Number(v.quota), expires_at: endTimestamp(v.expiry)} :
+      v.kind === 'paid' ? {plan: v.plan, reference: v.reference} : {};
+    const result = await crm('provision_phone', {company, name: v.name, phone: v.phone, kind: v.kind, ...plan}, true);
+    if (result.phone_pending) {
+      $('saved').textContent = 'Доступ сохранён в CRM. Клиенту нужно подтвердить номер в MAX.';
     }
-  } catch (error) {
-    $('saved').textContent = 'Привязка MAX сохранена. Начисление не подтверждено.';
-    throw error;
   }
-  $('saved').textContent = v.kind === 'paid' ? 'Привязка MAX сохранена. Оплата ожидает подтверждения.' : 'Доступ сохранён в CRM.';
   $('access-form').reset();
   $('access-company').value = company;
   $('manage-access-company').value = company;

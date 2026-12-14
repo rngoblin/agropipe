@@ -19,6 +19,7 @@ WRITE_FIELDS = {
     "company_access": ({"company", "enabled"}, set()),
     "employee": ({"company", "name"}, {"employee", "email", "phone", "max_user", "technical"}),
     "employee_access": ({"company", "employee", "enabled"}, set()),
+    "provision_phone": ({"company", "name", "phone", "kind"}, {"plan", "quota", "expires_at", "reference"}),
     "grant_trial": ({"company", "plan", "quota", "expires_at"}, set()),
     "assign_plan": ({"company", "plan", "reference"}, {"renewal"}),
     "confirm_payment": ({"company", "payment", "received"}, set()),
@@ -55,10 +56,10 @@ def member_routes(db, policy, now, company, members, *, pending=None):
     for member in members:
         identity = member.get("max_user")
         status = "crm_configured"
-        if not identity:
-            status = "no_max"
-        elif company.get("enabled") not in (True, 1, "1") or member.get("active") not in (True, 1, "1"):
+        if company.get("enabled") not in (True, 1, "1") or member.get("active") not in (True, 1, "1"):
             status = "crm_disabled"
+        elif not identity:
+            status = "awaiting_phone" if member.get("phone_claimable") in (True, 1, "1") else "no_max"
         else:
             try:
                 access.require_active(db, identity)

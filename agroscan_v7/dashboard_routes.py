@@ -8,7 +8,7 @@ from .store import Conflict, canonical
 
 
 ACCESS_WRITES = frozenset(("company_access", "employee", "employee_access",
-                          "grant_trial", "confirm_payment", "update_allowance"))
+                          "grant_trial", "confirm_payment", "update_allowance", "provision_phone"))
 
 
 def contains(db, user, company=None):
@@ -108,3 +108,25 @@ def reconcile(store, profile, actor, directory, reference):
                 "closed_pilot_recipient_rebind_denied": "binding_conflict",
             }.get(str(exc), "route_unavailable")
     return results
+
+
+def phone_route_company(store, profile, user):
+    with store.db() as db:
+        roster_company = closed_pilot.members_for(db).get(user)
+    with profile.ledger.db() as db:
+        if not contains(db, user):
+            return roster_company
+        company = db.execute("SELECT company FROM dashboard_routes WHERE identity=?", (user,)).fetchone()[0]
+    if roster_company not in (None, company):
+        raise Conflict("closed_pilot_recipient_rebind_denied")
+    return company
+
+
+def admit_phone_route(store, profile, user, company, event_key):
+    # Hold the V7 route even if admission is deferred. Subsequent MAX messages
+    # must not create parallel legacy cases while tariff or budget is unavailable.
+    publish(profile.ledger, user, company)
+    try:
+        return _enroll(store, profile, lifecycle.Actor("max_phone", "admin"), company, user, event_key)
+    except budget.FinancialHold:
+        return "financial_hold"

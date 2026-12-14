@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from . import access, max_start, texts
+from . import access, max_contact, max_start, texts
 from .store import Conflict
 
 WELCOME = "menu_welcome"
@@ -28,11 +28,16 @@ def _message_rows(labels):
     return [[{"type": "message", "text": label}] for label in labels]
 
 
-def options(kind):
+def options(kind, *, phone_onboarding=False):
     if kind in (WELCOME, MAIN):
-        return {"buttons": _message_rows(MAIN_BUTTONS), "markdown": kind == WELCOME}
+        buttons = _message_rows(MAIN_BUTTONS)
+        if phone_onboarding:
+            buttons.append([max_contact.CONTACT_BUTTON])
+        return {"buttons": buttons, "markdown": kind == WELCOME}
     if kind in (CASE, "intake_feedback"):
         return {"buttons": _message_rows(CASE_BUTTONS)}
+    if kind == max_contact.REPLY_KIND:
+        return {"buttons": [[max_contact.CONTACT_BUTTON], *_message_rows(("Главное меню",))]}
     if kind == RECOVERY:
         return {"buttons": _message_rows(("Повторить проверку", "Главное меню"))}
     if kind == HISTORY:

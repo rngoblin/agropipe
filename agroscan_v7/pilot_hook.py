@@ -7,6 +7,7 @@ import re
 import time
 from pathlib import Path
 
+from . import max_contact
 from .ingress_bridge import MAXForwarder, _route_key
 from .max_start import identify
 from .private_files import private_read
@@ -88,7 +89,8 @@ class Pilot:
         if key in self.history or key in self.claimed:
             return True
         bridge = self.target.bridge
-        if not bridge.owns_user(normalized.serialization_key):
+        onboarding = bridge.dashboard_admission and max_contact.is_contact(body)
+        if not onboarding and not bridge.owns_user(normalized.serialization_key):
             return False
         if normalized.event_type in ("bot_started", "message_callback"):
             return True
@@ -118,7 +120,8 @@ class Pilot:
         if event.event_type == "message_callback":
             return "ignored"
         active = self._open()
-        if not active and not claimed:
+        onboarding = bridge.dashboard_admission and max_contact.is_contact(payload)
+        if not active and not claimed and not onboarding:
             # Keep ownership with V7 through watchdog pauses and the end of the window.
             # The webhook returns a retryable response without inserting anything into legacy.
             raise Conflict("v7_ingress_paused")
@@ -126,7 +129,7 @@ class Pilot:
         try:
             result = await self.target.forward(raw, headers, legacy_subject=event.serialization_key,
                                                legacy_event_type=event.event_type,
-                                               legacy_message_id=event.source_event_id)
+                                               legacy_message_id=event.source_event_id, onboarding=onboarding)
         finally:
             self._claimed(key)
         if result is None:

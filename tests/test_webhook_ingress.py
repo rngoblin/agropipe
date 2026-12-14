@@ -391,8 +391,8 @@ def test_public_max_menu_is_independent_of_client_admission(tmp_path, monkeypatc
     finally:
         client.close()
     assert api.sent == [(str(started["user"]["user_id"]), texts.TEXT["welcome"],
-                         navigation.options(navigation.WELCOME))] * 2
-    assert len(api.sent[0][2]["buttons"]) == 6
+                         navigation.options(navigation.WELCOME, phone_onboarding=True))] * 2
+    assert [row[0]["type"] for row in api.sent[0][2]["buttons"]] == ["message"] * 6 + ["request_contact"]
     with ledger.db() as db:
         assert db.execute("SELECT COUNT(*) FROM bridge_routes").fetchone()[0] == 0
 

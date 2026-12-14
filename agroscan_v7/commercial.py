@@ -243,7 +243,8 @@ class CRM:
             if type(data) is not dict or data.get("schema") != self.schema:
                 raise ValueError()
             if admin_error:
-                raise Conflict("crm_admin_rejected")
+                code = data.get("error")
+                raise Conflict(code if code in ("invalid_phone", "phone_conflict") else "crm_admin_rejected")
             if rejected_photo:
                 if data.get("error") == "invalid_photo_assessment":
                     raise Conflict("crm_photo_contract_rejected")
@@ -257,6 +258,20 @@ class CRM:
         except Conflict:
             raise
         except (httpx.HTTPError, ValueError):
+            raise Conflict("crm_unavailable") from None
+
+    def link_phone(self, bot, subject, phone, *, company=None):
+        if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
+            raise Conflict("crm_phone_invalid")
+        data = self._exchange("POST", "?resource=phone-link", {
+            "bot": reference(bot), "max_user": access.identity(subject), "phone": phone,
+            **({"company": reference(company)} if company is not None else {}),
+        })
+        try:
+            if data["state"] != "LINKED":
+                raise ValueError()
+            return reference(data["company"]), reference(data["employee"])
+        except (KeyError, TypeError, ValueError):
             raise Conflict("crm_unavailable") from None
 
     def resolve(self, bot, subject, now):

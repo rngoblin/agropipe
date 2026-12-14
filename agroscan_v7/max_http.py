@@ -113,14 +113,14 @@ class MAXHTTPTransport:
         if self.on_event is not None and self._operation is not None:
             self.on_event(self._operation, event)
 
-    def _json(self, method, path, **kwargs):
+    def _json(self, method, path, *, timeout=10, **kwargs):
         started = time.monotonic()
         try:
             response = self.client.request(
                 method,
                 API + path,
                 headers={"Authorization": self._token},
-                timeout=10,
+                timeout=timeout,
                 follow_redirects=False,
                 **kwargs,
             )
@@ -135,6 +135,19 @@ class MAXHTTPTransport:
         except ValueError:
             self._event("invalid_json")
             raise Conflict("max_response_invalid") from None
+
+    def contact_message(self, mid):
+        if not valid_message_id(mid):
+            raise Conflict("max_contact_invalid")
+        try:
+            return self._json("GET", "/messages/" + mid, timeout=3)
+        except Conflict:
+            raise Conflict("max_contact_unavailable") from None
+
+    def verify_contact(self, vcard, signature):
+        from .max_contact import signed_phone
+
+        return signed_phone(vcard, signature, self._token)
 
     def attachment(self, url):
         return self._download(url, {"image/jpeg", "image/png", "image/webp"}, 2_000_000, photo=True)

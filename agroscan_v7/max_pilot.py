@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import secrets
 import httpx
-from . import access, commercial, conversation, intake, max_start, navigation, pilot_technical, texts
+from . import access, commercial, conversation, dashboard_routes, intake, max_contact, max_start, navigation, pilot_technical, texts
 from .max_adapter import ATTACHMENT_NOTICE
 from .max_http import MAXHTTPTransport, valid_message_id
 from .store import Conflict, SCHEMA_VERSION, canonical
@@ -93,6 +93,41 @@ class Receiver:
                                                             "message": texts.TEXT["access"]})
         return {"route": "v7", "event_id": key, "status": "denied"}
 
+    def _accept_phone(self, event, user, mid, key, digest, profile):
+        profile.require_routed_event(key, digest)
+        with self.store.db() as db:
+            if old := self._replay(db, key, digest):
+                return old
+        try:
+            with self.store.db() as db:
+                access.require_active(db, user)
+            phone = max_contact.verified_phone(self.adapter.transport, event, user=user, bot=profile.bot, mid=mid)
+            expected = (dashboard_routes.phone_route_company(self.store, profile, user)
+                        if profile.dashboard_admission else None)
+            company, _ = self.adapter.crm.link_phone(profile.bot, user, phone, company=expected)
+            result = "phone_linked"
+            if profile.dashboard_admission and dashboard_routes.admit_phone_route(
+                self.store, profile, user, company, key,
+            ) != "routed":
+                result = "phone_deferred"
+        except Conflict as exc:
+            reason = str(exc)
+            if reason == "max_contact_invalid":
+                result = "phone_invalid"
+            elif reason in ("client_blocked", "crm_access_denied", "closed_pilot_recipient_rebind_denied"):
+                result = "phone_denied"
+            else:
+                raise
+        return self._onboarding_notice(key, digest, user, max_contact.REPLY_KIND, texts.TEXT[result])
+
+    def _onboarding_notice(self, key, digest, user, kind, message):
+        with self.store.db(write=True) as db:
+            if old := self._replay(db, key, digest):
+                return old
+            db.execute("INSERT INTO max_events VALUES(?,?,'v7',NULL,'ONBOARDING',NULL,NULL,NULL)", (key, digest))
+            conversation.enqueue(db, key, user, None, {"case_id": None, "status": kind, "message": message})
+        return {"route": "v7", "event_id": key, "status": "persisted"}
+
     def accept(self, raw, headers):
         secret = next(
             (v for k, v in headers.items() if k.lower() == "x-max-bot-api-secret"), ""
@@ -137,11 +172,25 @@ class Receiver:
             raise
         except (AttributeError, KeyError, TypeError, ValueError):
             raise Conflict("invalid_message") from None
-        self.adapter.require_commercial_event(event, user, mid)
         profile = self.adapter.commercial_profile
         crm_admission = profile is not None and profile.crm_admission
         key = hashlib.sha256(canonical([config["bot_id"], mid]).encode()).hexdigest()
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
+        if max_contact.is_contact(event):
+            if not (self.adapter.dialogue and profile.phone_onboarding):
+                raise Conflict("max_contact_invalid")
+            return self._accept_phone(event, user, mid, key, digest, profile)
+        if crm_admission and self.adapter.dialogue:
+            reply = navigation.public_reply(event, profile.bot)
+            if reply is not None and reply.kind == navigation.WELCOME:
+                profile.require_routed_event(key, digest)
+                return self._onboarding_notice(key, digest, reply.recipient, reply.kind, reply.text)
+        if profile is not None and profile.dashboard_admission:
+            with self.store.db() as db:
+                enrolled = profile.allows_recipient(db, user)
+            if not enrolled and (company := dashboard_routes.phone_route_company(self.store, profile, user)):
+                dashboard_routes.admit_phone_route(self.store, profile, user, company, key)
+        self.adapter.require_commercial_event(event, user, mid)
         if crm_admission or self.adapter.dialogue:
             with self.store.db() as db:
                 if old := self._replay(db, key, digest):
@@ -285,23 +334,31 @@ class Receiver:
         from .budget import FinancialHold, policy_for, require_worker_authority
 
         with self.store.db() as db:
-            if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
-                return False
+            held = db.execute("SELECT delivery_hold FROM controls").fetchone()[0]
             row = db.execute(
-                "SELECT q.*,e.digest FROM max_dialogue_replies q JOIN max_events e USING(event_key) "
-                "WHERE q.state='READY' AND e.route='v7' ORDER BY q.rowid LIMIT 1"
+                "SELECT q.*,e.digest,e.state='ONBOARDING' AS onboarding FROM max_dialogue_replies q "
+                "JOIN max_events e USING(event_key) WHERE q.state='READY' AND e.route='v7' "
+                "AND (NOT ? OR e.state='ONBOARDING') ORDER BY onboarding DESC,q.rowid LIMIT 1", (held,),
             ).fetchone()
         if not row:
             return False
         key, recipient = row["event_key"], row["recipient"]
+        onboarding = row["onboarding"]
         try:
-            profile.require_runtime(self.store)
-            profile.require_event(recipient, key, row["digest"])
+            if onboarding:
+                if (not profile.phone_onboarding or row["kind"] not in (max_contact.REPLY_KIND, navigation.WELCOME)
+                        or row["company"] is not None or row["case_id"] is not None):
+                    raise Conflict("notice_recipient_unconfirmed")
+                profile.require_routed_event(key, row["digest"])
+            else:
+                profile.require_runtime(self.store)
+                profile.require_event(recipient, key, row["digest"])
             crm = self.adapter.crm.resolve(profile.bot, recipient, self.store.now()) if row["company"] else None
             with self.store.db(write=True) as db:
-                if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
-                    return False
-                require_worker_authority(self.store, db, policy_for(db), recipient=recipient)
+                if not onboarding:
+                    if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
+                        return False
+                    require_worker_authority(self.store, db, policy_for(db), recipient=recipient)
                 if row["kind"] == pilot_technical.REPLY and (
                     profile.budget_scope != "closed_pilot"
                     or crm is None
@@ -313,7 +370,7 @@ class Receiver:
                     profile.require_membership(db, key, crm)
                     if row["case_id"]:
                         commercial.require_binding(db, row["case_id"], crm, profile.bot, recipient)
-                elif row["kind"] != "access":
+                elif row["kind"] != "access" and not onboarding:
                     raise Conflict("notice_recipient_unconfirmed")
                 transport = self.notice_transport(recipient)
                 if type(transport) is not MAXHTTPTransport or transport.recipient != recipient:
@@ -330,7 +387,8 @@ class Receiver:
         if not claim:
             return False
         try:
-            ack = transport.send_notice(recipient, row["message"], **navigation.options(row["kind"]))["message"]
+            options = navigation.options(row["kind"], phone_onboarding=profile.phone_onboarding)
+            ack = transport.send_notice(recipient, row["message"], **options)["message"]
             mid = ack["body"]["mid"]
             if str(ack["recipient"]["user_id"]) != recipient or not valid_message_id(mid):
                 return True

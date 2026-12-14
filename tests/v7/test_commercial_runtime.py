@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import hashlib
+import hmac
 import json
 import os
 import time
@@ -356,6 +357,89 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual(request("tech-revoked", 10001)[0], "invalid_message")
         self.assertEqual(self.query("SELECT count(*) FROM cases")[0], 2)
         self.assertEqual((self.crm.charges, len(self.models)), (0, 0))
+
+    def test_verified_contact_routes_to_crm_before_financial_admission(self):
+        from agroscan_v7 import dashboard_routes
+        from agroscan_v7.pilot_hook import Pilot
+        from webhook_ingress import normalize_event
+
+        admin, _, _, _ = self.prepare_invited()
+        dashboard_routes.publish(Store(self.route["route_db"]), "10001", "org-a")
+        self.route.update(dashboard_admission=True, v7_users=[])
+        self.route_path.write_text(canonical(self.route))
+        edge = self.private("edge.json", canonical({**self.route, "accept_new_v7": False,
+                            "exclusive_v7": False, "legacy_new_events": True}))
+        guard = Pilot(edge, self.webhook, closed_pilot=True)
+        self.assertFalse(guard._open())
+        self.assertEqual(self.query("SELECT inference_hold,delivery_hold FROM controls")[:], (1, 1))
+        signed = "BEGIN:VCARD\r\nVERSION:3.0\r\nTEL;TYPE=cell:8 (202) 555-0101\r\nFN:Fixture\r\nEND:VCARD\r\n"
+        signature = hmac.new(self.max_token.encode(), signed.encode(), "sha256").hexdigest()
+        authoritative, link_requests = {}, []
+
+        def wire(request):
+            if request.url.path.startswith("/messages/"):
+                self.assertEqual(request.headers["Authorization"], self.max_token)
+                return httpx.Response(200, json=authoritative[request.url.path.rsplit("/", 1)[1]])
+            if request.url.params.get("resource") == "phone-link":
+                value = json.loads(request.content)
+                link_requests.append(value)
+                if value["max_user"] == "30003":
+                    if "30003" not in self.crm.members:
+                        self.crm.members["30003"] = ("org-b", "employee-30003")
+                    return httpx.Response(200, json={"schema": commercial.VERSION, "state": "LINKED",
+                                                     "company": "org-b", "employee": "employee-30003"})
+                return httpx.Response(403, json={"schema": commercial.VERSION, "error": "access_denied"})
+            return real_wire(request)
+
+        real_wire = self.wire
+        self.wire = wire
+        self.web()
+        guard.target.transport = self.forwarder.transport
+
+        def send(mid, subject, expected, *, proof=signature, actual_sender=None, forwarded=False):
+            body = json.loads(self.message(mid, subject=subject, text=None, photos=False))
+            message = body["message"]
+            message["body"]["attachments"] = [{"type": "contact", "payload": {"vcf_info": signed, "hash": proof}}]
+            if forwarded:
+                message["link"] = {"type": "forward"}
+            authoritative[mid] = json.loads(canonical(message))
+            if actual_sender is not None:
+                authoritative[mid]["sender"]["user_id"] = actual_sender
+            event = normalize_event(body)
+            self.assertTrue(guard.match(event, body))
+            for _ in range(2):
+                self.assertEqual(asyncio.run(guard.forward(canonical(body).encode(), self.headers, event, None)),
+                                 "persisted")
+            reply = self.until(lambda: self.query(
+                "SELECT q.state,q.message,e.raw FROM max_dialogue_replies q JOIN max_events e USING(event_key) "
+                "WHERE q.recipient=? ORDER BY q.rowid DESC LIMIT 1", (str(subject),)),
+                lambda row: row and row["state"] == "API_ACK" and row["message"] == texts.TEXT[expected])
+            self.assertIsNone(reply["raw"])
+
+        send("no-proof", 31001, "phone_invalid", proof=None)
+        send("wrong-proof", 31002, "phone_invalid", proof="0" * 64)
+        send("other-sender", 31003, "phone_invalid", actual_sender=30003)
+        send("forwarded-contact", 31004, "phone_invalid", forwarded=True)
+        send("phone-first", 30003, "phone_deferred")
+        send("taken-phone", 31005, "phone_denied")
+        self.assertEqual([x["max_user"] for x in link_requests], ["30003", "31005"])
+        self.assertEqual({x["phone"] for x in link_requests}, {"+72025550101"})
+        self.assertTrue(guard.target.bridge.owns_user("30003"))
+        self.assertFalse(guard.target.bridge.owns_user("31005"))
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 0)
+        self.assertEqual((self.crm.charges, self.models), (0, []))
+        self.assertNotIn("72025550101", canonical(self.messages))
+
+        self.private("pilot-until", str(int(time.time()) + 600))
+        lifecycle.set_hold(self.store, admin, "inference", False)
+        self.deliveries_allowed()
+        menu = json.loads(self.message("linked-access-menu", subject=30003, text="Мой доступ", photos=False))
+        event = normalize_event(menu)
+        self.assertEqual(asyncio.run(guard.forward(canonical(menu).encode(), self.headers, event, None)), "persisted")
+        with self.store.db() as db:
+            self.assertEqual(closed_pilot.members_for(db)["30003"], "org-b")
+        self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 0)
+        self.assertEqual((self.crm.charges, self.models), (0, []))
 
     def test_dashboard_links_active_crm_clients_to_the_existing_webhook(self):
         from agroscan_v7 import dashboard, dashboard_crm, dashboard_routes
@@ -1492,23 +1576,23 @@ class CommercialRuntimeTests(unittest.TestCase):
 
     def test_native_start_is_idempotent_and_does_not_create_a_case(self):
         self.use_crm_roster()
-        self.deliveries_allowed()
+        lifecycle.set_hold(self.store, lifecycle.Actor("test", "admin"), "delivery", True)
         self.web()
-        raw = canonical({"update_type": "bot_started", "timestamp": 1800000000000, "chat_id": 10001,
-                         "user": {"user_id": 10001, "is_bot": False}}).encode()
+        raw = canonical({"update_type": "bot_started", "timestamp": 1800000000000, "chat_id": 10099,
+                         "user": {"user_id": 10099, "is_bot": False}}).encode()
         self.assertEqual(self.forward(raw), "persisted")
         self.assertEqual(self.forward(raw), "persisted")
         self.until(lambda: len(self.messages), lambda count: count == 1)
         recipient, message = self.messages[0]
         self.assertEqual((recipient, message["text"], message["format"]),
-                         (10001, texts.TEXT["welcome"], "markdown"))
+                         (10099, texts.TEXT["welcome"], "markdown"))
         keyboard, = message["attachments"]
         self.assertEqual(keyboard["type"], "inline_keyboard")
         self.assertEqual(keyboard["payload"]["buttons"], [
             [{"type": "message", "text": title}] for title in
             ("Начать диагностику", "Мои обращения", "Мой доступ", "Тарифы",
              "Как пользоваться", "Связаться с поддержкой")
-        ])
+        ] + [[{"type": "request_contact", "text": "Поделиться номером телефона"}]])
         self.assertEqual((self.query("SELECT COUNT(*) FROM cases")[0], len(self.models), self.crm.charges),
                          (0, 0, 0))
 

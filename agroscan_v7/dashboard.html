@@ -237,7 +237,7 @@
           <div id="company-create" class="panel" hidden><div class="panel-title"><h2>Новая компания</h2><button id="close-create-company" class="quiet" type="button">Закрыть</button></div>
             <form id="create-company" class="form-grid">
               <label>Компания<input name="company_name" required maxlength="190"></label><label>Контактное лицо<input name="name" required maxlength="160"></label>
-              <label>Телефон<input name="phone" type="tel" maxlength="80"></label><label>Эл. почта<input name="email" type="email" maxlength="190"></label>
+              <label>Номер телефона в MAX<input name="phone" type="tel" autocomplete="tel" maxlength="40"></label><label>Эл. почта<input name="email" type="email" maxlength="190"></label>
               <button type="submit">Создать компанию</button>
             </form>
           </div>
@@ -255,7 +255,9 @@
             <section class="panel access-form">
               <div class="panel-title"><h2>Выдать доступ</h2></div>
               <form id="access-form" class="form-grid">
-                <label>Компания<select name="company" id="access-company" required></select></label><label>MAX ID<input name="max_user" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,19}" maxlength="20" required></label>
+                <label>Компания<select name="company" id="access-company" required></select></label>
+                <label id="access-phone-label">Номер телефона в MAX<input name="phone" id="access-phone" type="tel" autocomplete="tel" maxlength="40" required></label>
+                <label id="access-max-label" hidden>MAX ID владельца<input name="max_user" id="access-max" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,19}" maxlength="20" disabled></label>
                 <label>Контактное лицо<input name="name" maxlength="160" required></label>
                 <label>Тип доступа<select name="kind" id="access-kind"><option value="trial">Бесплатный</option><option value="existing">Действующий тариф компании</option><option value="paid">Платный</option><option value="technical">Технический доступ владельца</option></select></label>
                 <label id="access-plan-label">Тариф<select name="plan" id="access-plan"></select></label>

@@ -8,7 +8,7 @@ import secrets
 import os
 import sqlite3
 from pathlib import Path
-from . import access, commercial, conversation, intake, max_start, pilot_technical, texts
+from . import access, commercial, conversation, intake, max_contact, max_start, pilot_technical, texts
 from .images import normalize_images
 from .store import Conflict, canonical
 from .provider import strict_json
@@ -329,6 +329,8 @@ class MAXAdapter:
         event = strict_json(raw)
         if not isinstance(event, dict):
             raise Conflict("invalid_message")
+        if max_contact.is_contact(event):
+            raise Conflict("max_contact_requires_onboarding")
         if self.dialogue and event.get("update_type") == "bot_started":
             try:
                 client, mid = max_start.identify(event)

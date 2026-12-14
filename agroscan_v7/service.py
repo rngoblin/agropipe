@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from .store import Store, Conflict
 from .max_pilot import initialize, Receiver
 from .max_adapter import MAXAdapter
@@ -153,12 +154,12 @@ def create_app(
             if len(raw) > 100_000:
                 return JSONResponse({"error": "too_large"}, status_code=413)
         try:
-            result = receiver.accept(bytes(raw), dict(request.headers))
+            result = await run_in_threadpool(receiver.accept, bytes(raw), dict(request.headers))
             if result.get("route") == "v66":
                 return JSONResponse({"error": "wrong_route"}, status_code=409)
             return result
         except Conflict as exc:
-            if str(exc) in ("crm_unavailable", "commercial_route_unavailable"):
+            if str(exc) in ("crm_unavailable", "commercial_route_unavailable", "max_contact_unavailable"):
                 return JSONResponse({"error": "dependency_unavailable"}, status_code=503)
             return JSONResponse({"error": "intake_rejected"}, status_code=403)
         except Exception:

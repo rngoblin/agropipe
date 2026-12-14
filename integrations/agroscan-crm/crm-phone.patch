@@ -1,0 +1,370 @@
+diff --git a/app/v7_dashboard.php b/app/v7_dashboard.php
+index f20b62f..d817c23 100644
+--- a/app/v7_dashboard.php
++++ b/app/v7_dashboard.php
+@@ -1,6 +1,8 @@
+ <?php
+ declare(strict_types=1);
+
++require_once __DIR__.'/v7_phone.php';
++
+ const V7_DASHBOARD = 'agro.v7.crm-admin/v1';
+
+ function dashboardError(string $message = 'invalid_request', int $status = 400): never {
+@@ -100,7 +102,7 @@ function dashboardRead(array $body, string $bot): array {
+         $record = dashboardCompany($company);
+         $record['enabled'] = (bool)db('SELECT enabled FROM v7_max_access WHERE client_id=?',[$company])->fetchColumn();
+         $members = db(
+-            'SELECT id,max_user,contact_name,phone,email,active,technical FROM v7_max_memberships
++            'SELECT id,max_user,contact_name,phone,email,active,technical,phone_claimable FROM v7_max_memberships
+              WHERE client_id=? AND bot=? ORDER BY id LIMIT 101', [$company,$bot]
+         )->fetchAll();
+         $payments = db(
+@@ -169,29 +171,137 @@ function dashboardRead(array $body, string $bot): array {
+     }
+ }
+
++function dashboardInvitePhone(int $company, string $bot, string $name, string $phone): array {
++    global $pdo;
++    if (!(bool)db('SELECT enabled FROM v7_max_access WHERE client_id=? FOR UPDATE', [$company])->fetchColumn()) {
++        dashboardError('access_denied',403);
++    }
++    $members = v7PhoneMembers($bot, $phone);
++    if (count($members) > 1) {
++        dashboardError('phone_conflict',409);
++    }
++    $member = $members[0] ?? null;
++    $employee = $member === null ? null : (int)$member['id'];
++    v7PhoneAvailable($bot, $phone, $company, $employee);
++    if ($member !== null) {
++        if ((int)$member['client_id'] !== $company || !$member['active'] || $member['technical']) {
++            dashboardError('phone_conflict',409);
++        }
++        if ($member['max_user'] === null && !$member['phone_claimable']) {
++            db('UPDATE v7_max_memberships SET phone_claimable=1 WHERE id=?', [$employee]);
++        }
++        return ['employee'=>(string)$employee, 'phone_pending'=>$member['max_user'] === null];
++    }
++    $companyPhones = v7PhoneCompanies($phone);
++    if ($companyPhones && db("SELECT 1 FROM v7_max_memberships WHERE client_id=? AND bot=?
++        AND phone_key='' AND max_user IS NOT NULL AND technical=0 LIMIT 1 FOR UPDATE", [$company,$bot])->fetchColumn()) {
++        // An existing employee without a phone may be the primary contact. Edit that row explicitly.
++        dashboardError('phone_conflict',409);
++    }
++    if ((int)db('SELECT COUNT(*) FROM v7_max_memberships WHERE client_id=? AND bot=?', [$company,$bot])->fetchColumn() >= 100) {
++        dashboardError('employee_limit',422);
++    }
++    db('INSERT INTO v7_max_memberships(client_id,bot,contact_name,phone,phone_claimable,active)
++        VALUES(?,?,?,?,1,1)', [$company,$bot,$name,$phone]);
++    return ['employee'=>(string)$pdo->lastInsertId(), 'phone_pending'=>true];
++}
++
++function dashboardGrantTrial(int $company, array $body): array {
++    global $pdo;
++        // Payment rows also store zero-price allowances. They do not enter revenue.
++        $plan = dashboardPlan($body['plan'] ?? null);
++        $quota = dashboardQuota($body['quota'] ?? null,1);
++        $expiry = dashboardExpiry($body['expires_at'] ?? null,true);
++        db("INSERT INTO payments(client_id,plan_code,amount,case_limit,duration_months,status,reference,paid_at,v7_start_at,expires_at)
++            VALUES(?,?,0,?,0,'PAID','V7_TRIAL',UTC_TIMESTAMP(),UTC_TIMESTAMP(),?)",[$company,$plan['code'],$quota,$expiry]);
++        return ['payment'=>(string)$pdo->lastInsertId()];
++}
++
++function dashboardAssignPlan(int $company, array $body): array {
++    global $pdo;
++        $plan = dashboardPlan($body['plan'] ?? null);
++        $renew = dashboardBool($body['renewal'] ?? false);
++        if ((int)$plan['price']<=0 || (!$plan['v7_unlimited'] && (int)$plan['case_limit']<1)
++            || ($renew && ((int)$plan['duration_months']<1
++                || !db("SELECT 1 FROM payments WHERE client_id=? AND plan_code=? AND status='PAID' AND amount>0 LIMIT 1",
++                    [$company,$plan['code']])->fetchColumn()))) {
++            dashboardError('plan_unavailable',422);
++        }
++        $reference = dashboardText($body['reference'] ?? '',190,true);
++        if (db('SELECT 1 FROM payments WHERE client_id=? AND reference=? LIMIT 1',[$company,$reference])->fetchColumn()) {
++            dashboardError('payment_reference_used',409);
++        }
++        db('INSERT INTO payments(client_id,plan_code,amount,case_limit,duration_months,reference,v7_unlimited,v7_renewal)
++            VALUES(?,?,?,?,?,?,?,?)',[$company,$plan['code'],$plan['price'],$plan['case_limit'],
++                $plan['duration_months'],$reference,$plan['v7_unlimited'],$renew]);
++        return ['payment'=>(string)$pdo->lastInsertId()];
++}
++
+ function dashboardMutation(array $body, string $bot, array $owners, string $actor): array {
+     global $pdo;
+     $action = $body['action'];
+     if ($action === 'create_company') {
++        [$name,$phone,$email] = dashboardContact($body);
++        if ($phone !== '') {
++            $phone = v7Phone($phone);
++            v7PhoneAvailable($bot, $phone);
++        }
+         db('INSERT INTO clients(name,phone,email,company) VALUES(?,?,?,?)',
+-            [...dashboardContact($body),dashboardText($body['company_name'] ?? '',190,true)]);
++            [$name,$phone,$email,dashboardText($body['company_name'] ?? '',190,true)]);
+         $company = (int)$pdo->lastInsertId();
+         db('INSERT INTO v7_max_access(client_id,enabled) VALUES(?,1)',[$company]);
+-        return ['company'=>(string)$company];
++        return ['company'=>(string)$company] + ($phone === '' ? [] : dashboardInvitePhone($company,$bot,$name,$phone));
+     }
+     $company = dashboardId($body['company'] ?? null);
+-    dashboardCompany($company,true);
++    $oldCompany = dashboardCompany($company,true);
+     $answer = ['company'=>(string)$company];
+     switch ($action) {
+     case 'update_company':
++        [$name,$phone,$email] = dashboardContact($body);
++        if ($phone !== '' && $phone !== $oldCompany['phone']) {
++            $phone = v7Phone($phone);
++            foreach (v7PhoneCompanies($phone) as $owner) {
++                if ((int)$owner !== $company) {
++                    dashboardError('phone_conflict',409);
++                }
++            }
++            foreach (v7PhoneMembers($bot, $phone) as $member) {
++                if ((int)$member['client_id'] !== $company) {
++                    dashboardError('phone_conflict',409);
++                }
++            }
++        }
+         db('UPDATE clients SET name=?,phone=?,email=?,company=? WHERE id=?',
+-            [...dashboardContact($body),dashboardText($body['company_name'] ?? '',190,true),$company]);
++            [$name,$phone,$email,dashboardText($body['company_name'] ?? '',190,true),$company]);
+         return $answer;
+     case 'company_access':
+         $enabled = dashboardBool($body['enabled'] ?? null);
+         db('INSERT INTO v7_max_access(client_id,enabled) VALUES(?,?) ON DUPLICATE KEY UPDATE enabled=?',
+             [$company,$enabled,$enabled]);
+         return $answer;
++    case 'provision_phone':
++        [$name,$phone] = dashboardContact($body);
++        $kind = $body['kind'] ?? null;
++        if (!in_array($kind,['existing','trial','paid'],true)) {
++            dashboardError();
++        }
++        $allowed = match ($kind) {
++            'trial' => ['plan','quota','expires_at'],
++            'paid' => ['plan','reference'],
++            default => [],
++        };
++        $supplied = array_intersect(['plan','quota','expires_at','reference'],array_keys($body));
++        if (array_diff($allowed,$supplied) || array_diff($supplied,$allowed)) {
++            dashboardError();
++        }
++        $result = dashboardInvitePhone($company,$bot,$name,v7Phone($phone));
++        if ($kind !== 'existing') {
++            $body['action'] = $kind === 'trial' ? 'grant_trial' : 'assign_plan';
++            $planResult = $kind === 'trial' ? dashboardGrantTrial($company,$body) : dashboardAssignPlan($company,$body);
++            $result += $planResult;
++            audit('v7_'.$body['action'],'client',$company,['actor'=>$actor,'payment'=>$result['payment']]);
++        }
++        return $answer+$result;
+     case 'employee':
+         $contact = dashboardContact($body);
+         $member = isset($body['employee']) ? dashboardId($body['employee']) : null;
+@@ -207,15 +317,34 @@ function dashboardMutation(array $body, string $bot, array $owners, string $acto
+             if ((int)db('SELECT COUNT(*) FROM v7_max_memberships WHERE client_id=? AND bot=?',[$company,$bot])->fetchColumn() >= 100) {
+                 dashboardError('employee_limit',422);
+             }
++            if ($contact[1] !== '') {
++                $contact[1] = v7Phone($contact[1]);
++                v7PhoneAvailable($bot,$contact[1],$company);
++            }
+             db('INSERT INTO v7_max_memberships(client_id,bot,max_user,active,contact_name,phone,email,technical)
+                 VALUES(?,?,?,1,?,?,?,?)',[$company,$bot,$max,...$contact,$technical]);
+             return $answer+['employee'=>(string)$pdo->lastInsertId()];
+         }
+-        $old = db('SELECT max_user,technical FROM v7_max_memberships WHERE id=? AND client_id=? AND bot=? FOR UPDATE',
++        $old = db('SELECT max_user,technical,phone,phone_claimable FROM v7_max_memberships WHERE id=? AND client_id=? AND bot=? FOR UPDATE',
+             [$member,$company,$bot])->fetch();
+         if (!$old || ($old['max_user'] !== null && $old['max_user'] !== $max)) {
+             dashboardError('binding_conflict',409);
+         }
++        if ($old['phone_claimable'] && (($old['max_user'] === null && $max !== null) || $technical)) {
++            dashboardError('phone_conflict',409);
++        }
++        if ($contact[1] !== $old['phone']) {
++            if ($old['max_user'] !== null && $old['phone'] !== '') {
++                dashboardError('phone_conflict',409);
++            }
++            if ($old['phone_claimable'] && $contact[1] === '') {
++                dashboardError('invalid_phone');
++            }
++            if ($contact[1] !== '') {
++                $contact[1] = v7Phone($contact[1]);
++                v7PhoneAvailable($bot,$contact[1],$company,$member);
++            }
++        }
+         db('UPDATE v7_max_memberships SET max_user=?,contact_name=?,phone=?,email=?,technical=? WHERE id=?',
+             [$max,...$contact,$technical,$member]);
+         return $answer+['employee'=>(string)$member];
+@@ -228,30 +357,9 @@ function dashboardMutation(array $body, string $bot, array $owners, string $acto
+         db('UPDATE v7_max_memberships SET active=? WHERE id=?',[$active,$member]);
+         return $answer+['employee'=>(string)$member];
+     case 'grant_trial':
+-        // Payment rows also store zero-price allowances. They do not enter revenue.
+-        $plan = dashboardPlan($body['plan'] ?? null);
+-        $quota = dashboardQuota($body['quota'] ?? null,1);
+-        $expiry = dashboardExpiry($body['expires_at'] ?? null,true);
+-        db("INSERT INTO payments(client_id,plan_code,amount,case_limit,duration_months,status,reference,paid_at,v7_start_at,expires_at)
+-            VALUES(?,?,0,?,0,'PAID','V7_TRIAL',UTC_TIMESTAMP(),UTC_TIMESTAMP(),?)",[$company,$plan['code'],$quota,$expiry]);
+-        return $answer+['payment'=>(string)$pdo->lastInsertId()];
++        return $answer+dashboardGrantTrial($company,$body);
+     case 'assign_plan':
+-        $plan = dashboardPlan($body['plan'] ?? null);
+-        $renew = dashboardBool($body['renewal'] ?? false);
+-        if ((int)$plan['price']<=0 || (!$plan['v7_unlimited'] && (int)$plan['case_limit']<1)
+-            || ($renew && ((int)$plan['duration_months']<1
+-                || !db("SELECT 1 FROM payments WHERE client_id=? AND plan_code=? AND status='PAID' AND amount>0 LIMIT 1",
+-                    [$company,$plan['code']])->fetchColumn()))) {
+-            dashboardError('plan_unavailable',422);
+-        }
+-        $reference = dashboardText($body['reference'] ?? '',190,true);
+-        if (db('SELECT 1 FROM payments WHERE client_id=? AND reference=? LIMIT 1',[$company,$reference])->fetchColumn()) {
+-            dashboardError('payment_reference_used',409);
+-        }
+-        db('INSERT INTO payments(client_id,plan_code,amount,case_limit,duration_months,reference,v7_unlimited,v7_renewal)
+-            VALUES(?,?,?,?,?,?,?,?)',[$company,$plan['code'],$plan['price'],$plan['case_limit'],
+-                $plan['duration_months'],$reference,$plan['v7_unlimited'],$renew]);
+-        return $answer+['payment'=>(string)$pdo->lastInsertId()];
++        return $answer+dashboardAssignPlan($company,$body);
+     case 'confirm_payment':
+         if (($body['received'] ?? null) !== true) {
+             dashboardError('payment_confirmation_required',422);
+diff --git a/app/v7_phone.php b/app/v7_phone.php
+new file mode 100644
+index 0000000..55d11c4
+--- /dev/null
++++ b/app/v7_phone.php
+@@ -0,0 +1,81 @@
++<?php
++declare(strict_types=1);
++
++function v7Phone(mixed $value): string {
++    if (!is_string($value) || !preg_match('/\A\+?[0-9 ().-]{8,40}\z/D', trim($value))) {
++        throw new DomainException('invalid_phone', 400);
++    }
++    $value = trim($value);
++    $digits = preg_replace('/[^0-9]/', '', $value);
++    if (strlen($digits) === 11 && $value[0] !== '+' && $digits[0] === '8') {
++        $digits = '7'.substr($digits, 1);
++    }
++    if (!preg_match('/\A[1-9][0-9]{7,14}\z/D', $digits)) {
++        throw new DomainException('invalid_phone', 400);
++    }
++    return '+'.$digits;
++}
++
++function v7PhoneCompanies(string $phone): array {
++    return db('SELECT id FROM clients WHERE v7_phone_key=? ORDER BY id LIMIT 2 FOR UPDATE',
++        [substr($phone, 1)])->fetchAll(PDO::FETCH_COLUMN);
++}
++
++function v7PhoneMembers(string $bot, string $phone): array {
++    return db('SELECT id,client_id,max_user,active,technical,phone_claimable FROM v7_max_memberships
++        WHERE bot=? AND phone_key=? ORDER BY id LIMIT 2 FOR UPDATE', [$bot,substr($phone,1)])->fetchAll();
++}
++
++function v7PhoneAvailable(string $bot, string $phone, ?int $company = null, ?int $employee = null): void {
++    foreach (v7PhoneCompanies($phone) as $owner) {
++        if ((int)$owner !== $company) {
++            throw new DomainException('phone_conflict', 409);
++        }
++    }
++    foreach (v7PhoneMembers($bot, $phone) as $member) {
++        if ((int)$member['id'] !== $employee) {
++            throw new DomainException('phone_conflict', 409);
++        }
++    }
++}
++
++function v7LinkPhone(array $body, mixed $configuredBot): array {
++    if (array_diff(array_keys($body), ['schema','bot','max_user','phone','company'])
++        || !is_string($configuredBot) || ($body['bot'] ?? null) !== $configuredBot) {
++        throw new DomainException('access_denied', 403);
++    }
++    $subject = v7Reference($body['max_user'] ?? null, '/\A[1-9][0-9]{0,19}\z/D');
++    $phone = v7Reference($body['phone'] ?? null, '/\A\+[1-9][0-9]{7,14}\z/D');
++    $companies = v7PhoneCompanies($phone);
++    $members = v7PhoneMembers($configuredBot, $phone);
++    $member = $members[0] ?? null;
++    if (count($members) !== 1 || !$member || !$member['active'] || $member['technical']
++        || count($companies) > 1 || ($companies && (int)$companies[0] !== (int)$member['client_id'])
++        || (isset($body['company']) && $body['company'] !== (string)$member['client_id'])
++        || !(bool)db('SELECT enabled FROM v7_max_access WHERE client_id=? FOR UPDATE', [$member['client_id']])->fetchColumn()) {
++        throw new DomainException('access_denied', 403);
++    }
++    $id = (int)$member['id'];
++    $answer = ['state'=>'LINKED','company'=>(string)$member['client_id'],'employee'=>(string)$id];
++    if ($member['max_user'] === $subject) {
++        return $answer;
++    }
++    if ($member['max_user'] !== null || !$member['phone_claimable'] || db(
++        'SELECT id FROM v7_max_memberships WHERE bot=? AND max_user=? FOR UPDATE', [$configuredBot,$subject]
++    )->fetchColumn()) {
++        throw new DomainException('access_denied', 403);
++    }
++    try {
++        $updated = db('UPDATE v7_max_memberships SET max_user=? WHERE id=? AND max_user IS NULL', [$subject,$id]);
++    } catch (PDOException $error) {
++        if ($error->getCode() === '23000') {
++            throw new DomainException('access_denied', 403);
++        }
++        throw $error;
++    }
++    if ($updated->rowCount() !== 1) {
++        throw new DomainException('access_denied', 403);
++    }
++    audit('v7_phone_linked','client',(int)$member['client_id'],['employee'=>$id]);
++    return $answer;
++}
+diff --git a/database/migrations/009_v7_phone_onboarding.sql b/database/migrations/009_v7_phone_onboarding.sql
+new file mode 100644
+index 0000000..51152c0
+--- /dev/null
++++ b/database/migrations/009_v7_phone_onboarding.sql
+@@ -0,0 +1,25 @@
++-- Keep the contact fields and historical memberships intact. Duplicate historical numbers remain ambiguous.
++ALTER TABLE clients
++  ADD COLUMN v7_phone_compact VARCHAR(80) GENERATED ALWAYS AS (REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(phone),' ',''),'-',''),'(',''),')',''),'.','')) VIRTUAL,
++  ADD COLUMN v7_phone_key VARCHAR(80) COLLATE utf8mb4_bin GENERATED ALWAYS AS (
++    CASE
++      WHEN CHAR_LENGTH(v7_phone_compact)=11 AND LEFT(v7_phone_compact,1)='8'
++        THEN CONCAT('7',SUBSTRING(v7_phone_compact,2))
++      ELSE TRIM(LEADING '+' FROM v7_phone_compact) END
++  ) VIRTUAL,
++  ADD INDEX v7_clients_phone (v7_phone_key);
++
++ALTER TABLE v7_max_memberships
++  ADD COLUMN phone_claimable TINYINT NOT NULL DEFAULT 0,
++  ADD COLUMN phone_compact VARCHAR(80) GENERATED ALWAYS AS (REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(phone),' ',''),'-',''),'(',''),')',''),'.','')) VIRTUAL,
++  ADD COLUMN phone_key VARCHAR(80) COLLATE utf8mb4_bin GENERATED ALWAYS AS (
++    CASE
++      WHEN CHAR_LENGTH(phone_compact)=11 AND LEFT(phone_compact,1)='8'
++        THEN CONCAT('7',SUBSTRING(phone_compact,2))
++      ELSE TRIM(LEADING '+' FROM phone_compact) END
++  ) VIRTUAL,
++  ADD COLUMN phone_invite_key VARCHAR(80) COLLATE utf8mb4_bin GENERATED ALWAYS AS (
++    IF(phone_claimable=1, NULLIF(phone_key,''), NULL)
++  ) VIRTUAL,
++  ADD INDEX v7_members_phone (bot, phone_key),
++  ADD UNIQUE INDEX v7_phone_invite (bot, phone_invite_key);
+diff --git a/public/api/agroscan-v1.php b/public/api/agroscan-v1.php
+index 3a85846..8f8787b 100644
+--- a/public/api/agroscan-v1.php
++++ b/public/api/agroscan-v1.php
+@@ -33,6 +33,14 @@ try {
+     if ($resource === 'entitlement' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+         v7Reply(200, transaction(fn() => v7Entitlement(v7Member($data))));
+     }
++    if ($resource === 'phone-link' && $_SERVER['REQUEST_METHOD'] === 'POST') {
++        if (strlen($content) > 1024) {
++            v7Reply(413, ['error'=>'too_large']);
++        }
++        require_once dirname(__DIR__,2).'/app/v7_phone.php';
++        header('Cache-Control: no-store');
++        v7Reply(200, transaction(fn() => v7LinkPhone($data, $config['v7_dashboard_bot'] ?? null)));
++    }
+     if ($resource === 'case' && $_SERVER['REQUEST_METHOD'] === 'PUT') {
+         $key = v7Reference($_GET['key'] ?? null, '/\A[a-f0-9]{32}\z/D');
+         $idem = (string)($_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? '');

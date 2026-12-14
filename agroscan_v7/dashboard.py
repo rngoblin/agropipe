@@ -6,7 +6,7 @@ import hmac
 from pathlib import Path
 from urllib.parse import urlsplit
 from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from . import access, budget, case_status, commercial, dashboard_crm, delivery, lifecycle, operations, technical_recovery
 from . import dashboard_routes
 from .store import Conflict
@@ -83,6 +83,8 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
 
     @app.exception_handler(Conflict)
     async def conflict(request, exc):
+        if str(exc) in ("invalid_phone", "phone_conflict"):
+            return JSONResponse({"error": str(exc)}, status_code=409)
         status = 503 if str(exc) == "crm_unavailable" else 409
         return Response("Operation rejected", status)
 
