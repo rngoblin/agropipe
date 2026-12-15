@@ -21,6 +21,7 @@ from pypdf import PdfReader
 from agroscan_v7 import budget, closed_e2e, closed_pilot, commercial, lifecycle, quality, release, safe_report, service, texts
 from agroscan_v7.fixtures import envelope, synthetic_case
 from agroscan_v7.ingress_bridge import MAXForwarder
+from agroscan_v7.max_adapter import MAXAdapter
 from agroscan_v7.max_http import API, MAXHTTPTransport
 from agroscan_v7.store import Conflict, Store, canonical
 from test_commercial import CommercialTests, MockCRM
@@ -359,11 +360,14 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual((self.crm.charges, len(self.models)), (0, 0))
 
     def test_finance_dashboard_owner_window_requires_confirmation_and_fresh_balance(self):
-        from agroscan_v7 import dashboard, dashboard_crm, pilot_finance
+        from agroscan_v7 import dashboard, dashboard_crm, dashboard_routes, pilot_finance
+        from agroscan_v7.pilot_hook import Pilot
+        from webhook_ingress import normalize_event
 
         first, limit, expiry, _ = self.prepare_invited()
         # The managed worker can start held after expiry, for the owners to renew.
         self.now[0] = expiry + 1
+        self.crm.expiry = expiry + 7200
         self.assertFalse(service.public_authority_ready(self.store, closed_pilot=True))
         self.assertTrue(service.public_authority_ready(self.store, closed_pilot=True, manage_finance=True))
         self.route.update(dashboard_admission=True)
@@ -373,6 +377,33 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.until(lambda: worker.get("/health").json(), lambda health: health["status"] == "ready")
         self.assertTrue(worker.get("/health").json()["financial_hold"])
         pilot_finance.tick(self.store, self.cfg)
+        dashboard_routes.publish(Store(self.route["route_db"]), "20002", "org-b")
+        edge = self.private("edge.json", canonical({**self.route, "accept_new_v7": False,
+                            "exclusive_v7": False, "legacy_new_events": True}))
+        guard = Pilot(edge, self.webhook, closed_pilot=True, dashboard_finance=True)
+        self.assertFalse(guard.arm.exists())
+        health_available = True
+
+        def loopback(request):
+            if request.url.path == "/health":
+                if not health_available:
+                    raise httpx.ConnectError("worker unavailable")
+                response = worker.get("/health")
+            else:
+                response = worker.post("/internal/max", headers=dict(request.headers), content=request.content)
+            return httpx.Response(response.status_code, content=response.content)
+
+        guard.target.transport = httpx.MockTransport(loopback)
+
+        def send(mid, command=None):
+            raw = self.message(mid, subject=20002, **({"text": command, "photos": False} if command else {}))
+            return asyncio.run(guard.forward(raw, self.headers, normalize_event(json.loads(raw)), None))
+
+        with self.assertRaisesRegex(Conflict, "v7_ingress_paused"):
+            send("photo-before-dashboard-start")
+        self.assertEqual(send("menu-before-dashboard-start", "Начать диагностику"), "persisted")
+        self.until(lambda: len(self.messages), lambda n: n == 1)
+        self.assertEqual(self.messages[-1][1]["text"], texts.TEXT["navigation_paused"])
         keys = {"a"*48: first, "b"*48: lifecycle.Actor("partner", "admin"),
                 "c"*48: lifecycle.Actor("operator", "operator")}
         offline = httpx.MockTransport(lambda request: self.fail("Unexpected CRM or inference"))
@@ -404,8 +435,31 @@ class CommercialRuntimeTests(unittest.TestCase):
         started = mutate("b", "start", 1, confirm=True)
         self.assertEqual(started.status_code, 200, started.text)
         self.assertTrue(started.json()["active"])
+        self.assertTrue(worker.get("/health").json()["dashboard_intake_open"])
+        self.assertEqual(send("menu-after-dashboard-start", "Начать диагностику"), "persisted")
+        self.until(lambda: len(self.messages), lambda n: n == 2)
+        self.assertEqual(self.messages[-1][1]["text"], texts.TEXT["start_new"])
+        with self.store.db() as db:
+            self.assertEqual(closed_pilot.members_for(db)["20002"], "org-b")
+        self.assertEqual(self.query("SELECT count(*) FROM cases")[0], 0)
+        health_available = False
+        with self.assertRaisesRegex(Conflict, "v7_ingress_paused"):
+            send("photo-while-worker-unavailable")
+        self.assertEqual(send("access-while-worker-unavailable", "Мой доступ"), "persisted")
+        health_available = True
         self.assertEqual(mutate("a", "pause", 1, confirm=True).json()["error"], "finance_stale_revision")
-        self.assertEqual(mutate("a", "pause", 2, confirm=True).status_code, 200)
+        # A pause can arrive between durable webhook acceptance and work.
+        with patch.object(MAXAdapter, "receive", side_effect=Conflict("pilot_paused")):
+            self.assertEqual(send("photo-during-dashboard-window"), "persisted")
+            self.until(lambda: self.query("SELECT state,deadline FROM max_events WHERE raw LIKE ?",
+                                          ("%photo-during-dashboard-window%",)),
+                       lambda row: row and row[0] == "READY" and row[1] is not None)
+            self.assertEqual(mutate("a", "pause", 2, confirm=True).status_code, 200)
+        self.assertFalse(worker.get("/health").json()["dashboard_intake_open"])
+        # An old marker must have no authority over the managed worker.
+        self.private("pilot-until", str(int(time.time()) + 3600))
+        with self.assertRaisesRegex(Conflict, "v7_ingress_paused"):
+            send("photo-after-dashboard-pause")
         renewal = mutate("b", "extend", 3, **{**proposed, "expires": expiry + 7200})
         self.assertEqual(renewal.status_code, 200, renewal.text)
         self.assertFalse(renewal.json()["active"])

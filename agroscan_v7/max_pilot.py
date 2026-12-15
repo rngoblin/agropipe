@@ -155,10 +155,15 @@ class Receiver:
             else:
                 with self.store.db() as db:
                     can_start = not any(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone())
+        if can_start:
+            can_start = dashboard_routes.admit_phone_route(
+                self.store, profile, user, entitlement.company, key,
+            ) == "routed"
         with self.store.db(write=True) as db:
             if old := self._replay(db, key, digest):
                 return old
             access.require_active(db, user)
+            can_start = can_start and not any(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone())
             db.execute("INSERT INTO max_events VALUES(?,?,'v7',NULL,'NAVIGATION',NULL,NULL,NULL)", (key, digest))
             profile.remember_membership(db, key, entitlement)
             result = conversation.linked_menu(self.store, db, profile.bot, user, entitlement, command,
@@ -500,7 +505,11 @@ class Receiver:
                 state = "ATTACHMENT_REJECTED"
         except Conflict as exc:
             result = {}
-            retriable = str(exc) in ("crm_unavailable", "commercial_route_unavailable")
+            profile = self.adapter.commercial_profile
+            held = profile is not None and profile.dashboard_admission and (
+                isinstance(exc, FinancialHold) or str(exc) == "pilot_paused"
+            )
+            retriable = held or str(exc) in ("crm_unavailable", "commercial_route_unavailable")
             state = "READY" if self.adapter.crm is not None and retriable else "FAILED"
         except Exception:
             result = {}

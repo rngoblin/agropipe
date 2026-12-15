@@ -142,6 +142,10 @@ def create_app(
         except (sqlite3.Error, Conflict, OSError, TypeError):
             return JSONResponse({"status": "unavailable", "reason": "storage"}, status_code=503)
         ready = worker_status["state"] in ("running", "disabled")
+        dashboard_intake_open = (
+            manage_finance and enabled and commercial_flow.profile.dashboard_admission
+            and worker_status["state"] == "running" and not financial_hold and not any(controls.values())
+        )
         return JSONResponse({
             "status": "ready" if ready else "unavailable",
             "release": release,
@@ -153,6 +157,7 @@ def create_app(
             "worker": worker_status,
             "controls": controls,
             "financial_hold": financial_hold,
+            "dashboard_intake_open": dashboard_intake_open,
             "inference_executor": pipeline is not None or commercial_flow is not None,
             "delivery_executor": transport_for_recipient is not None or commercial_flow is not None,
             "commercial_executor": commercial_flow is not None,

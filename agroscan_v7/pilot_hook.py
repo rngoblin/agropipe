@@ -16,11 +16,16 @@ from .store import Conflict, canonical
 
 
 class Pilot:
-    def __init__(self, path, webhook_secret, *, closed_pilot=None):
+    def __init__(self, path, webhook_secret, *, closed_pilot=None, dashboard_finance=None):
         if closed_pilot is None:
             closed_pilot = os.environ.get("AGROSCAN_V7_CLOSED_PILOT_EDGE") == "1"
+        if dashboard_finance is None:
+            dashboard_finance = os.environ.get("AGROSCAN_V7_DASHBOARD_FINANCE_EDGE") == "1"
         self.target = MAXForwarder.from_file(path, webhook_secret)
         bridge = self.target.bridge
+        if dashboard_finance and not (closed_pilot and bridge.dashboard_admission):
+            raise Conflict("dashboard_finance_edge_scope_required")
+        self.dashboard_finance = dashboard_finance
         size = len(bridge.cutover_users)
         if not (bridge.bot_id and not bridge.exclusive_v7 and not bridge.crm_admission
                 and bridge.legacy_new_events
@@ -80,10 +85,14 @@ class Pilot:
         bridge = self.target.bridge
         return bridge.bot_id if bridge.dashboard_admission else None
 
-    def linked_menu(self, normalized, body):
+    def _linked_command(self, normalized, body):
         bridge = self.target.bridge
-        return (bridge.dashboard_admission and bridge.owns_user(normalized.serialization_key)
-                and navigation.linked_control(body, bridge.bot_id) is not None)
+        if bridge.dashboard_admission and bridge.owns_user(normalized.serialization_key):
+            return navigation.linked_control(body, bridge.bot_id)
+        return None
+
+    def linked_menu(self, normalized, body):
+        return self._linked_command(normalized, body) is not None
 
     def owns_event(self, normalized, body):
         key = self._key(normalized, body)
@@ -124,9 +133,15 @@ class Pilot:
             return "legacy_duplicate"
         if event.event_type == "message_callback":
             return "ignored"
-        active = self._open()
         onboarding = bridge.dashboard_admission and max_contact.is_contact(payload)
-        if not active and not claimed and not onboarding and not self.linked_menu(event, payload):
+        command = self._linked_command(event, payload)
+        if self.dashboard_finance:
+            # Trust only the current state from the loopback managed worker.
+            needs_intake = not onboarding and command in (None, "начать диагностику")
+            active = needs_intake and await self.target.dashboard_intake_open()
+        else:
+            active = self._open()
+        if not active and not claimed and not onboarding and command is None:
             # Keep ownership with V7 through watchdog pauses and the end of the window.
             # The webhook returns a retryable response without inserting anything into legacy.
             raise Conflict("v7_ingress_paused")

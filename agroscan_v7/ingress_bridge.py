@@ -214,6 +214,7 @@ class MAXForwarder:
     """Hook for the one authenticated legacy webhook. No independent subscription."""
 
     URL = "http://127.0.0.1:8077/internal/max"
+    HEALTH_URL = "http://127.0.0.1:8077/health"
 
     def __init__(self, bridge, target_secret, *, transport=None):
         if (not re.fullmatch(r"[a-zA-Z0-9_-]{24,256}", target_secret)
@@ -235,6 +236,19 @@ class MAXForwarder:
             admission_mode=config["admission_mode"],
             dashboard_admission=config.get("dashboard_admission", False),
         ), token)
+
+    async def dashboard_intake_open(self):
+        try:
+            async with httpx.AsyncClient(
+                transport=self.transport, trust_env=False, follow_redirects=False, timeout=2,
+            ) as client:
+                response = await client.get(self.HEALTH_URL)
+            if response.status_code == 200 and len(response.content) <= 8192:
+                status = response.json()
+                return isinstance(status, dict) and status.get("dashboard_intake_open") is True
+        except (httpx.HTTPError, ValueError):
+            pass
+        return False
 
     async def forward(self, raw, headers, *, legacy_owned=False, legacy_completed=False,
                       legacy_subject=None, legacy_event_type=None, legacy_message_id=None, onboarding=False,
