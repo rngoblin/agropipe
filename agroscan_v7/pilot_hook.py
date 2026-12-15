@@ -7,7 +7,7 @@ import re
 import time
 from pathlib import Path
 
-from . import max_contact
+from . import max_contact, navigation
 from .ingress_bridge import MAXForwarder, _route_key
 from .max_start import identify
 from .private_files import private_read
@@ -80,6 +80,11 @@ class Pilot:
         bridge = self.target.bridge
         return bridge.bot_id if bridge.dashboard_admission else None
 
+    def linked_menu(self, normalized, body):
+        bridge = self.target.bridge
+        return (bridge.dashboard_admission and bridge.owns_user(normalized.serialization_key)
+                and navigation.linked_control(body, bridge.bot_id) is not None)
+
     def owns_event(self, normalized, body):
         key = self._key(normalized, body)
         return key in self.history or key in self.claimed or self._claimed(key)
@@ -121,7 +126,7 @@ class Pilot:
             return "ignored"
         active = self._open()
         onboarding = bridge.dashboard_admission and max_contact.is_contact(payload)
-        if not active and not claimed and not onboarding:
+        if not active and not claimed and not onboarding and not self.linked_menu(event, payload):
             # Keep ownership with V7 through watchdog pauses and the end of the window.
             # The webhook returns a retryable response without inserting anything into legacy.
             raise Conflict("v7_ingress_paused")
@@ -129,7 +134,8 @@ class Pilot:
         try:
             result = await self.target.forward(raw, headers, legacy_subject=event.serialization_key,
                                                legacy_event_type=event.event_type,
-                                               legacy_message_id=event.source_event_id, onboarding=onboarding)
+                                               legacy_message_id=event.source_event_id, onboarding=onboarding,
+                                               intake_paused=not active)
         finally:
             self._claimed(key)
         if result is None:

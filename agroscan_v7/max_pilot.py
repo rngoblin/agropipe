@@ -5,6 +5,7 @@ import hmac
 import secrets
 import httpx
 from . import access, commercial, conversation, dashboard_routes, intake, max_contact, max_start, navigation, pilot_technical, texts
+from .budget import FinancialHold
 from .max_adapter import ATTACHMENT_NOTICE
 from .max_http import MAXHTTPTransport, valid_message_id
 from .store import Conflict, SCHEMA_VERSION, canonical
@@ -118,7 +119,8 @@ class Receiver:
                 result = "phone_denied"
             else:
                 raise
-        return self._onboarding_notice(key, digest, user, max_contact.REPLY_KIND, texts.TEXT[result])
+        kind = navigation.LINKED_PHONE if result in ("phone_linked", "phone_deferred") else max_contact.REPLY_KIND
+        return self._onboarding_notice(key, digest, user, kind, texts.TEXT[result])
 
     def _onboarding_notice(self, key, digest, user, kind, message):
         with self.store.db(write=True) as db:
@@ -126,6 +128,42 @@ class Receiver:
                 return old
             db.execute("INSERT INTO max_events VALUES(?,?,'v7',NULL,'ONBOARDING',NULL,NULL,NULL)", (key, digest))
             conversation.enqueue(db, key, user, None, {"case_id": None, "status": kind, "message": message})
+        return {"route": "v7", "event_id": key, "status": "persisted"}
+
+    def _accept_linked_menu(self, profile, user, key, digest, command, *, intake_paused):
+        profile.require_routed_event(key, digest)
+        with self.store.db() as db:
+            if old := self._replay(db, key, digest):
+                return old
+        try:
+            with self.store.db() as db:
+                access.require_active(db, user)
+            entitlement = self.adapter.crm.resolve(profile.bot, user, self.store.now())
+            if dashboard_routes.phone_route_company(self.store, profile, user) != entitlement.company:
+                raise Conflict("crm_access_denied")
+        except Conflict as exc:
+            if str(exc) not in ("client_blocked", "crm_access_denied"):
+                raise
+            return self._deny(key, digest, user)
+
+        can_start = False
+        if command == "начать диагностику" and not intake_paused and entitlement.can_start:
+            try:
+                profile.require_runtime(self.store)
+            except FinancialHold:
+                pass
+            else:
+                with self.store.db() as db:
+                    can_start = not any(db.execute("SELECT inference_hold,delivery_hold FROM controls").fetchone())
+        with self.store.db(write=True) as db:
+            if old := self._replay(db, key, digest):
+                return old
+            access.require_active(db, user)
+            db.execute("INSERT INTO max_events VALUES(?,?,'v7',NULL,'NAVIGATION',NULL,NULL,NULL)", (key, digest))
+            profile.remember_membership(db, key, entitlement)
+            result = conversation.linked_menu(self.store, db, profile.bot, user, entitlement, command,
+                                              can_start=can_start)
+            conversation.enqueue(db, key, user, entitlement, result)
         return {"route": "v7", "event_id": key, "status": "persisted"}
 
     def accept(self, raw, headers):
@@ -178,13 +216,21 @@ class Receiver:
         digest = hashlib.sha256(canonical(event).encode()).hexdigest()
         contact = max_contact.is_contact(event)
         if self.adapter.onboarding_only:
-            if not contact:
-                raise Conflict("onboarding_only")
             profile.require_runtime(self.store, onboarding_only=True)
         if contact:
-            if not (self.adapter.dialogue and profile.phone_onboarding):
+            if not (self.adapter.dialogue and profile is not None and profile.phone_onboarding):
                 raise Conflict("max_contact_invalid")
             return self._accept_phone(event, user, mid, key, digest, profile)
+        if self.adapter.dialogue and profile is not None and profile.dashboard_admission:
+            menu_command = navigation.linked_control(event, profile.bot)
+            if menu_command and dashboard_routes.phone_route_company(self.store, profile, user):
+                paused = self.adapter.onboarding_only or any(
+                    k.lower() == "x-agroscan-intake-paused" and v == "1" for k, v in headers.items()
+                )
+                return self._accept_linked_menu(profile, user, key, digest, menu_command,
+                                                intake_paused=paused)
+        if self.adapter.onboarding_only:
+            raise Conflict("onboarding_only")
         if crm_admission and self.adapter.dialogue:
             reply = navigation.public_reply(event, profile.bot)
             if reply is not None and reply.kind == navigation.WELCOME:
@@ -332,7 +378,7 @@ class Receiver:
                        "WHERE event_key=? AND state='ATTACHMENT_NOTICE_UNKNOWN'", (row["event_key"],))
         return True
 
-    def _dialogue_reply_once(self):
+    def _dialogue_reply_once(self, *, navigation_only=False):
         profile = self.adapter.commercial_profile
         if self.notice_transport is None or profile is None or not self.adapter.dialogue:
             return False
@@ -343,18 +389,28 @@ class Receiver:
             if self.adapter.onboarding_only and holds != (1, 1):
                 return False
             row = db.execute(
-                "SELECT q.*,e.digest,e.state='ONBOARDING' AS onboarding FROM max_dialogue_replies q "
+                "SELECT q.*,e.digest,e.state AS event_state FROM max_dialogue_replies q "
                 "JOIN max_events e USING(event_key) WHERE q.state='READY' AND e.route='v7' "
-                "AND (NOT ? OR e.state='ONBOARDING') ORDER BY onboarding DESC,q.rowid LIMIT 1", (holds[1],),
+                "AND (NOT ? OR e.state IN ('ONBOARDING','NAVIGATION')) ORDER BY q.rowid LIMIT 1",
+                (holds[1] or navigation_only,),
             ).fetchone()
         if not row:
             return False
         key, recipient = row["event_key"], row["recipient"]
-        onboarding = row["onboarding"]
+        onboarding = row["event_state"] == "ONBOARDING"
+        linked_menu = row["event_state"] == "NAVIGATION"
         try:
             if onboarding:
-                if (not profile.phone_onboarding or row["kind"] not in (max_contact.REPLY_KIND, navigation.WELCOME)
+                if (not profile.phone_onboarding or row["kind"] not in (
+                            max_contact.REPLY_KIND, navigation.LINKED_PHONE, navigation.WELCOME
+                        )
                         or row["company"] is not None or row["case_id"] is not None):
+                    raise Conflict("notice_recipient_unconfirmed")
+                profile.require_routed_event(key, row["digest"])
+            elif linked_menu:
+                if (not profile.dashboard_admission or row["kind"] not in navigation.KINDS
+                        or row["company"] is None or row["case_id"] is not None
+                        or dashboard_routes.phone_route_company(self.store, profile, recipient) != row["company"]):
                     raise Conflict("notice_recipient_unconfirmed")
                 profile.require_routed_event(key, row["digest"])
             else:
@@ -366,7 +422,7 @@ class Receiver:
                     "SELECT inference_hold,delivery_hold FROM controls"
                 ).fetchone()) != (1, 1):
                     return False
-                if not onboarding:
+                if not (onboarding or linked_menu):
                     if db.execute("SELECT delivery_hold FROM controls").fetchone()[0]:
                         return False
                     require_worker_authority(self.store, db, policy_for(db), recipient=recipient)
@@ -398,13 +454,15 @@ class Receiver:
         if not claim:
             return False
         try:
-            options = navigation.options(row["kind"], phone_onboarding=profile.phone_onboarding)
+            options = navigation.options(
+                row["kind"], phone_onboarding=profile.phone_onboarding and row["company"] is None,
+            )
             ack = transport.send_notice(recipient, row["message"], **options)["message"]
             mid = ack["body"]["mid"]
             if str(ack["recipient"]["user_id"]) != recipient or not valid_message_id(mid):
                 return True
-        except (httpx.HTTPError, KeyError, TypeError, ValueError):
-            return True
+        except (httpx.HTTPError, Conflict, KeyError, TypeError, ValueError):
+            return True  # Never repeat a send with an ambiguous outcome.
         with self.store.db(write=True) as db:
             db.execute("UPDATE max_dialogue_replies SET state='API_ACK',mid=? "
                        "WHERE event_key=? AND state='UNKNOWN'", (mid, key))
@@ -412,7 +470,9 @@ class Receiver:
 
     def work_once(self):
         if self.adapter.onboarding_only:
-            return self._dialogue_reply_once()
+            return self._dialogue_reply_once(navigation_only=True)
+        if self._dialogue_reply_once(navigation_only=True):
+            return True
         # Download may repeat after restart, but adapter admission is durably deduplicated.
         with self.store.db(write=True) as db:
             row = db.execute(

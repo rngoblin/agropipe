@@ -283,7 +283,7 @@ def _access_message(entitlement):
         message = texts.text("access_plan", plan=names.get(entitlement.plan, entitlement.plan))
         message += "\n" + texts.text("access_balance", remaining=entitlement.remaining)
     if entitlement.expires is not None:
-        until = datetime.fromtimestamp(entitlement.expires, timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
+        until = datetime.fromtimestamp(entitlement.expires, MOSCOW).strftime("%d.%m.%Y %H:%M МСК")
         message += "\n" + texts.text("access_until", date=until)
     return message
 
@@ -449,6 +449,29 @@ def _followup_reply(session, case, prompt, missing):
                                   pest_group=prompt.get("pest_group"), pest_organ=prompt.get("pest_organ"),
                                   pest_traces=prompt.get("pest_traces", False))
     return texts.TEXT["partial_followup"] + "\n" + question
+
+
+def linked_menu(store, db, bot, client, entitlement, command, *, can_start):
+    """Present client navigation without promoting any saved materials to a case."""
+    if command in navigation.PUBLIC_CONTROLS:
+        kind, template = navigation.PUBLIC_CONTROLS[command]
+        return _result(texts.TEXT[template], kind=kind)
+    if command == "мой доступ":
+        return _result(_access_message(entitlement), kind=navigation.MAIN)
+    if command == "начать диагностику" and not can_start:
+        template = "navigation_paused" if entitlement.can_start else "navigation_no_quota"
+        return _result(texts.TEXT[template], kind=navigation.MAIN)
+    session = _session(db, bot, client, entitlement)
+    if command == "мои обращения":
+        rows = _cases(store, db, session)
+        if not rows:
+            return _result(texts.TEXT["no_history"], kind=navigation.MAIN)
+        message = _menu(session, rows, history=True)
+        _save(db, session)
+        return _result(message, kind=navigation.HISTORY)
+    session.update(selected=None, choices="[]", start_new=1, asked=None)
+    _save(db, session)
+    return _result(texts.TEXT["start_new"], kind=navigation.CASE)
 
 
 def _handle(store, db, session, entitlement, key, digest, raw, payload, target, command, recovery_config):

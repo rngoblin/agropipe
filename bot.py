@@ -1476,7 +1476,8 @@ async def webhook(request: Request):
 
         try:
             public_menu = navigation.public_reply(body, pilot.public_menu_bot)
-            if (not public_menu or pilot.owns_event(event, body)) and pilot.match(event, body):
+            if ((not public_menu or pilot.owns_event(event, body) or pilot.linked_menu(event, body))
+                    and pilot.match(event, body)):
                 owned = store.event_state(event.event_key)
                 forwarded = await pilot.forward(raw_body, request.headers, event, owned)
                 return {"ok": True, "status": "v7_" + forwarded}

@@ -5,7 +5,7 @@ import hmac
 import re
 import httpx
 
-from . import access, max_contact, max_start
+from . import access, max_contact, max_start, navigation
 from .store import Conflict, canonical
 from .provider import strict_json
 
@@ -142,9 +142,11 @@ class IngressBridge:
                 (self.crm_admission or user in self.v7_users or enrolled or phone_event) and user not in self.legacy_users
                 and private
             )
+            linked_menu = (self.dashboard_admission and (enrolled or user in self.v7_users)
+                           and navigation.linked_control(event, bot) is not None)
             if legacy_owned:
                 route = "v66"
-            elif eligible and (self.enabled or phone_event):
+            elif eligible and (self.enabled or phone_event or linked_menu):
                 route = "v7"
             elif user in self.cutover_users or enrolled or not self.legacy_new_events:
                 # Pause new work without transferring ownership or acknowledging it.
@@ -235,7 +237,8 @@ class MAXForwarder:
         ), token)
 
     async def forward(self, raw, headers, *, legacy_owned=False, legacy_completed=False,
-                      legacy_subject=None, legacy_event_type=None, legacy_message_id=None, onboarding=False):
+                      legacy_subject=None, legacy_event_type=None, legacy_message_id=None, onboarding=False,
+                      intake_paused=False):
         route = self.bridge.route(
             raw, headers, legacy_owned=legacy_owned, legacy_event_type=legacy_event_type,
             legacy_subject=legacy_subject, legacy_message_id=legacy_message_id, onboarding=onboarding,
@@ -263,11 +266,14 @@ class MAXForwarder:
             else:
                 message = event["message"]
                 expected_key = _route_key(str(message["recipient"]["user_id"]), message["body"]["mid"])
+            menu = self.bridge.dashboard_admission and navigation.linked_control(event, self.bridge.bot_id)
             async with httpx.AsyncClient(
-                transport=self.transport, trust_env=False, follow_redirects=False, timeout=18 if onboarding or max_contact.is_contact(event) else 5,
+                transport=self.transport, trust_env=False, follow_redirects=False,
+                timeout=18 if onboarding or max_contact.is_contact(event) or menu else 5,
             ) as client:
                 reply = await client.post(self.URL, content=raw, headers={
                     "Content-Type": "application/json", "X-Max-Bot-Api-Secret": self.target_secret,
+                    "X-Agroscan-Intake-Paused": "1" if intake_paused else "0",
                 })
             data = reply.json() if reply.status_code == 200 and len(reply.content) <= 8192 else {}
             statuses = ("persisted", "duplicate")

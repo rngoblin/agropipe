@@ -520,14 +520,37 @@ class CommercialRuntimeTests(unittest.TestCase):
         self.assertEqual((self.crm.charges, self.models), (0, []))
         self.assertNotIn("72025550101", canonical(self.messages))
 
-        self.private("pilot-until", str(int(time.time()) + 600))
-        lifecycle.set_hold(self.store, admin, "inference", False)
-        self.deliveries_allowed()
-        menu = json.loads(self.message("linked-access-menu", subject=30003, text="Мой доступ", photos=False))
-        event = normalize_event(menu)
-        self.assertEqual(asyncio.run(guard.forward(canonical(menu).encode(), self.headers, event, None)), "persisted")
+        phone_reply = next(body for recipient, body in self.messages if recipient == 30003)
+        self.assertNotIn("request_contact", canonical(phone_reply))
+        actions = {
+            "Главное меню": texts.TEXT["main_menu"],
+            "Как пользоваться": texts.TEXT["help"],
+            "Тарифы": texts.TEXT["tariff_link"],
+            "Связаться с поддержкой": texts.TEXT["support_link"],
+            "Мой доступ": "Доступно обращений:",
+            "Мои обращения": texts.TEXT["no_history"],
+            "Начать диагностику": texts.TEXT["navigation_paused"],
+        }
+        for number, (action, expected) in enumerate(actions.items()):
+            raw = self.message(f"linked-{number}", subject=30003, text=action, photos=False)
+            menu = json.loads(raw)
+            event = normalize_event(menu)
+            self.assertTrue(guard.linked_menu(event, menu))
+            for _ in range(2):
+                self.assertEqual(asyncio.run(guard.forward(raw, self.headers, event, None)), "persisted")
+            self.until(lambda: len(self.messages), lambda n: n == 7 + number)
+            recipient, reply = self.messages[-1]
+            self.assertEqual(recipient, 30003)
+            self.assertIn(expected, reply["text"])
+            self.assertNotIn("request_contact", canonical(reply))
+        raw = self.message("linked-case-still-paused", subject=30003, text="Пятна на листьях.", photos=False)
+        with self.assertRaisesRegex(Conflict, "v7_ingress_paused"):
+            asyncio.run(guard.forward(raw, self.headers, normalize_event(json.loads(raw)), None))
+        raw = self.message("linked-menu-with-image", subject=30003, text="Мой доступ")
+        with self.assertRaisesRegex(Conflict, "v7_ingress_paused"):
+            asyncio.run(guard.forward(raw, self.headers, normalize_event(json.loads(raw)), None))
         with self.store.db() as db:
-            self.assertEqual(closed_pilot.members_for(db)["30003"], "org-b")
+            self.assertNotIn("30003", closed_pilot.members_for(db))
         self.assertEqual(self.query("SELECT COUNT(*) FROM cases")[0], 0)
         self.assertEqual((self.crm.charges, self.models), (0, []))
 
@@ -584,6 +607,12 @@ class CommercialRuntimeTests(unittest.TestCase):
                          "persisted")
         self.until(lambda: len(self.messages), lambda n: n == 1)
         self.assertEqual(self.messages[0][1]["text"], texts.TEXT["phone_deferred"])
+        self.assertNotIn("request_contact", canonical(self.messages[0][1]))
+        menu = self.message("check-access-after-expiry", subject=30003, text="Мой доступ", photos=False)
+        self.assertEqual(asyncio.run(guard.forward(menu, self.headers, normalize_event(json.loads(menu)), None)),
+                         "persisted")
+        self.until(lambda: len(self.messages), lambda n: n == 2)
+        self.assertIn("Доступно обращений:", self.messages[-1][1]["text"])
         self.assertEqual(client.post("/internal/max", content=self.message("cannot-start-after-expiry", subject=30003),
                                      headers={"X-Max-Bot-Api-Secret": self.secret}).status_code, 503)
         self.assertEqual((self.crm.charges, self.models), (0, []))
