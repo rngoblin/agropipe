@@ -250,7 +250,8 @@ class CRM:
                 raise ValueError()
             if admin_error:
                 code = data.get("error")
-                raise Conflict(code if code in ("invalid_phone", "phone_conflict") else "crm_admin_rejected")
+                raise Conflict(code if code in ("invalid_phone", "phone_conflict", "max_conflict", "binding_conflict",
+                            "company_archived", "archive_test_only", "company_not_archived", "invalid_category") else "crm_admin_rejected")
             if rejected_photo:
                 if data.get("error") == "invalid_photo_assessment":
                     raise Conflict("crm_photo_contract_rejected")

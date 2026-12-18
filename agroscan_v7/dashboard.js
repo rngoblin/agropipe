@@ -70,6 +70,11 @@ const stateLabel = state => states[state] || 'Состояние не опред
 const enabledLabel = value => value == null ? 'Не настроен' : yes(value) ? 'Открыт' : 'Отозван';
 const planName = code => plans.find(p => p.code === code)?.name || (code === 'FIRST_FREE' ? 'Первое обращение' : code) || neutral;
 const companyName = c => c.company || c.name;
+const categories = {test: 'Тестовые', commercial: 'Коммерческие', internal: 'Внутренние', archived: 'Архивные'};
+const categoryOf = c => c.v7_category || 'test';
+let directoryMatches = null, accessMatches = null;
+const searches = new Map();
+
 const shortCase = id => '№ ' + id.slice(0, 8).toUpperCase();
 const offset = {clients: 0, cases: 0};
 const companyReads = new Map();
@@ -94,6 +99,10 @@ async function api(path, body, blob = false) {
       const {error} = await response.json().catch(() => ({}));
       if (error === "invalid_phone") throw Error("Проверьте номер телефона и код страны.");
       if (error === "phone_conflict") throw Error("Этот номер уже указан в CRM. Откройте существующую карточку и проверьте владельца номера.");
+      if (error === "max_conflict" || error === "binding_conflict") throw Error("MAX ID уже привязан к сотруднику или защищён от изменения. Проверьте существующую привязку.");
+      if (error === "company_archived") throw Error("Компания в архиве. Сначала верните её из архива.");
+      if (error === "archive_test_only") throw Error("Архивировать можно только тестовые компании.");
+      if (error === "invalid_category") throw Error("Выберите корректную категорию компании.");
     }
     const message = {
       401: 'Ключ не принят. Введите ключ своей учётной записи.',
@@ -274,24 +283,46 @@ function navigate(page, resetScroll = true) {
   if (page === 'payments' && !$('payment-details').hasChildNodes()) return showSelectedCompany('payments');
 }
 
-async function showCompanies() {
+async function loadCompanies(query = "") {
   const collected = [];
   const cursors = new Set();
   let after = null;
   do {
-    const data = await crm('directory', after ? {after} : {});
+    const data = await crm('directory', {...(after ? {after} : {}), ...(query ? {query} : {})});
     collected.push(...data.companies);
-    plans = data.plans;
+    if (!query) plans = data.plans;
     after = data.next;
     if (after && cursors.has(after)) throw Error('CRM вернула повтор страницы. Обновите каталог.');
     cursors.add(after);
   } while (after);
-  companies = collected;
-  renderDirectory();
-  syncCompanySelects();
+  return collected;
+}
+
+async function showCompanies() {
+  companies = await loadCompanies();
+  await searchCompanies("clients");
+  await searchCompanies("access");
   renderPlans();
   if (finance) renderFinance();
   renderOverview();
+}
+
+async function searchCompanies(area) {
+  const input = $(area === 'clients' ? 'company-search' : 'access-company-search');
+  const query = input.value.trim();
+  const marker = {};
+  searches.set(area, marker);
+  const matches = query ? await loadCompanies(query) : null;
+  if (searches.get(area) !== marker || input.value.trim() !== query) return;
+  if (area === 'clients') {
+    directoryMatches = matches;
+    offset.clients = 0;
+    renderDirectory();
+  } else {
+    accessMatches = matches;
+    syncCompanySelects();
+    if (currentPage === 'access') await showSelectedCompany('access');
+  }
 }
 
 function renderDirectory() {
@@ -301,17 +332,18 @@ function renderDirectory() {
     add('p', 'Список пока не загружен.', root, 'empty');
     return;
   }
-  const query = $('company-search').value.trim().toLocaleLowerCase('ru');
+  const category = $('company-category-filter').value;
   const filter = $('company-filter').value;
-  const rows = companies.filter(c => {
-    const matchesText = !query || [c.company, c.name].some(v => String(v ?? '').toLocaleLowerCase('ru').includes(query));
+  const rows = (directoryMatches ?? companies).filter(c => {
+    const matchesCategory = category === "all" ? categoryOf(c) !== "archived" : categoryOf(c) === category;
     const status = c.enabled == null ? 'unset' : yes(c.enabled) ? 'enabled' : 'blocked';
-    return matchesText && (filter === 'all' || filter === status);
+    return matchesCategory && (filter === 'all' || filter === status);
   });
   pageRows('clients', rows, $('company-pages'), page => table(root,
-    ['Компания', 'Контактное лицо', 'Доступ', ''], page.map(c => [
+    ['Компания', 'Категория', 'Контактное лицо', 'Доступ', ''], page.map(c => [
       td => add('strong', companyName(c), td),
-      c.name || neutral,
+      categories[categoryOf(c)],
+      td => {add("strong", c.name || neutral, td); if (c.phone) add("small", c.phone, td);},
       td => pill(td, enabledLabel(c.enabled), c.enabled == null ? '' : yes(c.enabled) ? 'good' : 'warn'),
       td => button('Открыть карточку', () => showCompany(String(c.id), true), td, 'link'),
     ]), 'По этому поиску компаний нет.'));
@@ -322,7 +354,16 @@ function syncCompanySelects(preferred = '') {
     const select = $(id);
     const previous = select.value;
     select.replaceChildren();
-    for (const c of companies || []) add('option', companyName(c), select).value = String(c.id);
+    const rows = id === 'payment-company' ? companies : (accessMatches ?? companies);
+    add('option', 'Выберите компанию', select).value = '';
+    for (const [category, label] of Object.entries(categories)) {
+      if (id === 'access-company' && category === 'archived') continue;
+      const group = (rows || []).filter(c => categoryOf(c) === category);
+      if (!group.length) continue;
+      const element = add('optgroup', null, select);
+      element.label = label;
+      for (const c of group) add('option', companyName(c), element).value = String(c.id);
+    }
     select.value = [preferred, previous].find(id => [...select.options].some(option => option.value === id)) ||
       select.options[0]?.value || '';
   }
@@ -426,13 +467,15 @@ async function showCompany(company, focus = false, before = null) {
   button('Закрыть', () => {companyCard = null; root.hidden = true;}, shortcuts, 'quiet');
 
   renderEntitlement(root, data);
-  const edit = add('form', null, fold(root, 'Изменить компанию и основной контакт'), 'form-grid');
-  contactFields(edit, c);
-  formAction(edit, 'Сохранить контакт', async values => {
-    await crm('update_company', {company, ...values}, true);
-    await showCompanies();
-    await showCompany(company);
-  });
+  if (categoryOf(c) !== 'archived') {
+    const edit = add('form', null, fold(root, 'Изменить компанию и основной контакт'), 'form-grid');
+    contactFields(edit, c);
+    formAction(edit, 'Сохранить контакт', async values => {
+      await crm('update_company', {company, ...values}, true);
+      await showCompanies();
+      await showCompany(company);
+    });
+  }
   renderMembers(root, data, () => showCompany(company));
   renderPaymentPanel(root, data, () => showCompany(company), next => showCompany(company, false, next));
   sectionTitle(root, 'История изменений тарифов и квот');
@@ -448,7 +491,7 @@ function renderEntitlement(root, data) {
   const e = data.entitlement;
   const active = yes(data.company.enabled);
   const values = add('div', null, root, 'detail-grid');
-  stat(values, 'Доступ компании', active ? 'Открыт' : 'Отозван', planName(e.plan), 'compact');
+  stat(values, 'Доступ компании', categoryOf(data.company) === 'archived' ? 'В архиве' : active ? 'Открыт' : 'Отозван', categories[categoryOf(data.company)] + ' · ' + planName(e.plan), 'compact');
   stat(values, 'Остаток', e.unlimited ? 'Без ограничения' : number(e.remaining), 'Использовано ' + number(e.used), 'compact');
   stat(values, 'Действует до', date(e.expires_at), '', 'compact');
 }
@@ -458,7 +501,34 @@ function renderMembers(root, data, reload) {
   const active = yes(data.company.enabled);
   const heading = add('div', null, root, 'panel-title block-gap');
   add('h3', 'Сотрудники и MAX', heading);
-  button(active ? 'Отозвать доступ компании' : 'Восстановить доступ компании', async () => {
+  const category = categoryOf(data.company);
+  if (category === 'archived') {
+    button('Вернуть из архива', async () => {
+      await crm('restore_company', {company}, true);
+      $('company-category-filter').value = 'test';
+      await showCompanies();
+      await reload();
+    }, heading);
+  } else {
+    const select = add('select', null, add('label', 'Категория', heading));
+    for (const [value, label] of Object.entries(categories)) {
+      if (value !== 'archived') add('option', label, select).value = value;
+    }
+    select.value = category;
+    button('Сохранить категорию', async () => {
+      await crm('company_category', {company, category: select.value}, true);
+      await showCompanies();
+      await reload();
+    }, heading);
+    if (category === 'test') button('В архив', async () => {
+      if (!confirm('Архивировать тестовую компанию? Доступ всех сотрудников будет закрыт, история сохранится.')) return;
+      await crm('archive_company', {company}, true);
+      $('company-category-filter').value = 'archived';
+      await showCompanies();
+      await reload();
+    }, heading, 'danger');
+  }
+  if (category !== 'archived') button(active ? 'Отозвать доступ компании' : 'Восстановить доступ компании', async () => {
     if (active && !confirm('Отозвать доступ для всей компании?')) return;
     await crm('company_access', {company, enabled: !active}, true);
     await showCompanies();
@@ -468,7 +538,7 @@ function renderMembers(root, data, reload) {
   function employee(parent, record) {
     const form = add('form', null, parent, 'form-grid');
     field(form, 'Имя', 'name', 'text', record?.contact_name, true, 160);
-    const phone = field(form, 'Телефон', 'phone', 'tel', record?.phone, false, 80);
+    const phone = field(form, 'Телефон', 'phone', 'tel', record?.phone, !record, 80);
     phone.readOnly = Boolean(record?.max_user && record?.phone);
     field(form, 'Эл. почта', 'email', 'email', record?.email, false, 190);
     const tech = field(form, 'Технический доступ владельца', 'technical', 'checkbox');
@@ -489,14 +559,29 @@ function renderMembers(root, data, reload) {
     financial_hold: 'Подключение ждёт финансового допуска', capacity_reached: 'Лимит участников достигнут',
     binding_conflict: 'MAX ID закреплён за другой компанией', route_unavailable: 'Подключение MAX пока недоступно',
   };
-  table(root, ['Сотрудник', 'MAX ID', 'Доступ в MAX', 'Управление'], data.members.map(member => [
+  const search = field(root, 'Поиск сотрудников', 'member-search', 'search', '', false, 100);
+  search.placeholder = 'Имя или телефон';
+  const list = add('div', null, root);
+  const render = () => {
+    list.replaceChildren();
+    const query = search.value.trim().toLocaleLowerCase('ru');
+    const digits = query.replace(/[^0-9]/g, '').replace(/^8([0-9]{10})$/, '7$1');
+    const members = data.members.filter(member => {
+      const phone = String(member.phone || '');
+      return !query || String(member.contact_name || '').toLocaleLowerCase('ru').includes(query)
+        || phone.includes(query) || (/^[+0-9 ().-]+$/.test(query) && digits
+            && phone.replace(/[^0-9]/g, '').replace(/^8([0-9]{10})$/, '7$1').includes(digits));
+    });
+    table(list, ['Сотрудник', 'Телефон', 'MAX ID', 'Доступ в MAX', 'Управление'], members.map(member => [
     td => {
       add('strong', member.contact_name || 'Сотрудник CRM', td);
       if (yes(member.technical)) add('small', 'Технический доступ владельца', td);
     },
+    member.phone || neutral,
     member.max_user || 'Не привязан',
     td => pill(td, routes[member.v7_route] || 'Статус уточняется', member.v7_route === 'routed' ? 'good' : 'warn'),
     td => {
+      if (category === 'archived') {add('span', 'В архиве', td); return;}
       button(yes(member.active) ? 'Отозвать' : 'Восстановить', async () => {
         if (yes(member.active) && !confirm('Отозвать доступ этого сотрудника?')) return;
         await crm('employee_access', {company, employee: String(member.id), enabled: !yes(member.active)}, true);
@@ -504,8 +589,11 @@ function renderMembers(root, data, reload) {
       }, td, 'link');
       employee(fold(td, 'Редактировать'), member);
     },
-  ]), 'Сотрудников ещё нет.');
-  employee(fold(root, 'Добавить контакт или сотрудника'));
+  ]), 'Сотрудники не найдены.');
+  };
+  search.oninput = render;
+  render();
+  if (category !== 'archived') employee(fold(root, 'Добавить сотрудника по телефону'));
 }
 
 function grantForm(root, company, reload) {
@@ -524,9 +612,9 @@ function grantForm(root, company, reload) {
 function renderPaymentPanel(root, data, reload, page, title = true) {
   const company = String(data.company.id);
   if (title) sectionTitle(root, 'Оплаты, тариф и квота');
-  grantForm(root, company, reload);
+  if (categoryOf(data.company) !== 'archived') grantForm(root, company, reload);
   const paid = plans.filter(p => yes(p.active) && Number(p.price) > 0);
-  if (paid.length) {
+  if (paid.length && categoryOf(data.company) !== 'archived') {
     const assign = add('form', null, fold(root, 'Назначить тариф или продлить подписку'), 'form-grid');
     choices(assign, 'Платный тариф', paid);
     field(assign, 'Номер счёта или ссылка учёта', 'reference', 'text', '', true, 190);
@@ -579,6 +667,12 @@ function renderTariffHistory(root, rows = []) {
 }
 
 async function openCompanySection(area, company) {
+  if (area === 'access' && $('access-company-search').value) {
+    $('access-company-search').value = '';
+    accessMatches = null;
+    searches.delete('access');
+    syncCompanySelects();
+  }
   $(area === 'access' ? 'manage-access-company' : 'payment-company').value = company;
   companyReads.set(area, null);
   const root = $(area === 'access' ? 'access-details' : 'payment-details');
@@ -1134,15 +1228,31 @@ document.querySelectorAll('[data-tab]').forEach(link => {
 window.addEventListener('hashchange', safe(() => {if (snapshot) return navigate(location.hash.slice(1));}));
 $('to-system').onclick = safe(() => navigate('system'));
 $('to-cases').onclick = safe(() => navigate('cases'));
-$('open-create-company').onclick = () => {
-  $('company-create').hidden = false;
+let createFrom = 'clients';
+function openCreateCompany(area) {
+  createFrom = area;
+  const panel = $('company-create');
+  if (area === 'access') $('access-form').closest('.panel').before(panel);
+  else $('page-clients').querySelector('.page-head').after(panel);
+  panel.hidden = false;
   $('create-company').querySelector('input').focus();
-};
+}
+$('open-create-company').onclick = () => openCreateCompany('clients');
+$('access-create-company').onclick = () => openCreateCompany('access');
 $('close-create-company').onclick = () => {$('company-create').hidden = true;};
 $('clients-reload').onclick = safe(showCompanies);
 $('plans-reload').onclick = safe(showCompanies);
 $('finance-reload').onclick = safe(showFinance);
-$('company-search').oninput = $('company-filter').onchange = () => {offset.clients = 0; renderDirectory();};
+function bindCompanySearch(id, area) {
+  let timer;
+  $(id).oninput = () => {
+    clearTimeout(timer);
+    timer = setTimeout(safe(() => searchCompanies(area)), 300);
+  };
+}
+bindCompanySearch('company-search', 'clients');
+bindCompanySearch('access-company-search', 'access');
+$('company-category-filter').onchange = $('company-filter').onchange = () => {offset.clients = 0; renderDirectory();};
 $('case-search').oninput = $('case-filter').onchange = () => {offset.cases = 0; renderCaseList();};
 $('access-kind').onchange = $('access-plan').onchange = configureAccess;
 $('manage-access-company').onchange = safe(() => showSelectedCompany('access'));
@@ -1156,8 +1266,20 @@ formAction($('create-company'), 'Создать компанию', async data =>
   const reply = await crm('create_company', data, true);
   $('create-company').reset();
   $('company-create').hidden = true;
-  await showCompanies();
-  await showCompany(reply.company, true);
+  if (createFrom === 'access') {
+    $('access-company-search').value = '';
+    accessMatches = null;
+    await showCompanies();
+    syncCompanySelects(String(reply.company));
+    $('access-form').elements.name.value = data.name;
+    $('access-form').elements.phone.value = data.phone || '';
+    await showSelectedCompany('access');
+  } else {
+    $('company-search').value = '';
+    $('company-category-filter').value = data.category;
+    await showCompanies();
+    await showCompany(reply.company, true);
+  }
 });
 function financeAuditTerms(reference) {
   try {

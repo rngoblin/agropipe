@@ -83,7 +83,8 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
 
     @app.exception_handler(Conflict)
     async def conflict(request, exc):
-        if str(exc) in ("invalid_phone", "phone_conflict"):
+        if str(exc) in ("invalid_phone", "phone_conflict", "max_conflict", "binding_conflict",
+                            "company_archived", "archive_test_only", "company_not_archived", "invalid_category"):
             return JSONResponse({"error": str(exc)}, status_code=409)
         status = 503 if str(exc) == "crm_unavailable" else 409
         return Response("Operation rejected", status)

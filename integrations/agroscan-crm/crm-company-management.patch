@@ -1,0 +1,185 @@
+diff --git a/app/v7_commercial.php b/app/v7_commercial.php
+index 77d8ca0..5084f3b 100644
+--- a/app/v7_commercial.php
++++ b/app/v7_commercial.php
+@@ -34,12 +34,12 @@ function v7Member(array $body, bool $lock = false): array {
+     $bot = v7Reference($body['bot'] ?? null, '/\A[a-zA-Z0-9_-]{1,80}\z/D');
+     $subject = v7Reference($body['max_user'] ?? null, '/\A[1-9][0-9]{0,19}\z/D');
+     $member = db(
+-        'SELECT m.id AS membership_id,m.active,m.technical,c.id,a.enabled,c.first_free_used
++        'SELECT m.id AS membership_id,m.active,m.technical,c.id,a.enabled,c.first_free_used,c.v7_category
+          FROM v7_max_memberships m JOIN clients c ON c.id=m.client_id
+          JOIN v7_max_access a ON a.client_id=c.id WHERE m.bot=? AND m.max_user=?'
+         . ($lock ? ' FOR UPDATE' : ''), [$bot,$subject]
+     )->fetch();
+-    if (!$member || !(bool)$member['active'] || !(bool)$member['enabled']) {
++    if (!$member || !(bool)$member['active'] || !(bool)$member['enabled'] || $member['v7_category']==='archived') {
+         throw new DomainException('access_denied', 403);
+     }
+     return $member;
+diff --git a/app/v7_dashboard.php b/app/v7_dashboard.php
+index 1793a9c..5d1a526 100644
+--- a/app/v7_dashboard.php
++++ b/app/v7_dashboard.php
+@@ -60,7 +60,7 @@ function dashboardExpiry(mixed $value, bool $required = false): ?string {
+ }
+
+ function dashboardCompany(int $company, bool $lock = false): array {
+-    $client = db('SELECT id,name,company,phone,email,first_free_used FROM clients WHERE id=?'
++    $client = db('SELECT id,name,company,phone,email,first_free_used,v7_category FROM clients WHERE id=?'
+         . ($lock ? ' FOR UPDATE' : ''), [$company])->fetch();
+     if (!$client) {
+         dashboardError('company_missing', 404);
+@@ -85,13 +85,43 @@ function dashboardPlan(mixed $name, bool $active = true): array {
+     return $plan;
+ }
+
++function dashboardCategory(mixed $value): string {
++    if (!in_array($value, ['test','commercial','internal'], true)) {
++        dashboardError('invalid_category');
++    }
++    return $value;
++}
++
++function dashboardSearchPhone(string $query): string {
++    if (!preg_match('/\A[+0-9 ().-]+\z/D', $query)) {
++        return '';
++    }
++    $digits = preg_replace('/[^0-9]/', '', $query);
++    if (strlen($digits) === 11 && $query[0] !== '+' && $digits[0] === '8') {
++        $digits = '7'.substr($digits, 1);
++    }
++    return $digits;
++}
++
+ function dashboardRead(array $body, string $bot): array {
+     switch ($body['action'] ?? '') {
+     case 'directory':
+         $after = isset($body['after']) ? dashboardId($body['after']) : 0;
++        $query = dashboardText($body['query'] ?? '', 100);
++        $where = '';
++        $params = [$after];
++        if ($query !== '') {
++            $digits = dashboardSearchPhone($query);
++            $where = " AND (INSTR(LOWER(c.company),LOWER(?))>0 OR INSTR(LOWER(c.name),LOWER(?))>0
++                OR INSTR(c.phone,?)>0 OR (?<>'' AND INSTR(c.v7_phone_key,?)>0)
++                OR EXISTS(SELECT 1 FROM v7_max_memberships m WHERE m.client_id=c.id AND m.bot=?
++                    AND (INSTR(LOWER(m.contact_name),LOWER(?))>0 OR INSTR(m.phone,?)>0
++                        OR (?<>'' AND INSTR(m.phone_key,?)>0))))";
++            array_push($params,$query,$query,$query,$digits,$digits,$bot,$query,$query,$digits,$digits);
++        }
+         $companies = db(
+-            "SELECT c.id,c.name,c.company,a.enabled FROM clients c
+-             LEFT JOIN v7_max_access a ON a.client_id=c.id WHERE c.id>? ORDER BY c.id LIMIT 51", [$after]
++            "SELECT c.id,c.name,c.company,c.phone,c.v7_category,a.enabled FROM clients c
++             LEFT JOIN v7_max_access a ON a.client_id=c.id WHERE c.id>?".$where." ORDER BY c.id LIMIT 51", $params
+         )->fetchAll();
+         $more = count($companies) > 50;
+         $companies = array_slice($companies,0,50);
+@@ -256,8 +286,8 @@ function dashboardMutation(array $body, string $bot, array $owners, string $acto
+             $phone = v7Phone($phone);
+             v7PhoneAvailable($bot, $phone);
+         }
+-        db('INSERT INTO clients(name,phone,email,company) VALUES(?,?,?,?)',
+-            [$name,$phone,$email,dashboardText($body['company_name'] ?? '',190,true)]);
++        db('INSERT INTO clients(name,phone,email,company,v7_category) VALUES(?,?,?,?,?)',
++            [$name,$phone,$email,dashboardText($body['company_name'] ?? '',190,true),dashboardCategory($body['category'] ?? 'test')]);
+         $company = (int)$pdo->lastInsertId();
+         db('INSERT INTO v7_max_access(client_id,enabled) VALUES(?,1)',[$company]);
+         return ['company'=>(string)$company] + ($phone === '' ? [] : dashboardInvitePhone($company,$bot,$name,$phone));
+@@ -265,7 +295,28 @@ function dashboardMutation(array $body, string $bot, array $owners, string $acto
+     $company = dashboardId($body['company'] ?? null);
+     $oldCompany = dashboardCompany($company,true);
+     $answer = ['company'=>(string)$company];
++    if ($oldCompany['v7_category']==='archived' && !in_array($action, ['restore_company','confirm_payment','update_allowance'],true)) {
++        dashboardError('company_archived',409);
++    }
+     switch ($action) {
++    case 'company_category':
++        db('UPDATE clients SET v7_category=? WHERE id=?',[dashboardCategory($body['category'] ?? null),$company]);
++        return $answer;
++    case 'archive_company':
++        if ($oldCompany['v7_category']!=='test') {
++            dashboardError('archive_test_only',409);
++        }
++        db("UPDATE clients SET v7_category='archived' WHERE id=?",[$company]);
++        db('INSERT INTO v7_max_access(client_id,enabled) VALUES(?,0) ON DUPLICATE KEY UPDATE enabled=0',[$company]);
++        return $answer;
++    case 'restore_company':
++        if ($oldCompany['v7_category']!=='archived') {
++            dashboardError('company_not_archived',409);
++        }
++        // Explicitly reopen company access separately; individual employee flags remain intact.
++        db("UPDATE clients SET v7_category='test' WHERE id=?",[$company]);
++        db('UPDATE v7_max_access SET enabled=0 WHERE client_id=?',[$company]);
++        return $answer;
+     case 'update_company':
+         [$name,$phone,$email] = dashboardContact($body);
+         if ($phone !== '' && $phone !== $oldCompany['phone']) {
+@@ -320,6 +371,12 @@ function dashboardMutation(array $body, string $bot, array $owners, string $acto
+             v7Reference($max,'/\A[1-9][0-9]{0,19}\z/D');
+         }
+         $technical = dashboardBool($body['technical'] ?? false);
++        if ($max !== null) {
++            $occupied = db('SELECT id FROM v7_max_memberships WHERE bot=? AND max_user=? FOR UPDATE',[$bot,$max])->fetchColumn();
++            if ($occupied && (int)$occupied !== $member) {
++                dashboardError('max_conflict',409);
++            }
++        }
+         if ($technical && ($max === null || !in_array($max,$owners,true))) {
+             dashboardError('technical_identity_denied',403);
+         }
+@@ -330,9 +387,14 @@ function dashboardMutation(array $body, string $bot, array $owners, string $acto
+             if ($contact[1] !== '') {
+                 $contact[1] = v7Phone($contact[1]);
+                 v7PhoneAvailable($bot,$contact[1],$company);
++                if (v7PhoneCompanies($contact[1]) && db("SELECT 1 FROM v7_max_memberships
++                    WHERE client_id=? AND bot=? AND phone_key='' AND max_user IS NOT NULL AND technical=0
++                    LIMIT 1 FOR UPDATE",[$company,$bot])->fetchColumn()) {
++                    dashboardError('phone_conflict',409);
++                }
+             }
+-            db('INSERT INTO v7_max_memberships(client_id,bot,max_user,active,contact_name,phone,email,technical)
+-                VALUES(?,?,?,1,?,?,?,?)',[$company,$bot,$max,...$contact,$technical]);
++            db('INSERT INTO v7_max_memberships(client_id,bot,max_user,active,contact_name,phone,email,technical,phone_claimable)
++                VALUES(?,?,?,1,?,?,?,?,?)',[$company,$bot,$max,...$contact,$technical,(int)($max===null && $contact[1]!=='' && !$technical)]);
+             return $answer+['employee'=>(string)$pdo->lastInsertId()];
+         }
+         $old = db('SELECT max_user,technical,phone,phone_claimable FROM v7_max_memberships WHERE id=? AND client_id=? AND bot=? FOR UPDATE',
+@@ -355,8 +417,8 @@ function dashboardMutation(array $body, string $bot, array $owners, string $acto
+                 v7PhoneAvailable($bot,$contact[1],$company,$member);
+             }
+         }
+-        db('UPDATE v7_max_memberships SET max_user=?,contact_name=?,phone=?,email=?,technical=? WHERE id=?',
+-            [$max,...$contact,$technical,$member]);
++        db('UPDATE v7_max_memberships SET max_user=?,contact_name=?,phone=?,email=?,technical=?,phone_claimable=? WHERE id=?',
++            [$max,...$contact,$technical,(int)($old['phone_claimable'] || ($max===null && $contact[1]!=='' && !$technical)),$member]);
+         return $answer+['employee'=>(string)$member];
+     case 'employee_access':
+         $member = dashboardId($body['employee'] ?? null);
+diff --git a/app/v7_phone.php b/app/v7_phone.php
+index 55d11c4..3657b26 100644
+--- a/app/v7_phone.php
++++ b/app/v7_phone.php
+@@ -52,7 +52,7 @@ function v7LinkPhone(array $body, mixed $configuredBot): array {
+     if (count($members) !== 1 || !$member || !$member['active'] || $member['technical']
+         || count($companies) > 1 || ($companies && (int)$companies[0] !== (int)$member['client_id'])
+         || (isset($body['company']) && $body['company'] !== (string)$member['client_id'])
+-        || !(bool)db('SELECT enabled FROM v7_max_access WHERE client_id=? FOR UPDATE', [$member['client_id']])->fetchColumn()) {
++        || !(bool)db('SELECT a.enabled AND c.v7_category<>\'archived\' FROM v7_max_access a JOIN clients c ON c.id=a.client_id WHERE a.client_id=? FOR UPDATE', [$member['client_id']])->fetchColumn()) {
+         throw new DomainException('access_denied', 403);
+     }
+     $id = (int)$member['id'];
+diff --git a/database/migrations/010_v7_company_categories.sql b/database/migrations/010_v7_company_categories.sql
+new file mode 100644
+index 0000000..9cc12d6
+--- /dev/null
++++ b/database/migrations/010_v7_company_categories.sql
+@@ -0,0 +1,7 @@
++-- Classify existing cards without touching access, memberships, payments or cases.
++ALTER TABLE clients ADD COLUMN v7_category ENUM('test','commercial','internal','archived') NOT NULL DEFAULT 'test';
++UPDATE clients c SET v7_category=CASE
++  WHEN EXISTS(SELECT 1 FROM payments p WHERE p.client_id=c.id AND p.status='PAID' AND p.amount>0) THEN 'commercial'
++  WHEN EXISTS(SELECT 1 FROM v7_max_memberships m WHERE m.client_id=c.id AND m.technical=1)
++    AND NOT EXISTS(SELECT 1 FROM v7_max_memberships m WHERE m.client_id=c.id AND m.technical=0) THEN 'internal'
++  ELSE 'test' END;

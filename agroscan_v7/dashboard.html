@@ -238,10 +238,12 @@
             <form id="create-company" class="form-grid">
               <label>Компания<input name="company_name" required maxlength="190"></label><label>Контактное лицо<input name="name" required maxlength="160"></label>
               <label>Номер телефона в MAX<input name="phone" type="tel" autocomplete="tel" maxlength="40"></label><label>Эл. почта<input name="email" type="email" maxlength="190"></label>
+              <label>Категория<select name="category"><option value="test">Тестовая</option><option value="commercial">Коммерческая</option><option value="internal">Внутренняя</option></select></label>
               <button type="submit">Создать компанию</button>
             </form>
           </div>
-          <section class="panel"><div class="toolbar"><label class="search">Поиск по названию или контакту<input id="company-search" type="search" placeholder="Название компании или имя"></label>
+          <section class="panel"><div class="toolbar"><label class="search">Поиск компаний и сотрудников<input id="company-search" type="search" maxlength="100" placeholder="Название, имя или телефон"></label>
+            <label>Категория<select id="company-category-filter"><option value="all">Все активные категории</option><option value="test">Тестовые</option><option value="commercial">Коммерческие</option><option value="internal">Внутренние</option><option value="archived">Архивные</option></select></label>
             <label>Состояние доступа<select id="company-filter"><option value="all">Все компании</option><option value="enabled">Доступ открыт</option><option value="blocked">Доступ отозван</option><option value="unset">Доступ не настроен</option></select></label>
             <button type="button" id="clients-reload">Обновить список</button></div>
             <div id="company-list"></div><div id="company-pages" class="actions table-footer"></div>
@@ -254,8 +256,9 @@
           <div id="crm-access" hidden>
             <section class="panel access-form">
               <div class="panel-title"><h2>Выдать доступ</h2></div>
+              <div class="toolbar"><label class="search">Поиск компании или сотрудника<input id="access-company-search" type="search" maxlength="100" placeholder="Название, имя или телефон"></label></div>
               <form id="access-form" class="form-grid">
-                <label>Компания<select name="company" id="access-company" required></select></label>
+                <div class="toolbar wide"><label class="search">Компания<select name="company" id="access-company" required></select></label><button id="access-create-company" class="primary" type="button">+ Создать компанию</button></div>
                 <label id="access-phone-label">Номер телефона в MAX<input name="phone" id="access-phone" type="tel" autocomplete="tel" maxlength="40" required></label>
                 <label id="access-max-label" hidden>MAX ID владельца<input name="max_user" id="access-max" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,19}" maxlength="20" disabled></label>
                 <label>Контактное лицо<input name="name" maxlength="160" required></label>

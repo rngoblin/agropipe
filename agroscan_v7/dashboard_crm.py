@@ -9,13 +9,16 @@ from .closed_e2e import INPUT_RATE, OUTPUT_RATE, priced_usage_micro
 from .store import Conflict
 
 READ_FIELDS = {
-    "directory": (set(), {"after"}),
+    "directory": (set(), {"after", "query"}),
     "company": ({"company"}, {"before"}),
     "metrics": (set(), set()),
 }
 WRITE_FIELDS = {
-    "create_company": ({"company_name", "name"}, {"email", "phone"}),
+    "create_company": ({"company_name", "name"}, {"email", "phone", "category"}),
     "update_company": ({"company", "company_name", "name"}, {"email", "phone"}),
+    "company_category": ({"company", "category"}, set()),
+    "archive_company": ({"company"}, set()),
+    "restore_company": ({"company"}, set()),
     "company_access": ({"company", "enabled"}, set()),
     "employee": ({"company", "name"}, {"employee", "email", "phone", "max_user", "technical"}),
     "employee_access": ({"company", "employee", "enabled"}, set()),
