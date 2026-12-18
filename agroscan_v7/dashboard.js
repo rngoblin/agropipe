@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
-const tabs = {overview: 'Обзор', clients: 'Клиенты', access: 'Доступы', plans: 'Тарифы',
+const tabs = {overview: 'Обзор', clients: 'Клиенты', access: 'Доступы', activity: 'Активность клиентов', plans: 'Тарифы',
   cases: 'Обращения', payments: 'Оплаты', finance: 'Финансы', system: 'Состояние системы', settings: 'Настройки'};
 const states = {
   RECEIVED: 'Принято', NORMALIZING: 'Обработка фотографий', OBSERVING: 'Извлечение наблюдений',
@@ -88,7 +88,7 @@ async function api(path, body, blob = false) {
     headers: {Authorization: 'Bearer ' + key, ...(body ? {'Content-Type': 'application/json'} : {})},
     body: body ? JSON.stringify(body) : undefined,
     cache: 'no-store',
-    ...(path === '/api/clients' && !body?.request_id ? {signal: AbortSignal.timeout(12000)} : {}),
+    ...((path === '/api/clients' && !body?.request_id || path.startsWith('/api/activity?')) ? {signal: AbortSignal.timeout(20000)} : {}),
   });
   if (!response.ok) {
     if (path === '/api/finance' && response.status === 409) {
@@ -279,6 +279,7 @@ function navigate(page, resetScroll = true) {
   }
   document.querySelectorAll('[data-page]').forEach(section => { section.hidden = section.dataset.page !== page; });
   if (changed && resetScroll) window.scrollTo(0, 0);
+  if (page === 'activity' && managed && admin) return refreshActivity();
   if (page === 'access' && managed && !$('access-details').hasChildNodes()) return showSelectedCompany('access');
   if (page === 'payments' && !$('payment-details').hasChildNodes()) return showSelectedCompany('payments');
 }
@@ -1326,3 +1327,171 @@ $('grants').onclick = safe(async () => {
   ]));
 });
 $('revoke').onclick = safe(() => command({command: 'revoke', grant_id: $('grant').value}));
+
+const activitySeries = [
+  {label: 'Активные пользователи', color: '#237650'},
+  {label: 'Взаимодействия', color: '#4984bb'},
+  {label: 'Начато диагностик', color: '#b98325'},
+  {label: 'Заключения доставлены', color: '#7962a8'},
+];
+let activityData = null, activityMinute = null, activityRequest = 0, activityLoading = false;
+const activityVisible = activitySeries.map(() => true);
+const activityExpanded = new Set();
+const activityCategories = {...categories, unlinked: 'Без привязки'};
+const activityInputs = ['period', 'category', 'company', 'employee'];
+const activityFormat = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 2});
+function activityOptions(select, items, placeholder) {
+  const previous = select.value;
+  select.replaceChildren();
+  add('option', placeholder, select).value = '';
+  for (const item of items) add('option', item.name, select).value = item.id;
+  if (items.some(item => item.id === previous)) select.value = previous;
+}
+function activityFilters() {
+  if (!activityData) return;
+  const category = $('activity-category').value;
+  const companies = activityData.options.filter(group => !category || group.category === category);
+  activityOptions($('activity-company'), companies, 'Все компании');
+  const company = $('activity-company').value;
+  const employees = companies.filter(group => !company || company === group.id)
+    .flatMap(group => group.members.map(member => ({id: member.id, name: company ? member.name : group.name + ' · ' + member.name})));
+  activityOptions($('activity-employee'), employees, 'Все сотрудники');
+}
+function activityMetrics(data) {
+  const m = data.metrics, root = $('activity-metrics');
+  root.replaceChildren();
+  const fmt = value => value == null ? neutral : activityFormat.format(value);
+  const pct = value => value == null ? neutral : fmt(value) + '%';
+  stat(root, 'Активны за сутки', fmt(m.daily), 'Последние 24 часа', 'accent');
+  stat(root, 'Активны за неделю', fmt(m.weekly), 'Последние 7 дней');
+  stat(root, 'Активны за месяц', fmt(m.monthly), 'Последние 30 дней');
+  stat(root, 'Взаимодействия', fmt(m.interactions), fmt(m.active) + ' уникальных за период');
+  stat(root, 'Новые пользователи', fmt(m.new), 'Впервые в известных данных');
+  stat(root, 'Вернувшиеся', fmt(m.returning), 'Ранее были активны');
+  stat(root, 'Обращений на пользователя', fmt(m.average), 'Начатые кейсы / активные или начавшие кейс');
+  stat(root, 'Диагностики завершены', pct(m.completion), fmt(m.started) + ' начато за период');
+  stat(root, 'Конверсия запуска в PDF', pct(m.conversion), fmt(m.launch_users) + ' пользователей запустили бота');
+  stat(root, 'Заключения доставлены', fmt(m.completed), 'Первое подтверждение MAX за период');
+}
+function activityCompanies(data) {
+  const root = $('activity-companies');
+  root.replaceChildren();
+  const sorted = [...data.companies].sort((a,b) => (b.last || 0) - (a.last || 0));
+  if (!sorted.length) {add('p', 'Нет компаний по выбранным фильтрам.', root, 'empty'); return;}
+  const t = add('table', null, add('div', null, root, 'scroll'));
+  const head = add('tr', null, add('thead', null, t));
+  for (const caption of ['Компания', 'Сотрудники', 'Активные', 'Диагностики', 'Последняя активность']) add('th', caption, head).scope = 'col';
+  const body = add('tbody', null, t);
+  for (const group of sorted) {
+    const row = add('tr', null, body), name = add('td', null, row);
+    const toggle = button(group.name, () => {}, name, 'link');
+    add('small', activityCategories[group.category], name);
+    add('td', number(group.members.length), row);
+    add('td', number(group.active), row);
+    const cases = add('td', number(group.started), row);
+    add('small', number(group.completed) + ' доставлено', cases);
+    add('td', group.last == null ? neutral : date(group.last), row);
+    const detail = add('tr', null, body, 'activity-detail');
+    const cell = add('td', null, detail); cell.colSpan = 5;
+    table(cell, ['Сотрудник', 'Взаимодействия', 'Начато', 'Доставлено', 'Последняя активность'],
+      group.members.map(member => [member.name, number(member.interactions), number(member.started),
+        number(member.completed), member.last == null ? neutral : date(member.last)]), 'Сотрудников нет.');
+    const sync = () => {detail.hidden = !activityExpanded.has(group.id); toggle.setAttribute('aria-expanded', String(!detail.hidden));};
+    toggle.onclick = () => {if (activityExpanded.has(group.id)) activityExpanded.delete(group.id); else activityExpanded.add(group.id); sync();};
+    sync();
+  }
+}
+function activityChart() {
+  if (!activityData || currentPage !== 'activity') return;
+  const canvas = $('activity-chart');
+  const bounds = canvas.getBoundingClientRect();
+  if (bounds.width < 100) return;
+  const width = bounds.width, height = bounds.height, scale = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
+  const ctx = canvas.getContext('2d'); ctx.scale(scale, scale);
+  const start = Math.floor(activityData.since / 60) * 60, end = Math.floor(activityData.until / 60) * 60;
+  const values = new Map(activityData.series.map(point => [point[0], point.slice(1)]));
+  const zeros = [0,0,0,0];
+  const left = 44, right = 18, top = 16, bottom = 39;
+  const x = t => left + (t - start) / Math.max(60,end - start) * (width - left - right);
+  let max = 4;
+  for (const point of values.values()) for (let i=0; i<4; i++) if (activityVisible[i]) max = Math.max(max, point[i]);
+  const step = Math.max(1, Math.ceil(max / 4)); max = 4 * step;
+  const y = n => height - bottom - n / max * (height - top - bottom);
+  ctx.font = '12px system-ui'; ctx.fillStyle = '#63716a'; ctx.strokeStyle = '#e2e8e3';
+  ctx.textAlign = 'right';
+  for (let n=0; n<=max; n+=step) {
+    ctx.beginPath(); ctx.moveTo(left,y(n)); ctx.lineTo(width-right,y(n)); ctx.stroke(); ctx.fillText(number(n),left-9,y(n)+4);
+  }
+  ctx.textAlign = 'center';
+  const labels = width < 500 ? 3 : 5;
+  for (let i=0; i<labels; i++) {
+    const t = start + (end-start)*i/(labels-1);
+    const label = (end-start > 86400 ? calendarDate(t).slice(5).replace('-', '.') + ' ' : '') + clock.format(new Date(t*1000));
+    ctx.fillText(label, Math.max(left+12,Math.min(width-right-20,x(t))), height-13);
+  }
+  for (let i=0; i<4; i++) {
+    if (!activityVisible[i]) continue;
+    ctx.strokeStyle = activitySeries[i].color; ctx.lineWidth = 1.6; ctx.beginPath();
+    for (let t=start;t<=end;t+=60) {
+      const level = y((values.get(t) || zeros)[i]);
+      if (t===start) ctx.moveTo(x(t),level); else ctx.lineTo(x(t),level);
+    }
+    ctx.stroke();
+  }
+  const minute = Math.max(start,Math.min(end,activityMinute ?? end));
+  ctx.strokeStyle='#c1cdc3'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(x(minute),top); ctx.lineTo(x(minute),height-bottom); ctx.stroke();
+  const point=values.get(minute) || zeros;
+  for (let i=0;i<4;i++) if (activityVisible[i]) {
+    ctx.fillStyle=activitySeries[i].color; ctx.beginPath(); ctx.arc(x(minute),y(point[i]),3.2,0,2*Math.PI); ctx.fill();
+  }
+  $('activity-readout').textContent = date(minute) + ' · ' + activitySeries.map((series,i) => series.label + ' ' + number(point[i])).join('  ·  ');
+}
+function activityRender(data) {
+  activityData = data;
+  activityFilters(); activityMetrics(data); activityCompanies(data); activityChart();
+  $('activity-updated').textContent = 'Обновлено ' + clock.format(new Date(data.until * 1000)) + ' МСК · каждые 30 сек.';
+  $('activity-coverage').textContent = 'Сбор входящих событий включён с ' + date(data.coverage_since) + '. Ранее — только сохранившиеся подтверждённые входящие события' +
+    (data.first_known ? ' (первое известное: ' + date(data.first_known) + ')' : '') +
+    '. Категория и принадлежность — по текущей CRM. Завершение — первое подтверждение доставки PDF от MAX. Конверсия — среди запустивших бота за период, получивших PDF после запуска. Процент завершения рассчитан по обращениям, начатым за период.';
+}
+async function refreshActivity(force = false) {
+  if (!key || !managed || !admin || currentPage !== 'activity' || (activityLoading && !force)) return;
+  const sequence = ++activityRequest;
+  activityLoading = true;
+  const params = new URLSearchParams(activityInputs.map(name => [name, $('activity-' + name).value]));
+  try {
+    const data = await api('/api/activity?' + params);
+    if (sequence === activityRequest && currentPage === 'activity') activityRender(data);
+  } catch (error) {
+    if (sequence === activityRequest && currentPage === 'activity') $('activity-updated').textContent = 'Не удалось обновить: ' + error.message;
+  } finally {if (sequence === activityRequest) activityLoading = false;}
+}
+for (const [i, series] of activitySeries.entries()) {
+  const label = add('label', null, $('activity-legend'));
+  const input = add('input', null, label); input.type = 'checkbox'; input.checked = true;
+  const swatch = add('span', null, label, 'activity-swatch'); swatch.style.backgroundColor = series.color;
+  add('span', series.label, label);
+  input.onchange = () => {activityVisible[i]=input.checked; activityChart();};
+}
+for (const name of activityInputs) $('activity-' + name).onchange = () => {
+  if (name === 'category' || name === 'company') $('activity-employee').value = '';
+  activityFilters(); activityMinute = null; refreshActivity(true);
+};
+$('activity-reload').onclick = () => refreshActivity(true);
+$('activity-chart').onpointermove = event => {
+  if (!activityData) return;
+  const b = event.currentTarget.getBoundingClientRect();
+  const fraction = Math.max(0, Math.min(1, (event.clientX - b.left - 44) / Math.max(1,b.width - 62)));
+  activityMinute = Math.round((activityData.since + fraction*(activityData.until-activityData.since))/60)*60;
+  activityChart();
+};
+$('activity-chart').onkeydown = event => {
+  if (!activityData || !['ArrowLeft','ArrowRight'].includes(event.key)) return;
+  event.preventDefault();
+  activityMinute = Math.max(Math.floor(activityData.since/60)*60, Math.min(Math.floor(activityData.until/60)*60,
+    (activityMinute ?? Math.floor(activityData.until/60)*60) + (event.key==='ArrowLeft' ? -60 : 60)));
+  activityChart();
+};
+new ResizeObserver(() => activityChart()).observe($('activity-chart'));
+setInterval(() => {if (!document.hidden) refreshActivity();}, 30000);

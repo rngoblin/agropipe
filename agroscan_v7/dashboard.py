@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from . import access, budget, case_status, commercial, dashboard_crm, delivery, lifecycle, operations, pilot_finance, technical_recovery
-from . import dashboard_routes
+from . import activity, dashboard_routes
 from .store import Conflict
 
 
@@ -153,6 +153,23 @@ def create_app(store, transport, credentials, *, max_adapter=None, management=No
             return await run_in_threadpool(pilot_finance.command, store, actor, recovery_config, value)
         except budget.FinancialHold as exc:
             return JSONResponse({"error": str(exc)}, status_code=409)
+
+    @app.get("/api/activity")
+    def engagement(request: Request, period: str = "day", company: str = "", employee: str = "", category: str = ""):
+        actor = request.state.actor
+        if actor.role != "admin":
+            raise HTTPException(403)
+        if management is None:
+            raise HTTPException(404)
+        try:
+            return activity.snapshot(store, bot, activity.directory(management, actor, bot),
+                                     period=period, company=company, employee=employee, category=category)
+        except Conflict as exc:
+            if str(exc) != "activity_unavailable":
+                raise
+            raise HTTPException(503, "Activity journal unavailable") from None
+        except ValueError:
+            raise HTTPException(422, "Invalid activity filter") from None
 
     @app.get("/api/audit")
     def audit_history(request: Request):

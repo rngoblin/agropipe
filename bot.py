@@ -1471,6 +1471,17 @@ async def webhook(request: Request):
 
     store: webhook_ingress.IngressStore = request.app.state.ingress_store
     pilot = getattr(request.app.state, "exclusive_test_route", None)
+    forwarder = getattr(request.app.state, "v7_max_forwarder", None)
+    # Record authenticated user activity before routing or any financial/access gate.
+    # Telemetry failures must not transfer ownership or interrupt the customer's message.
+    try:
+        edge = pilot.target if pilot is not None else forwarder
+        if edge is not None:
+            from agroscan_v7 import activity
+
+            activity.record(edge.bridge.store, event, body, edge.bridge.bot_id)
+    except Exception:
+        _log_best_effort("max_activity_storage_error", {"category": "activity_unavailable"})
     if pilot is not None:
         from agroscan_v7 import navigation
 
@@ -1483,7 +1494,6 @@ async def webhook(request: Request):
                 return {"ok": True, "status": "v7_" + forwarded}
         except Exception:
             return _json_error(503, "v7_ingress_retry_required", retry_after=60)
-    forwarder = getattr(request.app.state, "v7_max_forwarder", None)
     if forwarder is not None:
         try:
             legacy = store.event_state(event.event_key)

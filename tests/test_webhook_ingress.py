@@ -388,6 +388,13 @@ def test_public_max_menu_is_independent_of_client_admission(tmp_path, monkeypatc
             assert not asyncio.run(bot.process_one_ingress_event(store, api, public_menu_bot=bot_id))
         invalid = {**started, "user_id": started["user"]["user_id"]+1}
         assert _post(client, invalid, secret=key).status_code == 422
+        # A paused V7 recipient still records a human interaction exactly once.
+        pilot.target.bridge.v7_users.add(str(started["user"]["user_id"]))
+        paused = _message("paused-activity", text="observation", user_id=started["user"]["user_id"])
+        paused["message"]["sender"]["is_bot"] = False
+        paused["message"]["recipient"].update(chat_type="dialog", user_id=int(bot_id))
+        assert _post(client, paused, secret=key).status_code == 503
+        assert _post(client, paused, secret=key).status_code == 503
     finally:
         client.close()
     assert api.sent == [(str(started["user"]["user_id"]), texts.TEXT["welcome"],
@@ -395,6 +402,7 @@ def test_public_max_menu_is_independent_of_client_admission(tmp_path, monkeypatc
     assert [row[0]["type"] for row in api.sent[0][2]["buttons"]] == ["message"] * 6 + ["request_contact"]
     with ledger.db() as db:
         assert db.execute("SELECT COUNT(*) FROM bridge_routes").fetchone()[0] == 0
+        assert tuple(db.execute("SELECT COUNT(*),SUM(launch) FROM max_client_activity").fetchone()) == (3, 2)
 
 
 def test_message_callback_and_bot_started_have_stable_identity(tmp_path):
